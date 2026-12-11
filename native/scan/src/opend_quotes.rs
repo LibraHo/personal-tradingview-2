@@ -3,8 +3,34 @@ use nas_market_opend::snapshot;
 use pyo3::{
     exceptions::{PyException, PyValueError},
     prelude::*,
-    types::{PyDict, PyFloat, PyList},
+    types::{PyBytes, PyDict, PyFloat, PyList},
 };
+
+#[pyfunction]
+pub fn opend_quote_frame<'py>(
+    py: Python<'py>,
+    protocol: u32,
+    serial: u32,
+    plain: &[u8],
+    transmitted: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let frame = nas_market_opend::quote_frame(protocol, serial, plain, transmitted)
+        .ok_or_else(|| PyValueError::new_err("OpenD frame exceeds its 32-bit length field"))?;
+    Ok(PyBytes::new(py, &frame))
+}
+
+#[pyfunction]
+pub fn opend_snapshot_request<'py>(
+    py: Python<'py>,
+    symbols: Vec<String>,
+    markets: std::collections::HashMap<String, i32>,
+    firm: Option<i32>,
+) -> (String, Option<Bound<'py, PyBytes>>) {
+    match snapshot::request(symbols, &markets, firm) {
+        Ok(data) => (String::new(), Some(PyBytes::new(py, &data))),
+        Err(message) => (message, None),
+    }
+}
 
 #[pyfunction]
 pub fn opend_snapshot_page<'py>(

@@ -86,7 +86,8 @@ class ChipProtocolTests(unittest.TestCase):
                     ctx = SimpleNamespace(_get_sync_query_processor=processor,get_sync_conn_id=lambda:91)
                     with patch.object(opend_chips,'_native_page',None):
                         code, detail, page = ref.chip_page(msg,market)
-                    with patch.dict(sys.modules,sdk):
+                    with patch.dict(sys.modules,sdk), patch.object(opend_chips, 'pack_quote',
+                            side_effect=lambda body, kind, proto, conn: pack(kind.FromString(body), proto, conn)):
                         if code:
                             with self.assertRaises(RuntimeError) as raised:
                                 opend_chips.request_page(ctx,market,offset,limit)

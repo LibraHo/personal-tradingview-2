@@ -341,6 +341,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_slot, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_fixed, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
+    module.add_function(wrap_pyfunction!(opend_quotes::opend_quote_frame, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_quotes::opend_snapshot_request,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(opend_quotes::opend_snapshot_page, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_quotes::opend_snapshot_cache,

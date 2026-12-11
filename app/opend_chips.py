@@ -6,6 +6,8 @@ import threading
 import time
 from collections import OrderedDict, deque
 
+from .opend_wire import pack_quote
+
 
 _native_request = _native_page = _native_cache = None
 if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
@@ -84,14 +86,13 @@ def request_page(ctx, market, offset, limit):
 
     def pack(conn_id):
         if _native_request is not None:
-            req = Request.FromString(_native_request(market, offset, limit))
-        else:
-            req = Request()
-            fill_request(req, market, offset, limit)
+            return pack_quote(_native_request(market, offset, limit), Request, ProtoId.Qot_StockScreen, conn_id)
+        req = Request()
+        fill_request(req, market, offset, limit)
         return pack_pb_req(req, ProtoId.Qot_StockScreen, conn_id)
 
     # Use the same synchronized protocol transport as get_stock_screen, retaining
-    # SDK framing and encryption. HasField handles optional proto2 scalars on all versions.
+    # its shared serial number, connection encryption and response dispatch.
     query = ctx._get_sync_query_processor(pack, lambda response: chip_page(response, market))
     ret, detail, page = query(conn_id=ctx.get_sync_conn_id())
     if ret:

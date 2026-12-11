@@ -18,7 +18,7 @@ def sdk_replay():
     sys.modules[log.__name__] = log
     from moomoo import OpenQuoteContext, SecurityFirm
     from moomoo.common.pb import Qot_GetSecuritySnapshot_pb2 as pb
-    from moomoo.quote import quote_query
+    from moomoo.common import utils
 
     reference = opend_market
     if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
@@ -49,9 +49,6 @@ def sdk_replay():
         calls, views, packet_bytes = [], [], []
         failed=[False]
         frames=[]
-        def packet(req,proto,conn_id):
-            packet_bytes.append((proto,conn_id,req.SerializeToString()))
-            return 0,'',b'',proto,4
         class Context:
             def get_market_snapshot(self,codes):
                 frames.append(tuple(codes))
@@ -62,7 +59,8 @@ def sdk_replay():
             def _get_sync_query_processor(self,pack,unpack):
                 def submit(**kwargs):
                     calls.append((kwargs['stock_list'][:],kwargs['security_firm']))
-                    ret,detail,*_ = pack(**kwargs)
+                    ret,detail,frame,protocol,serial = pack(**kwargs)
+                    packet_bytes.append((ret,detail,frame,protocol,serial))
                     if ret:return ret,detail,None
                     return unpack(message(failed[0]))
                 return submit
@@ -71,7 +69,7 @@ def sdk_replay():
         bridge.rate_limit=lambda:None
         ctx=Context()
         bridge.last_activity=clock[0]
-        with patch.object(quote_query,'pack_pb_req',side_effect=packet),patch('time.monotonic',side_effect=lambda:clock[0]):
+        with patch.object(utils,'get_unique_id32',return_value=4),patch('time.monotonic',side_effect=lambda:clock[0]):
             for stamp,fail,keys in [(100,False,['US.BRK.B','SH.600000','US.BRK.B']),
                       (114.999,True,['SH.600000','US.BRK.B']), (115,True,['US.BRK.B','SH.600000']),
                       (115,True,['US.NEW']), (116,False,['SH.600000','US.BRK.B']), (132,False,[])]:

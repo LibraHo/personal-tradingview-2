@@ -4,11 +4,62 @@ use prost::Message;
 
 #[derive(Clone, PartialEq, Message)]
 pub struct Security {
-    #[prost(int32, tag = "1")]
+    #[prost(int32, required, tag = "1")]
     pub market: i32,
-    #[prost(string, tag = "2")]
+    #[prost(string, required, tag = "2")]
     pub code: String,
 }
+#[derive(Clone, PartialEq, Message)]
+struct Header {
+    #[prost(int32, optional, tag = "1")]
+    firm: Option<i32>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct Query {
+    #[prost(message, repeated, tag = "1")]
+    stocks: Vec<Security>,
+    #[prost(message, optional, tag = "100")]
+    header: Option<Header>,
+}
+#[derive(Clone, PartialEq, Message)]
+struct Request {
+    #[prost(message, required, tag = "1")]
+    query: Query,
+}
+pub fn request(
+    symbols: Vec<String>,
+    markets: &std::collections::HashMap<String, i32>,
+    firm: Option<i32>,
+) -> Result<Vec<u8>, String> {
+    let mut stocks = Vec::with_capacity(symbols.len());
+    let mut errors = Vec::new();
+    for symbol in symbols {
+        let parsed = symbol.split_once('.').and_then(|(prefix, code)| {
+            markets
+                .get(prefix)
+                .filter(|_| !code.is_empty())
+                .map(|&market| Security {
+                    market,
+                    code: code.to_owned(),
+                })
+        });
+        match parsed {
+            Some(stock) => stocks.push(stock),
+            None => errors.push(format!(
+                "ERROR. format of code {symbol} is wrong. (US.AAPL, HK.00700, SZ.000001)"
+            )),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    let header = firm.map(|id| Header { firm: Some(id) });
+    Ok(Request {
+        query: Query { stocks, header },
+    }
+    .encode_to_vec())
+}
+
 #[derive(Clone, PartialEq, Message)]
 pub struct SessionQuote {
     #[prost(double, optional, tag = "1")]

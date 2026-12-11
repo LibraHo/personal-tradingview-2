@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from .depth import DepthFeed
 from .hour_bars import aggregate_hours, hour_bucket, is_us_hour
 from .market_flow import option_profile, quote_result
+from .opend_wire import pack_snapshot
 from .opend_connection import connect_quote_context
 from .opend_chips import ChipPages, request_page
 from .market_data import QuotePermissionError, normalize_bar
@@ -227,10 +228,9 @@ class OpenDMarket:
                     callable(getattr(type(ctx), '_get_sync_query_processor', None)) and
                     callable(getattr(type(ctx), 'get_security_firm', None))):
                 from moomoo.common.utils import merge_qot_mkt_stock_str
-                from moomoo.quote.quote_query import MarketSnapshotQuery
                 def unpack(message):
                     return _native_snapshot_page(message.SerializePartialToString(), merge_qot_mkt_stock_str)
-                query = ctx._get_sync_query_processor(MarketSnapshotQuery.pack_req, unpack)
+                query = ctx._get_sync_query_processor(pack_snapshot, unpack)
                 result, detail, rows = query(stock_list=list(key), conn_id=ctx.get_sync_conn_id(),
                                              security_firm=ctx.get_security_firm())
                 if result != RET_OK:
