@@ -59,12 +59,40 @@ pub fn read(db: &Connection, query: &str, sources: &Sources) -> rusqlite::Result
         .filter(|(k, _)| k == "market")
         .map(|(_, v)| v)
         .last();
-    let scopes: &[&str] = match market.as_deref() {
-        Some("US") => &["US"],
-        Some("CN") => &["CN"],
-        None => &["CN", "US"],
-        _ => return Ok(Some(Reply::detail(422, "市场须为 US 或 CN"))),
+    let Ok(scopes) = markets(market.as_deref()) else {
+        return Ok(Some(Reply::detail(422, "市场须为 US 或 CN")));
     };
+    Ok(
+        load(db, market.as_deref(), scopes, sources)?.and_then(|watch| {
+            serde_json::to_string(&watch)
+                .ok()
+                .and_then(|s| stored(Value::Text(s), true))
+                .map(|json| Reply { code: 200, json })
+        }),
+    )
+}
+
+fn markets(market: Option<&str>) -> Result<&'static [&'static str], ()> {
+    match market {
+        Some("US") => Ok(&["US"]),
+        Some("CN") => Ok(&["CN"]),
+        None => Ok(&["CN", "US"]),
+        _ => Err(()),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Watchlist {
+    groups: Vec<Object>,
+    names: IndexMap<String, String>,
+}
+
+fn load(
+    db: &Connection,
+    market: Option<&str>,
+    scopes: &[&str],
+    sources: &Sources,
+) -> rusqlite::Result<Option<Watchlist>> {
     let workspace: Option<Value> = db
         .query_row(
             "SELECT value FROM settings WHERE key='workspace'",
@@ -76,7 +104,7 @@ pub fn read(db: &Connection, query: &str, sources: &Sources) -> rusqlite::Result
         Some(cell) => json_bytes(cell).and_then(|raw| serde_json::from_slice(&raw).ok()),
         None => Some(Object::new()),
     };
-    let Some(groups) = data.and_then(|w| groups(w, market.as_deref())) else {
+    let Some(groups) = data.and_then(|w| groups(w, market)) else {
         return Ok(None);
     };
     let table = |name: &str| {
@@ -122,15 +150,7 @@ pub fn read(db: &Connection, query: &str, sources: &Sources) -> rusqlite::Result
             }
         }
     }
-    #[derive(serde::Serialize)]
-    struct Watchlist {
-        groups: Vec<Object>,
-        names: IndexMap<String, String>,
-    }
-    Ok(serde_json::to_string(&Watchlist { groups, names })
-        .ok()
-        .and_then(|s| stored(Value::Text(s), true))
-        .map(|json| Reply { code: 200, json }))
+    Ok(Some(Watchlist { groups, names }))
 }
 
 #[cfg(test)]
@@ -168,4 +188,173 @@ mod tests {
             r#"{"groups":[],"names":{"SH.600000":"沪"}}"#
         );
     }
+}
+
+#[derive(serde::Serialize)]
+struct Target {
+    symbol: String,
+    name: String,
+    groups: Vec<String>,
+}
+
+struct Selection<'a> {
+    rows: IndexMap<String, Target>,
+    market: Option<&'a str>,
+    names: &'a IndexMap<String, String>,
+}
+
+impl Selection<'_> {
+    fn in_market(&self, symbol: &str) -> bool {
+        match self.market {
+            Some("US") => symbol.starts_with("US."),
+            Some("CN") => symbol.starts_with("SH.") || symbol.starts_with("SZ."),
+            _ => true,
+        }
+    }
+
+    fn add(&mut self, symbol: &str, group: Option<&str>) -> Result<(), Reply> {
+        if !nas_market_storage::scan_scope::radar_symbol(symbol, true) {
+            return Err(Reply::detail(422, &format!("标的代码无效：{symbol}")));
+        }
+        if !self.in_market(symbol) {
+            return Ok(());
+        }
+        let target = self
+            .rows
+            .entry(symbol.to_owned())
+            .or_insert_with(|| Target {
+                symbol: symbol.to_owned(),
+                name: self
+                    .names
+                    .get(symbol)
+                    .cloned()
+                    .unwrap_or_else(|| symbol.to_owned()),
+                groups: Vec::new(),
+            });
+        if let Some(name) = group.filter(|s| !s.is_empty()) {
+            if !target.groups.iter().any(|g| g == name) {
+                target.groups.push(name.to_owned());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn string_list(obj: &Object, key: &str) -> Option<Vec<String>> {
+    match obj.get(key) {
+        Some(raw) => serde_json::from_str(raw.get()).ok(),
+        None => Some(Vec::new()),
+    }
+}
+
+fn selection(watch: &Watchlist, body: &Object, market: Option<&str>) -> Option<Reply> {
+    let kind: String = match body.get("kind") {
+        Some(raw) => serde_json::from_str(raw.get()).ok()?,
+        None => "all".into(),
+    };
+    let mut selected = Selection {
+        rows: IndexMap::new(),
+        market,
+        names: &watch.names,
+    };
+    // Preserve JSON types and Python membership behavior on older, untyped workspace rows
+    // by declining an unsupported shape before generating the response.
+    if matches!(kind.as_str(), "all" | "groups" | "favorites") {
+        let ids = if kind == "groups" {
+            string_list(body, "groups")?
+        } else {
+            Vec::new()
+        };
+        for group in &watch.groups {
+            let id: String = serde_json::from_str(group.get("id")?.get()).ok()?;
+            if (kind == "groups" && !ids.contains(&id))
+                || (kind == "favorites" && !id.ends_with(":radar-favorites"))
+            {
+                continue;
+            }
+            let symbols = string_list(group, "symbols")?;
+            if !symbols.is_empty() {
+                let name: String = serde_json::from_str(group.get("name")?.get()).ok()?;
+                for symbol in symbols {
+                    if let Err(e) = selected.add(&symbol, Some(&name)) {
+                        return Some(e);
+                    }
+                }
+            }
+        }
+    } else if kind == "symbols" {
+        // Index names only for requested symbols. Each symbol's memberships stay
+        // in workspace order, and repeated input symbols retain their first position.
+        let mut membership: IndexMap<String, Vec<String>> = string_list(body, "symbols")?
+            .into_iter()
+            .map(|symbol| (symbol, Vec::new()))
+            .collect();
+        for group in &watch.groups {
+            for member in string_list(group, "symbols")? {
+                if let Some(names) = membership.get_mut(&member) {
+                    let name: String = serde_json::from_str(group.get("name")?.get()).ok()?;
+                    if !name.is_empty() && !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+        }
+        for (symbol, groups) in membership {
+            if !selected.in_market(&symbol) {
+                return Some(Reply::detail(
+                    422,
+                    &format!("所选代码不属于当前市场：{symbol}"),
+                ));
+            }
+            if let Err(e) = selected.add(&symbol, None) {
+                return Some(e);
+            }
+            if let Some(target) = selected.rows.get_mut(&symbol) {
+                target.groups = groups;
+            }
+        }
+    } else if kind == "members" {
+        return None; // Board snapshots use the configured radar provider.
+    } else {
+        return Some(Reply::detail(422, "扫描范围无效"));
+    }
+    if selected.rows.is_empty() {
+        return Some(Reply::detail(422, "扫描范围为空"));
+    }
+    if selected.rows.len() > 10_000 {
+        return Some(Reply::detail(422, "扫描范围超过 10000"));
+    }
+    #[derive(serde::Serialize)]
+    struct Preview<'a> {
+        rows: Vec<Target>,
+        total: usize,
+        market: Option<&'a str>,
+    }
+    let total = selected.rows.len();
+    let json = serde_json::to_string(&Preview {
+        rows: selected.rows.into_values().collect(),
+        total,
+        market,
+    })
+    .ok()?;
+    Some(Reply { code: 200, json })
+}
+
+pub fn preview(
+    db: &Connection,
+    body: &Object,
+    sources: &Sources,
+) -> rusqlite::Result<Option<Reply>> {
+    let market: Option<String> = match body.get("market") {
+        Some(raw) => match serde_json::from_str(raw.get()) {
+            Ok(v) => v,
+            Err(_) => return Ok(Some(Reply::detail(422, "市场须为 US 或 CN"))),
+        },
+        None => None,
+    };
+    let Ok(scopes) = markets(market.as_deref()) else {
+        return Ok(Some(Reply::detail(422, "市场须为 US 或 CN")));
+    };
+    Ok(load(db, market.as_deref(), scopes, sources)?
+        .and_then(|watch| selection(&watch, body, market.as_deref())))
 }

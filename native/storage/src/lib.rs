@@ -4,6 +4,7 @@ use std::{path::Path, time::Duration};
 
 pub mod jobs;
 pub mod scan_submit;
+pub mod scan_scope;
 pub mod restart;
 
 /// Journal and ledger tables already exist. Respect the caller's journal mode

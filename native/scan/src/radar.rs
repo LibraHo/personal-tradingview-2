@@ -6,29 +6,7 @@ use pyo3::{
     types::{PyDict, PyFloat, PyInt, PyList, PyString},
 };
 
-fn symbol(code: &str, members: bool) -> bool {
-    let Some((market, suffix)) = code.split_once('.') else {
-        return false;
-    };
-    if !matches!(market, "SH" | "SZ" | "US") {
-        return false;
-    }
-    if members && market == "US" {
-        return (1..=12).contains(&suffix.len())
-            && suffix
-                .bytes()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'.');
-    }
-    if members && suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_digit()) {
-        return true;
-    }
-    suffix
-        .strip_prefix("BK")
-        .or_else(|| suffix.strip_prefix("LIST"))
-        .is_some_and(|digits| {
-            (1..=10).contains(&digits.len()) && digits.bytes().all(|c| c.is_ascii_digit())
-        })
-}
+use nas_market_storage::scan_scope::radar_symbol;
 
 fn get<'py>(row: &Bound<'py, PyAny>, key: &str) -> PyResult<Bound<'py, PyAny>> {
     row.call_method1("get", (key,))
@@ -67,7 +45,7 @@ pub fn radar_rows<'py>(
             .str()?;
         if !code
             .extract::<String>()
-            .is_ok_and(|s| symbol(&s, mode == "members"))
+            .is_ok_and(|s| radar_symbol(&s, mode == "members"))
         {
             continue;
         }

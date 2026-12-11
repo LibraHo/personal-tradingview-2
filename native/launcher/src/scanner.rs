@@ -13,6 +13,7 @@ use std::path::Path;
 enum Operation {
     Plans,
     Watchlists,
+    ScopePreview,
     Tokens,
     Issue,
     Revoke(String),
@@ -42,6 +43,7 @@ impl Route {
         let operation = match (method, suffix.as_ref()) {
             (&Method::GET, "tokens") if api => Operation::Tokens,
             (&Method::POST, "tokens") if api => Operation::Issue,
+            (&Method::POST, "scope-preview") => Operation::ScopePreview,
             (&Method::GET, "watchlists") => Operation::Watchlists,
             (&Method::GET, "plans") => Operation::Plans,
             (&Method::GET, "events") => Operation::Events,
@@ -67,7 +69,7 @@ impl Route {
     }
 
     pub fn needs_body(&self) -> bool {
-        matches!(self.operation, Operation::Issue)
+        matches!(self.operation, Operation::Issue | Operation::ScopePreview)
     }
 
     fn writes(&self) -> bool {
@@ -121,6 +123,11 @@ impl Route {
                 }
             }
             let reply = match &self.operation {
+                Operation::ScopePreview => crate::watchlists::preview(
+                    &tx,
+                    object.as_ref().expect("preview body decoded"),
+                    sources,
+                )?,
                 Operation::Tokens => crate::scanner_tokens::list(&tx)?,
                 Operation::Issue => {
                     crate::scanner_tokens::issue(&tx, object.as_ref().expect("token body decoded"))?

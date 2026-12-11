@@ -107,6 +107,7 @@ def check(reference):
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_tokens(old,new,Path(original.DB),db_path)
+                comparisons += compare_scope_preview(old,new,Path(original.DB),db_path,trusted)
                 old.close()
                 print(f'{comparisons} frozen V1 HTTP responses matched, including {len(numbers)} binary64 values per setting')
             finally:
@@ -307,6 +308,37 @@ def compare_tokens(old, new, legacy, database):
         for path,ident in keys:
             with sqlite3.connect(path) as db:
                 db.execute('DELETE FROM scan_tokens WHERE id=?',(ident,))
+    return count
+
+
+def compare_scope_preview(old,new,legacy,database,trusted):
+    workspace = {'markets':{
+        'CN':{'groups':[{'name':'A股','id':'cn','symbols':['SZ.000001','SH.600000','SZ.000001']}]},
+        'US':{'groups':[{'name':'收藏','id':'radar-favorites','symbols':['US.SPY','US.MSFT','US.SPY']},
+                        {'name':'其它','id':'second','symbols':['US.MSFT','US.BRK.A','SH.600000']},
+                        {'name':'收藏','id':'third','symbols':['US.MSFT']}]}}}
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('workspace',json.dumps(workspace)))
+    cases = [{}, {'market':'CN'},{'market':'US'}, {'market':None,'kind':'favorites'},
+             {'market':'CN','kind':'favorites'}, {'kind':'groups','groups':['US:second','CN:cn']},
+             {'kind':'groups','groups':['missing']},{'kind':'groups','groups':'US:third'},
+             {'kind':'symbols','symbols':['US.BRK.A','US.MSFT','US.MSFT','SH.600000','SZ.BK01','US..']},
+             {'kind':'symbols','market':'US','symbols':['SH.600000']}, {'kind':'symbols','symbols':['us.x']},
+             {'kind':'symbols','market':'US','symbols':['wrong']},{'kind':'symbols','symbols':['US.','US.A']},
+             {'kind':'symbols','symbols':['US.'+'A'*13]}, {'kind':'symbols','symbols':['SZ.LIST1234567890']},
+             {'kind':'symbols','symbols':['SH.BK12345678901']}, {'kind':'symbols'}, {'kind':'unknown'},
+             {'kind':None},{'market':''},{'market':False},{'kind':'members','symbols':[]},
+             {'kind':'symbols','symbols':['US.'+str(i) for i in range(10000)]},
+             {'kind':'symbols','symbols':['US.'+str(i) for i in range(10001)]}]
+    count=0
+    for base,allowed in (('/api/scanner',trusted),('/api/v1',{'Authorization':'Bearer fixture-manager'})):
+        for body,headers in [({},{}),({}, {'Authorization':'Bearer fixture-reader'}), *((b,allowed) for b in cases)]:
+            a,b=(client.post(base+'/scope-preview',json=body,headers=headers) for client in (old,new))
+            assert (a.status_code,a.content)==(b.status_code,b.content),(base,body.get('kind'),a.status_code,b.status_code,a.content[:120],b.content[:120])
+            for key in (*HEADERS,'www-authenticate'):
+                assert a.headers.get(key)==b.headers.get(key),(base,key)
+            count+=1
     return count
 
 
