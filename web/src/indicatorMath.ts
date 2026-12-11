@@ -37,6 +37,10 @@ interface Engine {
   six_votes(size:number):number;
   six_signals(rows:number,size:number,enter:number,leave:number,live:boolean):number;
   calculate_directional(dmi: boolean, period: number, multiplier: number): number;
+  tdx_source(size: number): number;
+  tdx_compile(): boolean;
+  tdx_rows(n: number): number;
+  tdx_compute(plan: number): number;
   bbi_periods(count: number): number;
   bbi(): number;
   vwap_resets(count: number): number;
@@ -261,7 +265,7 @@ export function bollinger(values: Series, period: number, scale: number) {
   return unpackLines(wasm, wasm.calculate_bollinger(period, scale), values.length, ['mid', 'upper', 'lower']);
 }
 
-function unpackLines(wasm: Engine, result: number, length: number, names: string[]) {
+export function unpackLines(wasm: Engine, result: number, length: number, names: string[]) {
   const view = new Float64Array(wasm.memory.buffer, result, length * names.length * 2);
   return Object.fromEntries(names.map((name, line) => [name, Array.from({length}, (_, i) => {
     const offset = (line * length + i) * 2;

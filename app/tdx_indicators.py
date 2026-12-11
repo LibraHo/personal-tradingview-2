@@ -4,6 +4,8 @@ No orders, network calls or dynamic code evaluation. Full-window warmup;
 recursive SMA/EMA seed at the first valid observation. Undefined ratios stay null.
 """
 import json
+import os
+import sys
 import math
 import re
 from datetime import datetime, timezone, timedelta
@@ -11,6 +13,16 @@ from pathlib import Path
 
 SPEC = json.loads(Path(__file__).with_name('tdx_formulas.json').read_text(encoding='utf-8'))
 NAMES = set(SPEC['indicators'])
+
+_PROGRAMS = {name:i for i,name in enumerate(SPEC['indicators'])}
+_graph = None
+if os.getenv('NAS_MARKET_RUST_SMA') == '1':
+    try:
+        from nasmarket_scan_native import TdxGraph
+    except ImportError:
+        pass
+    else:
+        _graph = TdxGraph(json.dumps([SPEC['nodes'], [list(p['outputs'].values()) for p in SPEC['indicators'].values()]]).encode())
 
 
 def evaluate_graph(bars, nodes):
@@ -140,6 +152,10 @@ def calculate_tdx(bars, name, params=None):
     if any((symbol_pattern and b.get('symbol') and not re.fullmatch(symbol_pattern, b['symbol']))
            or (period and b.get('period') and b['period'] != period) for b in bars):
         return {key: [None] * len(bars) for key in item['outputs']}
+    if _graph is not None and type(bars) is list:
+        lines = _graph.calculate(_PROGRAMS[name], bars, sys.version_info >= (3, 12))
+        if lines is not None:
+            return dict(zip(item['outputs'], lines))
     needed = set(item['outputs'].values())
     nodes = []
     for node in reversed(SPEC['nodes']):

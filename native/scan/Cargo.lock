@@ -283,6 +283,10 @@ dependencies = [
 [[package]]
 name = "nas-market-indicators"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde_json",
+]
 
 [[package]]
 name = "nas-market-opend"
