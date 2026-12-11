@@ -31,6 +31,7 @@ pub(crate) enum Encoding {
     ThemeResponse,
     Database,
     Workspace,
+    Fingerprint,
 }
 
 pub(crate) fn string(out: &mut String, value: &str, mode: Encoding) -> Option<()> {
@@ -62,7 +63,8 @@ pub(crate) fn encode(raw: &RawValue, out: &mut String, depth: usize, mode: Encod
     let text = raw.get();
     match text.as_bytes().first()? {
         b'{' => {
-            let entries: IndexMap<String, &RawValue> = serde_json::from_str(text).ok()?;
+            let mut entries: IndexMap<String, &RawValue> = serde_json::from_str(text).ok()?;
+            if mode == Encoding::Fingerprint { entries.sort_keys(); }
             out.push('{');
             for (i, (k, v)) in entries
                 .iter()
@@ -71,7 +73,7 @@ pub(crate) fn encode(raw: &RawValue, out: &mut String, depth: usize, mode: Encod
             {
                 if i != 0 {
                     out.push_str(
-                        if matches!(mode, Encoding::Database | Encoding::Workspace) {
+                        if matches!(mode, Encoding::Database | Encoding::Workspace | Encoding::Fingerprint) {
                             ", "
                         } else {
                             ","
@@ -80,7 +82,7 @@ pub(crate) fn encode(raw: &RawValue, out: &mut String, depth: usize, mode: Encod
                 }
                 string(out, k, mode)?;
                 out.push_str(
-                    if matches!(mode, Encoding::Database | Encoding::Workspace) {
+                    if matches!(mode, Encoding::Database | Encoding::Workspace | Encoding::Fingerprint) {
                         ": "
                     } else {
                         ":"
@@ -96,7 +98,7 @@ pub(crate) fn encode(raw: &RawValue, out: &mut String, depth: usize, mode: Encod
             for (i, v) in values.iter().enumerate() {
                 if i != 0 {
                     out.push_str(
-                        if matches!(mode, Encoding::Database | Encoding::Workspace) {
+                        if matches!(mode, Encoding::Database | Encoding::Workspace | Encoding::Fingerprint) {
                             ", "
                         } else {
                             ","

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 pub type Sources = HashMap<String, [Option<String>; 2]>;
 type Object = IndexMap<String, Box<RawValue>>;
 
-fn groups(workspace: Object, market: Option<&str>) -> Option<Vec<Object>> {
+pub(super) fn groups(workspace: Object, market: Option<&str>) -> Option<Vec<Object>> {
     let markets = match workspace.get("markets") {
         Some(raw) => serde_json::from_str::<IndexMap<String, Box<RawValue>>>(raw.get()).ok()?,
         None => [("US".to_owned(), to_raw_value(&workspace).ok()?)].into(),

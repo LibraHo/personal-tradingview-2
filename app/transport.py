@@ -49,17 +49,26 @@ def socket_peer(app, header, secure=False):
     return restored
 
 
+BUILTIN_FEED_MODULES = {'app.opend_market', 'app.market_data', 'app.tencent_archive',
+                        'app.alpaca_data', 'app.market_analytics'}
+
+
+def scanner_feed_identity(routes):
+    if all(type(feed.provider).__module__ in BUILTIN_FEED_MODULES
+           for feeds in routes.routes.values() for feed in feeds.values()):
+        return routes.identity
+    return None
+
+
 def watchlist_sources(routes):
     # These built-in adapters fix their source ID at construction. Extension
     # providers can expose a runtime-dependent ID and resolve it per request.
-    modules = {'app.opend_market', 'app.market_data', 'app.tencent_archive',
-               'app.alpaca_data', 'app.market_analytics'}
     result = {}
     for market in ('CN', 'US'):
         sources = []
         for capability in ('catalog', 'names'):
             provider = routes.for_market(market, capability).provider
-            sources.append(provider.source_id if type(provider).__module__ in modules else None)
+            sources.append(provider.source_id if type(provider).__module__ in BUILTIN_FEED_MODULES else None)
         result[market] = sources
     return result
 
@@ -129,7 +138,8 @@ async def serve(role, host, port):
             from .main import DB, STATIC, market_data
             config.update(index=str(STATIC.resolve() / 'index.html'),database=str(Path(DB).resolve()),
                           lan_origin=https_origin('TRADING_URL'),
-                          watch_sources=watchlist_sources(market_data))
+                          watch_sources=watchlist_sources(market_data),
+                          scanner_feed=scanner_feed_identity(market_data))
         options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')
         app = socket_peer(app, header.encode('ascii'), secure)
 

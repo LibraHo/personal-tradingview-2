@@ -22,6 +22,7 @@ enum Operation {
     Issue,
     Revoke(String),
     Plan(String),
+    Results(String),
     Delete(String),
     Events,
     Jobs,
@@ -75,6 +76,11 @@ impl Route {
                 if id.is_empty() || id.contains('/') {return None;}
                 Operation::PlanEdit(crate::scanner_plans::Edit::Copy(id.to_owned()))
             }
+            (&Method::GET, p) if p.starts_with("plans/") && p.ends_with("/results") => {
+                let id = p.strip_prefix("plans/")?.strip_suffix("/results")?;
+                if id.is_empty() || id.contains('/') { return None; }
+                Operation::Results(id.to_owned())
+            }
             (&Method::GET, "events") => Operation::Events,
             (&Method::GET, "jobs") => Operation::Jobs,
             (method, p) => {
@@ -120,6 +126,7 @@ impl Route {
         query: &str,
         origin: &str,
         sources: &crate::watchlists::Sources,
+        feed: Option<&str>,
         body: Option<&[u8]>,
     ) -> Option<Result<Reply, rusqlite::Error>> {
         // FastAPI decodes JSON syntax before dependencies. Delegate unusual
@@ -199,6 +206,7 @@ impl Route {
                         json: format!(r#"{{"items":[{}]}}"#, items.join(",")),
                     })
                 }
+                Operation::Results(id) => crate::scanner_results::read(&tx, id, query, feed)?,
                 Operation::Plan(id) => {
                     let row = tx
                         .query_row("SELECT payload FROM scan_plans WHERE id=?", [id], |r| {

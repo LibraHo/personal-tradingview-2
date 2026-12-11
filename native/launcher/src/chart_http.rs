@@ -68,6 +68,7 @@ struct Config {
     js_mime: String,
     #[serde(default)]
     watch_sources: crate::watchlists::Sources,
+    scanner_feed: Option<String>,
 }
 
 struct Chart {
@@ -318,6 +319,7 @@ impl Chart {
                             &query,
                             &chart.config.public_origin,
                             &chart.config.watch_sources,
+                            chart.config.scanner_feed.as_deref(),
                             body.as_deref(),
                         )
                     })
@@ -552,6 +554,7 @@ mod tests {
             peer_header: "x-private-fixture".into(),
             schema: Some(r#"{"info":"fixture"}"#.into()),
             js_mime: "text/javascript".into(),
+            scanner_feed: Some("fixture-feed".into()),
             watch_sources: [(
                 "US".into(),
                 [Some("disabled".into()), Some("disabled".into())],
@@ -1083,6 +1086,13 @@ mod tests {
                           INSERT INTO scan_plans VALUES ('fixture','{}',1);",
         )
         .unwrap();
+        db.execute_batch(r#"
+            CREATE TABLE scan_jobs(id TEXT,payload TEXT);
+            CREATE TABLE scan_job_history(id TEXT,payload TEXT);
+            CREATE TABLE scan_job_pending_results(job_id TEXT,position INTEGER,payload TEXT);
+            INSERT INTO scan_plans VALUES('snapshot','{"id":"snapshot","version":2,"periods":["1d"],"scope":{"kind":"symbols"},"rules":[]}',1);
+            INSERT INTO scan_jobs VALUES('frozen','{"id":"frozen","status":"completed","done":1,"total":1,"finished":3,"created":1,"results":[],"plan":{"id":"snapshot","version":2},"monitor_snapshot":{"follow_watchlists":false},"market_feed":"fixture-feed","timing_version":9}');
+        "#).unwrap();
         let token = nas_market_trading::gateway::owner("reader");
         db.execute(
             "INSERT INTO scan_tokens VALUES(?,? ,0)",
@@ -1091,6 +1101,8 @@ mod tests {
         .unwrap();
         let (mut client, _stop, _) = fixture(dir.path()).await;
         for (method, path, user, bearer, status, challenge) in [
+            (Method::GET, "/api/scanner/plans/snapshot/results", "user", "", 200, false),
+            (Method::GET, "/api/v1/plans/snapshot/results", "", "Bearer reader", 200, false),
             (Method::GET, "/api/scanner/plans", "", "", 401, false),
             (
                 Method::GET,

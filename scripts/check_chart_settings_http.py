@@ -108,6 +108,7 @@ def check(reference):
                 comparisons += compare_drawings(old,new,Path(original.DB),db_path)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_plan_writes(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_scan_results(old,new,original,db_path,trusted)
                 comparisons += compare_review(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_ledger(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_ledger_edits(old,new,Path(original.DB),db_path,trusted)
@@ -453,6 +454,72 @@ def compare_plan_writes(old,new,legacy,database,trusted):
                 del raw['rules'][0]['right']['value']
                 db.execute('UPDATE scan_plans SET payload=? WHERE id=?',(json.dumps(raw),ident))
         call('POST','/{id}/copy',None,422)
+    return count
+
+
+def compare_scan_results(old,new,original,database,trusted):
+    service=original.scan_service
+    paths={Path(original.DB),database}
+    count=0
+    workspace={'markets':{
+        'US':{'groups':[{'id':'radar-favorites','symbols':['US.Z','US.A']},{'id':'g','symbols':['US.A','US.K']}]},
+        'CN':{'groups':[{'id':'radar-favorites','symbols':['SH.9','SZ.1']},{'id':'g','symbols':['SZ.2']}]}}}
+    def compare(ident,expected,query='',status=200):
+        nonlocal count
+        for prefix,headers in [('/api/scanner',trusted),('/api/v1',{'Authorization':'Bearer fixture-reader'})]:
+            path=f'{prefix}/plans/{ident}/results'+query
+            replies=[client.get(path,headers=headers) for client in (old,new)]
+            assert all(r.status_code==status for r in replies),(path,[(r.status_code,r.text[:200]) for r in replies])
+            assert replies[0].content==replies[1].content,(path,[r.text[:1300] for r in replies])
+            for k,v in expected.items():
+                assert replies[0].json()[k]==v,(path,k,v,replies[0].text[:400])
+            count+=1
+
+    def write(sql,values):
+        for path in paths:
+            with sqlite3.connect(path) as db:
+                db.execute(sql,values)
+    write("INSERT OR REPLACE INTO settings VALUES('workspace',?)",(json.dumps(workspace),))
+    compare('no-results-plan',{},status=404)
+    compare('no-results-plan',{},'?max_age_seconds=-1',422)
+    for i,scope in enumerate(({'kind':'all'}, {'kind':'groups','groups':['CN:g','US:g','US:g']},
+                              {'kind':'favorites','market':'CN'},{'market':'US'},
+                              {'kind':'symbols','symbols':['US.X','US.A','US.X'],'selection':'unused',
+                               'label':'中文😀','wide':2**90,'settings':{'z':1e-5,'a':-0.0}})):
+        ident=f'contract-results-{i}'
+        plan={'id':ident,'version':19,'periods':['1d','60m','1d'] if i%2 else ['1d'],'scope':scope,
+              'rules':[{'name':'任意名','op':'gt','period':'120m' if i==2 else None,
+                        'left':{'name':'MACD' if i%2 else 'PRICE','line':'顶部钝化' if i%2 else 'close'},
+                        'right':{'name':'CHIEF_RESONANCE' if i==3 else 'NUMBER','value':i+1.0}}]}
+        write('INSERT OR REPLACE INTO scan_plans VALUES(?,?,?,?)',(ident,19,json.dumps(plan),1))
+        compare(ident,{'status':'not_started','plan_version':19})
+        signature=service.fingerprint(plan)
+        finished=4102444800
+        row={'id':'completed-'+ident,'status':'completed','created':finished-3,'finished':finished,'total':2,'done':2,
+             'results':[{'symbol':'US.Z','status':'matched'},{'status':'failed'},{'status':'ok'}],
+             'reuse_before':finished+1,'fingerprint':signature,'failures':[]}
+        def save(job):
+            write('INSERT OR REPLACE INTO scan_jobs VALUES(?,?,?)',(job['id'],json.dumps(job),1))
+        save(row)
+        compare(ident,{'job_id':row['id'],'fresh':True,'age_seconds':0,'result_complete':True,
+                       'results':[{'symbol':'US.Z','status':'matched'}]},'?max_age_seconds=0')
+        frozen={**row,'id':'frozen-'+ident,'fingerprint':'other','plan':plan,'created':finished-2,
+                'monitor_snapshot':{'follow_watchlists':False},'market_feed':service.feed_identity(),
+                'timing_version':service.timing_version(plan),'excluded_markets':['CN'],'reuse_before':1}
+        save(frozen)
+        compare(ident,{'job_id':frozen['id'],'fresh':False,'result_complete':False})
+        for change in [{'market_feed':'changed'},{'timing_version':2},{'monitor_snapshot':{'follow_watchlists':True}},
+                       {'plan':{**plan,'version':20}}]:
+            save({**frozen,**change})
+            compare(ident,{'job_id':row['id']})
+        write('DELETE FROM scan_jobs WHERE id=?',(frozen['id'],))
+        if scope.get('kind','all')!='symbols':
+            write("UPDATE settings SET value=? WHERE key='workspace'",('{}',))
+            compare(ident,{'status':'not_started'})
+            write("UPDATE settings SET value=? WHERE key='workspace'",(json.dumps(workspace),))
+        save({**row,'status':'partial'})
+        compare(ident,{'fresh':False,'result_complete':False},'?max_age_seconds=604800')
+        compare(ident,{},'?max_age_seconds=bad',422)
     return count
 
 

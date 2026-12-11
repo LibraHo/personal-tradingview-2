@@ -339,6 +339,21 @@ fn push_counts(db: &Connection, jobs: &mut [Object]) -> rusqlite::Result<Option<
     Ok(Some(()))
 }
 
+pub(super) fn checkpoint_view(db: &Connection, checkpoint: Checkpoint) -> rusqlite::Result<Option<Object>> {
+    let Some(mut job) = hydrate(checkpoint) else {
+        return Ok(None);
+    };
+    let queue = if field::<String>(&job, "status").as_deref() == Some("queued") {
+        positions(db)?
+    } else {
+        HashMap::new()
+    };
+    if view(&mut job, &queue).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(job))
+}
+
 pub fn get(db: &Connection, key: &str, query: &str, receipt: bool) -> Output {
     let summary = if receipt {
         true
@@ -372,17 +387,7 @@ pub fn get(db: &Connection, key: &str, query: &str, receipt: bool) -> Output {
     let Some(checkpoint) = jobs::read_checkpoint(db, &id)? else {
         return Ok(Some(missing()));
     };
-    let Some(mut job) = hydrate(checkpoint) else {
-        return Ok(None);
-    };
-    let queue = if field::<String>(&job, "status").as_deref() == Some("queued") {
-        positions(db)?
-    } else {
-        HashMap::new()
-    };
-    if view(&mut job, &queue).is_none() {
-        return Ok(None);
-    }
+    let Some(mut job) = checkpoint_view(db, checkpoint)? else { return Ok(None); };
     if summary {
         for name in ["results", "targets", "monitor_snapshot", "scope_snapshot"] {
             job.shift_remove(name);
