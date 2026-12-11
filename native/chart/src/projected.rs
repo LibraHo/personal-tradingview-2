@@ -76,12 +76,24 @@ impl LogScale {
 }
 
 #[derive(Clone, Copy)]
-struct PriceProjection {
-    from: f64,
-    span: f64,
-    from_y: f64,
-    height: f64,
-    log: Option<LogScale>,
+enum PriceProjection {
+    Sampled {
+        from: f64,
+        span: f64,
+        from_y: f64,
+        height: f64,
+        log: Option<LogScale>,
+    },
+    Axis {
+        mode: u8,
+        base: f64,
+        min: f64,
+        units: f64,
+        bottom: f64,
+        height: f64,
+        inverted: bool,
+        log: LogScale,
+    },
 }
 
 thread_local! { static PRICE: Cell<Option<PriceProjection>> = const { Cell::new(None) }; }
@@ -92,7 +104,7 @@ fn configure(from: f64, to: f64, from_y: f64, to_y: f64, log: Option<LogScale>) 
     let span = value(to) - from_value;
     let height = to_y - from_y;
     let valid = span.is_finite() && span > 0.0 && height.is_finite() && height != 0.0;
-    PRICE.set(valid.then_some(PriceProjection {
+    PRICE.set(valid.then_some(PriceProjection::Sampled {
         from: from_value,
         span,
         from_y,
@@ -124,6 +136,41 @@ pub extern "C" fn log_prices(
     false
 }
 
+// Use the original OHLC renderer's operation order. Interpolating from two
+// projected samples can move an extremum across a half-pixel rounding boundary.
+#[no_mangle]
+pub extern "C" fn candle_axis(
+    mode: u8,
+    base: f64,
+    min: f64,
+    max: f64,
+    inner: f64,
+    bottom: f64,
+    height: f64,
+    inverted: bool,
+    digits: f64,
+    offset: f64,
+) -> bool {
+    let valid = mode <= 3
+        && min.is_finite()
+        && max.is_finite()
+        && max > min
+        && inner.is_finite()
+        && height > 0.0
+        && (mode < 2 || base != 0.0);
+    PRICE.set(valid.then_some(PriceProjection::Axis {
+        mode,
+        base,
+        min,
+        units: (inner - 1.0) / (max - min),
+        bottom,
+        height,
+        inverted,
+        log: LogScale { digits, offset },
+    }));
+    valid
+}
+
 #[no_mangle]
 pub extern "C" fn host_prices() {
     PRICE.set(None);
@@ -132,9 +179,45 @@ pub extern "C" fn host_prices() {
 #[no_mangle]
 pub extern "C" fn price_y(price: f64) -> f64 {
     match PRICE.get() {
-        Some(p) => {
-            let value = p.log.map_or(price, |l| l.value(price));
-            p.from_y + p.height * (value - p.from) / p.span
+        Some(PriceProjection::Sampled {
+            from,
+            span,
+            from_y,
+            height,
+            log,
+        }) => {
+            let value = log.map_or(price, |l| l.value(price));
+            from_y + height * (value - from) / span
+        }
+        Some(PriceProjection::Axis {
+            mode,
+            base,
+            min,
+            units,
+            bottom,
+            height,
+            inverted,
+            log,
+        }) => {
+            let logical = match mode {
+                1 => log.value(price),
+                2 | 3 => {
+                    let scaled = 100.0 * (price - base) / base;
+                    let indexed = if mode == 3 { scaled + 100.0 } else { scaled };
+                    if base < 0.0 {
+                        -indexed
+                    } else {
+                        indexed
+                    }
+                }
+                _ => price,
+            };
+            let y = bottom + units * (logical - min);
+            if inverted {
+                y
+            } else {
+                height - 1.0 - y
+            }
         }
         None => price,
     }

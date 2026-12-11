@@ -8,6 +8,7 @@ import {
 type Options = CustomSeriesOptions & CandlestickStyleOptions;
 type Input = CandlestickData<Time>;
 type Engine = {
+  candle_axis(mode:number,base:number,min:number,max:number,inner:number,bottom:number,height:number,inverted:boolean,digits:number,offset:number):number;
   linear_prices(from:number,to:number,fromY:number,toY:number):number;
   log_prices(from:number,to:number,fromY:number,toY:number,zeroY:number,oneY:number,hundredY:number):number;
   host_prices():void;
@@ -36,8 +37,33 @@ export function configurePriceProjection(engine:Pick<Engine,'linear_prices'|'log
   return false;
 }
 
-/** Lightweight Charts still hosts the axes, attached primitives and chart panes.
- * The custom series receives its public projected coordinates for the visible bars. */
+const development={
+ series:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
+ min:'_internal_minValue',max:'_internal_maxValue',inner:'_internal_internalHeight',
+ bottom:'_private__bottomMarginPx',height:'_internal_height',invert:'_internal_isInverted',
+ log:'_private__logFormula',digits:'_internal_logicalOffset',offset:'_internal_coordOffset',
+ first:'_internal_firstValue',value:'_internal_value',
+};
+const production:typeof development={
+ series:'ae',scale:'Ft',range:'ar',min:'Je',max:'Qe',inner:'jo',bottom:'Yo',height:'$t',
+ invert:'Fo',log:'ko',digits:'Ol',offset:'Nl',first:'Lt',value:'Wt',
+};
+
+export function configureCandleAxis(engine:Pick<Engine,'candle_axis'>,series:object,mode:number) {
+ const f=development.series in series?development:production;
+ type Host=Record<string,unknown>;
+ const source=(series as Host)[f.series] as Record<string,()=>Host|null>;
+ const scale=source[f.scale]()!;
+ const range=(scale[f.range] as ()=>Record<string,()=>number>|null).call(scale);
+ const base=source[f.first]();
+ if(!base||!range)return false;
+ const log=scale[f.log] as Record<string,number>;
+ const read=(key:string)=>(scale[key] as ()=>number).call(scale);
+ return Boolean(engine.candle_axis(mode,Number(base[f.value]),range[f.min](),range[f.max](),read(f.inner),
+   read(f.bottom),read(f.height),Boolean(read(f.invert)),log[f.digits],log[f.offset]));
+}
+
+/** The host supplies the active pane's range. Rust projects and paints its OHLC bars. */
 export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appearance:Partial<Options>, pane=0) {
   let data:PaneRendererCustomData<Time,Input>;
   let options:Options;
@@ -64,18 +90,8 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
           engine.begin_candles(data.barSpacing*data.conflationFactor,horizontalPixelRatio);
           const prices=series.priceScale();
           const mode=prices.options().mode;
-          const limits=mode===0?prices.getVisibleRange():null;
-          let from=limits?.from??Infinity, to=limits?.to??-Infinity;
-          if(!limits){
-            for(let i=range.from;i<range.to;i++){
-              const bar=data.bars[i].originalData;
-              from=Math.min(from,bar.low);
-              to=Math.max(to,bar.high);
-            }
-            // A flat candle still needs a nonzero reference interval.
-            if(from===to && Number.isFinite(from))to=from+Math.max(Math.abs(from)*.01,.000001);
-          }
-          const native=configurePriceProjection(engine,mode,from,to,priceToY);
+          const native=configureCandleAxis(engine,series,mode);
+          if(!native)engine.host_prices();
           const drawBars=(wicks:boolean,wickOnly:boolean)=>{
             for (let i=range.from;i<range.to;i++) {
               const {time:index,barColor,originalData:bar}=data.bars[i];

@@ -198,3 +198,5 @@ mod magnet;
 mod pane_lines;
 mod price_ticks;
 mod time_ticks;
+
+mod axis_labels;

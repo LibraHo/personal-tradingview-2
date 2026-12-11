@@ -202,3 +202,37 @@ mod tests {
         assert_eq!(s.selected, [0, 3, 6]);
     }
 }
+
+// Bitmap ticks and clipped text on the time scale use different coordinate
+// spaces. The browser supplies the measured text width for the active font.
+#[no_mangle]
+pub extern "C" fn time_tick_x(coord: f64, ratio: f64) -> f64 {
+    (coord * ratio + 0.5).floor() - (ratio * 0.5).floor()
+}
+
+#[no_mangle]
+pub extern "C" fn time_tick_width(ratio: f64) -> f64 {
+    ratio.floor().max(1.0)
+}
+
+#[no_mangle]
+pub extern "C" fn time_tick_height(length: f64, ratio: f64) -> f64 {
+    (length * ratio + 0.5).floor()
+}
+
+#[no_mangle]
+pub extern "C" fn time_label_x(coord: f64, text_width: f64, axis_width: f64) -> f64 {
+    let left = (coord - text_width / 2.0).floor() + 0.5;
+    if left < 0.0 {
+        coord - left
+    } else if left + text_width > axis_width {
+        coord - (left + text_width - axis_width)
+    } else {
+        coord
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn time_label_y(border: f64, length: f64, padding: f64, font: f64) -> f64 {
+    border + length + padding + font / 2.0
+}

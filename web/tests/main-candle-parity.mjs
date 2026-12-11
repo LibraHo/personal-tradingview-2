@@ -4,7 +4,7 @@ import {chartSignalMarkers} from '../src/chartSignalMarkers';
 import {createMarketChart,marketTimeAxis} from '../src/timeAxis';
 import {plotGeometry} from '../src/plotGeometry';
 import {addIndicatorPlot} from '../src/indicatorPlot';
-import {addMainCandles,configurePriceProjection} from '../src/mainCandleSeries';
+import {addMainCandles,configureCandleAxis} from '../src/mainCandleSeries';
 import {bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
 import {sessionBackground as v1Background} from './fixtures/v1SessionBackground';
 import {visibleExtremeLabels as v1Extremes} from './fixtures/v1VisibleExtremes';
@@ -80,7 +80,13 @@ export async function compareCharts() {
     }
     const coords=charts.map((c,i)=>[c.timeScale().timeToCoordinate(row.time),series[i].priceToCoordinate(row.close)]);
     if(differing || !ink || coords[0].some((n,i)=>n===null || n!==coords[1][i])) {
-      throw Error(JSON.stringify({name,differing,ink,coords}));
+      const differencePixels=[];
+      for(let i=0;i<lhs.length && differencePixels.length<5;i+=4){
+        if(lhs[i]!==rhs[i] || lhs[i+1]!==rhs[i+1] || lhs[i+2]!==rhs[i+2]){
+          differencePixels.push([i/4%a.width,Math.floor(i/4/a.width),[...lhs.slice(i,i+3)],[...rhs.slice(i,i+3)]]);
+        }
+      }
+      throw Error(JSON.stringify({name,differing,ink,coords,differencePixels}));
     }
     const original=charts[0].timeScale(), migrated=charts[1].timeScale();
     for(let x=-15;x<=migrated.width()+15;x+=2.5) {
@@ -487,9 +493,8 @@ export async function compareCharts() {
           charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from,to}));
           await check(sample+' mode '+mode+' from '+from,rows[30]);
           const visible=rows.slice(from,to+1);
-          const lo=Math.min(...visible.map(r=>r.low)), hi=Math.max(...visible.map(r=>r.high));
           const project=p=>series[0].priceToCoordinate(p);
-          if(!configurePriceProjection(kernel,mode,lo,hi,project))throw Error(sample+' unexpectedly delegated to host');
+          if(!configureCandleAxis(kernel,series[1],mode))throw Error(sample+' unexpectedly delegated to host');
           for(const row of visible)for(const p of [row.open,row.high,row.low,row.close]){
             const difference=Math.abs(project(p)-kernel.price_y(p));
             if(!(difference<1e-7))throw Error(sample+' coordinate error '+difference+' at '+p);
@@ -549,6 +554,31 @@ export async function compareCharts() {
       await check('negative edge prices '+mode,negative[22]);
       if(JSON.stringify(labels[0])!==JSON.stringify(labels[1]))throw Error('negative edge formatter mismatch');
     }
+    for(const fontSize of [9,18]){
+      for(const [fixLeftEdge,fixRightEdge,allowBoldLabels,ticksVisible] of [
+        [true,false,true,true],[false,true,false,true],[true,true,false,false],[true,true,true,true]
+      ]){
+        charts.forEach(c=>{
+          c.applyOptions({layout:{fontSize},timeScale:{fixLeftEdge,fixRightEdge,allowBoldLabels,ticksVisible,
+            borderVisible:true,tickMarkFormatter:stamp=>'交易时段 · '+new Date(stamp*1000).toISOString().slice(11,19)}});
+          c.timeScale().fitContent();
+        });
+        await check('time labels '+[fontSize,fixLeftEdge,fixRightEdge,allowBoldLabels,ticksVisible],negative[22]);
+      }
+    }
+    // Several nearly equal last-price labels share each edge and the center
+    // source. Exercise the default order, inversion and enabling alignment again.
+    for(const c of charts){
+      c.priceScale('right').applyOptions({mode:0,autoScale:false});
+      c.priceScale('right').setVisibleRange({from:-13.25,to:-11.25});
+    }
+    const lines=series.map(s=>[-13.23,-13.21,-13.19,-12.1,-12.09,-12.08,-11.32,-11.3,-11.28].map(
+      (price,i)=>s.createPriceLine({price,title:'价 '+i,color:'#60508c',lineVisible:false,axisLabelVisible:true})));
+    for(const alignLabels of [false,true])for(const invertScale of [false,true]){
+      charts.forEach(c=>c.priceScale('right').applyOptions({alignLabels,invertScale}));
+      await check('price line labels '+[alignLabels,invertScale],negative[22]);
+    }
+    series.forEach((s,i)=>lines[i].forEach(line=>s.removePriceLine(line)));
     return comparisons;
   } finally {unbindPinch();unbindDrag();unbind();charts.forEach(c=>c.remove())}
 }

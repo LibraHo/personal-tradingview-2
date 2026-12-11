@@ -1,7 +1,10 @@
 # This NAS already has the moomoo Python SDK in its local OpenD image.
 # The default runs charts; the trade Compose overlay runs charts + TLS trading together.
 FROM ghcr.io/pyo3/maturin:v1.9.4 AS scan-native
-RUN --mount=type=bind,source=native,target=/src/native \
+RUN --mount=type=bind,source=native/scan,target=/src/native/scan \
+    --mount=type=bind,source=native/indicators,target=/src/native/indicators \
+    --mount=type=bind,source=native/history,target=/src/native/history \
+    --mount=type=bind,source=native/settings,target=/src/native/settings \
     CARGO_TARGET_DIR=/tmp/native-target maturin build --manifest-path /src/native/scan/Cargo.toml \
     --release --locked --features pyo3/abi3-py39 --out /wheels
 

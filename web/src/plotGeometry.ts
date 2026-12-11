@@ -1,5 +1,7 @@
 type Engine={
  memory:WebAssembly.Memory;
+ axis_labels(count:number):number;
+ align_price_labels(center:number,height:number):void;
  signal_labels(count:number):number;
  select_signal_labels(width:number,focus:number):number;
  price_tick_span(base:number,initial:number,target:number):number;
@@ -18,6 +20,11 @@ type Engine={
  tick_candidates(count:number):number;
  choose_ticks(distance:number,uniform:boolean):number;
  tick_count():number;
+ time_tick_x(coord:number,ratio:number):number;
+ time_tick_width(ratio:number):number;
+ time_tick_height(length:number,ratio:number):number;
+ time_label_x(coord:number,textWidth:number,axisWidth:number):number;
+ time_label_y(border:number,length:number,padding:number,font:number):number;
  tick_times(count:number):number;
  tick_weights(hasPrevious:boolean,previous:number):number;
  emphasized_weight(max:number):number;

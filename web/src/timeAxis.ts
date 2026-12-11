@@ -1,3 +1,5 @@
+import {installPriceLabelLayout} from './priceLabelLayout';
+import {installTimeAxisPainter} from './timeAxisPainter';
 import {installMagnet} from './crosshairMagnet';
 import {version,createChartEx,defaultHorzScaleBehavior,type ChartOptions,type DeepPartial,type IChartApi,type Time,type TickMarkWeightValue} from 'lightweight-charts';
 import {installPaneLines} from './paneLines';
@@ -44,6 +46,9 @@ function installTickSelection(chart:IChartApi,module:WebAssembly.Module){
  const ticks=host[fields.scale]?.[fields.ticks];
  if(version()!=='5.2.1'||typeof ticks?.[fields.build]!=='function')throw Error('Unsupported time tick host '+version());
  const kernel=plotGeometry(module);
+ const dev='_private__timeScale' in api;
+ installTimeAxisPainter(chart,kernel,dev);
+ installPriceLabelLayout(chart,kernel,dev);
  ticks[fields.build]=(distance:number,check:boolean,withData:Map<number,unknown>)=>{
   const groups=ticks[fields.groups] as Map<number,Tick[]>;
   let count=0;
