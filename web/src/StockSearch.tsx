@@ -1,4 +1,5 @@
 import {useEffect, useId, useRef, useState} from 'react';
+import {securitySearch} from './securitySearchModel';
 
 type Result = {symbol:string; name:string; kind?:'stock'|'index'|'etf'|'us_equity'};
 type Props = {
@@ -7,6 +8,7 @@ type Props = {
 };
 
 export default function StockSearch({market,knownNames,query,onQuery,onView,onAdd}:Props) {
+  const [searchModel]=useState(securitySearch);
   const [results,setResults]=useState<Result[]>([]);
   const [open,setOpen]=useState(false), [loading,setLoading]=useState(false);
   const [message,setMessage]=useState(''), [selected,setSelected]=useState(0);
@@ -18,21 +20,13 @@ export default function StockSearch({market,knownNames,query,onQuery,onView,onAd
   const example=cn?'SH.000001':'US.AAPL';
 
   useEffect(()=>{
-    const keyword=query.replace(/\s/g,'').toLowerCase();
+    const keyword=searchModel.keyword(query);
     if(!open||!keyword||composing){setLoading(false);return}
     const key=market+'/'+keyword;
     const hit=cache.current.get(key);
     setMessage('');
     if(hit&&hit.expires>Date.now()){setResults(hit.results);setLoading(false);return}
-    const pool=new Map<string,Result>();
-    for(const [symbol,name] of Object.entries(knownNames)){
-      if(cn?/^(SH|SZ)\.\d{6}$/.test(symbol):symbol.startsWith('US.'))pool.set(symbol,{symbol,name});
-    }
-    for(const [symbol,row] of candidates.current)pool.set(symbol,row);
-    const local=[...pool.values()].filter(r=>r.symbol.toLowerCase().includes(keyword)||r.name.toLowerCase().replace(/\s/g,'').includes(keyword));
-    const exact=(r:Result)=>[r.symbol,r.symbol.slice(3),r.name].some(v=>v.toLowerCase()===keyword);
-    local.sort((a,b)=>Number(exact(b))-Number(exact(a))||a.symbol.localeCompare(b.symbol));
-    setResults(local.slice(0,12));
+    setResults(searchModel.local(market,knownNames,candidates.current));
     const controller=new AbortController();
     let timer:ReturnType<typeof setTimeout>;
     setLoading(true);
@@ -64,23 +58,20 @@ export default function StockSearch({market,knownNames,query,onQuery,onView,onAd
     };
     timer=setTimeout(search,50);
     return ()=>{controller.abort();clearTimeout(timer)};
-  },[query,market,composing,open,knownNames]);
+  },[query,market,composing,open,knownNames,searchModel]);
 
   useEffect(()=>{
     if(open)document.getElementById(`${id}-${selected}`)?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[selected,open,results,id]);
 
   function submit(add=false){
-    const input=query.trim().toUpperCase();
-    if(!input)return;
     const action=add?onAdd:onView;
     const row=!loading||navigated.current?results[selected]:undefined;
-    const fullCode=cn?/^(SH|SZ)\.\d{6}$/.test(input):/^US\.[A-Z0-9.]{1,12}$/.test(input);
-    const bareTicker=!cn&&/^[A-Z0-9.]{1,12}$/.test(input);
-    const nameMatch=row?.name.toUpperCase().includes(input);
-    if(row&&!fullCode&&(!bareTicker||navigated.current||row.symbol==='US.'+input||nameMatch)){
+    const decision=searchModel.submit(query,market,row,navigated.current);
+    if(decision===0)return;
+    if(decision===1&&row){
       action(row.symbol,row.name);
-    } else if(fullCode||bareTicker){
+    } else if(decision===2){
       action();
     } else {
       setOpen(true);

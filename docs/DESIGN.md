@@ -57,7 +57,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 
 | 用户能力 | V1 → V2 基线模块 | 关键验收 | 当前实现 |
 |---|---|---|---|
-| 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 | 主图的蜡烛、指标绘制与部分交互已接入 Rust；报价快照走 Rust。自选组、标的编辑、美股和 A 股的主图恢复、旧版分组和窗格读取已接入 Rust/WASM。本地证券目录的结果排序和去重走 Rust。多图页面、搜索输入和目录刷新仍由原界面与服务组织。 |
+| 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 | 主图的蜡烛、指标绘制与部分交互已接入 Rust；报价快照走 Rust。自选组、标的编辑、美股和 A 股的主图恢复、旧版分组和窗格读取已接入 Rust/WASM。本地证券目录的结果排序和去重走 Rust。输入框的本地匹配与选股判定由 Rust/WASM 处理，多图页面、远端请求和目录刷新仍由原界面与服务组织。 |
 | 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 指标说明页已使用独立 Rust/WASM 状态与 DOM 入口，说明正文和搜索在主图内共用。共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、九转、AROON 及 11 个 OHLCV 指标走 Rust。公式编辑器与受限 Python 执行仍在原入口。 |
 | 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 | 命中、吸附、测量与拖动的几何运算已接入 Rust。画线编辑、修订、权限与持久化仍在原入口。 |
 | 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 | 规范 K 线读写、UTC 校验、交易时段、未来时间网格和美股 2/4 小时聚合已接入 Rust。历史补齐与行情源调度仍在 Python。 |
@@ -188,3 +188,5 @@ MACD 的 DIF、信号线和柱线通过一个 Rust 入口逐根更新。扫描�
 OpenD 本地目录在 SQLite 版本变化或 30 秒缓存到期时构建 Rust `SymbolDirectory` 快照。输入沿用原服务的证券范围、名称规范化与 ETF 别名。Rust 按完整代码、纯代码、名称、前缀、包含关系、ETF 主题及中文子序列匹配，再按 V1 的代码、来源优先级、名称与类型打破平局。截取前 `limit + 2` 条后按代码去重，保留原返回上限。目录更新、过期提示与 Alpaca 自有搜索接口仍由原行情适配器提供。
 
 `python scripts/check_symbol_directory.py --v1 /path/to/v1` 在同一个含 18,008 条证券记录的 SQLite 库上复核两版完整响应，包含未更新与更新后的目录、退市成员、ETF 别名、美股名称、歧义代码和四档结果上限。云端 448 个响应一致。五轮测试中每轮执行同一组 52 次热查询，中位耗时从 120.47 ms 降到 25.72 ms；计时包含目录版本读取与响应组装。
+
+搜索框通过 `native/browser/src/security_search.rs` 生成查询词、筛选当前市场的本地证券、标出精确匹配，并决定回车或加入分组时使用键入的代码还是高亮行。候选项保留证券目录返回的名称和类型，同级排序沿用浏览器的区域设置。输入法组合状态、键盘事件、取消请求与刷新定时器由浏览器绑定管理。`web/test-security-search-parity.mjs` 对照 V1 组件的真实匹配和提交函数，覆盖 100 次本地搜索和 2,000 次选股判断。

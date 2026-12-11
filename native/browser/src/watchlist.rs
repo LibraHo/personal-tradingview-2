@@ -1,4 +1,5 @@
 //! Watchlist transitions on interned strings. Zero is reserved for an untouched tile.
+use super::js_text::{case_units, trimmed};
 use std::{cell::RefCell, collections::HashSet};
 
 #[derive(Clone)]
@@ -237,17 +238,6 @@ pub extern "C" fn watch_text_output() -> *const u16 {
     TEXT.with_borrow(|text| text.result.as_ptr())
 }
 
-fn trimmed(input: &[u16]) -> &[u16] {
-    let whitespace = |unit: &u16| {
-        char::from_u32(*unit as u32)
-            .is_some_and(|c| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
-    };
-    let start = input.iter().take_while(|c| whitespace(c)).count();
-    let remaining = &input[start..];
-    let end = remaining.iter().rev().take_while(|c| whitespace(c)).count();
-    &remaining[..remaining.len() - end]
-}
-
 #[no_mangle]
 pub extern "C" fn watch_symbol(us: bool) -> usize {
     TEXT.with_borrow_mut(|text| {
@@ -285,37 +275,19 @@ pub extern "C" fn watch_symbol(us: bool) -> usize {
     })
 }
 
-// JavaScript compares UTF-16 names after lowercasing. A 24-unit cut may leave a lone surrogate.
-fn name_key(input: &[u16]) -> Vec<u16> {
-    let mut key = Vec::new();
-    let mut run = String::new();
-    for decoded in char::decode_utf16(input.iter().copied()) {
-        match decoded {
-            Ok(c) => run.push(c),
-            Err(error) => {
-                key.extend(run.to_lowercase().encode_utf16());
-                run.clear();
-                key.push(error.unpaired_surrogate());
-            }
-        }
-    }
-    key.extend(run.to_lowercase().encode_utf16());
-    key
-}
-
 #[no_mangle]
 pub extern "C" fn watch_name() -> usize {
     TEXT.with_borrow_mut(|text| {
         let units = trimmed(&text.input);
         text.result = units[..units.len().min(24)].to_vec();
-        text.name_key = name_key(&text.result);
+        text.name_key = case_units(&text.result, false);
         text.result.len()
     })
 }
 
 #[no_mangle]
 pub extern "C" fn watch_name_matches() -> bool {
-    TEXT.with_borrow(|text| name_key(&text.input) == text.name_key)
+    TEXT.with_borrow(|text| case_units(&text.input, false) == text.name_key)
 }
 
 #[no_mangle]

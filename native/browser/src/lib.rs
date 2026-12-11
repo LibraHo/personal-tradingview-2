@@ -140,4 +140,6 @@ mod flow_view;
 mod guide;
 
 mod guide_text;
+mod js_text;
+mod security_search;
 mod watchlist;
