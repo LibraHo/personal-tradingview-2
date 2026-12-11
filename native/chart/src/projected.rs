@@ -42,6 +42,30 @@ pub extern "C" fn begin_candles(spacing: f64, ratio: f64) {
     });
 }
 
+#[derive(Clone, Copy)]
+struct PriceProjection {
+    from: f64,
+    span: f64,
+    from_y: f64,
+    height: f64,
+}
+
+thread_local! { static PRICE: Cell<Option<PriceProjection>> = const { Cell::new(None) }; }
+
+#[no_mangle]
+pub extern "C" fn linear_prices(from: f64, to: f64, from_y: f64, to_y: f64) {
+    PRICE.set(Some(PriceProjection {
+        from,
+        span: to - from,
+        from_y,
+        height: to_y - from_y,
+    }));
+}
+#[no_mangle]
+pub extern "C" fn host_prices() {
+    PRICE.set(None);
+}
+
 fn paint(color: u32, x: f64, y: f64, w: f64, h: f64) {
     if w != 0.0 && h != 0.0 {
         unsafe { rect(color, x, y, w, h) }
@@ -66,6 +90,11 @@ pub extern "C" fn projected_candle(
     borders: bool,
 ) {
     let mut f = FRAME.get();
+    let project = |price| match PRICE.get() {
+        Some(p) => p.from_y + p.height * (price - p.from) / p.span,
+        None => price,
+    };
+    let (open, high, low, close) = (project(open), project(high), project(low), project(close));
     let pixel = |v: f64| (v * vertical + 0.5).floor();
     let x = (x * f.ratio + 0.5).floor();
     let top = pixel(open.min(close));

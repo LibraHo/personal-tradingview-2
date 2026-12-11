@@ -51,3 +51,73 @@ pub extern "C" fn wheel_right(
     };
     limit(limit(anchored) + (horizontal / 100.0 * 80.0) / next)
 }
+
+// A primary press remains a click until the pointer travels five CSS pixels
+// (Manhattan distance). The V1 pane records the first qualifying move, then
+// starts scrolling from the next distinct position.
+#[derive(Clone, Copy)]
+enum Drag {
+    Pressed(f64, f64),
+    Moved(f64, f64),
+    Panning {
+        anchor: f64,
+        price_anchor: f64,
+        offset: f64,
+    },
+}
+thread_local! { static DRAG: std::cell::Cell<Option<Drag>> = const { std::cell::Cell::new(None) }; }
+
+#[no_mangle]
+pub extern "C" fn drag_start(x: f64, y: f64) {
+    DRAG.set(Some(Drag::Pressed(x, y)));
+}
+
+#[no_mangle]
+pub extern "C" fn drag_offset(x: f64, y: f64, spacing: f64, current: f64) -> f64 {
+    match DRAG.get() {
+        Some(Drag::Pressed(px, py)) if (x - px).abs() + (y - py).abs() >= 5.0 => {
+            DRAG.set(Some(Drag::Moved(x, y)));
+        }
+        Some(Drag::Moved(px, py)) if x != px || y != py => {
+            DRAG.set(Some(Drag::Panning {
+                anchor: x,
+                price_anchor: y,
+                offset: current,
+            }));
+            return current;
+        }
+        Some(Drag::Panning { anchor, offset, .. }) if spacing > 0.0 => {
+            return offset + (anchor - x) / spacing;
+        }
+        _ => {}
+    }
+    f64::NAN
+}
+
+#[no_mangle]
+pub extern "C" fn drag_end() {
+    DRAG.set(None);
+}
+
+#[no_mangle]
+pub extern "C" fn drag_price_shift(y: f64, units_per_pixel: f64) -> f64 {
+    match DRAG.get() {
+        Some(Drag::Panning { price_anchor, .. }) => (y - price_anchor) * units_per_pixel,
+        _ => 0.0,
+    }
+}
+
+/// Scale each original endpoint about the captured range midpoint. The padding
+/// keeps a drag through the bottom of the pane finite.
+#[no_mangle]
+pub extern "C" fn axis_endpoint(
+    endpoint: f64,
+    center: f64,
+    height: f64,
+    start: f64,
+    current: f64,
+) -> f64 {
+    let padding = (height - 1.0) * 0.2;
+    let scale = ((height - start + padding) / ((height - current).max(0.0) + padding)).max(0.1);
+    center + (endpoint - center) * scale
+}

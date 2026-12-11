@@ -1,6 +1,6 @@
 import {createChart,CandlestickSeries} from 'lightweight-charts';
 import {addMainCandles} from '../src/mainCandleSeries';
-import {bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
+import {bindViewportDrag,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
 import {loadEngine} from '../src/rustCandleChart';
 
 export async function compareCharts() {
@@ -10,10 +10,15 @@ export async function compareCharts() {
                 createChart(document.body.appendChild(document.createElement('div')),view)];
   const series=[charts[0].addSeries(CandlestickSeries),addMainCandles(charts[1],module,{})];
   const geometry=createViewport(module);
-  let wheelCount=0;
+  let wheelCount=0,panCount=0;
+  const unbindDrag=bindViewportDrag(charts[1],geometry,()=>{panCount++});
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   let times=[];
   let comparisons=0;
+  function mouse(chart,type,x,y=100,button=0) {
+    const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));
+  }
   async function check(name, row) {
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const [a,b]=charts.map(c=>c.takeScreenshot(true,true));
@@ -74,13 +79,57 @@ export async function compareCharts() {
       await check(step+' trackpad burst',rows[37]);
       const preDrag=charts[0].timeScale().getVisibleLogicalRange();
       for(const chart of charts) {
-        const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
-        const mouse=(type,x)=>canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+100}));
-        mouse('mousedown',150);mouse('mousemove',165);mouse('mousemove',190);mouse('mousemove',210);mouse('mouseup',210);
+        mouse(chart,'mousedown',150);mouse(chart,'mousemove',165);mouse(chart,'mousemove',190);mouse(chart,'mousemove',210);mouse(chart,'mouseup',210);
       }
       charts.forEach(c=>c.clearCrosshairPosition());
       await check(step+' mouse drag',rows[37]);
-      if(Math.abs(charts[0].timeScale().getVisibleLogicalRange().to-preDrag.to)<1)throw Error('drag did not pan');
+      if(!panCount || Math.abs(charts[0].timeScale().getVisibleLogicalRange().to-preDrag.to)<1)throw Error('drag did not pan');
+      const countBeforeScale=panCount;
+      for(const chart of charts) {
+        const pane=chart.panes()[0].getHTMLElement(),box=pane.getBoundingClientRect();
+        const canvas=[...pane.querySelectorAll('canvas')].filter(c=>c.getBoundingClientRect().left>=box.left+chart.paneSize().width-1).at(-1);
+        if(!canvas)throw Error('missing price axis canvas');
+        const axis=canvas.getBoundingClientRect();
+        for(const [type,y] of [['mousedown',109],['mousemove',118],['mousemove',165],['mouseup',165]]) {
+          canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,buttons:type==='mouseup'?0:1,view:window,clientX:axis.left+9,clientY:axis.top+y}));
+        }
+        chart.clearCrosshairPosition();
+      }
+      await check(step+' right axis drag',rows[37]);
+      if(panCount===countBeforeScale || charts.some(c=>c.priceScale('right').options().autoScale))throw Error('axis did not scale');
+      charts.forEach(c=>c.priceScale('right').setAutoScale(true));
+      const panned=panCount;
+      for(const chart of charts) {
+        mouse(chart,'mousedown',150);mouse(chart,'mousemove',152,101);mouse(chart,'mouseup',152,101);
+        chart.clearCrosshairPosition();
+      }
+      await check(step+' click jitter',rows[37]);
+      if(panCount!==panned)throw Error('short click moved viewport');
+      for(const chart of charts) {
+        chart.applyOptions({handleScroll:{pressedMouseMove:false}});
+        mouse(chart,'mousedown',150);mouse(chart,'mousemove',165);mouse(chart,'mousemove',190);mouse(chart,'mousemove',210);mouse(chart,'mouseup',210);
+        chart.clearCrosshairPosition();
+      }
+      await check(step+' disabled drag',rows[37]);
+      if(panCount!==panned || charts[1].options().handleScroll.pressedMouseMove)throw Error('disabled drag captured');
+      charts.forEach(c=>c.applyOptions({handleScroll:{pressedMouseMove:true}}));
+      for(const inverted of [true,false]){
+        charts.forEach(c=>c.priceScale('right').applyOptions({invertScale:inverted,scaleMargins:{top:.15,bottom:.07}}));
+        await check(step+' inverted='+inverted,rows[37]);
+      }
+      for(const mode of [1,2,3,0]){
+        charts.forEach(c=>c.priceScale('right').applyOptions({mode,autoScale:true}));
+        await check(step+' scale mode '+mode,rows[37]);
+      }
+      charts.forEach(c=>c.priceScale('right').setVisibleRange({from:88,to:108}));
+      await check(step+' manual linear scale',rows[37]);
+      for(const chart of charts) {
+        mouse(chart,'mousedown',155);mouse(chart,'mousemove',170,106);mouse(chart,'mousemove',194,114);mouse(chart,'mousemove',216,142);mouse(chart,'mouseup',216,142);
+        chart.clearCrosshairPosition();
+      }
+      await check(step+' manual two-axis pan',rows[37]);
+      if(panCount===panned)throw Error('manual price-axis pan did not reach Rust');
+      charts.forEach(c=>c.priceScale('right').applyOptions({autoScale:true,scaleMargins:{top:.2,bottom:.1}}));
       charts.forEach((c,i)=>c.setCrosshairPosition(rows[37].close,rows[37].time,series[i]));
       await check(step+' crosshair',rows[37]);
       charts.forEach(c=>c.clearCrosshairPosition());
@@ -100,5 +149,5 @@ export async function compareCharts() {
       await check(step+' correction',next);
     }
     return comparisons;
-  } finally {unbind();charts.forEach(c=>c.remove())}
+  } finally {unbindDrag();unbind();charts.forEach(c=>c.remove())}
 }

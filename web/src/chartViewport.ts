@@ -1,6 +1,11 @@
 import type {IChartApi} from 'lightweight-charts';
 
 type Geometry = {
+ drag_start(x:number,y:number):void;
+ drag_offset(x:number,y:number,spacing:number,offset:number):number;
+ drag_end():void;
+ axis_endpoint(endpoint:number,center:number,height:number,start:number,current:number):number;
+ drag_price_shift(y:number,unitsPerPixel:number):number;
  wheel_spacing(spacing:number,vertical:number,min:number,max:number):number;
  wheel_right(width:number,right:number,base:number,spacing:number,next:number,x:number,horizontal:number,pinned:boolean):number;
  bar_x(width:number,spacing:number,right:number,index:number):number;
@@ -82,4 +87,106 @@ export function bindViewportWheel(chart:IChartApi,geometry:Geometry,onInteractio
  }
  element.addEventListener('wheel',wheel,{capture:true,passive:false});
  return ()=>{element.removeEventListener('wheel',wheel,true);cancelAnimationFrame(frame)};
+}
+
+/** Take over desktop panning on the main pane. The
+ * host still receives the event sequence for click suppression and crosshairs.
+ * Editable drawings, non-linear manual price scales and touch retain their own handlers. */
+export function bindViewportDrag(chart:IChartApi,geometry:Geometry,onPan:()=>void){
+ const element=chart.chartElement();
+ const doc=element.ownerDocument;
+ const win=doc.defaultView!;
+ const scale=chart.timeScale();
+ let active=false, lastTouch=-Infinity;
+ let axis:{from:number;to:number;startX:number;startY:number;top:number;height:number;moved:boolean}|null=null;
+ let manual:{from:number;to:number;unitsPerPixel:number}|null=null;
+
+ function end(){
+  if(!active)return;
+  active=false;
+  manual=null;
+  geometry.drag_end();
+  win.removeEventListener('mousemove',move,true);
+  win.removeEventListener('mouseup',end,true);
+  win.removeEventListener('blur',end);
+  if(axis){
+   axis=null;
+   chart.applyOptions({handleScale:{axisPressedMouseMove:{price:true}}});
+  }else chart.applyOptions({handleScroll:{pressedMouseMove:true}});
+ }
+
+ function move(event:MouseEvent){
+  if(!(event.buttons&1)){end();return}
+  if(axis){
+   if(!axis.moved && Math.abs(event.clientX-axis.startX)+Math.abs(event.clientY-axis.startY)<5)return;
+   axis.moved=true;
+   const {from,to,height,startY,top}=axis;
+   const center=(from+to)*.5;
+   const endpoint=(v:number)=>geometry.axis_endpoint(v,center,height,startY-top,event.clientY-top);
+   chart.priceScale('right').setVisibleRange({from:endpoint(axis.from),to:endpoint(axis.to)});
+   onPan();
+   return;
+  }
+  const offset=geometry.drag_offset(event.clientX,event.clientY,scale.options().barSpacing,scale.scrollPosition());
+  if(Number.isFinite(offset)){
+   const pane=chart.panes()[0], prices=pane.priceScale('right');
+   if(!prices.options().autoScale){
+    if(!manual){
+     const limits=prices.getVisibleRange(), series=pane.getSeries()[0];
+     if(limits && series){
+      const lo=series.priceToCoordinate(limits.from),hi=series.priceToCoordinate(limits.to);
+      if(lo!==null && hi!==null && hi!==lo)manual={...limits,unitsPerPixel:(limits.to-limits.from)/(lo-hi)};
+     }
+    }
+    if(manual){
+     const delta=geometry.drag_price_shift(event.clientY,manual.unitsPerPixel);
+     prices.setVisibleRange({from:manual.from+delta,to:manual.to+delta});
+    }
+   }
+   onPan();
+   scale.scrollToPosition(offset,false);
+  }
+ }
+
+ function start(event:MouseEvent){
+  end();
+  if(event.button!==0 || event.defaultPrevented || !(event.target instanceof HTMLCanvasElement))return;
+  const capabilities=(event as MouseEvent & {sourceCapabilities?:{firesTouchEvents:boolean}}).sourceCapabilities;
+  if(capabilities?.firesTouchEvents ?? performance.now()-lastTouch<500)return;
+  const pane=chart.panes()[0],host=pane?.getHTMLElement();
+  if(!host?.contains(event.target))return;
+  const priceOptions=pane.priceScale('right').options();
+  if(!priceOptions.autoScale && priceOptions.mode!==0)return;
+  const options=chart.options();
+  const bounds=host.getBoundingClientRect();
+  const left=bounds.left+chart.priceScale('left').width(), right=left+chart.paneSize().width;
+  if(event.clientX<left || !scale.getVisibleLogicalRange())return;
+  if(event.clientX>=right){
+   const config=typeof options.handleScale==='boolean'?options.handleScale:options.handleScale.axisPressedMouseMove;
+   const enabled=typeof config==='boolean'?config:config.price;
+   const range=pane.priceScale('right').getVisibleRange();
+   if(!enabled || priceOptions.mode!==0 || !range || bounds.height<=1)return;
+   axis={...range,startX:event.clientX,startY:event.clientY,top:bounds.top,height:chart.paneSize().height,moved:false};
+   chart.applyOptions({handleScale:{axisPressedMouseMove:{price:false}}});
+  }else{
+   if(options.kineticScroll.mouse || !(typeof options.handleScroll==='boolean'?options.handleScroll:options.handleScroll.pressedMouseMove))return;
+   geometry.drag_start(event.clientX,event.clientY);
+   chart.applyOptions({handleScroll:{pressedMouseMove:false}});
+  }
+  active=true;
+  win.addEventListener('mousemove',move,true);
+  win.addEventListener('mouseup',end,true);
+  win.addEventListener('blur',end);
+ }
+
+ function touch(){lastTouch=performance.now();end()}
+ element.addEventListener('mousedown',start,true);
+ element.addEventListener('touchstart',touch,{capture:true,passive:true});
+ element.addEventListener('touchend',touch,{capture:true,passive:true});
+ return ()=>{
+  element.removeEventListener('mousedown',start,true);
+  element.removeEventListener('touchstart',touch,true);
+  element.removeEventListener('touchend',touch,true);
+  end();
+ };
 }

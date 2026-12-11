@@ -7,6 +7,8 @@ import {
 type Options = CustomSeriesOptions & CandlestickStyleOptions;
 type Input = CandlestickData<Time>;
 type Engine = {
+  linear_prices(from:number,to:number,fromY:number,toY:number):void;
+  host_prices():void;
   bar_x(width:number,spacing:number,right:number,index:number):number;
   begin_candles(spacing:number, ratio:number):void;
   projected_candle(x:number,open:number,high:number,low:number,close:number,
@@ -39,10 +41,17 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
         ctx=context;
         try {
           engine.begin_candles(data.barSpacing*data.conflationFactor,horizontalPixelRatio);
+          const prices=series.priceScale();
+          const limits=prices.options().mode===0 ? prices.getVisibleRange() : null;
+          const fromY=limits ? priceToY(limits.from) : null, toY=limits ? priceToY(limits.to) : null;
+          const linear=limits!==null && limits.to>limits.from && fromY!==null && toY!==null;
+          if(linear)engine.linear_prices(limits.from,limits.to,fromY,toY);
+          else engine.host_prices();
           for (let i=range.from;i<range.to;i++) {
             const {time:index,barColor,originalData:bar}=data.bars[i];
             const x=engine.bar_x(width,data.barSpacing,logical.to,index);
-            const open=priceToY(bar.open),high=priceToY(bar.high),low=priceToY(bar.low),close=priceToY(bar.close);
+            const open=linear?bar.open:priceToY(bar.open), high=linear?bar.high:priceToY(bar.high);
+            const low=linear?bar.low:priceToY(bar.low), close=linear?bar.close:priceToY(bar.close);
             if (open===null || high===null || low===null || close===null) continue;
             const up=bar.close>=bar.open;
             wick=bar.wickColor ?? (up?options.wickUpColor:options.wickDownColor);
@@ -61,5 +70,6 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
     update(next,style){ data=next;options=style },
     renderer:()=>renderer,
   };
-  return chart.addCustomSeries(view,appearance,pane);
+  const series=chart.addCustomSeries(view,appearance,pane);
+  return series;
 }
