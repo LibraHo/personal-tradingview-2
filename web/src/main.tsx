@@ -46,7 +46,7 @@ import {readFillDay,type FillChartTarget} from './fillChartHistory';
 import DepthPanel,{type DepthLevel} from './DepthPanel';
 import CachePanel from './CachePanel';
 import StockSearch from './StockSearch';
-import {bindViewportDrag,bindViewportWheel,createViewport,indexAtX,timeAtX,resetChartViewport,resetPriceScales,markViewportReady} from './chartViewport';
+import {bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX,resetChartViewport,resetPriceScales,markViewportReady} from './chartViewport';
 import SettingsPanel,{type SettingsTab} from './SettingsPanel';
 import AgentSettings from './AgentSettings';
 import NotificationSettings from './NotificationSettings';
@@ -60,7 +60,7 @@ import {sixPulseLevelsOverlay} from './sixpulseLevelsOverlay';
 import IndicatorParameters,{indicatorLabels,indicatorDefaults} from './IndicatorParameters';
 import {visibleExtremeLabels} from './VisibleExtremes';
 import {adhesionBackground,adhesionDefaults,kdjAdhesion} from './kdjAdhesion';
-import {sessionBackground} from './SessionBackground';
+import {createSessionBackground} from './SessionBackground';
 import {macdHistogramColor,volumeColor,selectedColor,indicatorDefaultColor} from './histogramColors';
 import IndicatorAppearance from './IndicatorAppearance';
 import DrawingsPanel from './DrawingsPanel';
@@ -242,6 +242,7 @@ function ChartPane(props:Omit<Parameters<typeof LoadedChartPane>[0],'chartEngine
 
 function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,drawingClipboard,setDrawingClipboard,streamHost,onAnalysis,index,tile,mode,appearance,snapCrosshairTime,indicators,onIndicatorToggle,active,onActivate,drawings,onDraw:commitHorizontal,trends,onTrend:commitTrends,fibos,onFibos:commitFibos,measures,onMeasures,drawingsHidden,onDrawingsHidden,version,stockName,depthHost}:{chartEngine:WebAssembly.Module;snapshot?:StockQuote;cachedQuote:boolean;onWatch:(tile:Tile)=>void;onBasis:(basis?:'none')=>void;onFillHistory:(target?:FillChartTarget)=>void;dateHost:HTMLDivElement|null;drawingClipboard:DrawingClipboard;setDrawingClipboard:(clip:DrawingClipboard)=>void;streamHost:HTMLSpanElement|null;onAnalysis:(tile:Tile,mode:Mode)=>void;index:number;tile:Tile;mode:Mode;appearance:CandleAppearance;snapCrosshairTime:boolean;indicators:Indicator[];onIndicatorToggle:(id:string,visible:boolean)=>void;active:boolean;onActivate:()=>void;drawings:HorizontalDrawing[];onDraw:(v:HorizontalDrawing[])=>void;trends:TrendDrawing[];onTrend:(v:TrendDrawing[])=>void;fibos:FibDrawing[];onFibos:(v:FibDrawing[])=>void;measures:MeasureDrawing[];onMeasures:(v:MeasureDrawing[])=>void;drawingsHidden:boolean;onDrawingsHidden:(value:boolean)=>void;version:number;stockName?:string;depthHost:HTMLDivElement|null}){
  const geometry=useMemo(()=>createViewport(chartEngine),[chartEngine]);
+ const sessionBackground=useMemo(()=>createSessionBackground(chartEngine),[chartEngine]);
  const currentGrid=useRef<readonly number[]>([]);
  const theme=useTheme();
  const [depthLines,setDepthLines]=useState<DepthLevel[]>([]);
@@ -420,7 +421,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const resonanceBar=filtered[resonanceIndex];
  const resonanceUnavailable=indicators.some(ind=>isChiefResonance(ind.name)&&appliesTo(ind,index,tile.period)&&!tdxAvailable(ind.name,tile.symbol));
  updateViewport.current=()=>{};
- useEffect(()=>{const candle=candleRef.current;if(!candle||!isUS||isLongPeriod(tile.period)||mode==='regular')return;const primitive=sessionBackground(filtered);candle.attachPrimitive(primitive);return()=>{if(candleRef.current===candle)candle.detachPrimitive(primitive)}},[filtered,key,isUS,mode,tile.period]);
+ useEffect(()=>{const candle=candleRef.current;if(!candle||!isUS||isLongPeriod(tile.period)||mode==='regular')return;const primitive=sessionBackground(filtered);candle.attachPrimitive(primitive);return()=>{if(candleRef.current===candle)candle.detachPrimitive(primitive)}},[filtered,key,isUS,mode,tile.period,sessionBackground]);
  useEffect(()=>{const candle=candleRef.current;if(!candle||!showExtremes)return;const primitive=visibleExtremeLabels(filtered);candle.attachPrimitive(primitive);return()=>{if(candleRef.current===candle)candle.detachPrimitive(primitive)}},[showExtremes,filtered,key]);
  const barTimes=useMemo(()=>filtered.map(b=>b.time),[filtered]);
  const forecast=useChartTimeGrid(tile.symbol,tile.period,mode,loadedKey===key&&!fillHistory?filtered.at(-1):undefined,version);
@@ -458,7 +459,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   },delay);
   return()=>{stopped=true;clearTimeout(timer);controller.abort()};
  },[key,loadedKey,pythonIndicators,pythonCodeKey,pythonFingerprint]);
- useEffect(()=>{if(!box.current)return;const chart=createChart(box.current,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const trackInteraction=()=>{historyInteraction.current=true};const unbindWheel=bindViewportWheel(chart,geometry,trackInteraction),unbindDrag=bindViewportDrag(chart,geometry,trackInteraction);const candle=addMainCandles(chart,chartEngine,candleSeriesOptions(appearance));candleRef.current=candle;const freeCrosshair=document.createElement('div');
+ useEffect(()=>{if(!box.current)return;const chart=createChart(box.current,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const trackInteraction=()=>{historyInteraction.current=true};const unbindWheel=bindViewportWheel(chart,geometry,trackInteraction),unbindDrag=bindViewportDrag(chart,geometry,trackInteraction),unbindPinch=bindViewportPinch(chart,geometry,trackInteraction);const candle=addMainCandles(chart,chartEngine,candleSeriesOptions(appearance));candleRef.current=candle;const freeCrosshair=document.createElement('div');
   freeCrosshair.className='chart-free-crosshair';
   freeCrosshair.hidden=true;
   freeCrosshair.setAttribute('aria-hidden','true');
@@ -496,7 +497,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   };
   const range=(r:any)=>{updateViewport.current(r);const source=chartGroup.get(index);if(syncingCharts||!r||!source?.ready||!historyInteraction.current||performance.now()<source.suppressSyncUntil)return;syncingCharts=true;try{for(const[id,target]of chartGroup){if(id!==index&&target.ready){target.suppressSyncUntil=performance.now()+350;try{target.chart.timeScale().setVisibleRange(r)}catch{}}}}finally{syncingCharts=false}};
   chart.subscribeCrosshairMove(cross);chart.timeScale().subscribeVisibleTimeRangeChange(range);
-  return()=>{unbindDrag();unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
+  return()=>{unbindPinch();unbindDrag();unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
  useEffect(()=>{
   const light=theme==='light', chart=chartRef.current;
   const entry=chartGroup.get(index);

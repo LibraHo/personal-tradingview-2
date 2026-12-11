@@ -25,9 +25,30 @@ pub extern "C" fn recent_last(total: f64) -> f64 {
 
 #[no_mangle]
 pub extern "C" fn wheel_spacing(spacing: f64, vertical: f64, min: f64, max: f64) -> f64 {
-    (spacing + (-vertical / 100.0).clamp(-1.0, 1.0) * (spacing / 10.0))
-        .max(min)
-        .min(max)
+    zoom_spacing(spacing, (-vertical / 100.0).clamp(-1.0, 1.0), min, max)
+}
+
+fn zoom_spacing(spacing: f64, scale: f64, min: f64, max: f64) -> f64 {
+    (spacing + scale * (spacing / 10.0)).max(min).min(max)
+}
+
+// Each chart has its own WASM instance. Distances are in CSS pixels.
+thread_local! { static PINCH: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 1.0)) }; }
+
+#[no_mangle]
+pub extern "C" fn pinch_start(dx: f64, dy: f64) {
+    PINCH.set(((dx * dx + dy * dy).sqrt(), 1.0));
+}
+
+#[no_mangle]
+pub extern "C" fn pinch_spacing(spacing: f64, dx: f64, dy: f64, min: f64, max: f64) -> f64 {
+    let (initial, previous) = PINCH.get();
+    if initial <= 0.0 {
+        return spacing;
+    }
+    let ratio = (dx * dx + dy * dy).sqrt() / initial;
+    PINCH.set((initial, ratio));
+    zoom_spacing(spacing, (ratio - previous) * 5.0, min, max)
 }
 
 #[no_mangle]

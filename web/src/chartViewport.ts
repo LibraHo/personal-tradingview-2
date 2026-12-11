@@ -6,6 +6,8 @@ type Geometry = {
  drag_end():void;
  axis_endpoint(endpoint:number,center:number,height:number,start:number,current:number):number;
  drag_price_shift(y:number,unitsPerPixel:number):number;
+ pinch_start(dx:number,dy:number):void;
+ pinch_spacing(spacing:number,dx:number,dy:number,min:number,max:number):number;
  wheel_spacing(spacing:number,vertical:number,min:number,max:number):number;
  wheel_right(width:number,right:number,base:number,spacing:number,next:number,x:number,horizontal:number,pinned:boolean):number;
  bar_x(width:number,spacing:number,right:number,index:number):number;
@@ -87,6 +89,73 @@ export function bindViewportWheel(chart:IChartApi,geometry:Geometry,onInteractio
  }
  element.addEventListener('wheel',wheel,{capture:true,passive:false});
  return ()=>{element.removeEventListener('wheel',wheel,true);cancelAnimationFrame(frame)};
+}
+
+// Single-finger moves, long presses and gestures starting on a drawing or an
+// axis continue through the pane's existing recognizer.
+export function bindViewportPinch(chart:IChartApi,geometry:Geometry,onZoom:()=>void){
+ const element=chart.chartElement(),scale=chart.timeScale();
+ let first:{canvas:HTMLCanvasElement;at:number}|null=null;
+ let pinch:{canvas:HTMLCanvasElement;x:number}|null=null;
+ let pending:{right:number;spacing:number;width:number;base:number}|null=null,frame=0;
+ function start(event:TouchEvent){
+  const fingers=event.touches,canvas=event.target;
+  pinch=null;
+  if(fingers.length===1){
+   first=null;
+   if(event.defaultPrevented || !(canvas instanceof HTMLCanvasElement))return;
+   const pane=chart.panes()[0]?.getHTMLElement();
+   if(!pane?.contains(canvas))return;
+   const left=pane.getBoundingClientRect().left+chart.priceScale('left').width();
+   const x=fingers[0].clientX-left;
+   if(x>=0 && x<scale.width())first={canvas,at:performance.now()};
+   return;
+  }
+  if(fingers.length!==2 || !first || performance.now()-first.at>=240 || event.defaultPrevented)return;
+  const [a,b]=Array.from(fingers);
+  if(a.target!==first.canvas || b.target!==first.canvas || canvas!==first.canvas)return;
+  const range=scale.getVisibleLogicalRange(),limits=scale.options(),options=chart.options().handleScale;
+  if(!(typeof options==='boolean'?options:options.pinch) || !range || scale.width()<2 ||
+     Math.round(range.to-scale.scrollPosition())<1 || limits.fixLeftEdge || limits.fixRightEdge || limits.rightOffsetPixels!==undefined)return;
+  geometry.pinch_start(a.clientX-b.clientX,a.clientY-b.clientY);
+  pinch={canvas:first.canvas,x:(a.clientX+b.clientX)/2-first.canvas.getBoundingClientRect().left};
+  first=null;
+ }
+ function move(event:TouchEvent){
+  first=null;
+  if(!pinch || event.touches.length!==2 || event.target!==pinch.canvas)return;
+  // The host received both touch starts. Consume only this recognized
+  // two-finger move so it cannot apply a second viewport update.
+  event.stopPropagation();
+  if(event.cancelable)event.preventDefault();
+  const options=chart.options().handleScale;
+  if(!(typeof options==='boolean'?options:options.pinch))return;
+  const range=scale.getVisibleLogicalRange(),width=scale.width();
+  if(!range || width<2)return;
+  const limits=scale.options(),base=Math.round(range.to-scale.scrollPosition());
+  const current=pending?.base===base && pending.width===width?pending:{right:range.to,spacing:limits.barSpacing};
+  const [a,b]=Array.from(event.touches);
+  const spacing=geometry.pinch_spacing(current.spacing,a.clientX-b.clientX,a.clientY-b.clientY,limits.minBarSpacing,limits.maxBarSpacing||width/2);
+  if(spacing===current.spacing)return;
+  const right=geometry.wheel_right(width,current.right,base,current.spacing,spacing,pinch.x,0,limits.rightBarStaysOnScroll);
+  pending={right,spacing,width,base};
+  scale.setVisibleLogicalRange({from:right-width/spacing+1,to:right});
+  onZoom();
+  cancelAnimationFrame(frame);
+  frame=requestAnimationFrame(()=>{pending=null});
+ }
+ function end(){first=null;pinch=null}
+ element.addEventListener('touchstart',start,{capture:true,passive:true});
+ element.addEventListener('touchmove',move,{capture:true,passive:false});
+ element.addEventListener('touchend',end,true);
+ element.addEventListener('touchcancel',end,true);
+ return ()=>{
+  element.removeEventListener('touchstart',start,true);
+  element.removeEventListener('touchmove',move,true);
+  element.removeEventListener('touchend',end,true);
+  element.removeEventListener('touchcancel',end,true);
+  cancelAnimationFrame(frame);
+ };
 }
 
 /** Take over desktop panning on the main pane. The

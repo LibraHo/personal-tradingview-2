@@ -1,6 +1,8 @@
 import {createChart,CandlestickSeries} from 'lightweight-charts';
 import {addMainCandles,configurePriceProjection} from '../src/mainCandleSeries';
-import {bindViewportDrag,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
+import {bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
+import {sessionBackground as v1Background} from './fixtures/v1SessionBackground';
+import {createSessionBackground} from '../src/SessionBackground';
 import {loadEngine} from '../src/rustCandleChart';
 
 export async function compareCharts() {
@@ -10,14 +12,22 @@ export async function compareCharts() {
                 createChart(document.body.appendChild(document.createElement('div')),view)];
   const series=[charts[0].addSeries(CandlestickSeries),addMainCandles(charts[1],module,{})];
   const geometry=createViewport(module);
-  let wheelCount=0,panCount=0;
+  let wheelCount=0,panCount=0,pinchCount=0;
+  const unbindPinch=bindViewportPinch(charts[1],geometry,()=>{pinchCount++});
   const unbindDrag=bindViewportDrag(charts[1],geometry,()=>{panCount++});
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
+  const background=createSessionBackground(module);
   let times=[];
   let comparisons=0;
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));
+  }
+  function touch(chart,type,points,changed=points) {
+    const canvas=chart.chartElement().querySelectorAll('canvas')[1],box=canvas.getBoundingClientRect();
+    const finger=([identifier,x,y])=>new Touch({identifier,target:canvas,clientX:box.left+x,clientY:box.top+y});
+    canvas.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,view:window,touches:points.map(finger),
+      targetTouches:points.map(finger),changedTouches:changed.map(finger)}));
   }
   async function check(name, row) {
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -62,6 +72,10 @@ export async function compareCharts() {
       }
       charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from:16,to:53}));
       await check(step+' zoom',rows[37]);
+      const extended=rows.map((r,i)=>({...r,session:['overnight','pre','regular','post'][Math.floor(i/6)%4],session_date:String(Math.floor(i/17))}));
+      const underlays=[v1Background(extended),background(extended)];
+      series.forEach((s,i)=>s.attachPrimitive(underlays[i]));
+      await check(step+' clipped session underlay',rows[37]);
       const before=charts[0].timeScale().getVisibleLogicalRange();
       for(const chart of charts) {
         const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
@@ -147,6 +161,40 @@ export async function compareCharts() {
       await check(step+' append',next);
       series.forEach(s=>s.update({...next,close:next.open+0.125}));
       await check(step+' correction',next);
+      for(const enabled of [true,false]){
+        charts.forEach(c=>c.applyOptions({handleScale:{pinch:enabled}}));
+        const count=pinchCount,initial=charts[0].timeScale().getVisibleLogicalRange();
+        const a=[0,125,98],b=[1,225,108],c=[1,267,125],d=[1,315,133],e=[1,288,101];
+        for(const chart of charts){
+          touch(chart,'touchstart',[a],[a]);touch(chart,'touchstart',[a,b],[b]);
+          touch(chart,'touchmove',[a,c],[c]);touch(chart,'touchmove',[a,d],[d]);
+        }
+        await check(step+' pinch burst enabled='+enabled,next);
+        for(const chart of charts){
+          touch(chart,'touchmove',[a,e],[e]);touch(chart,'touchend',[a],[e]);touch(chart,'touchend',[],[a]);
+          chart.clearCrosshairPosition();
+        }
+        await check(step+' pinch release enabled='+enabled,next);
+        const after=charts[0].timeScale().getVisibleLogicalRange();
+        if(enabled && (pinchCount!==count+3 || after.to-after.from>=initial.to-initial.from))throw Error('missing Rust pinch zoom');
+        if(!enabled && (pinchCount!==count || Math.abs(initial.to-after.to)>1e-8))throw Error('disabled pinch zoomed');
+      }
+      series.forEach((s,i)=>s.detachPrimitive(underlays[i]));
+      charts.forEach(c=>c.applyOptions({handleScale:{pinch:true}}));
+      const countBeforeInterrupt=pinchCount;
+      for(const chart of charts){
+        const a=[0,125,98],b=[1,225,108],c=[1,240,115],third=[2,330,130];
+        touch(chart,'touchstart',[a],[a]);touch(chart,'touchstart',[a,b],[b]);
+        touch(chart,'touchstart',[a,b,third],[third]);
+        touch(chart,'touchmove',[a,c,third],[c]);
+        touch(chart,'touchend',[a,c],[third]);
+        touch(chart,'touchend',[a],[c]);touch(chart,'touchend',[],[a]);
+        chart.clearCrosshairPosition();
+      }
+      await check(step+' third finger interrupts pinch',next);
+      if(pinchCount!==countBeforeInterrupt)throw Error('three-finger movement zoomed');
+      // A real desktop gesture follows the browser's synthetic mouse suppression window.
+      await new Promise(resolve=>setTimeout(resolve,550));
     }
     const kernel=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports;
     for(const [sample,base,amplitude] of [['small positive',2e-7,1e-8],['negative',-15,1],['cross zero',0,1e-5]]){
@@ -178,5 +226,5 @@ export async function compareCharts() {
       }
     }
     return comparisons;
-  } finally {unbindDrag();unbind();charts.forEach(c=>c.remove())}
+  } finally {unbindPinch();unbindDrag();unbind();charts.forEach(c=>c.remove())}
 }
