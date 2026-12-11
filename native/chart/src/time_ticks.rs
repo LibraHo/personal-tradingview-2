@@ -1,0 +1,204 @@
+//! UTC time-axis boundaries and emphasis from Lightweight Charts v5.2.1.
+//! Copyright (c) 2026 TradingView, Inc. Apache-2.0.
+use std::cell::RefCell;
+
+// Gregorian civil year and month of a day relative to 1970-01-01. Shift
+// January and February to the end of the leap-year cycle before decomposing.
+fn year_month(days: i64) -> (i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day = z.rem_euclid(146_097);
+    let year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
+    let doy = day - (365 * year + year / 4 - year / 100);
+    let m = (5 * doy + 2) / 153;
+    let month = if m < 10 { m + 3 } else { m - 9 };
+    (era * 400 + year + i64::from(month <= 2), month)
+}
+
+fn milliseconds(seconds: f64) -> Option<i64> {
+    let ms = seconds * 1000.0;
+    (ms.abs() <= 8_640_000_000_000_000.0).then_some(ms as i64)
+}
+
+fn weight(previous: f64, current: f64) -> u8 {
+    let (Some(a), Some(b)) = (milliseconds(previous), milliseconds(current)) else {
+        return 70;
+    };
+    let (ad, bd) = (a.div_euclid(86_400_000), b.div_euclid(86_400_000));
+    if ad != bd {
+        let (ay, am) = year_month(ad);
+        let (by, bm) = year_month(bd);
+        return if ay != by {
+            70
+        } else if am != bm {
+            60
+        } else {
+            50
+        };
+    }
+    for (period, w) in [
+        (43_200_000, 33),
+        (21_600_000, 32),
+        (10_800_000, 31),
+        (3_600_000, 30),
+        (1_800_000, 22),
+        (300_000, 21),
+        (60_000, 20),
+        (1_000, 10),
+    ] {
+        if a.div_euclid(period) != b.div_euclid(period) {
+            return w;
+        }
+    }
+    0
+}
+
+#[derive(Default)]
+struct Ticks {
+    times: Vec<f64>,
+    weights: Vec<u8>,
+}
+impl Ticks {
+    fn fill(&mut self, mut previous: Option<f64>) {
+        let first = previous.is_none();
+        let mut total = 0.0;
+        self.weights.clear();
+        for &t in &self.times {
+            self.weights.push(previous.map_or(0, |p| weight(p, t)));
+            if first {
+                // In V1 timestamp zero is a falsy previous timestamp.
+                if let Some(p) = previous.filter(|p| *p != 0.0) {
+                    total += t - p;
+                }
+            }
+            previous = Some(t);
+        }
+        if first && self.times.len() > 1 {
+            let t = self.times[0];
+            self.weights[0] = weight(t - (total / (self.times.len() - 1) as f64).ceil(), t);
+        }
+    }
+}
+
+thread_local! {static TICKS:RefCell<Ticks>=RefCell::default();}
+#[no_mangle]
+pub extern "C" fn tick_times(count: usize) -> *mut f64 {
+    TICKS.with_borrow_mut(|s| {
+        s.times.resize(count, 0.0);
+        s.times.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn tick_weights(has_previous: bool, previous: f64) -> *const u8 {
+    TICKS.with_borrow_mut(|s| {
+        s.fill(has_previous.then_some(previous));
+        s.weights.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn emphasized_weight(max: u8) -> u8 {
+    if max > 30 && max < 50 {
+        30
+    } else {
+        max
+    }
+}
+
+// Add progressively lighter tick groups between higher-priority ticks. An
+// excluded whitespace slot still terminates a uniform group, as in V1.
+#[derive(Default)]
+struct Candidates {
+    weights: Vec<u8>,
+    selected: Vec<u32>,
+    next: Vec<u32>,
+    groups: Vec<Vec<u32>>,
+}
+impl Candidates {
+    fn choose(&mut self, spacing: f64, uniform: bool) {
+        self.selected.clear();
+        for group in &mut self.groups {
+            group.clear();
+        }
+        for (index, &code) in self.weights.iter().enumerate() {
+            let weight = usize::from(code & 127);
+            if self.groups.len() <= weight {
+                self.groups.resize_with(weight + 1, Vec::new);
+            }
+            self.groups[weight].push(index as u32);
+        }
+        for group in self.groups.iter().rev().filter(|g| !g.is_empty()) {
+            self.next.clear();
+            let mut cursor = 0;
+            let mut left = f64::NEG_INFINITY;
+            for &index in group {
+                while cursor < self.selected.len() && self.selected[cursor] < index {
+                    let mark = self.selected[cursor];
+                    self.next.push(mark);
+                    left = f64::from(mark);
+                    cursor += 1;
+                }
+                let right = self
+                    .selected
+                    .get(cursor)
+                    .map_or(f64::INFINITY, |&m| f64::from(m));
+                let at = f64::from(index);
+                if right - at >= spacing
+                    && at - left >= spacing
+                    && self.weights[index as usize] & 128 == 0
+                {
+                    self.next.push(index);
+                    left = at;
+                } else if uniform {
+                    return;
+                }
+            }
+            self.next.extend_from_slice(&self.selected[cursor..]);
+            std::mem::swap(&mut self.next, &mut self.selected);
+        }
+    }
+}
+
+thread_local! {static CANDIDATES:RefCell<Candidates>=RefCell::default();}
+#[no_mangle]
+pub extern "C" fn tick_candidates(count: usize) -> *mut u8 {
+    CANDIDATES.with_borrow_mut(|s| {
+        s.weights.resize(count, 0);
+        s.weights.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn choose_ticks(spacing: f64, uniform: bool) -> *const u32 {
+    CANDIDATES.with_borrow_mut(|s| {
+        s.choose(spacing, uniform);
+        s.selected.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn tick_count() -> usize {
+    CANDIDATES.with_borrow(|s| s.selected.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn month_and_year_boundaries() {
+        assert_eq!(weight(-1.0, 0.0), 70);
+        assert_eq!(weight(951_782_400.0, 951_868_800.0), 60); // leap day to March 2000
+        assert_eq!(weight(0.1, 0.999), 0);
+        assert_eq!(weight(0.999, 1.0), 10);
+    }
+    #[test]
+    fn uniform_density_and_whitespace() {
+        let mut s = Candidates {
+            weights: vec![70, 20, 20 | 128, 60, 20, 20, 50],
+            ..Default::default()
+        };
+        s.choose(3.0, false);
+        assert_eq!(s.selected, [0, 3, 6]);
+        s.choose(1.0, false);
+        assert_eq!(s.selected, [0, 1, 3, 4, 5, 6]);
+        s.choose(1.0, true);
+        assert_eq!(s.selected, [0, 3, 6]);
+    }
+}

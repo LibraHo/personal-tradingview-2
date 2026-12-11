@@ -1,6 +1,7 @@
-import {createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
+import {defaultHorzScaleBehavior,createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
 import {chartSignalMarkers as v1Signals} from './fixtures/v1SignalMarkers';
 import {chartSignalMarkers} from '../src/chartSignalMarkers';
+import {createMarketChart,marketTimeAxis} from '../src/timeAxis';
 import {plotGeometry} from '../src/plotGeometry';
 import {addIndicatorPlot} from '../src/indicatorPlot';
 import {addMainCandles,configurePriceProjection} from '../src/mainCandleSeries';
@@ -19,11 +20,35 @@ import {referenceLinks} from './fixtures/v1ChartLinks';
 import {createChartLinks} from '../src/chartLinks';
 import {loadEngine} from '../src/rustCandleChart';
 
+function checkTimeWeights(module) {
+  const axes=[new (defaultHorzScaleBehavior())(),marketTimeAxis(module)];
+  const utc=s=>Date.parse(s)/1000;
+  const datasets=[
+    [],[0],[-60.5,-1,-0.01,0,0.999,1,1.001,60,300,1800,3600,10800,21600,43200,86400],
+    ['1900-02-28','1900-03-01','1999-12-31','2000-01-01','2000-02-29','2000-03-01','2100-03-01'],
+    [{year:2024,month:12,day:31},{year:2025,month:1,day:2}],
+    ['2024-03-08T21:00Z','2024-03-11T13:30Z','2024-11-01T20:00Z','2024-11-04T14:30Z'].map(utc),
+  ];
+  for(const times of datasets)for(let start=0;start<=times.length;start++){
+    const results=axes.map(axis=>{
+      const points=times.map(t=>({time:axis.convertHorzItemToInternal(t),timeWeight:17}));
+      axis.fillWeightsForPoints(points,start);
+      return points.map(p=>p.timeWeight);
+    });
+    if(String(results[0])!==String(results[1]))throw Error('time weights differ '+JSON.stringify({times,start,results}));
+  }
+  for(const weight of [0,10,20,21,22,30,31,32,33,50,60,70]){
+    const marks=[{weight:0},{weight}];
+    if(axes[0].maxTickMarkWeight(marks)!==axes[1].maxTickMarkWeight(marks))throw Error('time emphasis differs '+weight);
+  }
+}
+
 export async function compareCharts() {
   const module=await loadEngine();
+  checkTimeWeights(module);
   const view={width:512,height:320,layout:{attributionLogo:false},timeScale:{timeVisible:true,secondsVisible:false}};
   const charts=[createChart(document.body.appendChild(document.createElement('div')),view),
-                createChart(document.body.appendChild(document.createElement('div')),view)];
+                createMarketChart(document.body.appendChild(document.createElement('div')),module,view)];
   const series=[charts[0].addSeries(CandlestickSeries),addMainCandles(charts[1],module,{})];
   const geometry=createViewport(module);
   let wheelCount=0,panCount=0,pinchCount=0;
@@ -426,6 +451,26 @@ export async function compareCharts() {
             const difference=Math.abs(project(p)-kernel.price_y(p));
             if(!(difference<1e-7))throw Error(sample+' coordinate error '+difference+' at '+p);
           }
+        }
+      }
+    }
+    for(const step of [1,1800,86400]){
+      const candles=Array.from({length:96},(_,i)=>({
+        time:Date.UTC(2023,11,31,23,59,45)/1000+(i-16)*step,
+        open:104,close:106+(i%5)*.25,high:109,low:102,color:'#45caa6'
+      }));
+      charts.forEach(c=>c.priceScale('right').applyOptions({mode:0,autoScale:true}));
+      for(const s of series)s.applyOptions({priceFormat:{type:'price',precision:2,minMove:.01},borderVisible:false});
+      for(const [first,last] of [[16,88],[0,96],[0,55]]){
+        const slice=candles.slice(first,last),probe=slice[24];
+        times=slice.map(r=>r.time);
+        series.forEach(s=>s.setData(slice.map((row,i)=>i%5===1?{time:row.time}:row)));
+        for(const [uniformDistribution,ignoreWhitespaceIndices] of [[false,false],[false,true],[true,true],[true,false]]){
+          charts.forEach(c=>{
+            c.timeScale().applyOptions({uniformDistribution,ignoreWhitespaceIndices,timeVisible:step<86400,secondsVisible:step===1});
+            c.timeScale().fitContent();
+          });
+          await check('ticks '+[step,first,last,uniformDistribution,ignoreWhitespaceIndices],probe);
         }
       }
     }

@@ -2,6 +2,12 @@ type Engine={
  memory:WebAssembly.Memory;
  signal_labels(count:number):number;
  select_signal_labels(width:number,focus:number):number;
+ tick_candidates(count:number):number;
+ choose_ticks(distance:number,uniform:boolean):number;
+ tick_count():number;
+ tick_times(count:number):number;
+ tick_weights(hasPrevious:boolean,previous:number):number;
+ emphasized_weight(max:number):number;
  line_points(count:number):number;
  line_path(spacing:number,rx:number,ry:number,lineType:number,dash:number,from:number,to:number,radius:number):number;
  line_command_count():number;

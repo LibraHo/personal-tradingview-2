@@ -16,3 +16,5 @@ node web/test-rust-candles.mjs
 在安装前端依赖和 Chromium 或 Google Chrome 的云环境运行 `python scripts/check_main_candles.py`。脚本用同一浏览器并排创建旧版蜡烛序列和 Rust 序列，在 1×、2× 像素比下逐像素比较整图，并核对指定 K 线的时间和价格坐标。独立图表库的位图规则沿用 Lightweight Charts 5.2.1 的蜡烛宽度与像素对齐约定。许可证见 [Apache 2.0](LICENSE-lightweight-charts)。
 
 指标折线通过 web/src/lineRendererHost.ts 连接到 Lightweight Charts 5.2.1 的窗格。适配器使用该版本内部的绘制和命中接口，保留原始序列的选项、数据事件、十字光标及点和线的优先级。浏览器回归脚本分别构建开发版和压缩生产版，核对两个发行包的接口、像素与鼠标事件。
+
+主图时间轴通过 web/src/timeAxis.ts 使用 Rust 计算 UTC 日历边界和刻度权重，并按当前间距筛选可见标签的候选位置。宿主维护时间序列、刻度缓存与本地化格式。对照包括跨年、世纪闰年、亚秒、历史前插、尾部截断、空白槽与均匀分布设置。
