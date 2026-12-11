@@ -1,4 +1,5 @@
 //! Public chart listener. The remaining ASGI routes share a private Unix socket.
+use crate::public_settings;
 use bytes::Bytes;
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full};
 use hyper::body::Incoming;
@@ -6,8 +7,8 @@ use hyper::header::{HeaderName, HeaderValue, CACHE_CONTROL, CONTENT_TYPE, UPGRAD
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use nas_market_settings::Key;
 use nas_market_trading::market_gateway::{self, Access};
-use rusqlite::types::Value;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -60,48 +61,35 @@ impl Chart {
         })
     }
 
-    fn get(&self, theme: bool) -> Option<Response<Body>> {
-        let (mut res, cache) = if theme {
-            if !self.config.database.is_file() {
-                return None;
-            }
-            let value = match nas_market_settings::read(&self.config.database, "theme").ok()? {
-                None => serde_json::Value::Null,
-                Some(Value::Text(s)) => serde_json::from_str(&s).ok()?,
-                _ => return None,
-            };
-            // Historical/custom values use the original serializer (including number precision).
-            if !value.is_null() && !matches!(value.as_str(), Some("light" | "dark")) {
-                return None;
-            }
-            (
-                response(
-                    StatusCode::OK,
-                    "application/json",
-                    serde_json::json!({"value":value}).to_string(),
-                ),
-                "no-store",
-            )
-        } else {
-            let html = fs::read_to_string(&self.config.index)
-                .ok()?
-                .replace("\r\n", "\n")
-                .replace('\r', "\n");
-            (
-                response(
-                    StatusCode::OK,
-                    "text/html; charset=utf-8",
-                    market_gateway::public_html(
-                        &html,
-                        &self.config.lan_origin,
-                        &self.config.public_origin,
-                    ),
-                ),
-                "no-store, max-age=0",
-            )
-        };
-        res.headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static(cache));
+    fn entry(&self) -> Option<Response<Body>> {
+        let html = fs::read_to_string(&self.config.index)
+            .ok()?
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        let mut res = response(
+            StatusCode::OK,
+            "text/html; charset=utf-8",
+            market_gateway::public_html(&html, &self.config.lan_origin, &self.config.public_origin),
+        );
+        res.headers_mut().insert(
+            CACHE_CONTROL,
+            HeaderValue::from_static("no-store, max-age=0"),
+        );
+        Some(res)
+    }
+
+    fn setting(
+        &self,
+        key: &str,
+        kind: Key,
+        query: public_settings::Query,
+    ) -> Option<Response<Body>> {
+        let json = public_settings::read(&self.config.database, key, kind, query)?;
+        let mut res = response(StatusCode::OK, "application/json", json);
+        if kind == Key::Theme {
+            res.headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
         Some(res)
     }
 
@@ -112,10 +100,16 @@ impl Chart {
         local: SocketAddr,
     ) -> Result<Response<Body>, Infallible> {
         let path = req.uri().path();
-        let theme = path == "/api/settings/theme" && req.uri().query().is_none();
+        let setting = path.strip_prefix("/api/settings/").and_then(|key| {
+            Some((
+                key.to_owned(),
+                nas_market_settings::key_kind(key)?,
+                public_settings::query(req.uri().query().unwrap_or(""))?,
+            ))
+        });
         if req.method() == Method::GET
-            && (theme || matches!(path, "/" | "/chart" | "/trade"))
             && !req.headers().contains_key(UPGRADE)
+            && (setting.is_some() || matches!(path, "/" | "/chart" | "/trade"))
         {
             let trusted = self.trusted_header.is_empty()
                 || req
@@ -132,7 +126,12 @@ impl Chart {
                 ));
             }
             let chart = self.clone();
-            if let Ok(Some(res)) = tokio::task::spawn_blocking(move || chart.get(theme)).await {
+            if let Ok(Some(res)) = tokio::task::spawn_blocking(move || match setting {
+                Some((key, kind, query)) => chart.setting(&key, kind, query),
+                None => chart.entry(),
+            })
+            .await
+            {
                 return Ok(res);
             }
         }
@@ -323,7 +322,7 @@ mod tests {
         for (value, expected) in [
             (r#""dark""#, 200),
             (r#""light""#, 200),
-            (r#"{"old":1}"#, 502),
+            (r#"{"old":1}"#, 200),
             ("invalid", 502),
         ] {
             db.execute("INSERT OR REPLACE INTO settings VALUES('theme',?)", [value])

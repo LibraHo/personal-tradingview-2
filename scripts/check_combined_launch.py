@@ -85,7 +85,7 @@ def check(launcher, kind, *, force_protocol=True):
                     if value is not None:
                         with sqlite3.connect(root/'market.sqlite3') as db:
                             db.execute("INSERT OR REPLACE INTO settings VALUES('theme',?)",(value,))
-                    for query in ('','?since=-1'):
+                    for query in ('','?since=1.0'):
                         with http.open(chart+'/api/settings/theme'+query,timeout=2) as theme:
                             assert theme.headers['Cache-Control'] == 'no-store'
                             assert json.load(theme) == {'value': json.loads(value) if value else None}

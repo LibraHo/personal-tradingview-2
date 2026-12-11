@@ -72,6 +72,7 @@ jobs:
           python scripts/check_watch_quotes.py --dist web/dist
           python scripts/check_symbol_directory.py
           python scripts/check_v1_routes.py
+          python scripts/check_chart_settings_http.py
           python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
           # Cross-check V2 backends on each push. Published V1 is compared separately.
           python scripts/benchmark_scan_jobs.py --v1 . --reader native/cache/target/release/nas-market-cache --symbols 16 --rounds 1

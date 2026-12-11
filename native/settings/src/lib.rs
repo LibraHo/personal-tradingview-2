@@ -2,6 +2,31 @@
 use rusqlite::{types::Value, Connection, Error, OptionalExtension};
 use std::{path::Path, time::Duration};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Workspace,
+    Theme,
+    Templates,
+    Depth,
+}
+
+pub fn key_kind(key: &str) -> Option<Key> {
+    match key {
+        "workspace" => Some(Key::Workspace),
+        "theme" => Some(Key::Theme),
+        "templates" => Some(Key::Templates),
+        _ => {
+            let symbol = key.strip_prefix("depth-US.")?.as_bytes();
+            ((1..=12).contains(&symbol.len())
+                && symbol[0].is_ascii_uppercase()
+                && symbol
+                    .iter()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'.'))
+            .then_some(Key::Depth)
+        }
+    }
+}
+
 fn connect(database: &Path) -> Result<Connection, Error> {
     let db = Connection::open(database)?;
     db.busy_timeout(Duration::from_secs(10))?;

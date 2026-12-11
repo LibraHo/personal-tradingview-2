@@ -3,6 +3,7 @@ use std::env;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 mod chart_http;
+mod public_settings;
 use std::process::{Child, Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;

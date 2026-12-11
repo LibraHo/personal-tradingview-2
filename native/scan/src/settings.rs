@@ -69,33 +69,10 @@ pub(crate) fn http_error(py: Python<'_>, code: u16, detail: Option<&str>) -> PyE
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Key {
-    Workspace,
-    Theme,
-    Templates,
-    Depth,
-}
+use nas_market_settings::Key;
+
 fn key_kind(py: Python<'_>, key: &str) -> PyResult<Key> {
-    match key {
-        "workspace" => Ok(Key::Workspace),
-        "theme" => Ok(Key::Theme),
-        "templates" => Ok(Key::Templates),
-        _ => {
-            if let Some(symbol) = key.strip_prefix("depth-US.") {
-                let letters = symbol.as_bytes();
-                if (1..=12).contains(&letters.len())
-                    && letters[0].is_ascii_uppercase()
-                    && letters
-                        .iter()
-                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'.')
-                {
-                    return Ok(Key::Depth);
-                }
-            }
-            Err(http_error(py, 404, None))
-        }
-    }
+    nas_market_settings::key_kind(key).ok_or_else(|| http_error(py, 404, None))
 }
 
 #[pyfunction]
