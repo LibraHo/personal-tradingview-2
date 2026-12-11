@@ -1,7 +1,7 @@
 import ts from 'typescript';import fs from 'node:fs';import assert from 'node:assert/strict';
 const spec=JSON.parse(fs.readFileSync('app/tdx_formulas.json','utf8'));
 let src=fs.readFileSync('web/src/tdxChart.ts','utf8').replace(/^import .*$/gm,'');
-src=`const addMainCandles=(chart,engine,options,pane)=>chart.addSeries('candle',options,pane),HistogramSeries='hist',LineSeries='line';const LineStyle={Solid:0,Dotted:1,Dashed:2};const tdxCatalog=${JSON.stringify(spec.indicators)};const chartSignalMarkers=(chart,series,markers)=>{globalThis.calls.push({pane:series.pane,markers});return {detach(){globalThis.detached.add(series)}}};`+src;
+src=`const addMainCandles=(chart,engine,options,pane)=>chart.addSeries('candle',options,pane),addIndicatorPlot=(chart,engine,hist,options,pane)=>chart.addSeries(hist?'hist':'line',options,pane),LineSeries='line';const LineStyle={Solid:0,Dotted:1,Dashed:2};const tdxCatalog=${JSON.stringify(spec.indicators)};const chartSignalMarkers=(chart,series,markers)=>{globalThis.calls.push({pane:series.pane,markers});return {detach(){globalThis.detached.add(series)}}};`+src;
 const js=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const {drawTdx}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 globalThis.calls=[];globalThis.detached=new Set();const chart={addSeries:(kind,options,pane)=>({pane,setData(){},applyOptions(){},createPriceLine(){}})};

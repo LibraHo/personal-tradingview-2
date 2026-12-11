@@ -13,7 +13,7 @@ type Engine = {
   bar_x(width:number,spacing:number,right:number,index:number):number;
   begin_candles(spacing:number, ratio:number):void;
   projected_candle(x:number,open:number,high:number,low:number,close:number,
-    verticalRatio:number,wicks:boolean,borders:boolean):void;
+    verticalRatio:number,wicks:boolean,borders:boolean,wickOnly:boolean):void;
 };
 
 /** Relative and indexed modes are affine in raw price for each series.
@@ -75,18 +75,25 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
             if(from===to && Number.isFinite(from))to=from+Math.max(Math.abs(from)*.01,.000001);
           }
           const native=configurePriceProjection(engine,mode,from,to,priceToY);
-          for (let i=range.from;i<range.to;i++) {
-            const {time:index,barColor,originalData:bar}=data.bars[i];
-            const x=engine.bar_x(width,data.barSpacing,logical.to,index);
-            const open=native?bar.open:priceToY(bar.open), high=native?bar.high:priceToY(bar.high);
-            const low=native?bar.low:priceToY(bar.low), close=native?bar.close:priceToY(bar.close);
-            if (open===null || high===null || low===null || close===null) continue;
-            const up=bar.close>=bar.open;
-            wick=bar.wickColor ?? (up?options.wickUpColor:options.wickDownColor);
-            border=bar.borderColor ?? (up?options.borderUpColor:options.borderDownColor);
-            body=barColor || (up?options.upColor:options.downColor);
-            engine.projected_candle(x,open,high,low,close,verticalPixelRatio,options.wickVisible,options.borderVisible);
-          }
+          const drawBars=(wicks:boolean,wickOnly:boolean)=>{
+            for (let i=range.from;i<range.to;i++) {
+              const {time:index,barColor,originalData:bar}=data.bars[i];
+              const x=engine.bar_x(width,data.barSpacing,logical.to,index);
+              const open=native?bar.open:priceToY(bar.open), high=native?bar.high:priceToY(bar.high);
+              const low=native?bar.low:priceToY(bar.low), close=native?bar.close:priceToY(bar.close);
+              if (open===null || high===null || low===null || close===null) continue;
+              const up=bar.close>=bar.open;
+              wick=bar.wickColor ?? (up?options.wickUpColor:options.wickDownColor);
+              border=bar.borderColor ?? (up?options.borderUpColor:options.borderDownColor);
+              body=barColor || (up?options.upColor:options.downColor);
+              engine.projected_candle(x,open,high,low,close,verticalPixelRatio,wicks,options.borderVisible,wickOnly);
+            }
+          };
+          // At subpixel spacing two adjacent candles can cover the same pixel.
+          // Paint all wicks first, preserving the host's layer order.
+          const overlap=options.wickVisible && data.barSpacing*data.conflationFactor*horizontalPixelRatio<Math.floor(horizontalPixelRatio);
+          if(overlap)drawBars(true,true);
+          drawBars(options.wickVisible&&!overlap,false);
         } finally {ctx=undefined}
       });
     },

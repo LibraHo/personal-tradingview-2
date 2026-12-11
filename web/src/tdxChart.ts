@@ -1,6 +1,7 @@
 import {chartSignalMarkers} from './chartSignalMarkers';
 import {addMainCandles} from './mainCandleSeries';
-import {HistogramSeries,LineSeries,LineStyle,type IChartApi,type ISeriesApi,type SeriesMarker,type Time,type UTCTimestamp} from 'lightweight-charts';
+import {addIndicatorPlot} from './indicatorPlot';
+import {LineSeries,LineStyle,type IChartApi,type ISeriesApi,type SeriesMarker,type Time,type UTCTimestamp} from 'lightweight-charts';
 import {tdxCatalog} from './tdxIndicators';
 import type {Bar,Indicator} from './indicators';
 
@@ -17,7 +18,7 @@ export function drawTdx(chart:IChartApi,engine:WebAssembly.Module,bars:Bar[],ind
  for(const [key,style] of Object.entries(item.plots)){
   const hist=['institution-bar','institution-retail','relative-volume','hist','band','control','resonance-deviation'].includes(style.kind);
   const threshold=style.kind==='resonance-threshold',reference=threshold||style.kind==='resonance-zero';
-  const s=chart.addSeries(hist?HistogramSeries:LineSeries,{color:ind.colors?.[key]||style.color,lineWidth:reference||style.kind==='dotted'?1:2,lineStyle:threshold?LineStyle.Dashed:style.kind==='dotted'?LineStyle.Dotted:LineStyle.Solid,
+  const s=addIndicatorPlot(chart,engine,hist,{color:ind.colors?.[key]||style.color,lineWidth:reference||style.kind==='dotted'?1:2,lineStyle:threshold?LineStyle.Dashed:style.kind==='dotted'?LineStyle.Dotted:LineStyle.Solid,
    ...(ind.name==='CHIEF_RESONANCE_PANE'?{priceFormat:{type:'percent' as const,precision:1,minMove:.1}}:{}),
    lastValueVisible:style.kind==='relative-volume',priceLineVisible:false,title:style.label||`${item.label.split(' · ')[0]} ${key}`},pane);
   s.setData(values[key].map((v,i)=>{

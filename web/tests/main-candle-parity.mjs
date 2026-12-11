@@ -1,4 +1,5 @@
-import {createChart,CandlestickSeries} from 'lightweight-charts';
+import {createChart,CandlestickSeries,HistogramSeries} from 'lightweight-charts';
+import {addIndicatorPlot} from '../src/indicatorPlot';
 import {addMainCandles,configurePriceProjection} from '../src/mainCandleSeries';
 import {bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
 import {sessionBackground as v1Background} from './fixtures/v1SessionBackground';
@@ -126,6 +127,32 @@ export async function compareCharts() {
           if(a?.id!==b?.id||a?.kind!==b?.kind)throw Error('drawing selection differs at '+[x,y,extend,a?.id,b?.id]);
         }
       }
+      const histStyle={color:'#6e9df5',lastValueVisible:true,priceLineVisible:true,title:'Volume'};
+      const histograms=[charts[0].addSeries(HistogramSeries,histStyle,1),addIndicatorPlot(charts[1],module,true,histStyle,1)];
+      if(histograms[1].seriesType()!=='Custom')throw Error('indicator bars did not reach Rust');
+      const volumes=rows.map((r,i)=>i%11===5?{time:r.time}:{time:r.time,value:Math.round(Math.sin(i/4)*24),color:i%3===0?'#ab69cf':undefined});
+      histograms.forEach(h=>h.setData(volumes));
+      for(const [from,to] of [[16,53],[-9.25,94.25],[-68,150],[-260,420]]){
+        charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from,to}));
+        await check(step+' histogram '+from,rows[37]);
+      }
+      charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from:16,to:53}));
+      histograms.forEach(h=>h.update({time:rows.at(-1).time,value:-50,color:'#579354'}));
+      charts.forEach(c=>c.timeScale().scrollToPosition(0,false));
+      await check(step+' histogram correction',rows.at(-1));
+      for(const sign of [-1,1]){
+        histograms.forEach(h=>h.setData(rows.map((r,i)=>({time:r.time,value:sign*(8+i%22)}))));
+        charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from:16,to:53}));
+        const marker=volumes[37];
+        charts.forEach((c,i)=>c.setCrosshairPosition(sign*16,marker.time,histograms[i]));
+        await check(step+' histogram one-sided '+sign,rows[37]);
+        charts.forEach(c=>c.clearCrosshairPosition());
+      }
+      histograms.forEach(h=>h.setData([]));
+      await check(step+' empty histogram',rows[37]);
+      charts.forEach((c,i)=>c.removeSeries(histograms[i]));
+      charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from:16,to:53}));
+      await check(step+' histogram pane removed',rows[37]);
       const before=charts[0].timeScale().getVisibleLogicalRange();
       for(const chart of charts) {
         const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();

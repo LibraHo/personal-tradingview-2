@@ -184,3 +184,6 @@ mod session;
 mod extremes;
 
 mod drawing;
+
+#[cfg(target_arch = "wasm32")]
+mod histogram;

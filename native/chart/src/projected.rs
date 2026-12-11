@@ -162,6 +162,7 @@ pub extern "C" fn projected_candle(
     vertical: f64,
     wicks: bool,
     borders: bool,
+    wick_only: bool,
 ) {
     let mut f = FRAME.get();
     let (open, high, low, close) = (price_y(open), price_y(high), price_y(low), price_y(close));
@@ -182,6 +183,10 @@ pub extern "C" fn projected_candle(
             pixel(low) - bottom,
         );
         f.prev_wick = Some(right);
+    }
+    if wick_only {
+        FRAME.set(f);
+        return;
     }
     let left = x - (f.width / 2.0).floor();
     let right = left + f.width - 1.0;
