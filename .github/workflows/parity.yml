@@ -45,6 +45,7 @@ jobs:
           CHROME_NO_SANDBOX=1 python scripts/check_main_candles.py
           python scripts/check_indicator_guide.py --dist web/dist
           python scripts/check_public_entry.py --dist web/dist
+          python scripts/check_chip_summary.py
           python scripts/check_symbol_directory.py
           python scripts/check_v1_routes.py
           python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
