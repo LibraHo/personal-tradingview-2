@@ -6,11 +6,24 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
+
+_drawing_workspace = None
+if os.getenv('NAS_MARKET_RUST_SETTINGS', '1') != '0':
+    try:
+        from nasmarket_scan_native import bind_sqlite, drawing_workspace
+        bind_sqlite()
+        _drawing_workspace = drawing_workspace
+    except (ImportError, OSError):
+        pass
+
+from .native_cache import database_error
+
 
 KINDS = {'horizontal': 'drawings', 'trend': 'trends', 'fib': 'fibos', 'measure': 'measures'}
 FIELDS = (*KINDS.values(), 'drawingsHidden')
@@ -170,34 +183,67 @@ def merge_drawings(workspace, source):
     return result
 
 
-def drawing_revision(db):
-    revision = db.execute("SELECT value FROM settings WHERE key='drawing_revision'").fetchone()
-    return int(revision[0]) if revision else 0
+def decode_workspace(raw):
+    if raw is None:
+        return {'symbols': os.getenv('DEFAULT_SYMBOLS', 'US.SNDK,US.SNXX,US.SNDQ').split(','), 'layout': 1}
+    return json.loads(raw)
 
 
-def load_workspace(db):
-    row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
-    workspace = json.loads(row[0]) if row else {'symbols': os.getenv('DEFAULT_SYMBOLS', 'US.SNDK,US.SNXX,US.SNDQ').split(','), 'layout': 1}
-    return workspace, drawing_revision(db)
-
-
-def store_workspace(db, workspace, revision):
+def encoded_workspace(workspace, revision):
     payload = json.dumps(workspace, ensure_ascii=False, allow_nan=False)
     if len(payload.encode()) > 100000:
         raise HTTPException(413, '工作区设置过大')
-    db.execute("INSERT INTO settings VALUES('workspace',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (payload,))
-    db.execute("INSERT INTO settings VALUES('drawing_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(revision),))
+    return payload, str(revision)
 
 
-def save_browser_workspace(db, value, expected):
-    db.execute('BEGIN IMMEDIATE')
-    existing, revision = load_workspace(db)
-    conflict = expected != revision and (revision > 0 or expected is not None)
-    result = merge_drawings(value, existing if conflict else value)
-    if drawing_view(result) != drawing_view(existing):
-        revision += 1
-    store_workspace(db, result, revision)
-    return {'ok': True, 'value': result, 'drawing_revision': revision, 'drawings_conflict': conflict}
+class WorkspaceStore:
+    def __init__(self, connect_db, database_path=None):
+        self.connect_db = connect_db
+        self.database_path = database_path
+
+    def access(self, write, handle):
+        def apply(raw, revision):
+            return handle(raw, int(revision) if revision is not None else 0)
+
+        path = self.database_path() if self.database_path else None
+        if (_drawing_workspace is not None and path and str(path) != ':memory:' and not str(path).startswith('file:')
+                and (str, sqlite3.PrepareProtocol) not in sqlite3.adapters):
+            return _drawing_workspace(path, write, apply, database_error)
+        with self.connect_db() as db:
+            db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+            def read(key):
+                row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
+                return row[0] if row else None
+            response, update = apply(read('workspace'), read('drawing_revision'))
+            if update is not None:
+                db.executemany('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                               zip(('workspace', 'drawing_revision'), update))
+            return response
+
+    def get(self, drawings_only, since):
+        def read(raw, revision):
+            if drawings_only and since == revision:
+                return {'drawing_revision': revision, 'changed': False}, None
+            value = decode_workspace(raw)
+            if drawings_only:
+                return {'drawing_revision': revision, 'changed': True, 'value': drawing_view(value)}, None
+            return {'value': value, 'drawing_revision': revision}, None
+        return self.access(False, read)
+
+    def change(self, edit):
+        def apply(raw, revision):
+            return edit(decode_workspace(raw), revision)
+        return self.access(True, apply)
+
+    def save_browser(self, value, expected):
+        def save(existing, revision):
+            conflict = expected != revision and (revision > 0 or expected is not None)
+            result = merge_drawings(value, existing if conflict else value)
+            if drawing_view(result) != drawing_view(existing):
+                revision += 1
+            return ({'ok': True, 'value': result, 'drawing_revision': revision, 'drawings_conflict': conflict},
+                    encoded_workspace(result, revision))
+        return self.change(save)
 
 
 def scope(symbol, period):
@@ -212,7 +258,8 @@ def check_revision(request, revision):
         raise HTTPException(409, '画线已更新，请重新读取后重试')
 
 
-def install(app, connect_db):
+def install(app, connect_db, database_path=None):
+    store = WorkspaceStore(connect_db, database_path)
     router = APIRouter(prefix='/api/drawings', dependencies=[Depends(authenticate)])
 
     @router.get('/capabilities')
@@ -223,9 +270,9 @@ def install(app, connect_db):
     def list_objects(symbol: str | None = None, period: str | None = None):
         if symbol is not None and not SYMBOL.fullmatch(symbol) or period is not None and period not in PERIODS:
             raise HTTPException(422, '股票或周期无效')
-        with connect_db() as db:
-            workspace, revision = load_workspace(db)
-        view = drawing_view(workspace)
+        snapshot = store.get(False, -1)
+        revision = snapshot['drawing_revision']
+        view = drawing_view(snapshot['value'])
         objects = []
         for values in view['markets'].values():
             for kind, field in KINDS.items():
@@ -250,19 +297,21 @@ def install(app, connect_db):
             obj = clean_object({k: v for k, v in body.items() if k not in ('symbol', 'period', 'kind')}, kind, identifier, True)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
-        with connect_db() as db:
-            db.execute('BEGIN IMMEDIATE');workspace, revision = load_workspace(db);check_revision(request, revision)
+        def edit(workspace, revision):
+            check_revision(request, revision)
             workspace = merge_drawings(workspace, workspace)
             rows = workspace['markets'][market][KINDS[kind]].setdefault(key, [])
             old = next((row for row in rows if row['id'] == identifier), None)
             if old:
                 if old != obj:
                     raise HTTPException(409, '同名 id 已存在且内容不同，请使用修改接口')
-                return {'object': obj, 'revision': revision, 'created': False}
+                return {'object': obj, 'revision': revision, 'created': False}, None
             if len(rows) >= 100:
                 raise HTTPException(409, '该类型画线已达上限')
-            rows.append(obj);revision += 1;store_workspace(db, workspace, revision)
-        return JSONResponse({'object': obj, 'revision': revision, 'created': True}, status_code=201)
+            rows.append(obj)
+            revision += 1
+            return JSONResponse({'object': obj, 'revision': revision, 'created': True}, status_code=201), encoded_workspace(workspace, revision)
+        return store.change(edit)
 
     @router.patch('/objects/{identifier}')
     @router.delete('/objects/{identifier}')
@@ -270,8 +319,8 @@ def install(app, connect_db):
         market, key = scope(symbol, period)
         if kind not in KINDS:
             raise HTTPException(422, '不支持的画线类型')
-        with connect_db() as db:
-            db.execute('BEGIN IMMEDIATE');workspace, revision = load_workspace(db);check_revision(request, revision)
+        def edit(workspace, revision):
+            check_revision(request, revision)
             workspace = merge_drawings(workspace, workspace)
             rows = workspace['markets'][market][KINDS[kind]].get(key, [])
             index = next((i for i, row in enumerate(rows) if row['id'] == identifier), None)
@@ -288,17 +337,22 @@ def install(app, connect_db):
                 except ValueError as exc:
                     raise HTTPException(422, str(exc))
                 rows[index] = obj
-            revision += 1;store_workspace(db, workspace, revision)
-        return {'object': obj, 'revision': revision, 'deleted': request.method == 'DELETE'}
+            revision += 1
+            return {'object': obj, 'revision': revision, 'deleted': request.method == 'DELETE'}, encoded_workspace(workspace, revision)
+        return store.change(edit)
 
     @router.put('/visibility')
     def visibility(request: Request, body: dict):
         if set(body) != {'symbol', 'period', 'hidden'} or not isinstance(body.get('hidden'), bool):
             raise HTTPException(422, '需要 symbol、period、hidden 布尔值')
         market, key = scope(body.get('symbol'), body.get('period'))
-        with connect_db() as db:
-            db.execute('BEGIN IMMEDIATE');workspace, revision = load_workspace(db);check_revision(request, revision)
-            workspace = merge_drawings(workspace, workspace);workspace['markets'][market]['drawingsHidden'][key] = body['hidden'];revision += 1;store_workspace(db, workspace, revision)
-        return {'hidden': body['hidden'], 'revision': revision}
+        def edit(workspace, revision):
+            check_revision(request, revision)
+            workspace = merge_drawings(workspace, workspace)
+            workspace['markets'][market]['drawingsHidden'][key] = body['hidden']
+            revision += 1
+            return {'hidden': body['hidden'], 'revision': revision}, encoded_workspace(workspace, revision)
+        return store.change(edit)
 
     app.include_router(router)
+    return store

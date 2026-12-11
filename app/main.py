@@ -1249,14 +1249,7 @@ def get_setting(key: str, drawings_only: bool = False, since: int = -1):
     if key not in ('workspace', 'templates', 'theme') and not re.fullmatch(r'depth-US\.[A-Z][A-Z0-9.]{0,11}', key):
         raise HTTPException(404)
     if key == 'workspace':
-        with connect_db() as db:
-            db.execute('BEGIN')
-            if drawings_only and since == drawing_api.drawing_revision(db):
-                return {'drawing_revision': since, 'changed': False}
-            value, revision = drawing_api.load_workspace(db)
-            if drawings_only:
-                return {'drawing_revision': revision, 'changed': since != revision, **({'value': drawing_api.drawing_view(value)} if since != revision else {})}
-            return {'value': value, 'drawing_revision': revision}
+        return drawing_store.get(drawings_only, since)
     stored = public_setting(key)
     if key == 'theme':
         return JSONResponse({'value': json.loads(stored) if stored is not None else None},
@@ -1276,8 +1269,7 @@ def put_setting(key: str, setting: Setting):
     if key == 'workspace':
         if not isinstance(setting.value, dict):
             raise HTTPException(422, '工作区应为对象')
-        with connect_db() as db:
-            return drawing_api.save_browser_workspace(db, setting.value, setting.drawing_revision)
+        return drawing_store.save_browser(setting.value, setting.drawing_revision)
     if key.startswith('depth-'):
         v = setting.value
         if not isinstance(v, dict) or not isinstance(v.get('enabled'), bool) or not isinstance(v.get('cached'), bool):
@@ -1334,7 +1326,7 @@ async def stream(ws: WebSocket):
         listeners.get(key, set()).discard(q)
 
 
-drawing_api.install(app, connect_db)
+drawing_store = drawing_api.install(app, connect_db, database_path=lambda: DB)
 
 from .market_analysis import install as install_market_analysis
 install_market_analysis(app, connect_db, path='/api/market-analysis', synchronous=False,

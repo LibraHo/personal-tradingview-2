@@ -20,6 +20,10 @@ pub fn setting<'py>(
             None => nas_market_settings::read(&database, key),
         })
         .map_err(|e| PyOSError::new_err(e.to_string()))?;
+    cell(py, found)
+}
+
+fn cell(py: Python<'_>, found: Option<Value>) -> PyResult<Py<PyAny>> {
     match found {
         None | Some(Value::Null) => Ok(py.None()),
         Some(Value::Text(s)) => s.into_py_any(py),
@@ -27,4 +31,24 @@ pub fn setting<'py>(
         Some(Value::Integer(i)) => i.into_py_any(py),
         Some(Value::Real(x)) => x.into_py_any(py),
     }
+}
+
+#[pyfunction]
+pub fn drawing_workspace(
+    py: Python<'_>,
+    database: PathBuf,
+    write: bool,
+    edit: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyAny>> {
+    bind_sqlite(py)?;
+    py.allow_threads(|| {
+        nas_market_settings::workspace(&database, write, |workspace, revision| {
+            Python::with_gil(|py| {
+                edit.call1(py, (cell(py, workspace)?, cell(py, revision)?))?
+                    .extract::<(Py<PyAny>, Option<(String, String)>)>(py)
+            })
+        })
+    })
+    .map_err(|e| crate::history_write::sqlite_error(error, e))?
 }

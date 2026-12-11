@@ -1,4 +1,4 @@
-//! Persistence for the public browser settings. Workspace revisions use their own transaction.
+//! Persistence for public browser settings and versioned drawing workspaces.
 use rusqlite::{types::Value, Connection, Error, OptionalExtension};
 use std::{path::Path, time::Duration};
 
@@ -39,4 +39,34 @@ pub fn save(
     let result = value(&tx, key)?;
     tx.commit()?;
     Ok(result)
+}
+
+/// Workspace content and drawing revision are a single versioned record.
+pub fn workspace<T, E>(
+    path: &Path,
+    write: bool,
+    edit: impl FnOnce(Option<Value>, Option<Value>) -> Result<(T, Option<(String, String)>), E>,
+) -> Result<Result<T, E>, Error> {
+    let mut db = connect(path)?;
+    let behavior = if write {
+        rusqlite::TransactionBehavior::Immediate
+    } else {
+        rusqlite::TransactionBehavior::Deferred
+    };
+    let tx = db.transaction_with_behavior(behavior)?;
+    let workspace = value(&tx, "workspace")?;
+    let revision = value(&tx, "drawing_revision")?;
+    let (response, update) = match edit(workspace, revision) {
+        Err(err) => return Ok(Err(err)),
+        Ok(result) => result,
+    };
+    if let Some((payload, revision)) = update {
+        let mut put = tx.prepare_cached(
+            "INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        )?;
+        put.execute(["workspace", &payload])?;
+        put.execute(["drawing_revision", &revision])?;
+    }
+    tx.commit()?;
+    Ok(Ok(response))
 }
