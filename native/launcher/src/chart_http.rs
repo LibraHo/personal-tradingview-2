@@ -1,5 +1,5 @@
 //! Public chart listener. The remaining ASGI routes share a private Unix socket.
-use crate::public_settings;
+use crate::{public_settings, scanner};
 use bytes::Bytes;
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full};
 use hyper::body::{Body as HttpBody, Incoming};
@@ -112,8 +112,11 @@ impl Chart {
         let origin = header("origin")?;
         let site = header("sec-fetch-site")?;
         let mut base = String::new();
-        if req.method() == Method::PUT
-            && req.uri().path() == "/api/settings/theme"
+        if !matches!(
+            req.method(),
+            &Method::GET | &Method::HEAD | &Method::OPTIONS
+        ) && (req.uri().path() == "/api/settings/theme"
+            || req.uri().path().starts_with("/api/scanner/"))
             && !origin.is_empty()
             && !matches!(site, "same-origin" | "cross-site")
         {
@@ -199,19 +202,65 @@ impl Chart {
             .strip_prefix("/api/settings/")
             .and_then(|key| Some((key.to_owned(), nas_market_settings::key_kind(key)?)));
         let entry = matches!(path, "/" | "/chart" | "/trade");
+        let scanner = scanner::Route::parse(req.method(), path);
         if !req.headers().contains_key(UPGRADE)
-            && (setting.is_some() || entry)
-            && matches!(req.method(), &Method::GET | &Method::PUT)
+            && (scanner.is_some()
+                || (setting.is_some() || entry)
+                    && matches!(req.method(), &Method::GET | &Method::PUT))
         {
-            match self.access(&req) {
-                Some(Access::Denied(code, detail)) => {
+            match (self.access(&req), scanner) {
+                (Some(Access::Denied(code, detail)), _) => {
                     return Ok(response(
                         StatusCode::from_u16(code).unwrap(),
                         "application/json",
                         serde_json::json!({"detail":detail}).to_string(),
                     ))
                 }
-                Some(Access::Allow) if req.method() == Method::GET => {
+                (Some(Access::Allow), Some(route)) => {
+                    let chart = self.clone();
+                    let credential = req.headers().get("authorization").map(|v| {
+                        v.as_bytes()
+                            .iter()
+                            .copied()
+                            .map(char::from)
+                            .collect::<String>()
+                    });
+                    let query = req.uri().query().unwrap_or("").to_owned();
+                    match tokio::task::spawn_blocking(move || {
+                        route.handle(
+                            &chart.config.database,
+                            credential.as_deref(),
+                            &query,
+                            &chart.config.public_origin,
+                        )
+                    })
+                    .await
+                    {
+                        Ok(Some(Ok(reply))) => {
+                            let mut res = response(
+                                StatusCode::from_u16(reply.code).unwrap(),
+                                "application/json",
+                                reply.json,
+                            );
+                            if reply.code == 401 {
+                                res.headers_mut().insert(
+                                    hyper::header::WWW_AUTHENTICATE,
+                                    HeaderValue::from_static("Bearer"),
+                                );
+                            }
+                            return Ok(res);
+                        }
+                        Ok(None) => {}
+                        _ => {
+                            return Ok(response(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "text/plain; charset=utf-8",
+                                "Internal Server Error",
+                            ))
+                        }
+                    }
+                }
+                (Some(Access::Allow), None) if req.method() == Method::GET => {
                     let query = public_settings::query(req.uri().query().unwrap_or(""));
                     let chart = self.clone();
                     if let Ok(Some(res)) = tokio::task::spawn_blocking(move || match setting {
@@ -223,7 +272,7 @@ impl Chart {
                         return Ok(res);
                     }
                 }
-                Some(Access::Allow) if req.method() == Method::PUT => {
+                (Some(Access::Allow), None) if req.method() == Method::PUT => {
                     if let Some((key, kind)) = setting {
                         match self.write(req, key, kind).await {
                             Ok(res) => return Ok(res),
@@ -504,6 +553,81 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(cell, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn scan_browser_and_scoped_api_read_the_same_plans_without_a_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE scan_tokens(digest TEXT,scopes TEXT,revoked INTEGER);
+                          CREATE TABLE scan_plans(id TEXT,payload TEXT,updated REAL);
+                          INSERT INTO scan_plans VALUES ('fixture','{}',1);",
+        )
+        .unwrap();
+        let token = nas_market_trading::gateway::owner("reader");
+        db.execute(
+            "INSERT INTO scan_tokens VALUES(?,? ,0)",
+            [token.as_str(), r#"["read"]"#],
+        )
+        .unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        for (method, path, user, bearer, status, challenge) in [
+            (Method::GET, "/api/scanner/plans", "", "", 401, false),
+            (
+                Method::GET,
+                "/api/scanner/plans/fixture",
+                "user",
+                "",
+                200,
+                false,
+            ),
+            (Method::GET, "/api/v1/plans", "user", "", 401, true),
+            (
+                Method::GET,
+                "/api/v1/plans",
+                "",
+                "Bearer reader",
+                200,
+                false,
+            ),
+            (
+                Method::DELETE,
+                "/api/v1/plans/fixture",
+                "",
+                "Bearer reader",
+                403,
+                false,
+            ),
+            (
+                Method::DELETE,
+                "/api/scanner/plans/fixture",
+                "user",
+                "",
+                200,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/plans/fixture",
+                "",
+                "Bearer reader",
+                404,
+                false,
+            ),
+        ] {
+            let req = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("x-user", user)
+                .header("authorization", bearer)
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), status);
+            assert_eq!(res.headers().contains_key("www-authenticate"), challenge);
+            res.collect().await.unwrap();
         }
     }
 

@@ -9,6 +9,8 @@ bytes = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+nas-market-storage = { path = "../storage" }
+percent-encoding = "2"
 nas-market-settings = { path = "../settings" }
 nas-market-trading = { path = "../trading" }
 rusqlite = { version = "0.34", features = ["bundled"] }

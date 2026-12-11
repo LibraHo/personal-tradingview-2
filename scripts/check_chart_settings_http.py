@@ -1,6 +1,7 @@
 """Compare the production Rust chart listener with the frozen V1 HTTP app on one SQLite fixture."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import math
 import os
@@ -101,6 +102,7 @@ def check(reference):
                                   '?since=999999999999999999999999','?drawings_only=T&since=0','?unknown=a%2Bb'):
                         compare('/api/settings/'+path+query)
                 comparisons += compare_writes(root, db_path, old, new, original, trusted)
+                comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 old.close()
                 print(f'{comparisons} frozen V1 HTTP responses matched, including {len(numbers)} binary64 values per setting')
             finally:
@@ -173,6 +175,60 @@ def compare_writes(root, database, old, new, original, trusted):
             winner = json.loads(db.execute("SELECT value FROM settings WHERE key='theme'").fetchone()[0])
         assert winners == {winner} and winner in ('dark','light')
     return comparisons
+
+
+def compare_scanner(old,new,legacy,database,trusted):
+    records = [
+        ('US.AAPL','5m','all','confirmed','US','alpha'),('SH.600000','1d','regular','preview','CN','beta'),
+        ('US.T ~+*','3m','extended','confirmed','US','alpha'),('US.MSFT','1d','all','preview','US','beta'),
+        ('','1m','all','confirmed','US','alpha'),('US.AAPL','','all','confirmed','US','alpha')]
+    tokens = {'reader':['read'],'manager':['manage'],'admin':['tokens'],'full':['read','manage','tokens'],'revoked':['read']}
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            for ident, scopes in tokens.items():
+                token='fixture-'+ident
+                db.execute('INSERT OR REPLACE INTO scan_tokens VALUES(?,?,?,?,0,?)',
+                           (ident,hashlib.sha256(token.encode()).hexdigest(),ident,json.dumps(scopes),int(ident=='revoked')))
+            for seq,ident in enumerate(('alpha','beta','tokens-old','带 名','~special')):
+                plan={'name':ident,'id':ident,'formula':[2**80,1e-5],'_sa_hidden':3}
+                db.execute('INSERT OR REPLACE INTO scan_plans VALUES(?,1,?,?)',(ident,json.dumps(plan),seq//2))
+            for i,(symbol,period,mode,confirmation,market,plan) in enumerate(records):
+                payload={'symbol':symbol,'period':period,'session_mode':mode,'confirmation':confirmation,'market':market,
+                         'plan_id':plan,'cursor':-77,'chart_url':'previous','message':'成交','_sa_hidden':7}
+                db.execute('INSERT INTO scan_events(cursor,event_id,monitor_id,symbol,payload) VALUES(?,?,?,?,?)',
+                           (i+17,'evt-'+str(i),'mon-'+plan,symbol,json.dumps(payload)))
+            # Plan deletion preserves the monitor snapshot in both databases.
+            db.execute("INSERT INTO scan_monitors VALUES('keep-monitor','{}',0)")
+    count=0
+    def check(method,path,headers):
+        nonlocal count
+        a,b=(c.request(method,path,headers=headers) for c in (old,new))
+        assert (a.status_code,a.content)==(b.status_code,b.content), (method,path,a.status_code,b.status_code,a.content[:256],b.content[:256])
+        for name in (*HEADERS,'www-authenticate'):
+            assert a.headers.get(name)==b.headers.get(name),(method,path,name)
+        count+=1
+    for base in ('/api/scanner','/api/v1'):
+        for identity in ({},trusted,{'Authorization':'Basic x'},{'Authorization':'bearer fixture-missing'},
+                         {'Authorization':'Bearer fixture-revoked'},{'Authorization':'Bearer fixture-reader'},
+                         {'Authorization':'Bearer fixture-manager'},{'Authorization':'Bearer fixture-admin'},
+                         {'Authorization':'bEaReR fixture-full'}):
+            for route in ('/plans','/plans/alpha','/plans/tokens-old','/plans/%74okens-old','/events?limit=2'):
+                check('GET',base+route,identity)
+        allowed=trusted if base.endswith('scanner') else {'Authorization':'Bearer fixture-full'}
+        for route in ('/plans/%E5%B8%A6%20%E5%90%8D','/plans/~special','/plans/missing','/plans/','/plans/alpha/',
+                      '/events','/events?after=18&limit=2','/events?limit=1&limit=4','/events?symbol=US.AAPL',
+                      '/events?confirmation=preview&market=CN','/events?period=3m&plan_id=alpha&monitor_id=mon-alpha',
+                      '/events?after=-1','/events?limit=501','/events?after=1.0&limit=3','/events?limit=x',
+                      '/events?confirmation=bad','/events?after=2000','/events?after=0&limit=500'):
+            check('GET',base+route,allowed)
+        for identity in (dict(allowed,Origin='https://external.test'),{}, {'Authorization':'Bearer fixture-reader'}, allowed):
+            check('DELETE',base+'/plans/alpha',identity)
+        for path in (legacy,database):
+            with sqlite3.connect(path) as db:
+                assert not db.execute("SELECT 1 FROM scan_plans WHERE id='alpha'").fetchone()
+                assert db.execute("SELECT payload FROM scan_monitors WHERE id='keep-monitor'").fetchone()==('{}',)
+                db.execute("INSERT INTO scan_plans VALUES('alpha',1,'{}',0)")
+    return count
 
 
 if __name__ == '__main__':

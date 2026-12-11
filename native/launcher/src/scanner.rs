@@ -1,0 +1,281 @@
+//! Browser and scoped-API routes for persisted scanner plans and market events.
+use crate::{
+    http_reply::Reply,
+    legacy_json::{json_bytes, stored},
+};
+use hyper::Method;
+use indexmap::IndexMap;
+use nas_market_trading::{gateway, scopes};
+use rusqlite::{params_from_iter, types::Value, Connection, OptionalExtension};
+use serde_json::value::RawValue;
+use std::path::Path;
+
+enum Operation {
+    Plans,
+    Plan(String),
+    Delete(String),
+    Events,
+}
+
+pub struct Route {
+    operation: Operation,
+    scope: Option<&'static str>,
+}
+
+impl Route {
+    pub fn parse(method: &Method, path: &str) -> Option<Self> {
+        let (api, suffix) = if let Some(p) = path.strip_prefix("/api/v1/") {
+            (true, p)
+        } else {
+            (false, path.strip_prefix("/api/scanner/")?)
+        };
+        let suffix = percent_encoding::percent_decode_str(suffix)
+            .decode_utf8()
+            .ok()?;
+        let operation = match (method, suffix.as_ref()) {
+            (&Method::GET, "plans") => Operation::Plans,
+            (&Method::GET, "events") => Operation::Events,
+            (method, p) => {
+                let id = p.strip_prefix("plans/")?;
+                if id.is_empty() || id.contains('/') {
+                    return None;
+                }
+                match *method {
+                    Method::GET => Operation::Plan(id.to_owned()),
+                    Method::DELETE => Operation::Delete(id.to_owned()),
+                    _ => return None,
+                }
+            }
+        };
+        let scope =
+            api.then(|| scopes::required(method.as_str(), &format!("/api/v1/{suffix}"), false));
+        Some(Self { operation, scope })
+    }
+
+    pub fn handle(
+        &self,
+        path: &Path,
+        credential: Option<&str>,
+        query: &str,
+        origin: &str,
+    ) -> Option<Result<Reply, rusqlite::Error>> {
+        let token = credential
+            .and_then(|v| v.split_once(' '))
+            .filter(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer") && !token.is_empty())
+            .map(|(_, token)| token);
+        if self.scope.is_some() && token.is_none() {
+            return Some(Ok(Reply::detail(401, "需要 Bearer API token")));
+        }
+        if !path.is_file() {
+            return None;
+        }
+        let result = (|| -> rusqlite::Result<Option<Reply>> {
+            let mut db = nas_market_storage::open_wal(path)?;
+            // A deletion and its scope check see the same row state.
+            let behavior = if matches!(self.operation, Operation::Delete(_)) {
+                rusqlite::TransactionBehavior::Immediate
+            } else {
+                rusqlite::TransactionBehavior::Deferred
+            };
+            let tx = db.transaction_with_behavior(behavior)?;
+            if let Some(scope) = self.scope {
+                match authorize(&tx, token.unwrap_or_default(), scope)? {
+                    Some(Ok(())) => {}
+                    Some(Err(reply)) => return Ok(Some(reply)),
+                    None => return Ok(None),
+                }
+            }
+            let reply = match &self.operation {
+                Operation::Plans => {
+                    let mut stmt =
+                        tx.prepare("SELECT payload FROM scan_plans ORDER BY updated DESC")?;
+                    let mut items = Vec::new();
+                    for cell in stmt.query_map([], |r| r.get(0))? {
+                        let Some(item) = stored(cell?, true) else {
+                            return Ok(None);
+                        };
+                        items.push(item);
+                    }
+                    Some(Reply {
+                        code: 200,
+                        json: format!(r#"{{"items":[{}]}}"#, items.join(",")),
+                    })
+                }
+                Operation::Plan(id) => {
+                    let row = tx
+                        .query_row("SELECT payload FROM scan_plans WHERE id=?", [id], |r| {
+                            r.get(0)
+                        })
+                        .optional()?;
+                    match row {
+                        None => Some(Reply::detail(404, "记录不存在")),
+                        Some(cell) => stored(cell, true).map(|json| Reply { code: 200, json }),
+                    }
+                }
+                Operation::Delete(id) => {
+                    tx.execute("DELETE FROM scan_plans WHERE id=?", [id])?;
+                    Some(Reply {
+                        code: 200,
+                        json: r#"{"ok":true,"note":"既有监控保留创建时的方案版本"}"#.into(),
+                    })
+                }
+                Operation::Events => events(&tx, query, origin)?,
+            };
+            tx.commit()?;
+            Ok(reply)
+        })();
+        result.transpose()
+    }
+}
+
+fn authorize(
+    db: &Connection,
+    token: &str,
+    required: &str,
+) -> rusqlite::Result<Option<Result<(), Reply>>> {
+    let cell: Option<Value> = db
+        .query_row(
+            "SELECT scopes FROM scan_tokens WHERE digest=? AND revoked=0",
+            [gateway::owner(token)],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(cell) = cell else {
+        return Ok(Some(Err(Reply::detail(401, "Token 无效或已撤销"))));
+    };
+    let Some(encoded) = stored(cell, false) else {
+        return Ok(None);
+    };
+    // Old/custom scope shapes retain their original Python membership semantics in ASGI.
+    let Ok(grants) = serde_json::from_str::<Vec<String>>(&encoded) else {
+        return Ok(None);
+    };
+    Ok(Some(if grants.iter().any(|s| s == required) {
+        Ok(())
+    } else {
+        Err(Reply::detail(403, &format!("Token 缺少 {required} 权限")))
+    }))
+}
+
+fn quote(text: &str) -> String {
+    use std::fmt::Write;
+    let mut result = String::new();
+    for &b in text.as_bytes() {
+        match b {
+            b' ' => result.push('+'),
+            b'-' | b'_' | b'.' | b'~' => result.push(b as char),
+            b if b.is_ascii_alphanumeric() => result.push(b as char),
+            _ => {
+                let _ = write!(result, "%{b:02X}");
+            }
+        }
+    }
+    result
+}
+
+fn project(cell: Value, cursor: i64, origin: &str) -> Option<String> {
+    let raw = json_bytes(cell)?;
+    let mut item: IndexMap<String, Box<RawValue>> = serde_json::from_slice(&raw).ok()?;
+    item.insert(
+        "cursor".into(),
+        RawValue::from_string(cursor.to_string()).ok()?,
+    );
+    let field = |k: &str| match item.get(k) {
+        None => Some(String::new()),
+        Some(v) if v.get() == "null" => Some(String::new()),
+        Some(v) => serde_json::from_str::<String>(v.get()).ok(),
+    };
+    let symbol = field("symbol")?;
+    let period = field("period")?;
+    if !symbol.is_empty() && !period.is_empty() {
+        let mut link = format!(
+            "{origin}/chart?symbol={}&period={}",
+            quote(&symbol),
+            quote(&period)
+        );
+        if symbol.starts_with("US.") && period.ends_with('m') {
+            let mode = field("session_mode")?;
+            if matches!(mode.as_str(), "all" | "extended") {
+                link.push_str("&mode=");
+                link.push_str(&mode);
+            }
+        }
+        item.insert(
+            "chart_url".into(),
+            serde_json::value::to_raw_value(&link).ok()?,
+        );
+    }
+    stored(Value::Text(serde_json::to_string(&item).ok()?), true)
+}
+
+fn events(db: &Connection, raw: &str, origin: &str) -> rusqlite::Result<Option<Reply>> {
+    let fields: IndexMap<_, _> = form_urlencoded::parse(raw.as_bytes()).collect();
+    let param = |k: &str, default: &str| {
+        fields
+            .get(k)
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| default.to_owned())
+    };
+    let parse = |k: &str, d: &str| {
+        let v = param(k, d);
+        (v.len() <= 19).then(|| v.parse::<i64>().ok()).flatten()
+    };
+    let Some((after, limit)) = parse("after", "0").zip(parse("limit", "100")) else {
+        return Ok(None);
+    };
+    if after < 0 || !(1..=500).contains(&limit) {
+        return Ok(Some(Reply::detail(422, "分页无效")));
+    }
+    let mut predicates = vec!["cursor>?".to_owned()];
+    let mut params = vec![Value::Integer(after)];
+    for key in [
+        "monitor_id",
+        "symbol",
+        "market",
+        "period",
+        "plan_id",
+        "confirmation",
+    ] {
+        let value = param(key, "");
+        if value.is_empty() {
+            continue;
+        }
+        if key == "confirmation" && !matches!(value.as_str(), "confirmed" | "preview") {
+            return Ok(Some(Reply::detail(422, "确认状态无效")));
+        }
+        predicates.push(if matches!(key, "monitor_id" | "symbol") {
+            format!("{key}=?")
+        } else {
+            format!("json_extract(payload,'$.{key}')=?")
+        });
+        params.push(Value::Text(value));
+    }
+    params.push(Value::Integer(limit + 1));
+    let sql = format!(
+        "SELECT cursor,payload FROM scan_events WHERE {} ORDER BY cursor LIMIT ?",
+        predicates.join(" AND ")
+    );
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(params))?;
+    let mut items = Vec::new();
+    let mut next = after;
+    let mut more = false;
+    while let Some(row) = rows.next()? {
+        if items.len() == limit as usize {
+            more = true;
+            break;
+        }
+        next = row.get(0)?;
+        let Some(item) = project(row.get(1)?, next, origin) else {
+            return Ok(None);
+        };
+        items.push(item);
+    }
+    Ok(Some(Reply {
+        code: 200,
+        json: format!(
+            r#"{{"items":[{}],"next_cursor":{next},"has_more":{more}}}"#,
+            items.join(",")
+        ),
+    }))
+}
