@@ -8,6 +8,10 @@ type Engine={
  axis_project(price:number,base:number,mode:number,raw:boolean,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
  axis_unproject(y:number,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
  axis_absolute(logical:number,base:number,mode:number):number;
+ frame_queue_buffer(count:number):number;
+ frame_queue_merge(previous:number):number;
+ frame_queue_order():number;
+ frame_next(stage:number,level:number,pendingFull:boolean):number;
  pane_drag_unit(total:number,height:number):number;
  pane_drag_top(top:number,total:number,unit:number,delta:number):number;
  pane_touch_action(event:number,attached:boolean,tracking:boolean,visible:boolean,exit:boolean,onEnd:boolean):number;

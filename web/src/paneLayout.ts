@@ -1,3 +1,4 @@
+import {installFrameUpdates} from './frameUpdates';
 import {paneScrollBinder} from './paneScroll';
 import type {IChartApi} from 'lightweight-charts';
 import type {plotGeometry} from './plotGeometry';
@@ -31,6 +32,8 @@ export function installPaneLayout(chart:IChartApi,kernel:ReturnType<typeof plotG
  const f=dev?development:production;
  const host=(chart as unknown as Host)[f.widget], model=host[f.model];
  if(typeof host[f.adjust]!=='function'||typeof model[f.request]!=='function')throw Error('Unsupported chart pane layout host');
+
+ installFrameUpdates(host,model,kernel,dev);
 
  // The host dispatches both mouse and touch gestures through the same handler object.
  // Toggling resize support creates a new handler, even for an existing separator.

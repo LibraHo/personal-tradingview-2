@@ -222,6 +222,66 @@ async function checkPaneMomentum(charts){
  return cases;
 }
 
+async function checkFrameUpdates(charts){
+ const f=charts[0]._private__chartWidget?{
+  widget:'_private__chartWidget',model:'_private__model',pending:'_private__invalidateMask',full:'_internal_fullUpdate',send:'_private__invalidateHandler',
+  draw:'_private__drawImpl',sync:'_private__updateGui',autoScale:'_private__applyMomentaryAutoScale',timeScale:'_private__applyTimeScaleInvalidations',
+  axis:'_private__timeAxisWidget',update:'_internal_update',panes:'_private__paneWidgets',priceAxes:'_internal_updatePriceAxisWidgets',paint:'_internal_paint',
+  merge:'_internal_merge',level:'_private__globalLevel',dirty:'_private__invalidatedPanes',queue:'_private__timeScaleInvalidations',
+  kind:'_internal_type',value:'_internal_value',paneLevel:'_internal_level',auto:'_internal_autoScale',
+ }:{widget:'hv',model:'sn',pending:'aM',full:'ka',send:'gd',draw:'yM',sync:'OM',autoScale:'NM',timeScale:'FM',
+  axis:'vM',update:'Pt',panes:'nM',priceAxes:'hw',paint:'Rm',merge:'Ss',level:'ss',dirty:'ts',queue:'ns',kind:'ds',value:'Wt',paneLevel:'rs',auto:'hs'};
+ const hosts=charts.map(c=>c[f.widget]);
+ const types=hosts.map(host=>{
+  host[f.model][f.full]();return host[f.pending].constructor;
+ });
+ await new Promise(requestAnimationFrame);
+ const snapshot=mask=>[mask[f.level],[...mask[f.dirty]],[...mask[f.queue]].map(op=>[op[f.kind],op[f.value]])];
+ const ops=[[],[0],[1],[4],[2],[3],[5],[6],[5,6],[6,3,5]];
+ let count=0;
+ // Feed independent native and original chart instances the same redraw requests.
+ for(const a of ops)for(const b of ops){
+  const logs=hosts.map((host,i)=>{
+   const Mask=types[i],left=new Mask(1),right=new Mask(2);
+   left[f.dirty].set(0,{[f.paneLevel]:2,[f.auto]:true});
+   right[f.dirty].set(0,{[f.paneLevel]:1,[f.auto]:false});
+   right[f.dirty].set(1,{[f.paneLevel]:3});
+   for(const [mask,actions] of [[left,a],[right,b]]){
+    actions.forEach((kind,j)=>mask[f.queue].push({[f.kind]:kind,[f.value]:10*kind+j}));
+   }
+   host[f.pending]=null;
+   host[f.model][f.send](left);host[f.model][f.send](right);
+   const result=snapshot(host[f.pending]);host[f.pending]=null;
+   return result;
+  });
+  if(JSON.stringify(logs[0])!==JSON.stringify(logs[1]))throw Error('time update order '+JSON.stringify([a,b,logs]));
+  count++;
+ }
+ for(const level of [0,1,2,3])for(const deferred of [null,1,2,3]){
+  const logs=hosts.map((host,i)=>{
+   const Mask=types[i],mask=new Mask(level),pending=deferred===null?null:new Mask(deferred);
+   const undo=[],log=[];
+   function replace(obj,key,fn){const old=obj[key];obj[key]=fn;undo.push(()=>{obj[key]=old})}
+   const name=m=>m===mask?'original':'deferred';
+   try{
+    host[f.pending]=null;
+    replace(host,f.sync,()=>log.push('sync'));
+    replace(host,f.autoScale,m=>log.push(['autoscale',name(m)]));
+    replace(host,f.timeScale,(m,t)=>log.push(['timescale',name(m),t]));
+    replace(host[f.axis],f.update,()=>{log.push('axis');host[f.pending]=pending});
+    for(const [index,pane] of host[f.panes].entries())replace(pane,f.priceAxes,()=>log.push(['price',index]));
+    replace(host,f.paint,m=>log.push(['paint',name(m)]));
+    host[f.draw](mask,375);
+    return [...log,host[f.pending]===null];
+   }finally{undo.reverse().forEach(fn=>fn());host[f.pending]=null}
+  });
+  if(JSON.stringify(logs[0])!==JSON.stringify(logs[1]))throw Error('deferred frame '+JSON.stringify([level,deferred,logs]));
+  count++;
+ }
+ await new Promise(requestAnimationFrame);
+ return count;
+}
+
 async function checkPaneTracking(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{widget:'_private__chartWidget',panes:'_private__paneWidgets',model:'_private__model',
@@ -431,7 +491,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
+  return steps.length+await checkFrameUpdates(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
