@@ -23,7 +23,7 @@ from .scan_calendar import TradingCalendar
 from .scan_session_data import extended_bars, session_values, us_segments
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows, market_segments
-from nasmarket_scan_native import ScanScope, scan_watchlists, scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
+from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
 from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot, job_summary
 
@@ -1046,94 +1046,14 @@ class ScanService:
     def finish_monitor(self, job):
         now = time.time()
         with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT payload FROM scan_monitors WHERE id=?',(job['monitor_id'],)).fetchone()
-            if not row:
-                return
-            current=json.loads(row[0])
-            current.update(last_job=job['id'], last_run=now, last_status=job['status'], updated=now,
-                           last_error=job.get('error') or (str(len(job.get('failures', []))) + ' 个标的数据失败' if job.get('failures') else None))
-            if job['status'] == 'completed':
-                current['last_success'] = now
-            current['next_run'] = schedule_slot(current['schedule'], now, upcoming=True) if current.get('schedule') else now + current['interval_seconds']
-            if validity_status(current, now) != 'active':
-                stop_monitor(current)
-            db.execute('UPDATE scan_monitors SET payload=?,updated=? WHERE id=?',(dump(current),now,job['monitor_id']))
+            scan_finish_monitor(db, job, now, schedule_slot, dump)
 
     def record(self,m,p,row,values,coverage_start=None,*,interval_window=None,evaluated=(),job_id=None):
         """Checkpoint and unique event insertion commit together; retries are idempotent."""
         with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            if self.monitor_deleted(db,m['id']):
-                return False
-            stored = db.execute('SELECT payload FROM scan_monitors WHERE id=?', (m['id'],)).fetchone()
-            if stored:
-                current = json.loads(stored[0])
-                if (not current.get('enabled', True) or current.get('plan_id', p['id']) != p['id'] or
-                    current.get('plan_version', p['version']) != p['version'] or current.get('validity_revision') != m.get('validity_revision')):
-                    return False
-                m = {**m, **current}
-            if validity_status(m, time.time()) != 'active':
-                return False
-            triggered = None
-            old=db.execute('SELECT payload FROM scan_checkpoints WHERE monitor_id=? AND symbol=? AND period=?',(m['id'],row['symbol'],row['period'])).fetchone()
-            state=json.loads(old[0]) if old else {'time':0,'matched':False,'confirmed':False}
-            if state.get('market_feed', '') != self.feed_identity() or state.get('plan_id', p['id']) != p['id'] or state.get('plan_version', p['version']) != p['version']:
-                old=None
-                state={'time':0,'matched':False,'confirmed':False}
-            if old and (coverage_start if coverage_start is not None else values[0]['time'])>state['time'] and state['time']:
-                # Expose bounded recovery rather than silently claiming full backfill.
-                raise ValueError('恢复检查点早于当前可用历史窗口；存在信号缺口，需要补充历史数据后重试')
-            # A polling window may end between two checks. On the next allowed
-            # check, finish the previous window using confirmed candles only.
-            prior = state.get('interval_window')
-            if interval_window and prior and prior[1] <= interval_window[0] and prior[1] > m.get('interval_changed_at',0):
-                values = [v for v in evaluated if v['confirmed'] and prior[0] < v['close_time'] <= prior[1]] + values
-            if not old and m.get('backfill'):values=values[-50:]
-            reason = '没有新的有效 K 线'
-            for v in values:
-                if not v['valid'] or v['time']<state['time']: continue
-                if v['time']==state['time'] and state.get('confirmed'): continue
-                after_activation=v['close_time']>=m['activated_at']
-                eligible=m.get('backfill',False) or after_activation or (v['confirmed'] and v['close_time']==row.get('review_close'))
-                new_match=v['match'] and (not state['matched'] or (m.get('event_mode')=='each_bar' and v['time']>state['time']) or (v['time']==state['time'] and v['confirmed'] and not state.get('confirmed')))
-                if not v['match']:
-                    reason = '未满足监控条件'
-                elif not eligible:
-                    reason = '信号早于监控启用时间'
-                else:
-                    reason = '持续命中，未形成新的触发事件'
-                if eligible and new_match:
-                    detected_at = time.time()
-                    if validity_status(m, detected_at) != 'active':
-                        triggered = False
-                        break
-                    identity=f"{m['id']}:{p['id']}:{p['version']}:{row['symbol']}:{row['period']}:{v['time']}:{v['confirmed']}"
-                    eid=hashlib.sha256(identity.encode()).hexdigest()
-                    event={**row,**v,'status':'matched','event_id':eid,'monitor_id':m['id'],'plan_id':p['id'],'plan_version':p['version'],
-                        'conditions':p['rules'],'monitor_name':m.get('name') or p.get('name'),'detected_at':detected_at,'confirmation':'confirmed' if v['confirmed'] else 'preview',
-                        'delivery_kind':'delayed' if time.time()-v['close_time']>max(m['interval_seconds']*2,180) else 'realtime',
-                        'chart_url':event_chart_url(row['symbol'],row['period'],row.get('session_mode'))}
-                    inserted=db.execute('INSERT OR IGNORE INTO scan_events(event_id,monitor_id,symbol,payload) VALUES(?,?,?,?)',(eid,m['id'],row['symbol'],dump(event))).rowcount
-                    if inserted and job_id:
-                        cursor = db.execute('SELECT cursor FROM scan_events WHERE event_id=?',(eid,)).fetchone()[0]
-                        skip = queue_scan_signal(db, event, cursor)
-                        db.execute('INSERT INTO scan_run_signals VALUES(?,?,?)',(eid,job_id,skip))
-                    if inserted and (m.get('validity') or {}).get('mode') == 'once':
-                        triggered = v
-                        if stored:
-                            stop_monitor(current)
-                            current.update(triggered_event_id=eid, triggered_at=detected_at, updated=detected_at)
-                            db.execute('UPDATE scan_monitors SET payload=?,updated=? WHERE id=?',(dump(current), detected_at, m['id']))
-                state={'market_feed':self.feed_identity(),'time':v['time'],'matched':v['match'],'confirmed':v['confirmed'],'plan_id':p['id'],'plan_version':p['version']}
-                if triggered:
-                    break
-            if job_id:
-                row['signal_note'] = reason
-            if interval_window:
-                state.update(interval_window=interval_window,market_feed=self.feed_identity(),plan_id=p['id'],plan_version=p['version'])
-            db.execute('INSERT OR REPLACE INTO scan_checkpoints VALUES(?,?,?,?)',(m['id'],row['symbol'],row['period'],dump(state)))
-            return triggered
+            return scan_record_signals(db, m, p, row, values, coverage_start, interval_window,
+                                       evaluated, job_id, self.feed_identity, time.time, dump,
+                                       event_chart_url, queue_scan_signal)
 
     @staticmethod
     def monitor_record(p, body):
