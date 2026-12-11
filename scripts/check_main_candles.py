@@ -11,7 +11,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 import websockets
 
@@ -55,15 +56,16 @@ def browser_page(url, flags):
                 port = probe.getsockname()[1]
             args = [binary, '--headless', '--disable-dev-shm-usage', '--no-proxy-server',
                     '--disable-background-networking', '--remote-debugging-address=127.0.0.1',
-                    f'--remote-debugging-port={port}', '--user-data-dir='+profile, *flags, url]
+                    f'--remote-debugging-port={port}', '--user-data-dir='+profile, *flags, 'about:blank']
             with process(args) as child:
-                def debugger():
-                    with urlopen(f'http://127.0.0.1:{port}/json/list', timeout=2) as res:
-                        return next(page['webSocketDebuggerUrl'] for page in json.load(res)
-                                    if page.get('type') == 'page' and page.get('url') == url)
                 try:
-                    endpoint = wait_until(debugger, child)
-                except (TimeoutError, RuntimeError) as exc:
+                    # A slow initial page load can keep its target URL blank. Wait
+                    # for the browser, then create and attach to our own tab by ID.
+                    wait_until(lambda: urlopen(f'http://127.0.0.1:{port}/json/version', timeout=2).close(), child)
+                    request = Request(f'http://127.0.0.1:{port}/json/new?'+quote(url, safe=''), method='PUT')
+                    with urlopen(request, timeout=15) as res:
+                        endpoint = json.load(res)['webSocketDebuggerUrl']
+                except (OSError, RuntimeError) as exc:
                     failures.append(str(exc))
                     continue
                 yield endpoint

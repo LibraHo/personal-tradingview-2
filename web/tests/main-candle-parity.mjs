@@ -958,6 +958,54 @@ async function checkTimeline(module,geometry){
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
+function checkChartListeners(module){
+ const hosts=[document.createElement('div'),document.createElement('div')];
+ hosts.forEach(h=>document.body.append(h));
+ const charts=[createChart(hosts[0],{width:240,height:120}),createMarketChart(hosts[1],module,{width:240,height:120})];
+ const dev='_private__chartWidget' in charts[0];
+ const f=dev?{sub:'_internal_subscribe',unsub:'_internal_unsubscribe',all:'_internal_unsubscribeAll',fire:'_internal_fire',has:'_internal_hasListeners',drop:'_internal_destroy',cb:'_internal_callback',once:'_internal_singleshot'}:
+  {sub:'i',unsub:'_',all:'u',fire:'p',has:'v',drop:'m',cb:'h',once:'o'};
+ const channels=dev?['_private__clickedDelegate','_private__dblClickedDelegate','_private__crosshairMovedDelegate','_private__timeRangeChanged','_private__logicalRangeChanged','_private__sizeChanged']:['lb','ob','_b','nb','Qu','Nw'];
+ let count=0;
+ try {
+  for(const [n,key] of channels.entries()){
+   function exercise(chart){
+    const host=n<3?chart:chart.timeScale(),d=host[key],out=[],events=[],owner={};
+    const snap=()=>out.push([d[f.has](),events.splice(0)]);
+    const log=name=>function(...args){events.push([name,arguments.length,this[f.cb] instanceof Function,...args])};
+    const a=log('a'),b=log('b'),extra=log('extra');
+    const nested=function(v){
+      events.push(['nested',v]);
+      d[f.unsub](a);
+      d[f.sub](extra,owner,false);
+      d[f.fire]('inner');
+    };
+    d[f.sub](nested,null,true);
+    d[f.sub](a,owner,false);d[f.sub](a,owner,false);d[f.sub](b,null,false);
+    d[f.fire]('outer',2,3);snap();
+    d[f.all](owner);d[f.fire]('after');snap();
+    let original;
+    function mutate(){original=this;this[f.cb]=extra;this[f.once]=true}
+    d[f.sub](mutate,owner);d[f.fire]('expose');snap();
+    d[f.unsub](mutate);d[f.fire]('modified');snap();
+    d[f.fire]('no repeat');snap();
+    d[f.sub](function(){throw Error('fixture')},owner,true);
+    try{d[f.fire]('error')}catch(e){events.push(e.message)}snap();
+    d[f.fire]('recovered');snap();
+    d[f.drop]();snap();
+    d[f.sub](a);d[f.sub](a);d[f.unsub](a);d[f.fire]('one duplicate');snap();
+    d[f.all](undefined);snap();
+    if(!original)throw Error('missing listener receiver');
+    return out;
+   }
+   const ref=exercise(charts[0]),current=exercise(charts[1]);
+   if(JSON.stringify(ref)!==JSON.stringify(current))throw Error('subscription replay '+key+' '+JSON.stringify([ref,current]));
+   count+=ref.length;
+  }
+ }finally{charts.forEach(c=>c.remove());hosts.forEach(h=>h.remove())}
+ return count;
+}
+
 function checkTimeLabelCache(module){
  const containers=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const charts=[createChart(containers[0],{width:300,height:120}),createMarketChart(containers[1],module,{width:300,height:120})];
@@ -1067,7 +1115,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
+  let comparisons=checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));

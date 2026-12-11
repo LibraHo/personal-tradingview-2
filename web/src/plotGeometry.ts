@@ -1,5 +1,12 @@
 type Engine={
  memory:WebAssembly.Memory;
+ listeners_create():number;
+ listeners_add(channel:number,token:number):void;
+ listeners_snapshot(channel:number):number;
+ listeners_selection(count:number):number;
+ listeners_remove(channel:number,onlyFirst:boolean):number;
+ listeners_removed():number;
+ listeners_drop(channel:number):void;
  autoscale_log_digits(diff:number,log:number):number;
  autoscale_sources(count:number):number;
  autoscale_bounds(mode:number,edgeAbove:number,edgeBelow:number):void;

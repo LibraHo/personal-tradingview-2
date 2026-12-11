@@ -1,4 +1,5 @@
 import {chartCalendar} from './chartCalendar';
+import {installChartListeners} from './chartListeners';
 import {installChartSeries} from './chartSeries';
 import {installTimeline} from './chartTimeline';
 import {installPaneLayout} from './paneLayout';
@@ -33,6 +34,7 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
  const axis=marketTimeAxis(module);
  const chart=createChartEx<Time,typeof axis>(element,axis,{...options,
   localization:{dateFormat:"dd MMM 'yy",...options.localization}});
+ installChartListeners(chart,plotGeometry(module),'_private__timeScale' in chart.timeScale());
  installTimeline(chart,module,axis,(time:Parameters<typeof axis.key>[0])=>Number(axis.key(time)),'_private__timeScale' in chart.timeScale());
  installChartSeries(chart,module,'_private__timeScale' in chart.timeScale());
  installTickSelection(chart,module,axis);
