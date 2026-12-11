@@ -23,7 +23,7 @@ from .scan_calendar import TradingCalendar
 from .scan_session_data import extended_bars, session_values, us_segments
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows, market_segments
-from nasmarket_scan_native import scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
+from nasmarket_scan_native import ScanScope, scan_watchlists, scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
 from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot, job_summary
 
@@ -306,95 +306,35 @@ class ScanService:
 
     def watchlists(self, market=None):
         if market is not None and market not in ("US","CN"):raise ValueError("市场须为 US 或 CN")
-        requested_market = market
-        names = {}
-        markets = (market,) if market else ('CN','US')
         feed = getattr(self.main, 'market_data', None)
         with self.db() as db:
-            row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
-            tables = {value[0] for value in db.execute(
-                "SELECT name FROM sqlite_master WHERE name IN ('radar_cache','scan_symbol_labels')")}
-            for scope in markets:
-                pattern = 'US.*' if scope == 'US' else 'S[HZ].*'
-                for capability in ('catalog', 'names'):
-                    reader = select_feed(feed, scope, capability)
-                    source = reader.provider.source_id if reader else 'opend'
-                    if source == 'opend' and capability == 'names':
-                        names.update(db.execute('SELECT symbol,name FROM symbol_names WHERE symbol GLOB ?', (pattern,)))
-                    elif source == 'opend' and 'radar_cache' in tables:
-                        for cached in db.execute("SELECT payload FROM radar_cache WHERE key LIKE ?", ('catalog:'+scope+':%',)):
-                            names.update((item['symbol'], item['name']) for item in json.loads(cached[0]).get('rows',[]) if item.get('name'))
-                    elif 'scan_symbol_labels' in tables:
-                        names.update(db.execute(
-                            'SELECT symbol,name FROM scan_symbol_labels WHERE source=? AND capability=? AND symbol GLOB ?',
-                            (source, capability, pattern)))
-        ws=json.loads(row[0]) if row else {}
-        groups=[]
-        for market,v in ws.get('markets',{'US':ws}).items():
-            if requested_market and market!=requested_market:continue
-            for g in v.get('groups',[]):
-                groups.append({**g,'id':market+':'+g['id'],'market':market})
-        return {'groups':groups,'names':names}
+            return scan_watchlists(db, market, feed, select_feed)
 
     async def resolve(self, scope, cached_names_only=False, snapshot=None, market_available=None, frozen_boards=None):
-        market=scope.get('market')
-        watch=self.watchlists(market); groups=snapshot['selected_groups'] if snapshot else watch['groups']; result={}
-        def in_market(code):return not market or (code.startswith('US.') if market=='US' else code.startswith(('SH.','SZ.')))
-        def add(code,group='',name=''):
-            if not SYMBOL.fullmatch(code): raise ValueError('标的代码无效：'+code)
-            if not in_market(code):return
-            r=result.setdefault(code,{'symbol':code,'name':name or watch['names'].get(code,code),'groups':[]})
-            if group and group not in r['groups']: r['groups'].append(group)
-        kind=scope.get('kind','all')
-        if kind in ('all','groups','favorites'):
-            for g in groups:
-                if kind=='groups' and g['id'] not in scope.get('groups',[]): continue
-                if kind=='favorites' and not g['id'].endswith(':radar-favorites'): continue
-                for code in g.get('symbols',[]): add(code,g['name'])
-        elif kind=='symbols':
-            for code in scope.get('symbols',[]):
-                if not in_market(code):raise ValueError('所选代码不属于当前市场：'+code)
-                add(code)
-                for g in groups:
-                    if code in g.get('symbols',[]): add(code,g['name'])
-        elif kind=='members':
-            for board in scope.get('symbols',[]):
-                if not in_market(board):raise ValueError('所选板块不属于当前市场：'+board)
-                if frozen_boards is not None and board in frozen_boards:
-                    rows=frozen_boards[board]
-                else:
-                    if market_available and not await market_available(market_of(board)):
-                        continue
-                    members=await asyncio.to_thread(self.radar.members,board)
-                    if members.get('stale'): raise ValueError('板块成分目录过期')
-                    rows=members['rows']
-                    if frozen_boards is not None:
-                        frozen_boards[board]=[{'symbol':r['symbol'],'name':r['name']} for r in rows]
-                for r in rows: add(r['symbol'],board,r['name'])
-        else: raise ValueError('扫描范围无效')
-        if not result and not market_available: raise ValueError('扫描范围为空')
-        if len(result)>10000: raise ValueError('扫描范围超过 10000')
-        if cached_names_only:
-            return list(result.values())
-        feed = getattr(self.main, 'market_data', None)
-        missing = [code for code, row in result.items() if row['name'] == code]
-        for scope in ('CN', 'US'):
-            codes = [code for code in missing if code.startswith('US.') == (scope == 'US')]
-            if not codes:
+        watch = self.watchlists(scope.get('market'))
+        targets = ScanScope(scope, watch, snapshot, SYMBOL)
+        for board in targets.boards:
+            if targets.restore(board, frozen_boards):
                 continue
-            reader = select_feed(feed, scope, 'names')
+            if market_available and not await market_available(market_of(board)):
+                continue
+            members = await asyncio.to_thread(self.radar.members, board)
+            targets.received(board, members, frozen_boards)
+        targets.check(bool(market_available))
+        if cached_names_only:
+            return targets.rows()
+        feed = getattr(self.main, 'market_data', None)
+        for market, batches in targets.missing():
+            reader = select_feed(feed, market, 'names')
             provider = reader.provider if reader else getattr(self.main, 'bridge', None)
             names_reader = getattr(provider, 'names', None)
             if names_reader:
-                for start in range(0, len(codes), 100):
-                    batch = codes[start:start+100]
+                for batch in batches:
                     received = await asyncio.to_thread(names_reader, batch)
-                    names = {code: received[code] for code in batch if received.get(code)}
+                    names = targets.labels(batch, received)
                     if reader and provider.source_id != 'opend':
                         await asyncio.to_thread(save_labels, self.db, provider.source_id, 'names', names)
-                    for code, name in names.items():
-                        result[code]['name'] = name
-        return list(result.values())
+        return targets.rows()
 
     def launch(self,coro):
         t=asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard)

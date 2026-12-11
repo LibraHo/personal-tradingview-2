@@ -1,0 +1,375 @@
+//! Discover ordered scan targets, including user groups and optional board membership snapshots.
+use crate::order_preview::get;
+use pyo3::{
+    exceptions::PyValueError,
+    prelude::*,
+    types::{PyDict, PyList},
+};
+
+#[pyfunction]
+pub fn scan_watchlists<'py>(
+    py: Python<'py>,
+    db: &Bound<'py, PyAny>,
+    market: &Bound<'py, PyAny>,
+    feed: &Bound<'py, PyAny>,
+    select: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let scopes = if market.is_none() {
+        vec!["CN", "US"]
+    } else if market.eq("US")? {
+        vec!["US"]
+    } else if market.eq("CN")? {
+        vec!["CN"]
+    } else {
+        return Err(PyValueError::new_err("市场须为 US 或 CN"));
+    };
+    let row = db
+        .call_method1(
+            "execute",
+            ("SELECT value FROM settings WHERE key='workspace'",),
+        )?
+        .call_method0("fetchone")?;
+    let tables: Vec<String> = db
+        .call_method1(
+            "execute",
+            ("SELECT name FROM sqlite_master WHERE name IN ('radar_cache','scan_symbol_labels')",),
+        )?
+        .try_iter()?
+        .map(|v| v?.get_item(0)?.extract())
+        .collect::<PyResult<_>>()?;
+    let names = PyDict::new(py);
+    let json = py.import("json")?;
+    for scope in scopes {
+        let pattern = if scope == "US" { "US.*" } else { "S[HZ].*" };
+        for feature in ["catalog", "names"] {
+            let reader = select.call1((feed, scope, feature))?;
+            let source = if reader.is_truthy()? {
+                reader
+                    .getattr("provider")?
+                    .getattr("source_id")?
+                    .extract::<String>()?
+            } else {
+                "opend".into()
+            };
+            if source == "opend" && feature == "names" {
+                names.call_method1(
+                    "update",
+                    (db.call_method1(
+                        "execute",
+                        (
+                            "SELECT symbol,name FROM symbol_names WHERE symbol GLOB ?",
+                            (pattern,),
+                        ),
+                    )?,),
+                )?;
+            } else if source == "opend" && tables.iter().any(|t| t == "radar_cache") {
+                for cache in db
+                    .call_method1(
+                        "execute",
+                        (
+                            "SELECT payload FROM radar_cache WHERE key LIKE ?",
+                            (format!("catalog:{scope}:%"),),
+                        ),
+                    )?
+                    .try_iter()?
+                {
+                    let content = json.call_method1("loads", (cache?.get_item(0)?,))?;
+                    for item in content
+                        .call_method1("get", ("rows", PyList::empty(py)))?
+                        .try_iter()?
+                    {
+                        let item = item?;
+                        let name = get(&item, "name")?;
+                        if name.is_truthy()? {
+                            names.set_item(item.get_item("symbol")?, name)?;
+                        }
+                    }
+                }
+            } else if tables.iter().any(|t| t == "scan_symbol_labels") {
+                names.call_method1("update",(db.call_method1("execute",("SELECT symbol,name FROM scan_symbol_labels WHERE source=? AND capability=? AND symbol GLOB ?",(source,feature,pattern)))?,))?;
+            }
+        }
+    }
+    let workspace = if row.is_truthy()? {
+        json.call_method1("loads", (row.get_item(0)?,))?
+    } else {
+        PyDict::new(py).into_any()
+    };
+    let old = PyDict::new(py);
+    old.set_item("US", &workspace)?;
+    let markets = workspace.call_method1("get", ("markets", old))?;
+    let groups = PyList::empty(py);
+    for entry in markets.call_method0("items")?.try_iter()? {
+        let entry = entry?;
+        let key = entry.get_item(0)?;
+        if market.is_truthy()? && !market.eq(&key)? {
+            continue;
+        }
+        for g in entry
+            .get_item(1)?
+            .call_method1("get", ("groups", PyList::empty(py)))?
+            .try_iter()?
+        {
+            let g = g?;
+            let group = PyDict::new(py);
+            group.call_method1("update", (&g,))?;
+            group.set_item("id", key.add(":")?.add(g.get_item("id")?)?)?;
+            group.set_item("market", &key)?;
+            groups.append(group)?;
+        }
+    }
+    let out = PyDict::new(py);
+    out.set_item("groups", groups)?;
+    out.set_item("names", names)?;
+    Ok(out)
+}
+
+#[pyclass]
+pub struct ScanScope {
+    result: Py<PyDict>,
+    market: Py<PyAny>,
+    names: Py<PyAny>,
+    symbols: Py<PyAny>,
+    #[pyo3(get)]
+    boards: Py<PyAny>,
+}
+impl ScanScope {
+    fn in_market(&self, code: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let market = self.market.bind(code.py());
+        if !market.is_truthy()? {
+            return Ok(true);
+        }
+        if market.eq("US")? {
+            code.call_method1("startswith", ("US.",))?.is_truthy()
+        } else {
+            code.call_method1("startswith", (("SH.", "SZ."),))?
+                .is_truthy()
+        }
+    }
+    fn add(
+        &self,
+        code: &Bound<'_, PyAny>,
+        group: Option<&Bound<'_, PyAny>>,
+        name: Option<Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let py = code.py();
+        if !self
+            .symbols
+            .bind(py)
+            .call_method1("fullmatch", (code,))?
+            .is_truthy()?
+        {
+            return Err(PyValueError::new_err(format!("标的代码无效：{code}")));
+        }
+        if !self.in_market(code)? {
+            return Ok(());
+        }
+        let result = self.result.bind(py);
+        let row = if let Some(r) = result.get_item(code)? {
+            r
+        } else {
+            let row = PyDict::new(py);
+            row.set_item("symbol", code)?;
+            let name = match name {
+                Some(n) if n.is_truthy()? => n,
+                _ => self.names.bind(py).call_method1("get", (code, code))?,
+            };
+            row.set_item("name", name)?;
+            row.set_item("groups", PyList::empty(py))?;
+            result.set_item(code, &row)?;
+            row.into_any()
+        };
+        if let Some(g) = group {
+            let list = row.get_item("groups")?;
+            if g.is_truthy()? && !list.contains(g)? {
+                list.call_method1("append", (g,))?;
+            }
+        }
+        Ok(())
+    }
+    fn add_members(&self, rows: &Bound<'_, PyAny>, board: &Bound<'_, PyAny>) -> PyResult<()> {
+        for row in rows.try_iter()? {
+            let row = row?;
+            self.add(
+                &row.get_item("symbol")?,
+                Some(board),
+                Some(row.get_item("name")?),
+            )?;
+        }
+        Ok(())
+    }
+}
+#[pymethods]
+impl ScanScope {
+    #[new]
+    fn new<'py>(
+        py: Python<'py>,
+        scope: &Bound<'py, PyAny>,
+        watch: &Bound<'py, PyAny>,
+        snapshot: &Bound<'py, PyAny>,
+        symbols: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let groups = if snapshot.is_truthy()? {
+            snapshot.get_item("selected_groups")?
+        } else {
+            watch.get_item("groups")?
+        };
+        let mut state = Self {
+            market: get(scope, "market")?.unbind(),
+            names: watch.get_item("names")?.unbind(),
+            result: PyDict::new(py).unbind(),
+            boards: PyList::empty(py).into_any().unbind(),
+            symbols,
+        };
+        let kind = scope.call_method1("get", ("kind", "all"))?;
+        if kind.eq("all")? || kind.eq("groups")? || kind.eq("favorites")? {
+            for g in groups.try_iter()? {
+                let g = g?;
+                if kind.eq("groups")?
+                    && !scope
+                        .call_method1("get", ("groups", PyList::empty(py)))?
+                        .contains(g.get_item("id")?)?
+                {
+                    continue;
+                }
+                if kind.eq("favorites")?
+                    && !g
+                        .get_item("id")?
+                        .call_method1("endswith", (":radar-favorites",))?
+                        .is_truthy()?
+                {
+                    continue;
+                }
+                for code in g
+                    .call_method1("get", ("symbols", PyList::empty(py)))?
+                    .try_iter()?
+                {
+                    state.add(&code?, Some(&g.get_item("name")?), None)?;
+                }
+            }
+        } else if kind.eq("symbols")? {
+            for code in scope
+                .call_method1("get", ("symbols", PyList::empty(py)))?
+                .try_iter()?
+            {
+                let code = code?;
+                if !state.in_market(&code)? {
+                    return Err(PyValueError::new_err(format!(
+                        "所选代码不属于当前市场：{code}"
+                    )));
+                }
+                state.add(&code, None, None)?;
+                for g in groups.try_iter()? {
+                    let g = g?;
+                    if g.call_method1("get", ("symbols", PyList::empty(py)))?
+                        .contains(&code)?
+                    {
+                        state.add(&code, Some(&g.get_item("name")?), None)?;
+                    }
+                }
+            }
+        } else if kind.eq("members")? {
+            state.boards = scope
+                .call_method1("get", ("symbols", PyList::empty(py)))?
+                .unbind();
+        } else {
+            return Err(PyValueError::new_err("扫描范围无效"));
+        }
+        Ok(state)
+    }
+    fn restore(&self, board: &Bound<'_, PyAny>, frozen: &Bound<'_, PyAny>) -> PyResult<bool> {
+        if !self.in_market(board)? {
+            return Err(PyValueError::new_err(format!(
+                "所选板块不属于当前市场：{board}"
+            )));
+        }
+        if !frozen.is_none() && frozen.contains(board)? {
+            self.add_members(&frozen.get_item(board)?, board)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn received(
+        &self,
+        board: &Bound<'_, PyAny>,
+        members: &Bound<'_, PyAny>,
+        frozen: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        if get(members, "stale")?.is_truthy()? {
+            return Err(PyValueError::new_err("板块成分目录过期"));
+        }
+        let rows = members.get_item("rows")?;
+        if !frozen.is_none() {
+            let reduced = PyList::empty(board.py());
+            for row in rows.try_iter()? {
+                let row = row?;
+                let r = PyDict::new(board.py());
+                for k in ["symbol", "name"] {
+                    r.set_item(k, row.get_item(k)?)?;
+                }
+                reduced.append(r)?;
+            }
+            frozen.set_item(board, reduced)?;
+        }
+        self.add_members(&rows, board)
+    }
+    fn check(&self, py: Python<'_>, allow_empty: bool) -> PyResult<()> {
+        let n = self.result.bind(py).len();
+        if n == 0 && !allow_empty {
+            return Err(PyValueError::new_err("扫描范围为空"));
+        }
+        if n > 10000 {
+            return Err(PyValueError::new_err("扫描范围超过 10000"));
+        }
+        Ok(())
+    }
+    fn missing<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let out = PyList::empty(py);
+        for (market, us) in [("CN", false), ("US", true)] {
+            let batches = PyList::empty(py);
+            let mut batch = PyList::empty(py);
+            for (code, row) in self.result.bind(py).iter() {
+                if !row.get_item("name")?.eq(&code)?
+                    || code.call_method1("startswith", ("US.",))?.is_truthy()? != us
+                {
+                    continue;
+                }
+                batch.append(code)?;
+                if batch.len() == 100 {
+                    batches.append(batch)?;
+                    batch = PyList::empty(py);
+                }
+            }
+            if !batch.is_empty() {
+                batches.append(batch)?;
+            }
+            if !batches.is_empty() {
+                out.append((market, batches))?;
+            }
+        }
+        Ok(out)
+    }
+    fn labels<'py>(
+        &self,
+        batch: &Bound<'py, PyAny>,
+        received: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let names = PyDict::new(batch.py());
+        for code in batch.try_iter()? {
+            let code = code?;
+            if received.call_method1("get", (&code,))?.is_truthy()? {
+                let name = received.get_item(&code)?;
+                names.set_item(&code, &name)?;
+                self.result
+                    .bind(batch.py())
+                    .as_any()
+                    .get_item(code)?
+                    .set_item("name", name)?;
+            }
+        }
+        Ok(names)
+    }
+    fn rows<'py>(&self, py: Python<'py>) -> Bound<'py, PyList> {
+        self.result.bind(py).values()
+    }
+}

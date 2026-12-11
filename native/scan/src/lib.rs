@@ -64,6 +64,7 @@ mod scan_evaluate;
 mod scan_history_rows;
 mod scan_operand;
 mod scan_plan;
+mod scan_scope;
 mod scoped_api;
 mod settings;
 mod sixpulse;
@@ -394,6 +395,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(aroon, module)?)?;
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
+    module.add_class::<scan_scope::ScanScope>()?;
+    module.add_function(wrap_pyfunction!(scan_scope::scan_watchlists, module)?)?;
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_evaluate, module)?)?;
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_compare_point, module)?)?;
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_compare_exact, module)?)?;
