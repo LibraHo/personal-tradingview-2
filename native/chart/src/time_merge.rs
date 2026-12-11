@@ -98,3 +98,136 @@ pub extern "C" fn compact_start() -> u32 {
 pub extern "C" fn compact_count() -> usize {
     MERGE.with_borrow(|m| m.retained.len())
 }
+
+/// For bulk data replacement, the browser owns custom plot-row objects. The engine
+/// maps each new row to a shared time group and orders the final groups once.
+#[derive(Default)]
+struct BatchGroups {
+    prior: Vec<f64>,
+    // A custom series callback may synchronously load another series on this chart.
+    batches: Vec<std::collections::HashMap<u64, u32>>,
+    order: Vec<u32>,
+}
+thread_local! { static GROUPS: RefCell<BatchGroups> = RefCell::default(); }
+
+#[no_mangle]
+pub extern "C" fn group_prior(size: usize) -> *mut f64 {
+    GROUPS.with_borrow_mut(|g| {
+        g.prior.resize(size, 0.);
+        g.prior.as_mut_ptr()
+    })
+}
+fn map_key(x: f64) -> u64 {
+    if x == 0. {
+        0
+    } else if x.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        x.to_bits()
+    }
+}
+#[no_mangle]
+pub extern "C" fn group_begin(capacity: usize) {
+    GROUPS.with_borrow_mut(|g| {
+        let mut batch = std::collections::HashMap::with_capacity(capacity + g.prior.len());
+        for (i, &t) in g.prior.iter().enumerate() {
+            batch.insert(map_key(t), i as u32);
+        }
+        g.batches.push(batch);
+    })
+}
+#[no_mangle]
+pub extern "C" fn group_position(stamp: f64) -> u32 {
+    GROUPS.with_borrow_mut(|g| {
+        let batch = g.batches.last_mut().unwrap();
+        let next = batch.len() as u32;
+        *batch.entry(map_key(stamp)).or_insert(next)
+    })
+}
+#[no_mangle]
+pub extern "C" fn group_end() {
+    GROUPS.with_borrow_mut(|g| g.batches.pop());
+}
+#[no_mangle]
+pub extern "C" fn group_order() -> *const u32 {
+    GROUPS.with_borrow_mut(|g| {
+        g.order.clear();
+        g.order.extend(0..g.prior.len() as u32);
+        g.order.sort_by(|&a, &b| {
+            g.prior[a as usize]
+                .partial_cmp(&g.prior[b as usize])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        g.order.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn group_update_info(first: f64, last: f64, old_first: f64, old_last: f64) -> bool {
+    last >= old_last && first >= old_first
+}
+
+/// Validate one public series update before changing the shared time-point map.
+#[no_mangle]
+pub extern "C" fn group_check_update(historical: bool, exists: bool, time: f64, last: f64) -> u8 {
+    if !historical && time < last {
+        2
+    } else if historical && !exists {
+        3
+    } else {
+        0
+    }
+}
+/// 0 keeps the previous tail, 1 appends, 2 replaces and 3 removes it.
+#[no_mangle]
+pub extern "C" fn group_tail_action(has_last: bool, last: f64, time: f64, priced: bool) -> u8 {
+    match (!has_last || time > last, priced) {
+        (true, false) => 0,
+        (true, true) => 1,
+        (false, true) => 2,
+        (false, false) => 3,
+    }
+}
+/// Probe live indices without copying the entire series on a historical correction.
+/// Negative replies encode the completed insertion index as its bitwise complement.
+#[derive(Default)]
+struct RowSearch {
+    lo: usize,
+    hi: usize,
+    target: f64,
+}
+impl RowSearch {
+    fn probe(&self) -> i32 {
+        if self.lo == self.hi {
+            !(self.lo as i32)
+        } else {
+            self.mid() as i32
+        }
+    }
+    fn mid(&self) -> usize {
+        self.lo + (self.hi - self.lo) / 2
+    }
+}
+thread_local! {static SEARCH:RefCell<RowSearch>=RefCell::default();}
+#[no_mangle]
+pub extern "C" fn group_search(size: usize, target: f64) -> i32 {
+    SEARCH.with_borrow_mut(|s| {
+        *s = RowSearch {
+            lo: 0,
+            hi: size,
+            target,
+        };
+        s.probe()
+    })
+}
+#[no_mangle]
+pub extern "C" fn group_probe(value: f64) -> i32 {
+    SEARCH.with_borrow_mut(|s| {
+        let mid = s.mid();
+        if value < s.target {
+            s.lo = mid + 1
+        } else {
+            s.hi = mid
+        };
+        s.probe()
+    })
+}

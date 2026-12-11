@@ -118,3 +118,52 @@ pub extern "C" fn series_extent(id: u32, start: f64, end: f64, mask: u32) -> *co
 pub extern "C" fn series_drop(id: u32) {
     SERIES.with_borrow_mut(|all| all.remove(&id));
 }
+
+/// Public plot styles retain only color fields supported by their series type.
+/// Bit positions follow the browser's host-field table.
+#[no_mangle]
+pub extern "C" fn series_color_fields(kind: u8) -> u16 {
+    match kind {
+        0 | 1 | 2 => 1,
+        3 => 0b111,
+        4 => 0b111000,
+        5 => 0b111111000000,
+        _ => 0,
+    }
+}
+
+#[derive(Default)]
+struct CustomValues {
+    input: Vec<f64>,
+    extrema: [f64; 2],
+}
+thread_local! {static CUSTOM_VALUES:RefCell<CustomValues>=RefCell::default();}
+#[no_mangle]
+pub extern "C" fn series_custom_values(size: usize) -> *mut f64 {
+    CUSTOM_VALUES.with_borrow_mut(|s| {
+        s.input.resize(size, 0.);
+        s.input.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn series_custom_extrema() -> *const f64 {
+    CUSTOM_VALUES.with_borrow_mut(|s| {
+        let mut high = f64::NEG_INFINITY;
+        let mut low = f64::INFINITY;
+        for &v in &s.input {
+            if v.is_nan() {
+                high = f64::NAN;
+                low = f64::NAN;
+                break;
+            }
+            if v > high || (v == 0. && high == 0. && v.is_sign_positive()) {
+                high = v
+            }
+            if v < low || (v == 0. && low == 0. && v.is_sign_negative()) {
+                low = v
+            }
+        }
+        s.extrema = [high, low];
+        s.extrema.as_ptr()
+    })
+}

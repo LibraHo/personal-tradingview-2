@@ -1,4 +1,4 @@
-import {createSeriesMarkers,defaultHorzScaleBehavior,createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
+import {createSeriesMarkers,defaultHorzScaleBehavior,createChart,customSeriesDefaultOptions,AreaSeries,BarSeries,BaselineSeries,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
 import {chartSignalMarkers as v1Signals} from './fixtures/v1SignalMarkers';
 import {chartSignalMarkers} from '../src/chartSignalMarkers';
 import {seriesMarkers as rustMarkers} from '../src/seriesMarkers';
@@ -196,6 +196,72 @@ async function checkPriceGestures(charts){
  return count;
 }
 
+async function checkBulkSeries(charts){
+ let count=0;
+ const colors={color:'#009988',lineColor:'#11aa44',topColor:'#888800',bottomColor:'#226644',
+  topLineColor:'#ffaa00',bottomLineColor:'#aa00ff',topFillColor1:'#009900',topFillColor2:'#007700',
+  bottomFillColor1:'#880000',bottomFillColor2:'#bb0000',borderColor:'#443322',wickColor:'#0066bb'};
+ for(const type of [LineSeries,HistogramSeries,BarSeries,AreaSeries,BaselineSeries,CandlestickSeries,'custom']){
+  const builder=[[],[]],events=[[],[]],onValue=[null,null];
+  const series=charts.map((chart,i)=>type==='custom'?chart.addCustomSeries({
+   defaultOptions:()=>({...customSeriesDefaultOptions,color:'#778899'}),
+   priceValueBuilder:item=>{builder[i].push(item.tag);onValue[i]?.(item);return item.levels},
+   isWhitespace:item=>!item.levels,update(){},renderer:()=>({draw(){}}),
+  }):chart.addSeries(type));
+  series.forEach((v,i)=>v.subscribeDataChanged(e=>events[i].push(e)));
+  try{
+   for(const sequence of [[2,4,6,7,8],[1,3,4,6,7,8,9]]){
+    for(let i=0;i<2;i++){
+     const data=sequence.map((n,j)=>{
+      const time={year:2024,month:1,day:n},customValues={level:n,note:'自定义'};
+      if(j===1)return {time,customValues};
+      if(type==='custom')return {time,customValues,levels:[-n,n+7,n/4],color:colors.color,tag:n};
+      if(type===BarSeries||type===CandlestickSeries)return {time,...colors,customValues,open:n,high:n+2,low:n-1,close:n+1};
+      return {time,...colors,customValues,value:n*1.2};
+     });
+     series[i].setData(data);
+    }
+    const snapshot=(s,i)=>JSON.stringify([s.data(),Array.from({length:16},(_,j)=>[-1,0,1].map(d=>s.dataByIndex(j,d))),builder[i],events[i]]);
+    if(snapshot(series[0],0)!==snapshot(series[1],1))throw Error('bulk history '+(type.type||type)+' '+sequence);
+    count++;
+   }
+   for(const [day,historical,blank] of [[9,false,true],[9,false,false],[3,true,false],[4,true,true],[2,true,false],[1,false,false],[12,false,false]]){
+    const snapshots=series.map((v,i)=>{
+     const point={time:{year:2024,month:1,day},customValues:{tag:'修正'}};
+     if(!blank){
+      if(type==='custom')Object.assign(point,{levels:[22,4,5],tag:day});
+      else if(type===BarSeries||type===CandlestickSeries)Object.assign(point,{open:6,high:7,low:4,close:5});
+      else point.value=5;
+     }
+     let error;
+     try{v.update(point,historical)}catch(e){error=[e.name,e.message]}
+     return JSON.stringify([v.data(),v.dataByIndex(day-1),builder[i],events[i],error]);
+    });
+    if(snapshots[0]!==snapshots[1])throw Error('live series '+(type.type||type)+' '+[day,historical,blank]+' '+snapshots);
+    count++;
+   }
+   if(type==='custom'){
+    for(const fail of [false,true,false]){
+     const snapshots=series.map((v,i)=>{
+      const rows=[{time:1704067200,levels:[1,-0,0],tag:1},{time:1704240000,levels:[9,4],tag:2}];
+      onValue[i]=item=>{
+       if(item.tag===1){rows[1].time+=86400;rows[1].levels=[3,5,9]}
+       if(item.tag===2&&fail)throw Error('fixture price callback');
+      };
+      let error;
+      try{v.setData(rows)}catch(e){error=e.message}
+      onValue[i]=null;
+      return JSON.stringify([builder[i],events[i],v.data(),error]);
+     });
+     if(snapshots[0]!==snapshots[1])throw Error('series callback results '+snapshots);
+     count++;
+    }
+   }
+  }finally{charts.forEach((c,i)=>c.removeSeries(series[i]))}
+ }
+ return count;
+}
+
 async function checkTimeline(module,geometry){
  const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const options={width:512,height:160,layout:{attributionLogo:false}};
@@ -253,7 +319,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
+  return steps.length+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

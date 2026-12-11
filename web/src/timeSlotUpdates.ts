@@ -1,8 +1,9 @@
+import {installSeriesHistory,type HistoryEngine} from "./seriesHistory";
 import type {IChartApi,Time} from 'lightweight-charts';
 
 type Fields=Record<string,unknown>;
 type Slot<T>={time:T;timeWeight:number;originalTime:Time;pointData:Fields};
-export type TimeSlotEngine={
+export type TimeSlotEngine=HistoryEngine & {
  memory:WebAssembly.Memory;
  merge_previous(size:number):number;
  merge_times(size:number):number;
@@ -34,6 +35,7 @@ export function installSlotUpdates<T>(chart:IChartApi,engine:TimeSlotEngine,key:
  if(typeof layer?.[f.replace]!=='function'||typeof layer[f.pop]!=='function'){
   throw Error('Unsupported chart time-slot storage');
  }
+ const invalidateGroups=installSeriesHistory(layer,engine,key,dev);
  const mapping=(group:Fields)=>group[f.mapping] as Map<Fields,Fields>;
  function assign(group:Fields,index:number){
   group[f.index]=index;
@@ -60,6 +62,7 @@ export function installSlotUpdates<T>(chart:IChartApi,engine:TimeSlotEngine,key:
   return first;
  };
  layer[f.pop]=(series:Fields,count:number)=>{
+  invalidateGroups();
   const bySeries=layer[f.rows] as Map<Fields,Fields[]>,rows=bySeries.get(series);
   if(!rows||count<=0)return [[],(layer[f.empty] as ()=>unknown).call(layer)];
   const popped=rows.splice(-Math.min(count,rows.length)).reverse();
