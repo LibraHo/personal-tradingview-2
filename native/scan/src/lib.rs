@@ -1,5 +1,6 @@
 mod calendar;
 mod chart_grid;
+mod extra;
 mod history;
 mod history_write;
 mod hour_bars;
@@ -206,6 +207,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(aroon, module)?)?;
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
+    module.add_function(wrap_pyfunction!(extra::extra_indicator, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::normalize_bar, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::normalize_snapshots, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::chip_levels, module)?)?;

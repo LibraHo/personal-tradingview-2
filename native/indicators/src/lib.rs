@@ -1,4 +1,8 @@
 //! Numerical routines shared by the browser chart and the scan service.
+pub mod extra;
+#[cfg(target_arch = "wasm32")]
+mod extra_browser;
+
 #[derive(Clone, Copy)]
 pub enum EmaFormula {
     Weighted,
@@ -51,9 +55,13 @@ pub enum SumMode {
 }
 
 pub fn window_average(window: &[Option<f64>], period: f64, mode: SumMode) -> Option<f64> {
+    window_total(window.iter().copied(), mode).map(|total| total / period)
+}
+
+fn window_total(values: impl IntoIterator<Item = Option<f64>>, mode: SumMode) -> Option<f64> {
     let mut sum: f64 = 0.0;
     let mut correction: f64 = 0.0;
-    for &value in window {
+    for value in values {
         let mut value = value?;
         if matches!(mode, SumMode::Browser) && (value.is_nan() || value == 0.0) {
             value = 0.0; // JS reduce adds (value || 0).
@@ -72,7 +80,7 @@ pub fn window_average(window: &[Option<f64>], period: f64, mode: SumMode) -> Opt
     if correction != 0.0 && correction.is_finite() {
         sum += correction;
     }
-    Some(sum / period)
+    Some(sum)
 }
 
 /// Positive counts mark rising closes, negative counts mark falling closes.

@@ -116,3 +116,5 @@ OpenD 逐笔保留完整序号，期权链按合约首次出现顺序每批取 4
 ## 历史 K 线写入
 
 历史下载与实时推送使用 `native/history` 在一次 WAL 事务内按来源、标的、周期、时段及时间覆盖 K 线。同一批出现多次的时间以最后一条为准。生产入口沿用 V1 的扩展字段 JSON、来源回退和末八条观察时间规则。写入与 Python 查询、检查点共用同一 SQLite 实现。原生事务出错即回滚并传回 SQLite 错误；在打开事务前遇到自定义绑定值、注册的标量适配器或超宽整数时交回 sqlite3 处理。环境变量 `NAS_MARKET_RUST_HISTORY_WRITE=0` 可单独关闭原生写入。
+
+WMA、VWMA、DC、STOCH、CCI、WR、ROC、MOM、OBV、CMF、VORTEX 的完整序列共用 `native/indicators/src/extra.rs`。浏览器按原 JavaScript 运算顺序计算，扫描端按 CPython 版本选择 CCI 的求和方式，并保留整数零和缺值。主图与扫描器分别用冻结 V1 的同一侧作为对照：11 个指标、4 组周期参数、4 组行情，在每一侧比较 176 组完整输出。扫描端使用规范浮点行情，自定义标量及超宽整数沿用兼容入口。

@@ -5,16 +5,23 @@ type Series = (number | null)[];
 interface Engine {
   memory: WebAssembly.Memory;
   reserve_points(count: number): number;
+  reserve_bars(count: number): number;
+  calculate_extra(operation: number, period: number, smoothK: number, smoothD: number): number;
   calculate(operation: number, period: number): void;
 }
 
 let engine: Engine | undefined;
 
-function calculate(values: Series, period: number, operation: number): Series {
-  if (!values.length) return [];
+function instance(): Engine {
   if (!engine) {
     engine = new WebAssembly.Instance(compileInlineWasm(wasm)).exports as unknown as Engine;
   }
+  return engine;
+}
+
+function calculate(values: Series, period: number, operation: number): Series {
+  if (!values.length) return [];
+  const engine = instance();
   const pointer = engine.reserve_points(values.length);
   const input = new Float64Array(engine.memory.buffer, pointer, values.length * 2);
   values.forEach((value, i) => {
@@ -33,3 +40,23 @@ export const sma = (values: Series, period: number) => calculate(values, period,
 
 export const nineTurn = (closes: Series) => calculate(closes, 0, 3);
 export const aroon = (prices: Series, period: number, high: boolean) => calculate(prices, period, high ? 4 : 5);
+
+type Ohlcv = {close: number; high: number; low: number; volume: number | null};
+
+export function extraLines(bars: Ohlcv[], operation: number, names: string[], period: number, k: number, d: number) {
+  const wasm = instance();
+  const address = wasm.reserve_bars(bars.length);
+  const input = new Float64Array(wasm.memory.buffer, address, bars.length * 4);
+  bars.forEach((bar, i) => {
+    input[i * 4] = bar.close;
+    input[i * 4 + 1] = bar.high;
+    input[i * 4 + 2] = bar.low;
+    input[i * 4 + 3] = bar.volume ?? NaN;
+  });
+  const result = wasm.calculate_extra(operation, period, k, d);
+  const view = new Float64Array(wasm.memory.buffer, result, bars.length * names.length * 2);
+  return Object.fromEntries(names.map((name, line) => [name, bars.map((_, i) => {
+    const offset = (line * bars.length + i) * 2;
+    return view[offset + 1] ? view[offset] : null;
+  })]));
+}

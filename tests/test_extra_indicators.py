@@ -1,4 +1,10 @@
+import importlib.util
+import json
 import math
+import os
+from pathlib import Path
+from unittest.mock import patch
+from app import extra_indicators
 import unittest
 from app.indicators import calculate
 from app.extra_indicators import DEFAULTS
@@ -54,6 +60,37 @@ class ExtraIndicatorTests(unittest.TestCase):
     def test_decimal_flat_cci_has_no_spurious_signal(self):
         rows = [dict(high=100.1, low=100.1, close=100.1, volume=1)]*100
         self.assertEqual(calculate(rows, 'CCI')['main'], [None]*19+[0]*81)
+
+    @unittest.skipUnless(extra_indicators._native_extra, 'Rust indicators disabled')
+    def test_native_full_series_against_v1(self):
+        old = extra_indicators
+        reference = os.getenv('NAS_MARKET_V1_REFERENCE')
+        if reference:
+            spec = importlib.util.spec_from_file_location('reference_extra', Path(reference) / 'app/extra_indicators.py')
+            old = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(old)
+        data = [dict(high=close+1, low=close-1, close=close, volume=float(i%7))
+                for i,close in enumerate(100+i*0.3+math.sin(i)*5 for i in range(160))]
+        flat = [dict(high=100.1, low=100.1, close=100.1, volume=0.0)]*60
+        irregular = [dict(row, high=0., low=-0., close=-0., volume=0.) if i%17 == 0 else row
+                     for i,row in enumerate(data)]
+        native = extra_indicators._native_extra
+        hits = []
+        def check_native(*args):
+            result = native(*args)
+            self.assertIsNotNone(result)
+            hits.append(args[1])
+            return result
+        for rows in [data, flat, irregular, []]:
+            for name in DEFAULTS:
+                for params in [{}, {'period':1}, {'period':5, 'smoothK':2, 'smoothD':3}, {'period':2000}]:
+                    with self.subTest(name=name, length=len(rows), params=params):
+                        with patch.object(extra_indicators, '_native_extra', None):
+                            expected = old.calculate_extra(rows, name, params)
+                        with patch.object(extra_indicators, '_native_extra', check_native):
+                            actual = calculate(rows, name, params)
+                        self.assertEqual(json.dumps(actual), json.dumps(expected))
+        self.assertEqual(len(hits), 4*len(DEFAULTS)*4)
 
     def test_validation_and_warmup(self):
         for name in DEFAULTS:

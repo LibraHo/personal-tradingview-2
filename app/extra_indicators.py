@@ -1,5 +1,14 @@
 """Additional OHLCV indicators. Full-window warmup; no lookahead or market calls."""
 from collections import deque
+import os
+import sys
+
+_native_extra = None
+if os.getenv('NAS_MARKET_RUST_SMA') == '1' and sys.version_info[:2] in ((3, 11), (3, 12)):
+    try:
+        from nasmarket_scan_native import extra_indicator as _native_extra
+    except ImportError:
+        pass
 
 DEFAULTS = {'WMA': 20, 'VWMA': 20, 'DC': 20, 'STOCH': 14, 'CCI': 20,
             'WR': 14, 'ROC': 9, 'MOM': 10, 'OBV': 14, 'CMF': 20, 'VORTEX': 14}
@@ -48,6 +57,16 @@ def calculate_extra(bars, name, params):
     close = [b['close'] for b in bars]
     volume = [b['volume'] for b in bars]
     n = period(params, 'period', DEFAULTS[name])
+    if _native_extra is not None and type(bars) is list:
+        try:
+            k = period(params, 'smoothK', 3) if name == 'STOCH' else 1
+            d = period(params, 'smoothD', 3) if name == 'STOCH' else 1
+        except ValueError:
+            pass  # The reference validates these after reading the high/low fields.
+        else:
+            out = _native_extra(bars, name, n, k, d, sys.version_info[:2] == (3, 12))
+            if out is not None:
+                return out
     if name == 'VORTEX':
         # N movements need N+1 bars; the first movement is undefined.
         tr = [None if i == 0 else max(b['high']-b['low'], abs(b['high']-close[i-1]),
