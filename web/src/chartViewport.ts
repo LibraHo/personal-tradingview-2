@@ -1,4 +1,4 @@
-import type {IChartApi} from 'lightweight-charts';
+import type {IChartApi,Time} from 'lightweight-charts';
 
 import type {ExtremeGeometry} from './VisibleExtremes';
 
@@ -35,14 +35,17 @@ export function indexAtX(geometry:Geometry,scale:Scale,x:number){
  return geometry.index_at_x(width,scale.options().barSpacing,range.to,x);
 }
 
-export function timeAtX(geometry:Geometry,scale:Scale,x:number,times:readonly number[]){
+const timelines=new WeakMap<Scale,(index:number)=>Time|null>();
+
+export function registerTimeline(scale:Scale,at:(index:number)=>Time|null){
+ timelines.set(scale,at);
+}
+
+export function timeAtX(geometry:Geometry,scale:Scale,x:number){
  const index=indexAtX(geometry,scale,x);
  if(index===null)return null;
- const time=times[index] as import('lightweight-charts').UTCTimestamp|undefined;
- // Another series may add dates to the host timeline. Preserve those dates
- // until the timeline registry itself is owned by Rust.
- if(time!==undefined && scale.timeToIndex(time)===index)return time;
- return scale.coordinateToTime(x);
+ const timeline=timelines.get(scale);
+ return timeline?timeline(index):scale.coordinateToTime(x);
 }
 
 export function recentLogicalRange(geometry:Geometry,total:number,width:number){

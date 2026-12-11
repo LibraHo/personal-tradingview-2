@@ -246,7 +246,6 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const chartGroup=useMemo(()=>linkedCharts(chartEngine),[chartEngine]);
  const geometry=useMemo(()=>createViewport(chartEngine),[chartEngine]);
  const sessionBackground=useMemo(()=>createSessionBackground(chartEngine),[chartEngine]);
- const currentGrid=useRef<readonly number[]>([]);
  const theme=useTheme();
  const [depthLines,setDepthLines]=useState<DepthLevel[]>([]);
  const [hoverTime,setHoverTime]=useState<number|'outside-grid'|null>(null);
@@ -429,7 +428,6 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const barTimes=useMemo(()=>filtered.map(b=>b.time),[filtered]);
  const forecast=useChartTimeGrid(tile.symbol,tile.period,mode,loadedKey===key&&!fillHistory?filtered.at(-1):undefined,version);
  const gridTimes=useMemo(()=>[...barTimes,...forecast.times],[barTimes,forecast.times]);
- useEffect(()=>{currentGrid.current=gridTimes},[gridTimes]);
  const formatGridTime=(time:number)=>{
   const text=displayTime.full.format(time*1000);
   return isLongPeriod(tile.period)||(!isUS&&tile.period==='240m')?text.slice(0,10):text;
@@ -478,7 +476,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   chartGroup.set(index,{chart,candle,showFreeCrosshair,freeCrosshair});
   const cross=(p:MouseEventParams<Time>)=>{
    if(chartGroup.busy())return;
-   const slot=p.point?timeAtX(geometry,chart.timeScale(),p.point.x,currentGrid.current):null;
+   const slot=p.point?timeAtX(geometry,chart.timeScale(),p.point.x):null;
    setHoverTime(typeof slot==='number'?slot:p.point?'outside-grid':null);
    showFreeCrosshair(p.point?.x??null);
    drawingHover.current(p);
@@ -699,7 +697,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const chart=chartRef.current,candle=candleRef.current;
   if(!chart||!candle||!barTimes.length||loadedKey!==key)return null;
   const scale=chart.timeScale(),price=candle.coordinateToPrice(point.y);
-  let time=timeAtX(geometry,scale,point.x,gridTimes);
+  let time=timeAtX(geometry,scale,point.x);
   if(typeof time!=='number'&&isPattern(draw)){
    const logical=indexAtX(geometry,scale,point.x);
    if(logical!==null){

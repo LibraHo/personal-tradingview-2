@@ -1,0 +1,38 @@
+import type {IChartApi,Time} from 'lightweight-charts';
+import {registerTimeline} from './chartViewport';
+
+type TimePoint<T>={time:T;originalTime:Time};
+type IndexEngine={
+ memory:WebAssembly.Memory;
+ timeline_resize(size:number):number;
+ timeline_find(key:number,nearest:boolean):number;
+ timeline_at(index:number):number;
+};
+
+export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,key:(time:T)=>number,dev:boolean){
+ const api=chart.timeScale();
+ const fields=dev?{scale:'_private__timeScale',update:'_internal_update',find:'_internal_timeToIndex'}:
+  {scale:'ia',update:'Pt',find:'Mc'};
+ // These are the time-scale hooks of the pinned Lightweight Charts 5.2.1 host.
+ const host=(api as unknown as Record<string,Record<string,Function>>)[fields.scale];
+ const update=host?.[fields.update];
+ if(typeof update!=='function'||typeof host[fields.find]!=='function')throw Error('Unsupported chart timeline host');
+ const engine=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as IndexEngine;
+ let points:TimePoint<T>[]=[];
+ host[fields.update]=(next:TimePoint<T>[],changed:number)=>{
+  const start=Number.isInteger(changed)&&changed>=0&&changed<=points.length&&changed<=next.length?changed:0;
+  const ptr=engine.timeline_resize(next.length);
+  const keys=new Float64Array(engine.memory.buffer,ptr,next.length);
+  for(let i=start;i<next.length;i++)keys[i]=key(next[i].time);
+  points=next;
+  update.call(host,next,changed);
+ };
+ host[fields.find]=(time:T,nearest=false)=>{
+  const index=engine.timeline_find(key(time),nearest);
+  return index<0?null:index;
+ };
+ registerTimeline(api,index=>{
+  const original=points[index]?.originalTime;
+  return typeof original==='number'?engine.timeline_at(index) as Time:original??null;
+ });
+}

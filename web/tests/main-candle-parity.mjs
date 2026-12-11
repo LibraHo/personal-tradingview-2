@@ -43,6 +43,47 @@ function checkTimeWeights(module) {
   }
 }
 
+async function checkTimeline(module,geometry){
+ const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
+ const options={width:512,height:160,layout:{attributionLogo:false}};
+ const charts=[createChart(parents[0],options),createMarketChart(parents[1],module,options)];
+ const scales=charts.map(c=>c.timeScale()),main=charts.map(c=>c.addSeries(LineSeries));
+ const overlay=charts.map(c=>c.addSeries(LineSeries));
+ const begin=1704067200,day=86400,t=i=>begin+i*day;
+ const probes=[...Array.from({length:15},(_,i)=>t(i-2)),t(1)+1,t(3)-1,t(6)+day/2,
+  '2024-01-03',{year:2024,month:1,day:8}];
+ const steps=[
+  ['empty',()=>{}],
+  ['main bars',i=>main[i].setData([{time:t(2),value:5},{time:t(5),value:8}])],
+  ['other series and whitespace',i=>overlay[i].setData([{time:t(3),value:4},{time:t(4)},{time:t(6),value:7}])],
+  ['prepend history',i=>main[i].setData([{time:t(0),value:3},{time:t(2),value:5},{time:t(5),value:8}])],
+  ['append whitespace',i=>overlay[i].update({time:t(8)})],
+  ['replace whitespace',i=>overlay[i].update({time:t(8),value:10})],
+  ['historical correction',i=>main[i].update({time:t(2),value:17},true)],
+  ['drop extra timestamps',i=>charts[i].removeSeries(overlay[i])],
+  ['clear all points',i=>main[i].setData([])],
+  ['business day originals',i=>main[i].setData([{time:{year:2024,month:1,day:3},value:4},
+    {time:{year:2024,month:1,day:8},value:8}])],
+  ['string day originals',i=>main[i].setData([{time:'2024-01-04',value:1},{time:'2024-01-06',value:6}])],
+ ];
+ try{
+  for(const [name,change] of steps){
+   charts.forEach((_,i)=>change(i));
+   scales.forEach(s=>s.setVisibleLogicalRange({from:-2,to:10}));
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   for(const time of probes)for(const nearest of [undefined,false,true]){
+    const a=scales[0].timeToIndex(time,nearest),b=scales[1].timeToIndex(time,nearest);
+    if(a!==b)throw Error('timeline '+name+' '+JSON.stringify({time,nearest,a,b}));
+   }
+   for(let x=-5;x<512;x+=3.5){
+    const a=scales[0].coordinateToTime(x),b=timeAtX(geometry,scales[1],x);
+    if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
+   }
+  }
+  return steps.length;
+ }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
+}
+
 export async function compareCharts() {
   const module=await loadEngine();
   checkTimeWeights(module);
@@ -57,7 +98,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=0;
+  let comparisons=await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));
@@ -92,7 +133,7 @@ export async function compareCharts() {
     const original=charts[0].timeScale(), migrated=charts[1].timeScale();
     for(let x=-15;x<=migrated.width()+15;x+=2.5) {
       if(original.coordinateToLogical(x)!==indexAtX(geometry,migrated,x) ||
-         original.coordinateToTime(x)!==timeAtX(geometry,migrated,x,times)) {
+         original.coordinateToTime(x)!==timeAtX(geometry,migrated,x)) {
         throw Error(name+' pointer hit differs at '+x);
       }
     }
