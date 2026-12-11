@@ -170,7 +170,7 @@ impl Chart {
         key: String,
         kind: Key,
     ) -> Result<Response<Body>, Request<Body>> {
-        if !small_json(&req) || kind == Key::Workspace {
+        if !small_json(&req) {
             return Err(req);
         }
         let (parts, data) = req.into_parts();
@@ -695,6 +695,53 @@ mod tests {
                 .unwrap();
             assert_eq!(cell, expected);
         }
+    }
+
+    #[tokio::test]
+    async fn drawing_changes_and_browser_conflicts_work_without_a_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        db.execute(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY,value TEXT)",
+            [],
+        )
+        .unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        for (body, conflict) in [
+            (r#"{"value":{"drawings":{"US.SPY:1m":[42]}}}"#, false),
+            (
+                r#"{"drawing_revision":0,"value":{"layout":"updated"}}"#,
+                true,
+            ),
+        ] {
+            let req = Request::put("/api/settings/workspace")
+                .header("x-user", "operator")
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(body)))
+                .unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), 200);
+            let body: serde_json::Value =
+                serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            assert_eq!(body["drawing_revision"], 1);
+            assert_eq!(body["drawings_conflict"], conflict);
+            assert_eq!(
+                body["value"]["markets"]["US"]["drawings"]["US.SPY:1m"][0]["price"],
+                42
+            );
+        }
+        let req = Request::get("/api/settings/workspace?drawings_only=true&since=-1")
+            .header("x-user", "operator")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let res = client.send_request(req).await.unwrap();
+        assert_eq!(res.status(), 200);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(
+            body["value"]["markets"]["US"]["drawings"]["US.SPY:1m"][0]["id"],
+            "horizontal-US.SPY:1m-0"
+        );
     }
 
     #[tokio::test]

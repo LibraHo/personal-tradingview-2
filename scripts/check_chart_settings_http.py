@@ -103,6 +103,7 @@ def check(reference):
                                   '?since=999999999999999999999999','?drawings_only=T&since=0','?unknown=a%2Bb'):
                         compare('/api/settings/'+path+query)
                 comparisons += compare_writes(root, db_path, old, new, original, trusted)
+                comparisons += compare_workspaces(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
@@ -180,6 +181,72 @@ def compare_writes(root, database, old, new, original, trusted):
             winner = json.loads(db.execute("SELECT value FROM settings WHERE key='theme'").fetchone()[0])
         assert winners == {winner} and winner in ('dark','light')
     return comparisons
+
+
+def compare_workspaces(old, new, legacy, database, trusted):
+    route = '/api/settings/workspace'
+    sql = "SELECT key,value,typeof(value) FROM settings WHERE key IN ('workspace','drawing_revision') ORDER BY key"
+    count = 0
+
+    def seed(workspace, revision):
+        for path in (legacy, database):
+            with sqlite3.connect(path) as db:
+                db.execute("DELETE FROM settings WHERE key IN ('workspace','drawing_revision')")
+                for key, value in [('workspace', workspace), ('drawing_revision', revision)]:
+                    if value is not None:
+                        db.execute('INSERT INTO settings VALUES(?,?)', (key, value))
+
+    def check(method, query='', payload=None):
+        nonlocal count
+        headers = {**trusted, 'content-type':'application/json'}
+        wire = json.dumps(payload, ensure_ascii=False).encode() if isinstance(payload,dict) else payload
+        a, b = (c.request(method, route+query, headers=headers, content=wire) for c in (old,new))
+        assert (a.status_code, a.content) == (b.status_code, b.content), (method, query, a.status_code, b.status_code, a.content[:160], b.content[:160])
+        for name in HEADERS:
+            assert a.headers.get(name) == b.headers.get(name), (method, query, name)
+        with sqlite3.connect(legacy) as first, sqlite3.connect(database) as second:
+            assert first.execute(sql).fetchall() == second.execute(sql).fetchall(), (method,query,'persisted rows')
+        count += 1
+        return a.json() if a.status_code == 200 else None
+
+    points = [{'time':1,'price':2**54+1,'ignore':0},{'time':2,'price':2**54+1}]
+    key = 'US.SPY:1m'
+    legacy_chart = {'drawings':{key:[1,None,{'id':'a','price':2},{'id':'a','price':3,'visible':0},
+                                          {'id':'','price':4,'timeframeScope':'all','color':'invalid'}]+[5]*110},
+                    'trends':{key:[points,{'points':points,'extend':'invalid'}]},
+                    'fibos':{key:[{'points':points,'levels':[1,1.0,0.618,4.236],'levelColors':{'0_1':'#AabbCC','０.５':'#ABCDEF','bad':'no'}},
+                                  {'points':points,'levels':[-1]}]},
+                    'measures':{key:[{'points':points,'axis':'horizontal'},{'points':points,'axis':'vertical'}]},
+                    'drawingsHidden':{key:[], 'CN:1d':['x']}, 'layout':'旧','extra':{'_sa_legacy':2**81+1,'名字':'🐈'}}
+    seed(None, None)
+    check('GET','?drawings_only=true')
+    first = check('PUT',payload={'value':legacy_chart})
+    assert first['drawing_revision'] == 1 and not first['drawings_conflict']
+    changed = check('GET','?drawings_only=true&since=0')
+    assert len(changed['value']['markets']['US']['drawings'][key]) == 99
+    check('GET','?drawings_only=true&since=1')
+    conflict = {'activeMarket':'CN','markets':{'CN':{'layout':6},'US':{},'HK':{'名字':'恒生'}},'note':'保留'}
+    for rev in (None,0,-1,27):
+        payload = {'value':conflict}
+        if rev is not None:
+            payload['drawing_revision'] = rev
+        saved = check('PUT',payload=payload)
+        assert saved['drawings_conflict'] and saved['drawing_revision'] == 1 and saved['value']['markets']['HK'] == conflict['markets']['HK']
+    simple = {'drawings':{key:[1]}}
+    assert check('PUT',payload={'drawing_revision':1,'value':simple})['drawing_revision'] == 2
+    assert check('PUT',payload={'drawing_revision':2,'value':{'drawings':{key:[1.0]}}})['drawing_revision'] == 2
+    check('GET')
+    for size in (32000,35000,50000):
+        check('PUT',payload={'value':{'notes':'界'*size}})
+    for rev in ('-10','-1','0','9','99','1000000000000000000000000'):
+        seed('{}',rev)
+        check('PUT',payload={'value':simple,'drawing_revision':int(rev)})
+    seed('{}','0')
+    assert not check('PUT',payload=b'{"value":{},"drawing_revision":-0}')['drawings_conflict']
+    seed('broken','corrupt')
+    check('GET','?drawings_only=true')
+    check('PUT',payload={'value':{}})
+    return count
 
 
 def compare_scanner(old,new,legacy,database,trusted):

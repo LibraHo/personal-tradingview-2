@@ -36,7 +36,7 @@ pub fn query(raw: &str) -> Option<Query> {
     })
 }
 
-fn revision(cell: Option<Value>) -> Option<String> {
+pub(crate) fn revision(cell: Option<Value>) -> Option<String> {
     match cell {
         None => Some("0".into()),
         Some(Value::Integer(i)) => Some(i.to_string()),
@@ -74,8 +74,17 @@ pub fn read(path: &Path, key: &str, kind: Key, query: Query) -> Option<String> {
         .ok()?;
         let rev = revision(rev)?;
         if query.drawings_only {
-            return (rev == query.since.to_string())
-                .then(|| format!(r#"{{"drawing_revision":{rev},"changed":false}}"#));
+            if rev == query.since.to_string() {
+                return Some(format!(r#"{{"drawing_revision":{rev},"changed":false}}"#));
+            }
+            let raw = crate::drawing_workspace::decode(workspace)?;
+            let view = crate::drawing_workspace::encoded(
+                &crate::drawing_workspace::view(&raw),
+                Encoding::SettingResponse,
+            )?;
+            return Some(format!(
+                r#"{{"drawing_revision":{rev},"changed":true,"value":{view}}}"#
+            ));
         }
         let workspace = match workspace {
             Some(cell) => stored(cell, true)?,
@@ -191,13 +200,22 @@ pub fn put(
     let fields: IndexMap<String, &RawValue> = serde_json::from_slice(body).ok()?;
     let init = initialize(fields.get("initialize"))?;
     if let Some(revision) = fields.get("drawing_revision") {
-        if revision.get() != "null" && revision.get().parse::<i64>().is_err() {
+        let digits = revision.get().trim_start_matches('-');
+        if revision.get() != "null"
+            && (digits.len() > 4300 || !digits.bytes().all(|b| b.is_ascii_digit()))
+        {
             return None;
         }
     }
     let value = fields.get("value")?;
     let payload = match kind {
-        Key::Workspace => return None,
+        Key::Workspace => {
+            return crate::drawing_workspace::save(
+                path,
+                value,
+                fields.get("drawing_revision").map(|x| x.get()),
+            )
+        }
         Key::Theme => {
             let Ok(theme) = serde_json::from_str::<String>(value.get()) else {
                 return Some(Ok(Reply::detail(422, "主题须为 dark 或 light")));

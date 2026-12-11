@@ -30,6 +30,7 @@ pub(crate) enum Encoding {
     SettingResponse,
     ThemeResponse,
     Database,
+    Workspace,
 }
 
 pub(crate) fn string(out: &mut String, value: &str, mode: Encoding) -> Option<()> {
@@ -69,18 +70,22 @@ pub(crate) fn encode(raw: &RawValue, out: &mut String, depth: usize, mode: Encod
                 .enumerate()
             {
                 if i != 0 {
-                    out.push_str(if mode == Encoding::Database {
-                        ", "
-                    } else {
-                        ","
-                    });
+                    out.push_str(
+                        if matches!(mode, Encoding::Database | Encoding::Workspace) {
+                            ", "
+                        } else {
+                            ","
+                        },
+                    );
                 }
                 string(out, k, mode)?;
-                out.push_str(if mode == Encoding::Database {
-                    ": "
-                } else {
-                    ":"
-                });
+                out.push_str(
+                    if matches!(mode, Encoding::Database | Encoding::Workspace) {
+                        ": "
+                    } else {
+                        ":"
+                    },
+                );
                 encode(v, out, depth + 1, mode)?;
             }
             out.push('}');
@@ -90,11 +95,13 @@ pub(crate) fn encode(raw: &RawValue, out: &mut String, depth: usize, mode: Encod
             out.push('[');
             for (i, v) in values.iter().enumerate() {
                 if i != 0 {
-                    out.push_str(if mode == Encoding::Database {
-                        ", "
-                    } else {
-                        ","
-                    });
+                    out.push_str(
+                        if matches!(mode, Encoding::Database | Encoding::Workspace) {
+                            ", "
+                        } else {
+                            ","
+                        },
+                    );
                 }
                 encode(v, out, depth + 1, mode)?;
             }
