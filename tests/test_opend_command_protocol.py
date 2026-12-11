@@ -107,7 +107,9 @@ def replay():
         broker=(OpenDBroker if native else reference)()
         broker.ctx=ctx
         observations=[]
-        with patch.object(utils,'get_unique_id32',side_effect=itertools.count(61).__next__):
+        with (patch.object(utils,'get_unique_id32',side_effect=itertools.count(61).__next__),
+              patch.object(opend_accounts,'supported',wraps=opend_accounts.supported) as supported):
+            if not native: supported.return_value=False
             for lock,password in steps:
                 before=len(ctx.frames)
                 try:
