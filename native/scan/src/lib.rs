@@ -15,6 +15,7 @@ mod hour_bars;
 mod job_store;
 mod limit_ladder;
 mod limit_pool;
+mod login_socket;
 mod macd_events;
 mod market_breadth;
 mod market_data;
@@ -406,6 +407,12 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(radar::radar_breadth, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_history::opend_history_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(login_socket::opend_restart_check, module)?)?;
+    #[cfg(unix)]
+    module.add_function(wrap_pyfunction!(
+        login_socket::opend_login_exchange,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(opend_history::opend_history_page, module)?)?;

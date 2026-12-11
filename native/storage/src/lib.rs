@@ -3,6 +3,7 @@ use rusqlite::{Connection, OpenFlags, Result};
 use std::{path::Path, time::Duration};
 
 pub mod jobs;
+pub mod restart;
 
 pub fn open_wal(database: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(

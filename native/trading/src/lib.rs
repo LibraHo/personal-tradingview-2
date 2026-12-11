@@ -1,5 +1,7 @@
 //! The TLS trading gateway's local operator credentials. Broker credentials are separate.
 pub mod gateway;
+#[cfg(unix)]
+pub mod login_socket;
 pub mod order;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use pbkdf2::pbkdf2_hmac;

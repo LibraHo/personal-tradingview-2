@@ -12,6 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from typing import Literal
 
 
+try:
+    from nasmarket_scan_native import opend_login_exchange as _native_exchange, opend_restart_check as _native_restart
+except ImportError:
+    _native_exchange = _native_restart = None
+
+
 class LoginInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     action: Literal['account', 'password', 'sms', 'captcha', 'request_sms', 'request_captcha', 'restart']
@@ -25,32 +31,43 @@ class BridgeRejected(HTTPException):
         self.not_started = not_started
 
 
+def _socket_line(path, request, restart):
+    if _native_exchange is not None:
+        disconnected, line = _native_exchange(path, request, restart)
+        if line is not None:
+            return line
+        if disconnected and restart:
+            raise BridgeRejected('登录适配器未连接，未执行重启，请稍后重试', not_started=True)
+        raise OSError('OpenD login adapter unavailable')
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(20 if restart else 3)
+        try:
+            connection.connect(path)
+        except OSError:
+            if restart:
+                raise BridgeRejected('登录适配器未连接，未执行重启，请稍后重试', not_started=True) from None
+            raise
+        connection.sendall(request)
+        chunks, length = [], 0
+        while True:
+            chunk = connection.recv(8192)
+            if not chunk:
+                raise OSError('Incomplete adapter response')
+            chunks.append(chunk)
+            length += len(chunk)
+            if length > 400000:
+                raise OSError('Adapter response too large')
+            if b'\n' in chunk:
+                return b''.join(chunks).split(b'\n', 1)[0]
+
+
 def exchange(body):
     path = os.getenv('OPEND_LOGIN_SOCKET', '')
     if not path:
         raise HTTPException(503, '此部署尚未启用 OpenD 网页登录适配器')
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(20 if body.get('action') == 'restart' else 3)
-            try:
-                connection.connect(path)
-            except OSError:
-                if body.get('action') == 'restart':
-                    raise BridgeRejected('登录适配器未连接，未执行重启，请稍后重试', not_started=True) from None
-                raise
-            connection.sendall((json.dumps(body, ensure_ascii=True) + '\n').encode())
-            chunks, length = [], 0
-            while True:
-                chunk = connection.recv(8192)
-                if not chunk:
-                    raise OSError('Incomplete adapter response')
-                chunks.append(chunk)
-                length += len(chunk)
-                if length > 400000:
-                    raise OSError('Adapter response too large')
-                if b'\n' in chunk:
-                    break
-            result = json.loads(b''.join(chunks).split(b'\n', 1)[0])
+        request = (json.dumps(body, ensure_ascii=True) + '\n').encode()
+        result = json.loads(_socket_line(path, request, body.get('action') == 'restart'))
     except (OSError, ValueError):
         raise HTTPException(503, 'OpenD 登录适配器暂不可用，请检查 OpenD 容器是否运行') from None
     if result.get('ok') is not True:
@@ -63,6 +80,14 @@ def ensure_restart_safe(app, root):
     # An unlock grant is local state and must not survive an OpenD restart.
     if app.state.engine.grant:
         raise HTTPException(409, '请先锁定交易，再重启 OpenD 登录')
+    if _native_restart is not None:
+        error = _native_restart(Path(root))
+        if error is None:
+            return
+        if error != 'legacy-read':
+            raise HTTPException(409, error)
+        # Older SQLite rows can contain UTF-16 blobs or Python JSON literals.
+        # Recheck these through their original decoder under the same trade gate.
     try:
         for name in ('trading.sqlite3', 'strategies.sqlite3'):
             path = Path(root) / name
@@ -76,7 +101,7 @@ def ensure_restart_safe(app, root):
                         raise HTTPException(409, '仍有待处理订单或待补挂止损，请先处理后再重启 OpenD')
                 elif db.execute('SELECT COUNT(*) FROM strategies WHERE enabled=1').fetchone()[0]:
                     raise HTTPException(409, '请先停用监控策略，再重启 OpenD 登录')
-    except (sqlite3.Error, ValueError, OSError):
+    except (sqlite3.Error, ValueError, TypeError, AttributeError, OSError):
         raise HTTPException(409, '暂时无法确认交易任务状态，未执行 OpenD 重启') from None
 
 
