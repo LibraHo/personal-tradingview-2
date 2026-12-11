@@ -216,3 +216,31 @@ mod tests {
         price_ticks_end();
     }
 }
+
+// Logical bounds and text margins are computed together for one rebuild.
+// NaN propagates from either endpoint as it does in Math.min/Math.max.
+thread_local! {static LAYOUT: std::cell::Cell<[f64;4]> = const {std::cell::Cell::new([0.;4])};}
+
+#[no_mangle]
+pub extern "C" fn price_tick_layout(bottom: f64, top: f64, height: f64, inset: f64) -> *const f64 {
+    let (high, low) = if top.is_nan() || bottom.is_nan() {
+        (f64::NAN, f64::NAN)
+    } else {
+        (top.max(bottom), top.min(bottom))
+    };
+    LAYOUT.with(|out| {
+        out.set([high, low, inset, height - 1. - inset]);
+        out.as_ptr().cast()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn price_tick_edges(
+    span: f64,
+    low: f64,
+    high: f64,
+    minimum: f64,
+    maximum: f64,
+) -> bool {
+    minimum - low < span && high - maximum < span
+}

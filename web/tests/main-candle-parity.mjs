@@ -154,6 +154,51 @@ function checkSeriesFormatters(charts){
  return count;
 }
 
+// Exercise the public option changes and the scale's current marks. The latter
+// includes localization and edge placement even when the overlay axis is hidden.
+async function checkAxisFormatters(charts) {
+ const dev=Boolean(charts[0].timeScale()._private__timeScale);
+ const f=dev?{source:'_internal__series',scale:'_internal_priceScale',selected:'_private__formatterSource',
+  refresh:'_internal_updateFormatter',builder:'_private__markBuilder',
+  base:'_private__base',marks:'_internal_marks',logical:'_internal_logical',label:'_internal_label',
+  y:'_internal_coord',fmt:'_internal_formatter',rebuild:'_internal_rebuildTickMarks'}:
+  {source:'ae',scale:'Ft',selected:'So',refresh:'vl',builder:'Vo',base:'Fl',marks:'zl',
+   logical:'no',label:'eo',y:'Vl',fmt:'sl',rebuild:'Kl'};
+ const axes=charts.map(chart=>[0,1,2].map((i)=>chart.addSeries(LineSeries,{
+  priceScaleId:'contract-format',priceFormat:i===0?{type:'volume',precision:1,minMove:.125}:
+   i===1?{type:'custom',minMove:.025,formatter:v=>'P '+v,tickmarksFormatter:vs=>vs.map(v=>'K '+v)}:
+   {type:'price',minMove:.01,precision:2}},1)));
+ let count=0;
+ try{
+  axes.forEach((series,j)=>{
+   series.forEach((s,i)=>s.setData([-61.5,0,20,110].map((p,k)=>({time:1704067200+60*k,value:p+i}))));
+   charts[j].timeScale().fitContent();
+  });
+  await new Promise(r=>requestAnimationFrame(r));
+  for(const mode of [0,1,2,3])for(const inverted of [false,true])for(const ranks of [[0,1,2],[8,-3,1],[1,1,0],[4,4,4],[Infinity,NaN,Infinity]]){
+   const samples=axes.map(list=>{
+    const sources=list.map(s=>s[f.source]),scale=sources[0][f.scale]();
+    list[0].applyOptions({visible:!inverted});
+    list[0].priceScale().applyOptions({mode,invertScale:inverted,entireTextOnly:inverted,
+     ensureEdgeTickMarksVisible:true,tickMarkDensity:1.5});
+    const rank=dev?'_internal_zorder':'ln';
+    const getters=sources.map(s=>s[rank]);
+    try{
+     sources.forEach((s,i)=>{s[rank]=()=>ranks[i]});
+     scale[f.refresh]();
+     const builder=scale[f.builder],fmt=scale[f.fmt]();
+     builder[f.rebuild]();
+     return [sources.indexOf(scale[f.selected]),builder[f.base],[0,-19.456,20340.8].map(v=>fmt.format(v)),
+      builder[f.marks]().map(m=>[m[f.logical],m[f.y],m[f.label]])];
+    }finally{sources.forEach((s,i)=>{s[rank]=getters[i]});scale[f.refresh]()}
+   });
+   if(JSON.stringify(samples[0])!==JSON.stringify(samples[1]))throw Error('scale formatter '+JSON.stringify({mode,inverted,ranks,samples}));
+   count++;
+  }
+ }finally{axes.forEach((list,j)=>list.forEach(s=>charts[j].removeSeries(s)))}
+ return count;
+}
+
 function checkSeriesRanges(charts){
  const series=charts.map(chart=>chart.addSeries(CandlestickSeries));
  const support=charts.map(chart=>chart.addSeries(LineSeries,{},1));
@@ -1006,7 +1051,7 @@ async function checkTimeline(module,geometry){
    }
   }
   charts.forEach((c,i)=>{c[send]=originalSend[i]});
-  return steps.length*2+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length*2+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

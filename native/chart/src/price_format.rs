@@ -71,3 +71,39 @@ pub extern "C" fn format_volume_parts(value: f64, scale: f64) -> *const f64 {
     };
     pair(round(mantissa * scale) / scale, unit)
 }
+
+// Ties keep the first attached source, even if it is hidden. As in the chart
+// model, NaN and +Infinity never replace the initial +Infinity rank.
+thread_local! { static RANKS: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+#[no_mangle]
+pub extern "C" fn format_source_ranks(count: usize) -> *mut f64 {
+    RANKS.with_borrow_mut(|ranks| {
+        ranks.resize(count, 0.);
+        ranks.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn format_source_index() -> i32 {
+    RANKS.with_borrow(|ranks| {
+        let mut minimum = f64::INFINITY;
+        let mut selected = -1;
+        for (i, &rank) in ranks.iter().enumerate() {
+            if rank < minimum {
+                selected = i as i32;
+                minimum = rank;
+            }
+        }
+        selected
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn format_axis_base(mode: u32, source_base: f64) -> f64 {
+    if mode == 2 || mode == 3 {
+        100.
+    } else {
+        round(source_base)
+    }
+}

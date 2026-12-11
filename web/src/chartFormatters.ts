@@ -19,6 +19,8 @@ function padded(value:number,length:number) {
  return length?('0000000000000000'+value).slice(-length):String(value);
 }
 
+const ticks={formatTickmarks(this:{format:(v:number)=>string},prices:number[]){return prices.map(v=>this.format(v))}};
+
 function seriesFormatter(options:PriceFormat,wasm:FormatKernel) {
  const pair=(ptr:number)=>new Float64Array(wasm.memory.buffer,ptr,2);
  if(options.type==='custom'){
@@ -26,7 +28,7 @@ function seriesFormatter(options:PriceFormat,wasm:FormatKernel) {
   return {format,formatTickmarks:options.tickmarksFormatter??((prices:number[])=>prices.map(format))};
  }
  const {precision}=options;
- const ticks={formatTickmarks(this:{format:(v:number)=>string},prices:number[]){return prices.map(v=>this.format(v))}};
+
  if(options.type==='volume'){
   const scale=Math.pow(10,precision);
   return {...ticks,format(price:number){
@@ -36,8 +38,17 @@ function seriesFormatter(options:PriceFormat,wasm:FormatKernel) {
   }};
  }
  const percent=options.type==='percent';
- let scale=percent?precision:Math.pow(10,precision);
+ const scale=percent?precision:Math.pow(10,precision);
  const movement=percent?1:(options.minMove*scale||1);
+ return decimalFormatter(scale,movement,percent,wasm);
+}
+
+export function axisFormatter(percent:boolean,wasm:FormatKernel) {
+ return decimalFormatter(100,1,percent,wasm);
+}
+
+function decimalFormatter(scale:number,movement:number,percent:boolean,wasm:FormatKernel) {
+ const pair=(ptr:number)=>new Float64Array(wasm.memory.buffer,ptr,2);
  if(!Number.isInteger(scale))scale=100;
  if(scale<0)throw new TypeError('invalid base');
  const length=wasm.format_decimal_length(scale,movement);

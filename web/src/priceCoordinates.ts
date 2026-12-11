@@ -45,7 +45,7 @@ export function installPriceCoordinates(scale:Scale,kernel:ReturnType<typeof plo
  scale[f.absolute]=(logical:number,base:number)=>kernel.axis_absolute(logical,base,options().mode);
  scale[f.logicalY]=logicalY;
  scale[f.atY]=atY;
- return {logicalY,atY};
+ return {logicalY,atY,fromLog:(value:number)=>logValue(value,true)};
 }
 
 export function logPrice(price:number,digits:number,offset:number,inverse:boolean) {
