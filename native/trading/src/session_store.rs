@@ -7,9 +7,45 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub struct SharedSessions(PathBuf);
+impl SharedSessions {
+    pub fn attach(directory: &Path) -> io::Result<Self> {
+        let handle = Self(directory.join("trade-session.json"));
+        handle.load()?;
+        Ok(handle)
+    }
+    fn load(&self) -> io::Result<Sessions> {
+        Ok(serde_json::from_slice(&fs::read(&self.0)?)?)
+    }
+    fn directory(&self) -> io::Result<&Path> {
+        self.0
+            .parent()
+            .ok_or_else(|| io::ErrorKind::InvalidInput.into())
+    }
+    fn publish(&self, state: &Sessions) -> io::Result<()> {
+        let mut temp = NamedTempFile::new_in(self.directory()?)?;
+        serde_json::to_writer(&mut temp, state)?;
+        temp.persist(&self.0)?;
+        Ok(())
+    }
+    pub fn read<T>(&self, project: impl FnOnce(&Sessions) -> T) -> io::Result<T> {
+        Ok(project(&self.load()?))
+    }
+    pub fn update<T>(&self, change: impl FnOnce(&mut Sessions) -> T) -> io::Result<T> {
+        let _lock = crate::lock_directory(self.directory()?)?;
+        let mut state = self.load()?;
+        let before = state.clone();
+        let result = change(&mut state);
+        if before != state {
+            self.publish(&state)?;
+        }
+        Ok(result)
+    }
+}
+
 pub enum SessionStore {
     Memory(Sessions),
-    Shared(PathBuf),
+    Shared(SharedSessions),
 }
 impl Default for SessionStore {
     fn default() -> Self {
@@ -17,50 +53,25 @@ impl Default for SessionStore {
     }
 }
 impl SessionStore {
-    /// Called by the trading application before publishing its private socket.
     pub fn create(directory: &Path) -> io::Result<Self> {
         let _lock = crate::lock_directory(directory)?;
-        let file = directory.join("trade-session.json");
-        if !file.try_exists()? {
-            Self::publish(&file, &Sessions::default())?;
+        let handle = SharedSessions(directory.join("trade-session.json"));
+        if !handle.0.try_exists()? {
+            handle.publish(&Sessions::default())?;
         }
-        Self::attach(directory)
-    }
-    /// A reader attaching to a running gateway never creates replacement state.
-    pub fn attach(directory: &Path) -> io::Result<Self> {
-        let path = directory.join("trade-session.json");
-        Self::load(&path)?;
-        Ok(Self::Shared(path))
-    }
-    fn load(path: &Path) -> io::Result<Sessions> {
-        Ok(serde_json::from_slice(&fs::read(path)?)?)
-    }
-    fn publish(path: &Path, state: &Sessions) -> io::Result<()> {
-        let mut temp = NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-        serde_json::to_writer(&mut temp, state)?;
-        temp.persist(path)?;
-        Ok(())
+        handle.load()?;
+        Ok(Self::Shared(handle))
     }
     pub fn read<T>(&self, project: impl FnOnce(&Sessions) -> T) -> io::Result<T> {
         match self {
-            Self::Memory(state) => Ok(project(state)),
-            Self::Shared(path) => Ok(project(&Self::load(path)?)),
+            Self::Memory(s) => Ok(project(s)),
+            Self::Shared(s) => s.read(project),
         }
     }
     pub fn update<T>(&mut self, change: impl FnOnce(&mut Sessions) -> T) -> io::Result<T> {
         match self {
-            Self::Memory(state) => Ok(change(state)),
-            Self::Shared(path) => {
-                let _lock =
-                    crate::lock_directory(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-                let mut state = Self::load(path)?;
-                let before = state.clone();
-                let result = change(&mut state);
-                if before != state {
-                    Self::publish(path, &state)?;
-                }
-                Ok(result)
-            }
+            Self::Memory(s) => Ok(change(s)),
+            Self::Shared(s) => s.update(change),
         }
     }
 }
@@ -73,12 +84,12 @@ mod tests {
     fn concurrent_admissions_replacement_and_expiry_are_visible_across_handles() {
         let dir = tempfile::tempdir().unwrap();
         let mut writer = SessionStore::create(dir.path()).unwrap();
-        let observed = SessionStore::attach(dir.path()).unwrap();
+        let observed = SharedSessions::attach(dir.path()).unwrap();
         let accepted = std::thread::scope(|threads| {
             let jobs = (0..32)
                 .map(|_| {
                     threads.spawn(|| {
-                        SessionStore::attach(dir.path())
+                        SharedSessions::attach(dir.path())
                             .unwrap()
                             .update(|s| s.admit(10.))
                             .unwrap()
@@ -94,7 +105,7 @@ mod tests {
             .update(|s| s.replace("owner".into(), "csrf".into(), 10.))
             .unwrap();
         assert!(observed.read(|s| s.valid("owner", 11.).is_some()).unwrap());
-        let mut other = SessionStore::attach(dir.path()).unwrap();
+        let other = SharedSessions::attach(dir.path()).unwrap();
         other
             .update(|s| s.replace("next".into(), "new".into(), 12.))
             .unwrap();

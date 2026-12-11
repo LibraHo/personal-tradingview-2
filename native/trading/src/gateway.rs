@@ -20,6 +20,16 @@ pub fn owner(cookie: &str) -> String {
     hex::encode(Sha256::digest(cookie.as_bytes()))
 }
 
+/// The browser receives the opaque cookie and CSRF nonce. Only the cookie hash
+/// enters the shared session store.
+pub fn new_credentials() -> std::io::Result<(String, String)> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    Ok((
+        URL_SAFE_NO_PAD.encode(crate::random::<32>()?),
+        URL_SAFE_NO_PAD.encode(crate::random::<32>()?),
+    ))
+}
+
 pub enum Access {
     Public,
     DrawingToken,

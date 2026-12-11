@@ -93,7 +93,8 @@ def check(launcher, kind, *, force_protocol=True):
                             assert headers==policy
                         if route=='/':
                             assert response.getheader('Location')=='/trade'
-                    conn.request('GET','/health',body=b'0'*32769)
+                    # A client using Expect waits for admission before uploading.
+                    conn.request('GET','/health',headers={'Content-Length':'32769','Expect':'100-continue'})
                     response=conn.getresponse()
                     assert response.status==413 and json.loads(response.read())=={'detail':'请求过大'}
                 finally:

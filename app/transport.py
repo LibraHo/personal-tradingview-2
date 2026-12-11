@@ -64,12 +64,36 @@ def watchlist_sources(routes):
     return result
 
 
+async def login_reset_socket(path, prepare):
+    from fastapi import HTTPException
+
+    async def reset(reader, writer):
+        try:
+            if await reader.readexactly(1) != b'L':
+                return
+            try:
+                await prepare()
+                reply = (200,'')
+            except HTTPException as exc:
+                reply = (exc.status_code,exc.detail)
+            except Exception:
+                return  # The listener returns the original generic server error.
+            writer.write(json.dumps(reply, ensure_ascii=False).encode('utf-8'))
+            await writer.drain()
+        except (ConnectionError,asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
+    return await asyncio.start_unix_server(reset, path=path)
+
+
 async def serve(role, host, port):
     options = {}
     socket = os.getenv('NAS_MARKET_UPSTREAM_SOCKET')
     secure = role == 'trade'
     if secure:
         from .trade_api import app
+        app_prepare = app.state.prepare_login
         if not socket:
             options.update(ssl_cert=Path(os.getenv('TRADING_TLS_CERT','/tls/cert.pem')),
                            ssl_key=Path(os.getenv('TRADING_TLS_KEY','/tls/key.pem')),
@@ -98,7 +122,12 @@ async def serve(role, host, port):
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, server.stop)
-    await server.serve()
+    if secure and socket:
+        # This socket has no public TCP route. The directory is unique to the supervised pair.
+        async with await login_reset_socket(Path(socket).with_name('login-reset.sock'), app_prepare):
+            await server.serve()
+    else:
+        await server.serve()
 
 
 if __name__ == '__main__':

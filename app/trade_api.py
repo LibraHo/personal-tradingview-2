@@ -186,6 +186,13 @@ def create_app(data_dir=None, broker=None, session_directory=None):
                 raise HTTPException(status, detail)
             return login_response()
 
+    async def prepare_login():
+        # Release the previous operator's broker grant before replacing the session.
+        await rpc('lock')
+        app.state.strategies.disarm_all()
+
+    app.state.prepare_login = prepare_login
+
     @app.post('/api/trade/login')
     async def login(body: Credentials):
         async with auth_lock:
@@ -193,9 +200,7 @@ def create_app(data_dir=None, broker=None, session_directory=None):
             status, detail = await asyncio.to_thread(credentials.verify, body.password.get_secret_value())
             if status != 200:
                 raise HTTPException(status, detail)
-            # Clear any previous real grant before replacing the login session.
-            await rpc('lock')
-            app.state.strategies.disarm_all()
+            await prepare_login()
             return login_response()
 
     @app.post('/api/trade/logout')

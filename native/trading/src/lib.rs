@@ -88,9 +88,7 @@ impl Credentials {
     pub fn open(root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root)?;
         let _lock = lock_directory(root)?;
-        let store = Self {
-            root: root.to_owned(),
-        };
+        let store = Self::existing(root);
         if store.setup_required()? && !root.join("setup-code.txt").try_exists()? {
             publish(
                 root,
@@ -100,6 +98,8 @@ impl Credentials {
         }
         Ok(store)
     }
+
+    pub fn existing(root:&Path) -> Self { Self {root:root.to_owned()} }
 
     pub fn setup_required(&self) -> io::Result<bool> {
         Self::setup_required_at(&self.root)

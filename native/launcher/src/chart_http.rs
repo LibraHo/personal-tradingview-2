@@ -38,7 +38,7 @@ pub(crate) fn response(
     res
 }
 
-fn small_json(req: &Request<Body>) -> bool {
+pub(crate) fn small_json(req: &Request<Body>) -> bool {
     let can_read = req
         .body()
         .size_hint()

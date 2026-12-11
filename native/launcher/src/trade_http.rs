@@ -2,12 +2,12 @@
 //! single trading worker while its routes migrate.
 use crate::chart_http::{full, proxy, response, Body};
 use http_body_util::BodyExt;
-use hyper::body::Incoming;
+use hyper::body::{Body as HttpBody, Incoming};
 use hyper::header::{HeaderName, HeaderValue, LOCATION, UPGRADE};
 use hyper::{header::HeaderMap, Method, Request, Response, StatusCode};
 use nas_market_trading::{
     gateway::{self, Access},
-    session_store::SessionStore,
+    session_store::SharedSessions,
     Credentials,
 };
 use std::{env, fs, io, net::SocketAddr, path::PathBuf, sync::Arc};
@@ -56,12 +56,51 @@ fn secure_headers(res: &mut Response<Body>) {
     }
 }
 
+enum Admission {
+    Delegate,
+    Allowed,
+    Reply(Response<Body>),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Login {
+    password: String,
+    setup_code: Option<String>,
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
+
+fn internal_error() -> Response<Body> {
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "text/plain; charset=utf-8",
+        "Internal Server Error",
+    )
+}
+
+fn login_error(code: u16, detail: &str) -> Response<Body> {
+    let mut res = response(
+        StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        "application/json",
+        serde_json::json!({"detail":detail}).to_string(),
+    );
+    secure_headers(&mut res);
+    res
+}
+
 pub struct Trade {
     socket: PathBuf,
     peer: HeaderName,
     public_origin: String,
     credential_root: PathBuf,
-    sessions: SessionStore,
+    sessions: SharedSessions,
+    auth_gate: tokio::sync::Mutex<()>,
 }
 
 impl Trade {
@@ -75,22 +114,18 @@ impl Trade {
         let config: Config = serde_json::from_slice(&fs::read(socket.with_extension("json"))?)?;
         let peer =
             HeaderName::from_bytes(config.peer_header.as_bytes()).map_err(io::Error::other)?;
-        let sessions = SessionStore::attach(socket.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        let sessions = SharedSessions::attach(socket.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
         Ok(Self {
             socket,
             peer,
             sessions,
+            auth_gate: tokio::sync::Mutex::new(()),
             public_origin: config.public_origin,
             credential_root: config.credential_root,
         })
     }
 
-    fn admit(
-        &self,
-        method: &Method,
-        path: &str,
-        headers: &HeaderMap,
-    ) -> io::Result<Option<Response<Body>>> {
+    fn admit(&self, method: &Method, path: &str, headers: &HeaderMap) -> io::Result<Admission> {
         let header = |name: &str| headers.get(name).map_or(Some(""), |h| h.to_str().ok());
         let (Some(origin), Some(host), Some(site), Some(cookie), Some(csrf), Some(size)) = (
             header("origin"),
@@ -100,14 +135,14 @@ impl Trade {
             header("x-csrf-token"),
             header("content-length"),
         ) else {
-            return Ok(None);
+            return Ok(Admission::Delegate);
         };
         let size = if size.is_empty() {
             0
         } else if let Ok(n) = size.parse::<u64>() {
             n.min(524289) as u32
         } else {
-            return Ok(None);
+            return Ok(Admission::Delegate);
         };
         let cookie = cookie
             .split(';')
@@ -117,12 +152,9 @@ impl Trade {
             .last()
             .unwrap_or("");
         if cookie.starts_with('"') {
-            return Ok(None);
+            return Ok(Admission::Delegate);
         } // Retain Starlette's quoted-cookie decoder.
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64();
+        let now = now();
         let check = gateway::Request {
             scheme: "https",
             method: method.as_str(),
@@ -147,14 +179,14 @@ impl Trade {
             (access, current)
         })?;
         if let Access::Denied(status, detail) = access {
-            return Ok(Some(response(
+            return Ok(Admission::Reply(response(
                 StatusCode::from_u16(status).unwrap(),
                 "application/json",
                 serde_json::json!({"detail":detail}).to_string(),
             )));
         }
         if method != Method::GET {
-            return Ok(None);
+            return Ok(Admission::Allowed);
         }
         let mut res = match path {
             "/health" => response(StatusCode::OK, "application/json", r#"{"ok":true}"#),
@@ -183,10 +215,73 @@ impl Trade {
                     serde_json::to_vec(&data)?,
                 )
             }
-            _ => return Ok(None),
+            _ => return Ok(Admission::Allowed),
         };
         secure_headers(&mut res);
-        Ok(Some(res))
+        Ok(Admission::Reply(res))
+    }
+
+    async fn operator_login(
+        self: &Arc<Self>,
+        setup: bool,
+        login: Login,
+    ) -> io::Result<Response<Body>> {
+        let trade = Arc::clone(self);
+        let (code, message) =
+            tokio::task::spawn_blocking(move || -> io::Result<(u16, &'static str)> {
+                if !trade.sessions.update(|s| s.admit(now()))? {
+                    return Ok((429, "登录尝试过多，请 5 分钟后再试"));
+                }
+                let credentials = Credentials::existing(&trade.credential_root);
+                let result = if setup {
+                    credentials.setup(login.setup_code.as_deref().unwrap_or(""), &login.password)
+                } else {
+                    credentials.verify(&login.password)
+                };
+                Ok(result?.response())
+            })
+            .await??;
+        if code != 200 {
+            return Ok(login_error(code, message));
+        }
+        if !setup {
+            // Broker locking and strategy disarming stay with their owning process.
+            // Never create a replacement session until both have succeeded.
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut worker =
+                tokio::net::UnixStream::connect(self.socket.with_file_name("login-reset.sock"))
+                    .await?;
+            worker.write_all(b"L").await?;
+            let mut reply = Vec::new();
+            worker.take(8192).read_to_end(&mut reply).await?;
+            let (status, message): (u16, String) = serde_json::from_slice(&reply)?;
+            if status != 200 {
+                return Ok(login_error(status, &message));
+            }
+        }
+        let trade = Arc::clone(self);
+        let (token, csrf) = tokio::task::spawn_blocking(move || -> io::Result<_> {
+            let (token, csrf) = gateway::new_credentials()?;
+            trade
+                .sessions
+                .update(|s| s.replace(gateway::owner(&token), csrf.clone(), now()))?;
+            Ok((token, csrf))
+        })
+        .await??;
+        let mut res = response(
+            StatusCode::OK,
+            "application/json",
+            serde_json::json!({"authenticated":true,"csrf":csrf}).to_string(),
+        );
+        let cookie = format!(
+            "__Host-nmt-session={token}; HttpOnly; Max-Age=28800; Path=/; SameSite=strict; Secure"
+        );
+        res.headers_mut().insert(
+            hyper::header::SET_COOKIE,
+            HeaderValue::from_str(&cookie).map_err(io::Error::other)?,
+        );
+        secure_headers(&mut res);
+        Ok(res)
     }
 
     pub async fn serve(
@@ -195,38 +290,86 @@ impl Trade {
         peer: SocketAddr,
         local: SocketAddr,
     ) -> Response<Body> {
+        let mut admitted = false;
         if !req.headers().contains_key(UPGRADE) && !req.uri().path().contains('%') {
             let trade = Arc::clone(self);
             let method = req.method().clone();
             let path = req.uri().path().to_owned();
             let headers = req.headers().clone();
             match tokio::task::spawn_blocking(move || trade.admit(&method, &path, &headers)).await {
-                Ok(Ok(Some(res))) => return res,
-                Ok(Ok(None)) => {}
-                _ => {
-                    return response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "text/plain; charset=utf-8",
-                        "Internal Server Error",
-                    )
-                }
+                Ok(Ok(Admission::Reply(res))) => return res,
+                Ok(Ok(Admission::Allowed)) => admitted = true,
+                Ok(Ok(Admission::Delegate)) => {}
+                _ => return internal_error(),
             }
         }
-        proxy(
-            &self.socket,
-            &self.peer,
-            req.map(BodyExt::boxed_unsync),
-            peer,
-            local,
-        )
-        .await
-        .unwrap_or_else(|_| {
-            response(
-                StatusCode::BAD_GATEWAY,
-                "application/json",
-                r#"{"detail":"交易服务暂不可用"}"#,
-            )
-        })
+        let mut req = req.map(BodyExt::boxed_unsync);
+        let auth_path = percent_encoding::percent_decode_str(req.uri().path())
+            .decode_utf8()
+            .ok()
+            .and_then(|p| match p.as_ref() {
+                "/api/trade/setup" => Some(true),
+                "/api/trade/login" => Some(false),
+                _ => None,
+            });
+        // For authentication this declared size is rejected by the worker as well.
+        // Preserve streaming if a noncanonical header made the local policy delegate.
+        let oversized = req
+            .body()
+            .size_hint()
+            .exact()
+            .is_some_and(|size| size > 32_768);
+        if let Some(setup) = auth_path.filter(|_| {
+            !oversized && req.method() == Method::POST && !req.headers().contains_key(UPGRADE)
+        }) {
+            // Parse the body before serializing login attempts so a slow upload
+            // does not hold the credential lock. Rebuild it for the schema fallback.
+            let normal = crate::chart_http::small_json(&req);
+            let incoming = std::mem::replace(req.body_mut(), full(""));
+            let Ok(body) = incoming.collect().await else {
+                return login_error(422, "请求字段或格式不正确");
+            };
+            let bytes = body.to_bytes();
+            let login = if admitted && normal {
+                serde_json::from_slice::<Login>(&bytes).ok()
+            } else {
+                None
+            };
+            *req.body_mut() = full(bytes);
+            // Complete an admitted login if the browser closes during password
+            // verification or broker reset. The next login waits for its outcome.
+            let trade = Arc::clone(self);
+            return tokio::spawn(async move {
+                let _guard = trade.auth_gate.lock().await;
+                match login {
+                    Some(login) => trade
+                        .operator_login(setup, login)
+                        .await
+                        .unwrap_or_else(|_| internal_error()),
+                    None => trade.forward(req, peer, local).await,
+                }
+            })
+            .await
+            .unwrap_or_else(|_| internal_error());
+        }
+        self.forward(req, peer, local).await
+    }
+
+    async fn forward(
+        &self,
+        req: Request<Body>,
+        peer: SocketAddr,
+        local: SocketAddr,
+    ) -> Response<Body> {
+        proxy(&self.socket, &self.peer, req, peer, local)
+            .await
+            .unwrap_or_else(|_| {
+                response(
+                    StatusCode::BAD_GATEWAY,
+                    "application/json",
+                    r#"{"detail":"交易服务暂不可用"}"#,
+                )
+            })
     }
 }
 
@@ -235,9 +378,77 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn failed_broker_reset_keeps_current_operator_session() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = tempfile::tempdir().unwrap();
+        let _store = nas_market_trading::session_store::SessionStore::create(root.path()).unwrap();
+        Credentials::open(root.path()).unwrap();
+        let socket = root.path().join("trade.sock");
+        fs::write(
+            socket.with_extension("json"),
+            serde_json::to_vec(&serde_json::json!({
+                "peer_header":"x-test-peer","public_origin":"","credential_root":root.path()
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let trade = Arc::new(Trade::load(socket).unwrap());
+        let pwd = "fixture-password";
+        let code = fs::read_to_string(root.path().join("setup-code.txt")).unwrap();
+        let issued = trade
+            .operator_login(
+                true,
+                Login {
+                    password: pwd.into(),
+                    setup_code: Some(code),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(issued.status(), 200);
+        let token = issued.headers()[hyper::header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .strip_prefix("__Host-nmt-session=")
+            .unwrap();
+        let owner = gateway::owner(token);
+        let worker = tokio::net::UnixListener::bind(root.path().join("login-reset.sock")).unwrap();
+        let callback = tokio::spawn(async move {
+            let (mut stream, _) = worker.accept().await.unwrap();
+            assert_eq!(stream.read_u8().await.unwrap(), b'L');
+            stream.write_all(br#"[503,"offline"]"#).await.unwrap();
+        });
+        let res = trade
+            .operator_login(
+                false,
+                Login {
+                    password: pwd.into(),
+                    setup_code: None,
+                },
+            )
+            .await
+            .unwrap();
+        callback.await.unwrap();
+        assert_eq!(res.status(), 503);
+        assert!(res.headers().get(hyper::header::SET_COOKIE).is_none());
+        assert_eq!(
+            res.collect().await.unwrap().to_bytes(),
+            r#"{"detail":"offline"}"#
+        );
+        assert!(trade
+            .sessions
+            .read(|s| s.valid(&owner, now()).is_some())
+            .unwrap());
+    }
+
+    #[tokio::test]
     async fn account_admission_and_auth_status_share_the_worker_session() {
         let root = tempfile::tempdir().unwrap();
-        let mut state = SessionStore::create(root.path()).unwrap();
+        let mut state =
+            nas_market_trading::session_store::SessionStore::create(root.path()).unwrap();
         let socket = root.path().join("trade.sock");
         let config = serde_json::json!({"peer_header":"x-test-peer","public_origin":"https://example.test","credential_root":root.path()});
         fs::write(
@@ -246,19 +457,22 @@ mod tests {
         )
         .unwrap();
         let trade = Trade::load(socket).unwrap();
-        let mut headers = HeaderMap::new();
-        let auth = trade
-            .admit(&Method::GET, "/api/trade/auth", &headers)
+        let reply = |method: &Method, path: &str, headers: &HeaderMap| match trade
+            .admit(method, path, headers)
             .unwrap()
-            .unwrap();
+        {
+            Admission::Reply(res) => Some(res),
+            Admission::Allowed => None,
+            Admission::Delegate => panic!("unexpected schema fallback"),
+        };
+        let mut headers = HeaderMap::new();
+        let auth = reply(&Method::GET, "/api/trade/auth", &headers).unwrap();
         assert_eq!(
             auth.collect().await.unwrap().to_bytes(),
             r#"{"setup_required":true,"authenticated":false,"csrf":null}"#
         );
         assert_eq!(
-            trade
-                .admit(&Method::GET, "/api/trade/accounts", &headers)
-                .unwrap()
+            reply(&Method::GET, "/api/trade/accounts", &headers)
                 .unwrap()
                 .status(),
             401
@@ -271,34 +485,24 @@ mod tests {
             HeaderValue::from_static("__Host-nmt-session=fixture"),
         );
         headers.insert("origin", HeaderValue::from_static("https://example.test"));
-        let auth = trade
-            .admit(&Method::GET, "/api/trade/auth", &headers)
-            .unwrap()
-            .unwrap();
+        let auth = reply(&Method::GET, "/api/trade/auth", &headers).unwrap();
         assert_eq!(
             auth.collect().await.unwrap().to_bytes(),
             r#"{"setup_required":true,"authenticated":true,"csrf":"test-csrf"}"#
         );
         assert_eq!(
-            trade
-                .admit(&Method::POST, "/api/trade/preview", &headers)
-                .unwrap()
+            reply(&Method::POST, "/api/trade/preview", &headers)
                 .unwrap()
                 .status(),
             403
         );
         headers.insert("x-csrf-token", HeaderValue::from_static("test-csrf"));
-        assert!(trade
-            .admit(&Method::POST, "/api/trade/preview", &headers)
-            .unwrap()
-            .is_none());
+        assert!(reply(&Method::POST, "/api/trade/preview", &headers).is_none());
         state
             .update(|s| s.revoke(&gateway::owner("fixture")))
             .unwrap();
         assert_eq!(
-            trade
-                .admit(&Method::GET, "/api/trade/accounts", &headers)
-                .unwrap()
+            reply(&Method::GET, "/api/trade/accounts", &headers)
                 .unwrap()
                 .status(),
             401
