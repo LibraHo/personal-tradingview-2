@@ -24,7 +24,8 @@ pub fn read(conn: &mut Connection, id: &str) -> Result<Option<Checkpoint>> {
     read_checkpoint(&tx, id)
 }
 
-fn read_checkpoint(conn: &Connection, id: &str) -> Result<Option<Checkpoint>> {
+/// Read within an existing transaction, including unmerged progress rows.
+pub fn read_checkpoint(conn: &Connection, id: &str) -> Result<Option<Checkpoint>> {
     let found = conn
         .query_row(
             "SELECT j.payload,h.payload FROM scan_jobs j

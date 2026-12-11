@@ -103,6 +103,7 @@ def check(reference):
                         compare('/api/settings/'+path+query)
                 comparisons += compare_writes(root, db_path, old, new, original, trusted)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 old.close()
                 print(f'{comparisons} frozen V1 HTTP responses matched, including {len(numbers)} binary64 values per setting')
             finally:
@@ -228,6 +229,61 @@ def compare_scanner(old,new,legacy,database,trusted):
                 assert not db.execute("SELECT 1 FROM scan_plans WHERE id='alpha'").fetchone()
                 assert db.execute("SELECT payload FROM scan_monitors WHERE id='keep-monitor'").fetchone()==('{}',)
                 db.execute("INSERT INTO scan_plans VALUES('alpha',1,'{}',0)")
+    return count
+
+
+def compare_jobs(old,new,legacy,database,trusted):
+    # Create jobs after scheduler startup. Exercise persisted state without submitting scans.
+    statuses=['queued','completed','running','partial','failed','interrupted','cancelled','paused','pausing','cancelling']
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            for i,status in enumerate(statuses):
+                ident='job-'+str(i)
+                created=150.25+i//2
+                market=['US','CN',None][i%3]
+                job=dict(id=ident,status=status,created=created,finished=created+2.5,updated=200+i,
+                         total=8,done=i,failures=[],results=[{'symbol':'US.SPY','status':'ok'}],
+                         targets=['US.SPY','US.AAPL'],scope_snapshot={'old':True},monitor_snapshot={'name':'保留'})
+                if i%2: job.update(monitor_id='fixture-monitor',push_audit_version=1)
+                if i==6:job['monitor_id']='old-record'
+                summary=dict(id=ident,status=status,created=created,finished=job['finished'],updated=200+i,
+                             total=8,done=i+1,failure_count=i,market=market,phase='checkpoint',current_period='5m')
+                if i%2:summary.update(monitor_id='fixture-monitor',push_audit_version=1)
+                db.execute('INSERT INTO scan_jobs VALUES(?,?,?)',(ident,json.dumps(job),200+i))
+                db.execute('INSERT INTO scan_job_history VALUES(?,?,?,?,?,?,?)',
+                           (ident,created,300-i,status,market,'alpha' if i%2 else 'beta',json.dumps(summary)))
+                db.execute('INSERT INTO scan_job_pending_results VALUES(?,?,?)',(ident,2,'{"symbol":"SH.600000","status":"failed"}'))
+                db.execute('INSERT INTO scan_job_pending_results VALUES(?,?,?)',(ident,1,'{"symbol":"US.AAPL","status":"ok"}'))
+            db.execute("INSERT INTO scan_requests VALUES('回执','fixture','job-1',0)")
+            db.execute("INSERT INTO scan_run_signals VALUES('evt-0','job-1','matched')")
+            db.execute("INSERT INTO scan_run_signals VALUES('evt-2','job-1','second')")
+            db.execute("INSERT INTO notification_channels VALUES('chan',?,'',0,0,'',0)", (json.dumps({"name":"离线"}),))
+            db.execute("""INSERT INTO notification_outbox
+                          (id,channel_id,event_id,message,status,attempts,next_attempt,created,updated,error)
+                          VALUES ('fixture-out','chan','evt-0','','sent',2,0,1,2,'')""")
+    count=0
+    def check(path,headers):
+        nonlocal count
+        a,b=(c.get(path,headers=headers) for c in (old,new))
+        assert (a.status_code,a.content)==(b.status_code,b.content), (path,a.status_code,b.status_code,a.content[:1200],b.content[:1200])
+        for name in (*HEADERS,'www-authenticate'):
+            assert a.headers.get(name)==b.headers.get(name),(path,name)
+        count+=1
+    for base,headers in [('/api/scanner',trusted),('/api/v1',{'Authorization':'Bearer fixture-reader'})]:
+        for i in range(len(statuses)):
+            for suffix in ('','?summary=true','?summary=bad&summary=0'):
+                check(f'{base}/jobs/job-{i}'+suffix,headers)
+        for query in ['','?limit=1','?limit=3','?limit=4&cursor=153.25:job-6','?plan_id=beta',
+                      '?market=US&include_mixed=true','?market=CN&include_mixed=off','?monitor_id=fixture-monitor',
+                      '?status=queued','?status=failed','?market=XX','?limit=101','?limit=0','?limit=1.0',
+                      '?include_mixed=bad','?cursor=broken','?cursor=-1:abc','?cursor=nan:x','?cursor=xy:z',
+                      '?cursor=1_50.25:job-0','?cursor=10:','?monitor_id='+'m'*129]:
+            check(base+'/jobs'+query,headers)
+        check(base+'/jobs/missing',headers)
+        check(base+'/jobs/job-1?summary=wrong',headers)
+    for token in ('','Bearer fixture-reader','Bearer fixture-manager','Bearer fixture-revoked'):
+        for ident in ('回执','nonexistent','x'*129):
+            check('/api/v1/requests/'+ident,{'Authorization':token})
     return count
 
 

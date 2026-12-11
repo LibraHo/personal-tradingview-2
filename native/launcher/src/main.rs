@@ -7,6 +7,7 @@ mod http_reply;
 mod legacy_json;
 mod public_settings;
 mod scanner;
+mod scanner_jobs;
 use std::process::{Child, Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;

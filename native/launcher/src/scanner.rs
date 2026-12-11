@@ -15,6 +15,9 @@ enum Operation {
     Plan(String),
     Delete(String),
     Events,
+    Jobs,
+    Job(String),
+    Receipt(String),
 }
 
 pub struct Route {
@@ -35,14 +38,17 @@ impl Route {
         let operation = match (method, suffix.as_ref()) {
             (&Method::GET, "plans") => Operation::Plans,
             (&Method::GET, "events") => Operation::Events,
+            (&Method::GET, "jobs") => Operation::Jobs,
             (method, p) => {
-                let id = p.strip_prefix("plans/")?;
+                let (resource, id) = p.split_once('/')?;
                 if id.is_empty() || id.contains('/') {
                     return None;
                 }
-                match *method {
-                    Method::GET => Operation::Plan(id.to_owned()),
-                    Method::DELETE => Operation::Delete(id.to_owned()),
+                match (method, resource) {
+                    (&Method::GET, "plans") => Operation::Plan(id.to_owned()),
+                    (&Method::DELETE, "plans") => Operation::Delete(id.to_owned()),
+                    (&Method::GET, "jobs") => Operation::Job(id.to_owned()),
+                    (&Method::GET, "requests") if api => Operation::Receipt(id.to_owned()),
                     _ => return None,
                 }
             }
@@ -120,10 +126,18 @@ impl Route {
                     })
                 }
                 Operation::Events => events(&tx, query, origin)?,
+                Operation::Jobs => crate::scanner_jobs::list(&tx, query)?,
+                Operation::Job(id) => crate::scanner_jobs::get(&tx, id, query, false)?,
+                Operation::Receipt(id) => crate::scanner_jobs::get(&tx, id, query, true)?,
             };
             tx.commit()?;
             Ok(reply)
         })();
+        // A legacy SQLite decoder can report a more specific read error. Writes
+        // are never replayed after a DB or commit failure.
+        if result.is_err() && !matches!(self.operation, Operation::Delete(_)) {
+            return None;
+        }
         result.transpose()
     }
 }

@@ -24,16 +24,7 @@ pub fn query(raw: &str) -> Option<Query> {
             _ => {}
         }
     }
-    let drawings_only = match boolean
-        .as_deref()
-        .unwrap_or("false")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "false" | "0" | "off" | "f" | "n" | "no" => false,
-        "true" | "1" | "on" | "t" | "y" | "yes" => true,
-        _ => return None,
-    };
+    let drawings_only = crate::http_reply::boolean(boolean.as_deref().unwrap_or("false"))?;
     let value = integer.as_deref().unwrap_or("-1");
     if value.len() > 19 {
         return None;

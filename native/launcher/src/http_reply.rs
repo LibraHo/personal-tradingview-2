@@ -11,3 +11,11 @@ impl Reply {
         }
     }
 }
+
+pub fn boolean(value: &str) -> Option<bool> {
+    match value.to_ascii_lowercase().as_str() {
+        "false" | "0" | "off" | "f" | "n" | "no" => Some(false),
+        "true" | "1" | "on" | "t" | "y" | "yes" => Some(true),
+        _ => None,
+    }
+}
