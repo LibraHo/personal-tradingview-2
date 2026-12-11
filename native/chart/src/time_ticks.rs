@@ -234,3 +234,41 @@ pub extern "C" fn time_label_x(coord: f64, text_width: f64, axis_width: f64) -> 
 pub extern "C" fn time_label_y(border: f64, length: f64, padding: f64, font: f64) -> f64 {
     border + length + padding + font / 2.0
 }
+
+// Crosshair and primitive time labels share the same half-pixel edge alignment.
+// Adapted from Lightweight Charts 5.2.1, Copyright TradingView, Apache-2.0.
+thread_local! {static BADGE: std::cell::RefCell<[f64;9]> = const { std::cell::RefCell::new([0.;9]) };}
+
+#[no_mangle]
+pub extern "C" fn time_badge(
+    coord: f64,
+    axis_width: f64,
+    measured: f64,
+    margin: f64,
+    border: f64,
+    tick: f64,
+    top: f64,
+    font: f64,
+    bottom: f64,
+    rx: f64,
+    ry: f64,
+) -> *const f64 {
+    let width = measured + 2. * margin;
+    let adjusted = time_label_x(coord, width, axis_width);
+    let left = (adjusted - width / 2.).floor() + 0.5;
+    let height = (border + tick + top + font + bottom).ceil();
+    BADGE.with_borrow_mut(|frame| {
+        *frame = [
+            (left * rx + 0.5).floor(),
+            ((left + width) * rx + 0.5).floor(),
+            (height * ry + 0.5).floor(),
+            (2. * rx + 0.5).floor(),
+            time_tick_x(coord, rx),
+            time_tick_width(rx),
+            time_tick_height(tick, ry),
+            left + margin,
+            time_label_y(border, tick, top, font),
+        ];
+        frame.as_ptr()
+    })
+}

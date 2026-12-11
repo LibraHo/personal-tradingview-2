@@ -918,6 +918,21 @@ export async function compareCharts() {
         layout:{fontSize:font},localization:{priceFormatter:value=>'价 '+value.toFixed(4)}});
       await check('paint left and right price axes '+[border,ticks,font],negative[22]);
     }
+    // Both cursor labels and user-provided axis views pass through the same time label painter.
+    for(const [anchor,text,tick] of [[-8,'左端 12:34:56',true],[.33,'12月十一日',false],[.98,'99999 · CLOSE',true],[1.1,'',true]]){
+      const primitives=charts.map((chart,i)=>{
+        const at=anchor<0?anchor:chart.timeScale().width()*anchor;
+        const primitive={timeAxisViews:()=>[{coordinate:()=>at,text:()=>text,visible:()=>true,
+          tickVisible:()=>tick,textColor:()=>'#fff4b0',backColor:()=>'#702a55'}]};
+        series[i].attachPrimitive(primitive);
+        chart.applyOptions({crosshair:{vertLine:{labelVisible:true,labelBackgroundColor:'#67449e'}},
+          localization:{timeFormatter:()=>'确认 · 09:30:21'},timeScale:{ticksVisible:tick}});
+        chart.setCrosshairPosition(negative[22].close,negative[22].time,series[i]);
+        return primitive;
+      });
+      await check('time pointer and primitive labels '+[anchor,text,tick],negative[22]);
+      series.forEach((s,i)=>s.detachPrimitive(primitives[i]));
+    }
     return comparisons;
   } finally {unbindPinch();unbindDrag();unbind();charts.forEach(c=>c.remove())}
 }

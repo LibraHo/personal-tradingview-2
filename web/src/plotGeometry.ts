@@ -40,6 +40,7 @@ type Engine={
  time_tick_x(coord:number,ratio:number):number;
  time_tick_width(ratio:number):number;
  time_tick_height(length:number,ratio:number):number;
+ time_badge(coord:number,width:number,measured:number,margin:number,border:number,tick:number,top:number,font:number,bottom:number,rx:number,ry:number):number;
  time_label_x(coord:number,textWidth:number,axisWidth:number):number;
  time_label_y(border:number,length:number,padding:number,font:number):number;
  tick_times(count:number):number;
