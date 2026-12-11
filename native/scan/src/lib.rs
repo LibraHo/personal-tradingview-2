@@ -326,6 +326,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(job_store::job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_progress, module)?)?;
     module.add_function(wrap_pyfunction!(extra::extra_indicator, module)?)?;
+    module.add_function(wrap_pyfunction!(extra::directional, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::normalize_bar, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::normalize_snapshots, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::chip_levels, module)?)?;

@@ -29,7 +29,7 @@ class NativeSmoothingTests(unittest.TestCase):
         bars = [dict(open=v, high=v+1, low=v-1, close=v, volume=10.)
                 for v in [100.0 + math.sin(i) for i in range(90)]]
         for name in ('EMA', 'ATR', 'EXPMA', 'DEMA', 'TEMA', 'TRIX', 'PPO', 'KC', 'SUPERTREND'):
-            with self.subTest(name=name):
+            with self.subTest(name=name), patch.object(indicators, 'native_directional', None):
                 with patch.object(indicator_math, '_native_smooth', None):
                     reference = indicators.calculate(bars, name)
                 with patch.object(indicator_math, '_native_smooth', wraps=smooth) as native:
@@ -56,3 +56,28 @@ class NativeSmoothingTests(unittest.TestCase):
                     native.assert_called_once()
                 exact = lambda seq: [(type(v), v.hex() if type(v) is float else v) for v in seq]
                 self.assertEqual(exact(actual), exact(expected))
+
+    def test_atr_dmi_complete_lines_and_seed_types(self):
+        import os
+        from pathlib import Path
+        from nasmarket_scan_native import directional
+        reference = indicators
+        if directory := os.getenv('NAS_MARKET_V1_REFERENCE'):
+            spec = importlib.util.spec_from_file_location('app._v1_directional', Path(directory)/'app/indicators.py')
+            reference = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(reference)
+        for values in ([], [0., -0., 0.], [1., 1., 2., -3., -5., 11.],
+                       [math.sin(i)*100 for i in range(512)], [2**61, 2**61+1]):
+            bars = [dict(open=v, close=v, high=v+i%4, low=v-i%5, volume=1.) for i,v in enumerate(values)]
+            for name in ('ATR','DMI'):
+                for n in (1, 14, 2000):
+                    params = {'period': n, 'multiplier': -1.5}
+                    with patch.object(indicators, 'native_directional', None), patch.object(indicator_math, '_native_smooth', None):
+                        expected = reference.calculate(bars, name, params)
+                    with patch.object(indicators, 'native_directional', wraps=directional) as native:
+                        actual = indicators.calculate(bars, name, params)
+                        native.assert_called_once()
+                    self.assertEqual(actual.keys(), expected.keys())
+                    for line in actual:
+                        exact = lambda seq: [(type(v), v.hex() if type(v) is float else v) for v in seq]
+                        self.assertEqual(exact(actual[line]), exact(expected[line]), (name,n,line))

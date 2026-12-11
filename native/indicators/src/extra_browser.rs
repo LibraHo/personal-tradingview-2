@@ -27,19 +27,36 @@ pub extern "C" fn calculate_extra(operation: usize, n: usize, k: usize, d: usize
     }
     BARS.with_borrow(|bars| {
         let lines = extra::calculate(bars, indicator, n, k, d, SumMode::Browser);
-        OUTPUT.with_borrow_mut(|out| {
-            out.clear();
-            for line in lines {
-                for value in line.1 {
-                    let pair = match value {
-                        Point::Gap => [0.0, 0.0],
-                        Point::Number(n) => [n, 1.0],
-                        Point::IntegerZero => [0.0, 1.0],
-                    };
-                    out.extend_from_slice(&pair);
-                }
+        pack(lines)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn calculate_directional(dmi: bool, period: f64, multiplier: f64) -> *const f64 {
+    BARS.with_borrow(|bars| {
+        pack(crate::directional::calculate(
+            bars,
+            dmi,
+            period,
+            multiplier,
+            crate::EmaFormula::Delta,
+        ))
+    })
+}
+
+fn pack(lines: Vec<extra::Line>) -> *const f64 {
+    OUTPUT.with_borrow_mut(|out| {
+        out.clear();
+        for line in lines {
+            for value in line.1 {
+                let pair = match value {
+                    Point::Gap => [0.0, 0.0],
+                    Point::Number(n) => [n, 1.0],
+                    Point::IntegerZero => [0.0, 1.0],
+                };
+                out.extend_from_slice(&pair);
             }
-            out.as_ptr()
-        })
+        }
+        out.as_ptr()
     })
 }

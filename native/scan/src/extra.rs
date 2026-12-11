@@ -23,6 +23,23 @@ pub fn extra_indicator<'py>(
     if [n, k, d].iter().any(|&v| !(1..=2000).contains(&v)) {
         return Ok(None);
     }
+    let Some(bars) = read_bars(
+        rows,
+        matches!(indicator, Indicator::Cmf | Indicator::Vwma | Indicator::Obv),
+    )?
+    else {
+        return Ok(None);
+    };
+    let mode = if compensated {
+        SumMode::Compensated
+    } else {
+        SumMode::Plain
+    };
+    let lines = py.allow_threads(|| extra::calculate(&bars, indicator, n, k, d, mode));
+    pack(py, lines).map(Some)
+}
+
+fn read_bars(rows: &Bound<'_, PyList>, need_volume: bool) -> PyResult<Option<Vec<Bar>>> {
     let mut bars = Vec::with_capacity(rows.len());
     for row in rows {
         let Ok(dict) = row.downcast_exact::<PyDict>() else {
@@ -46,9 +63,7 @@ pub fn extra_indicator<'py>(
         };
         let volume = match float("volume")? {
             Some(v) => v,
-            None if matches!(indicator, Indicator::Cmf | Indicator::Vwma | Indicator::Obv) => {
-                return Ok(None)
-            }
+            None if need_volume => return Ok(None),
             None => 0.0,
         };
         bars.push(Bar {
@@ -58,12 +73,33 @@ pub fn extra_indicator<'py>(
             volume,
         });
     }
-    let mode = if compensated {
-        SumMode::Compensated
-    } else {
-        SumMode::Plain
+    Ok(Some(bars))
+}
+
+#[pyfunction]
+pub fn directional<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyList>,
+    dmi: bool,
+    period: f64,
+    multiplier: f64,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Some(bars) = read_bars(rows, false)? else {
+        return Ok(None);
     };
-    let lines = py.allow_threads(|| extra::calculate(&bars, indicator, n, k, d, mode));
+    let lines = py.allow_threads(|| {
+        nas_market_indicators::directional::calculate(
+            &bars,
+            dmi,
+            period,
+            multiplier,
+            nas_market_indicators::EmaFormula::Weighted,
+        )
+    });
+    pack(py, lines).map(Some)
+}
+
+fn pack(py: Python<'_>, lines: Vec<extra::Line>) -> PyResult<Bound<'_, PyDict>> {
     let out = PyDict::new(py);
     for line in lines {
         let values = PyList::empty(py);
@@ -76,5 +112,5 @@ pub fn extra_indicator<'py>(
         }
         out.set_item(line.0, values)?;
     }
-    Ok(Some(out))
+    Ok(out)
 }

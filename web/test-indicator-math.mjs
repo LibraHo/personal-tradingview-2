@@ -64,3 +64,24 @@ for (const prices of [[], [0], [1, 1, -1, 2, 2], values, Array.from({length: 512
     assert.deepEqual(compute(bars, 'RSI', JSON.stringify({period})), {main});
   }
 }
+function directionalReference(bars, period, k) {
+  const c=bars.map(b=>b.close), h=bars.map(b=>b.high), l=bars.map(b=>b.low);
+  const tr=bars.map((b,i)=>i ? Math.max(b.high-b.low,Math.abs(b.high-c[i-1]),Math.abs(b.low-c[i-1])) : b.high-b.low);
+  const atr=priorEma(tr,period);
+  const plus=priorEma(bars.map((_,i)=>i&&h[i]-h[i-1]>l[i-1]-l[i]&&h[i]>h[i-1]?h[i]-h[i-1]:0),period);
+  const minus=priorEma(bars.map((_,i)=>i&&l[i-1]-l[i]>h[i]-h[i-1]&&l[i]<l[i-1]?l[i-1]-l[i]:0),period);
+  const pd=c.map((_,i)=>atr[i]?100*(plus[i]||0)/(atr[i]||1):0);
+  const md=c.map((_,i)=>atr[i]?100*(minus[i]||0)/(atr[i]||1):0);
+  return {
+    ATR: {main:atr,stop_long:c.map((x,i)=>x-k*(atr[i]||0)),stop_short:c.map((x,i)=>x+k*(atr[i]||0))},
+    DMI: {plus_di:pd,minus_di:md,adx:priorEma(pd.map((x,i)=>x+md[i]?100*Math.abs(x-md[i])/(x+md[i]):0),period)},
+  };
+}
+for(const series of [[], [0,-0,0], [3,3,3,5,4,2,9], [NaN,1,Infinity,-Infinity], Array.from({length:512},(_,i)=>Math.sin(i)*100)]) {
+  const bars=series.map((close,i)=>({close,open:close,high:close+(i%4),low:close-(i%5),volume:1}));
+  for(const period of [1,2.5,14,2000]) for(const multiplier of [-1,1.5,3]) {
+    const ref=directionalReference(bars,period,multiplier);
+    for(const name of ['ATR','DMI'])
+      assert.deepEqual(compute(bars,name,JSON.stringify({period,multiplier})),ref[name]);
+  }
+}

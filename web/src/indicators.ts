@@ -1,4 +1,4 @@
-import {ema, macd, rsi, sma} from './indicatorMath';
+import {directional, ema, macd, rsi, sma} from './indicatorMath';
 import {capitalLines,isCapitalIndicator} from './capitalFlow';
 import {computeAdvanced} from './advancedIndicators';
 import {advancedCatalog} from './advancedCatalog';
@@ -14,7 +14,7 @@ export function compute(b:Bar[],name:string,params:string):Record<string,(number
   const tdx=computeTdx(b,name);if(tdx)return tdx;
   const advanced=computeAdvanced(b,name,p);if(advanced)return advanced;
   const extra=computeExtra(b,name,p);if(extra)return extra;
-  const c=b.map(x=>x.close), h=b.map(x=>x.high), l=b.map(x=>x.low),v=b.map(x=>x.volume),n=Math.max(1,Number(p.period)||14);
+  const c=b.map(x=>x.close), v=b.map(x=>x.volume),n=Math.max(1,Number(p.period)||14);
   if(name==='CUSTOM')return {main:formula(String(p.formula||''))(b)};
   if(name==='SMA'||name==='EMA'){
     const calc=name==='EMA'?ema:sma;
@@ -29,8 +29,6 @@ export function compute(b:Bar[],name:string,params:string):Record<string,(number
   if(name==='RSI')return {main:rsi(c,n)};
   if(name==='VWAP'){let pv=0,vol=0,previous='';return {main:b.map(x=>{const key=p.reset==='never'?'all':p.reset==='day'?x.trade_date:x.session_date;if(key!==previous){pv=0;vol=0}previous=key;pv+=(x.high+x.low+x.close)/3*(x.volume ?? NaN);vol+=x.volume ?? NaN;return vol?pv/vol:null})}}
   if(name==='VOLUME')return {volume:v,average:sma(v,n)};
-  const tr=b.map((x,i)=>i?Math.max(x.high-x.low,Math.abs(x.high-c[i-1]),Math.abs(x.low-c[i-1])):x.high-x.low),atr=ema(tr,n);
-  if(name==='ATR'){const k=Number(p.multiplier)||2;return {main:atr,stop_long:c.map((x,i)=>x-k*(atr[i]||0)),stop_short:c.map((x,i)=>x+k*(atr[i]||0))}}
-  if(name==='DMI'){const plus=ema(b.map((_,i)=>i&&h[i]-h[i-1]>l[i-1]-l[i]&&h[i]>h[i-1]?h[i]-h[i-1]:0),n),minus=ema(b.map((_,i)=>i&&l[i-1]-l[i]>h[i]-h[i-1]&&l[i]<l[i-1]?l[i-1]-l[i]:0),n),pd=c.map((_,i)=>atr[i]?100*(plus[i]||0)/(atr[i]||1):0),md=c.map((_,i)=>atr[i]?100*(minus[i]||0)/(atr[i]||1):0);return {plus_di:pd,minus_di:md,adx:ema(pd.map((x,i)=>x+md[i]?100*Math.abs(x-md[i])/(x+md[i]):0),n)}}
+  if(name==='ATR'||name==='DMI')return directional(b,name==='DMI',n,name==='ATR'?(Number(p.multiplier)||2):0);
   return {};
 }

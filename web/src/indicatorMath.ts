@@ -7,6 +7,7 @@ interface Engine {
   reserve_points(count: number): number;
   calculate_macd(fast: number, slow: number, signal: number): number;
   reserve_bars(count: number): number;
+  calculate_directional(dmi: boolean, period: number, multiplier: number): number;
   calculate_extra(operation: number, period: number, smoothK: number, smoothD: number): number;
   calculate(operation: number, period: number): void;
 }
@@ -52,6 +53,15 @@ export const aroon = (prices: Series, period: number, high: boolean) => calculat
 type Ohlcv = {close: number; high: number; low: number; volume: number | null};
 
 export function extraLines(bars: Ohlcv[], operation: number, names: string[], period: number, k: number, d: number) {
+  return barLines(bars, names, wasm => wasm.calculate_extra(operation, period, k, d));
+}
+
+export function directional(bars: Ohlcv[], dmi: boolean, period: number, multiplier: number) {
+  const names = dmi ? ['plus_di', 'minus_di', 'adx'] : ['main', 'stop_long', 'stop_short'];
+  return barLines(bars, names, wasm => wasm.calculate_directional(dmi, period, multiplier));
+}
+
+function barLines(bars: Ohlcv[], names: string[], run: (wasm: Engine) => number) {
   const wasm = instance();
   const address = wasm.reserve_bars(bars.length);
   const input = new Float64Array(wasm.memory.buffer, address, bars.length * 4);
@@ -61,7 +71,7 @@ export function extraLines(bars: Ohlcv[], operation: number, names: string[], pe
     input[i * 4 + 2] = bar.low;
     input[i * 4 + 3] = bar.volume ?? NaN;
   });
-  const result = wasm.calculate_extra(operation, period, k, d);
+  const result = run(wasm);
   const view = new Float64Array(wasm.memory.buffer, result, bars.length * names.length * 2);
   return Object.fromEntries(names.map((name, line) => [name, bars.map((_, i) => {
     const offset = (line * bars.length + i) * 2;

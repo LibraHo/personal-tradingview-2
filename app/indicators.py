@@ -1,6 +1,6 @@
 from __future__ import annotations
 import math
-from .indicator_math import smooth, native_macd, native_rsi
+from .indicator_math import smooth, native_macd, native_rsi, native_directional
 import json
 import os
 import sys
@@ -131,6 +131,11 @@ def calculate(bars, name, params=None, reset='session'):
         sd = [None if i < n - 1 else math.sqrt(sum((v - mid[i]) ** 2 for v in close[i-n+1:i+1]) / n) for i in range(len(close))]
         return {'mid': mid, 'upper': [None if m is None else m + scale*s for m,s in zip(mid,sd)], 'lower': [None if m is None else m - scale*s for m,s in zip(mid,sd)]}
     if name in ('ATR', 'DMI'):
+        if type(bars) is list and native_directional is not None and n < 2**53:
+            multiplier = float(p.get('multiplier', 2)) if name == 'ATR' else 0.0
+            result = native_directional(bars, name == 'DMI', n, multiplier)
+            if result is not None:
+                return result
         tr = [high[0] - low[0]] if bars else []
         plus, minus = [0], [0]
         for i in range(1, len(bars)):

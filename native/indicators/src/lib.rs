@@ -1,4 +1,5 @@
 //! Numerical routines shared by the browser chart and the scan service.
+pub mod directional;
 pub mod extra;
 #[cfg(target_arch = "wasm32")]
 mod extra_browser;
