@@ -17,6 +17,7 @@ mod macd_events;
 mod market_data;
 mod market_flow;
 mod monitor_clock;
+mod notifications;
 mod opend_chips;
 mod opend_quotes;
 mod opend_streams;
@@ -341,6 +342,18 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_slot, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_fixed, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
+    module.add_function(wrap_pyfunction!(
+        notifications::notification_collect,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notifications::notification_recover,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notifications::notification_deliver,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(opend_quotes::opend_quote_frame, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_quotes::opend_snapshot_request,

@@ -3,6 +3,8 @@ import asyncio
 from .entry_urls import event_chart_url
 import json
 import logging
+import os
+import sqlite3
 import re
 import time
 import urllib.error
@@ -12,6 +14,15 @@ import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from .monitor_sessions import DEFAULTS, ZONES, scope_markets
+
+
+_native_collect = _native_deliver = _native_recover = None
+if os.getenv('NAS_MARKET_RUST_NOTIFICATIONS', '1') != '0':
+    try:
+        from nasmarket_scan_native import (notification_collect as _native_collect, notification_deliver as _native_deliver,
+                                           notification_recover as _native_recover)
+    except ImportError:
+        pass
 
 
 class Rejected(Exception):
@@ -43,6 +54,19 @@ def send_webhook(credentials, message, config):
         result = result[key]
     if str(result).lower() != config['success_value'].lower():
         raise Rejected('响应字段与配置的成功值不符')
+
+
+def dispatch(secret, config, stored_message, event):
+    try:
+        message = format_event(json.loads(event)) if event else json.loads(stored_message)
+        send_webhook(json.loads(secret), message, json.loads(config))
+    except Rejected as error:
+        return 'rejected', str(error)
+    except urllib.error.HTTPError as error:
+        return 'http', error.code
+    except Exception:
+        return 'unknown', None
+    return 'accepted', None
 
 
 def format_event(event):
@@ -112,6 +136,12 @@ def queue_scan_signal(db, event, cursor):
     for channel in eligible:
         Notifications.enqueue(db, channel['id'], event['event_id'], message)
     return ''
+
+
+def prepare_notice(event):
+    message = format_event(json.loads(event))
+    now = time.time()
+    return uuid.uuid4().hex, now, json.dumps(message, ensure_ascii=False)
 
 
 def start_message(monitor):
@@ -219,8 +249,9 @@ def pending_events(db, channel, through=None, limit=None):
 
 
 class Notifications:
-    def __init__(self, db):
+    def __init__(self, db, path=None):
         self.db = db
+        self.path = path
 
     def init(self, recover=False):
         with self.db() as db:
@@ -240,6 +271,9 @@ class Notifications:
             CREATE INDEX IF NOT EXISTS notification_history ON notification_outbox(created DESC);
             ''')
             # A crash after sending but before committing acknowledgement is ambiguous.
+            if recover and self.path is not None and _native_recover is not None:
+                _native_recover(self.path, time.time(), sqlite3.DatabaseError)
+                return
             if recover:
                 db.execute("UPDATE notification_outbox SET status='unknown',error='服务中断，无法确认接收端是否接收；请核对后再处理' WHERE status='sending'")
                 # Older workers could queue a retry after its subscription changed.
@@ -421,6 +455,8 @@ class Notifications:
                                 {'title':'NAS Market · 通知测试','body':'这是你在 NAS Market 设置页发起的测试消息。收到后即可启用所选监控的通知。'})
 
     def collect(self):
+        if self.path is not None and _native_collect is not None:
+            return _native_collect(self.path, prepare_notice, sqlite3.DatabaseError)
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             for row in db.execute('SELECT * FROM notification_channels').fetchall():
@@ -438,6 +474,8 @@ class Notifications:
     def deliver_one(self):
         now = time.time()
         day = datetime.fromtimestamp(now, ZoneInfo('Asia/Shanghai')).date().isoformat()
+        if self.path is not None and _native_deliver is not None:
+            return _native_deliver(self.path, now, day, dispatch, time.time, sqlite3.DatabaseError)
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute("""SELECT o.*,c.payload,c.secret,c.budget_day,c.budget_used,e.payload AS event_payload, e.cursor AS event_cursor
@@ -455,17 +493,14 @@ class Notifications:
             db.execute('UPDATE notification_channels SET last_attempt=?,budget_day=?,budget_used=? WHERE id=?', (now,day,used+1,row['channel_id']))
         attempts = row['attempts']+1
         status, error, due = 'accepted', '', 0
-        try:
-            message = format_event(json.loads(row['event_payload'])) if row['event_payload'] else json.loads(row['message'])
-            send_webhook(json.loads(row['secret']),message,channel)
-        except Rejected as exc:
+        outcome, detail = dispatch(row['secret'], row['payload'], row['message'], row['event_payload'])
+        if outcome == 'rejected':
             status = 'retry' if attempts<3 else 'failed'
-            error, due = str(exc), now+60*attempts
-        except urllib.error.HTTPError as exc:
-            status = 'retry' if attempts<3 and exc.code in (429,502,503,504) else 'failed'
-            error, due = '接收端 HTTP 错误（%s）' % exc.code, now+60*attempts
-        except Exception:
-            # A lost response does not prove a failed send. Avoid duplicate alerts.
+            error, due = detail, now+60*attempts
+        elif outcome == 'http':
+            status = 'retry' if attempts<3 and detail in (429,502,503,504) else 'failed'
+            error, due = '接收端 HTTP 错误（%s）' % detail, now+60*attempts
+        elif outcome == 'unknown':
             status, error = 'unknown', '请求结果未确认，请在接收端核对；未自动重发'
         with self.db() as db:
             if status == 'retry':

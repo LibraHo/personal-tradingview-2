@@ -22,7 +22,7 @@ class NotificationTests(unittest.TestCase):
         with self.db() as db:
             db.executescript('CREATE TABLE scan_events(cursor INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT UNIQUE,monitor_id TEXT,payload TEXT); CREATE TABLE scan_monitors(id TEXT PRIMARY KEY,payload TEXT);')
             db.execute('INSERT INTO scan_monitors VALUES(?,?)', ('m1', json.dumps({'id':'m1','name':'日线监控','enabled':True})))
-        self.service = Notifications(self.db)
+        self.service = Notifications(self.db, self.path)
         self.service.init()
 
     @contextmanager

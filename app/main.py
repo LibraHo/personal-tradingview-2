@@ -563,7 +563,7 @@ async def lifespan(app):
     task = asyncio.create_task(maintenance())
     await scan_service.start()
     from .notifications import Notifications
-    notification_task = asyncio.create_task(Notifications(connect_db).run())
+    notification_task = asyncio.create_task(Notifications(connect_db, DB).run())
     from .ledger_broker import run as sync_trade_archive
     archive_task = asyncio.create_task(sync_trade_archive(connect_db))
     from .plan_daily import run as run_plan_daily

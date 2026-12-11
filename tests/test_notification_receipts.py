@@ -1,0 +1,178 @@
+"""Replay delivery and recovery with independent SQLite databases and a simulated receiver."""
+import concurrent.futures
+import importlib.util
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+import urllib.error
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from app import notifications
+
+
+def reference():
+    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE')):
+        return notifications
+    path = Path(root) / 'app/notifications.py'
+    spec = importlib.util.spec_from_file_location('app._original_notifications', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def service(path, module, native):
+    @contextmanager
+    def connect():
+        db = sqlite3.connect(path)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+    obj = module.Notifications(connect, path) if native else module.Notifications(connect)
+    with connect() as db:
+        db.executescript('CREATE TABLE scan_events(cursor INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT UNIQUE, monitor_id TEXT,payload TEXT); CREATE TABLE scan_monitors(id TEXT PRIMARY KEY,payload TEXT)')
+        db.execute('INSERT INTO scan_monitors VALUES(?,?)', ('m', '{}'))
+    obj.init()
+    return obj
+
+
+CLOCK = 1700000000
+
+
+def seed(obj):
+    channel = obj.save(dict(name='信号',url='https://offline.invalid',enabled=True,all_monitors=True, daily_limit=20))
+    evt = dict(symbol='US.SPY', period='5m', event_id='event', monitor_id='m', confirmation='confirmed')
+    with obj.db() as db:
+        db.execute('INSERT INTO scan_events(event_id,monitor_id,payload) VALUES(?,?,?)',
+                   (evt['event_id'], evt['monitor_id'], json.dumps(evt)))
+    obj.collect()
+    return channel
+
+
+def state(obj):
+    with obj.db() as db:
+        receipts = db.execute('SELECT event_id,status,attempts,next_attempt,updated,error FROM notification_outbox ORDER BY rowid')
+        return [tuple(row) for row in receipts], tuple(db.execute('SELECT last_attempt,budget_day,budget_used FROM notification_channels').fetchone())
+
+
+@unittest.skipUnless(notifications._native_deliver, 'requires Rust receipt storage')
+class ReceiptParity(unittest.TestCase):
+    def test_delivery_and_recovery_keep_the_same_durable_state(self):
+        def replay(path, module, native, responses):
+            obj = service(path, module, native)
+            current = [CLOCK]
+            sent = []
+            snapshots = []
+            with patch.object(module.time, 'time', side_effect=lambda:current[0]):
+                channel = seed(obj)
+                for offset, response in responses:
+                    current[0] = CLOCK + offset
+                    def receive(creds, msg, config):
+                        sent.append((current[0],msg))
+                        if response == 'crash':
+                            raise KeyboardInterrupt
+                        if response == 'timeout':
+                            raise TimeoutError()
+                        if response in ('unroute', 'disable'):
+                            if response == 'disable':
+                                obj.save({**channel,'enabled':False},channel['id'])
+                            else:
+                                with obj.db() as db:
+                                    module.set_monitor_routes(db, 'm', [])
+                            raise module.Rejected('订阅变更')
+                        if response == 'reject':
+                            raise module.Rejected('配额不足')
+                        if isinstance(response, int):
+                            raise urllib.error.HTTPError('https://offline.invalid',response,'',{},None)
+                    with patch.object(module,'send_webhook',side_effect=receive):
+                        if response == 'restart':
+                            obj.init(recover=True)
+                        else:
+                            try:
+                                obj.deliver_one()
+                            except KeyboardInterrupt:
+                                pass
+                    snapshots.append(state(obj))
+            return snapshots,sent
+        cases = [
+            [(0,'reject'),(59,'ok'),(60,503),(179,'ok'),(180,'ok')],
+            [(0,429),(60,502),(180,504),(86400,'ok')],
+            [(0,404),(86400,'ok')], [(0,'timeout'),(86400,'restart')],
+            [(0,'crash'),(10,'restart'),(86400,'ok')], [(0,'unroute')], [(0,'disable')],
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for i, case in enumerate(cases):
+                with self.subTest(case=case):
+                    path = Path(directory)
+                    expected = replay(path/f'v1-{i}',reference(),False,case)
+                    self.assertEqual(replay(path/f'v2-{i}',notifications,True,case),expected)
+
+    def test_collection_rolls_back_and_resumes_in_pages_of_500(self):
+        def replay(path, module, native):
+            obj = service(path, module, native)
+            with patch.object(module.time, 'time', return_value=CLOCK):
+                seed(obj)
+                with obj.db() as db:
+                    for i in range(1, 508):
+                        event = dict(symbol='US.BRK.B', period='1d', monitor_id='m',
+                                     confirmation='confirmed' if i%3 else 'preview', event_id=f'e{i}')
+                        db.execute('INSERT INTO scan_events(event_id,monitor_id,payload) VALUES(?,?,?)',
+                                   (event['event_id'], 'm', json.dumps(event)))
+                def snapshot():
+                    with obj.db() as db:
+                        return (db.execute('SELECT cursor FROM notification_channels').fetchone()[0],
+                                [tuple(r) for r in db.execute('SELECT event_id,message FROM notification_outbox ORDER BY rowid')])
+                first = snapshot()
+                original = module.format_event
+                def interrupted(event):
+                    if event['event_id'] == 'e100':
+                        raise RuntimeError('fixture render failure')
+                    return original(event)
+                with patch.object(module, 'format_event', side_effect=interrupted):
+                    with self.assertRaisesRegex(RuntimeError,'fixture render failure'):
+                        obj.collect()
+                self.assertEqual(snapshot(), first)
+                obj.collect()
+                middle = snapshot()
+                obj.collect()
+                final = snapshot()
+                obj.collect()
+                self.assertEqual(snapshot(), final)
+                return middle, final
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            expected = replay(path/'old', reference(), False)
+            result = replay(path/'new', notifications, True)
+            self.assertEqual(result, expected)
+            self.assertEqual([stage[0] for stage in result], [501, 508])
+
+    def test_competing_workers_claim_once_and_release_the_lock_during_send(self):
+        with tempfile.TemporaryDirectory() as directory:
+            obj = service(Path(directory)/'alerts',notifications,True)
+            called = threading.Event()
+            release = threading.Event()
+            def receiver(*args):
+                called.set()
+                if not release.wait(5):
+                    raise TimeoutError('competing claim held the writer')
+            with patch.object(notifications.time,'time',return_value=CLOCK):
+                seed(obj)
+                with patch.object(notifications,'send_webhook',side_effect=receiver) as send, \
+                     concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
+                    first = workers.submit(obj.deliver_one)
+                    try:
+                        self.assertTrue(called.wait(5))
+                        workers.submit(obj.deliver_one).result(timeout=3)
+                        self.assertEqual(state(obj)[0][0][1:3],('sending',1))
+                    finally:
+                        release.set()
+                    first.result(timeout=5)
+                    send.assert_called_once()
+                self.assertEqual(state(obj)[0][0][1:3],('accepted',1))
