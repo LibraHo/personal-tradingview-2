@@ -24,6 +24,12 @@ except ImportError:
     _native_trade_log = None
 
 
+try:
+    from nasmarket_scan_native import trade_preview as _native_preview, trade_capacity as _native_capacity
+except ImportError:
+    _native_preview = _native_capacity = None
+
+
 ACTIVE = {'UNSUBMITTED', 'WAITING_SUBMIT', 'SUBMITTING', 'SUBMITTED', 'FILLED_PART',
           'CANCELLING_PART', 'CANCELLING_ALL', 'DISABLED'}
 TYPES = {'NORMAL', 'MARKET', 'STOP', 'STOP_LIMIT', 'TRAILING_STOP', 'TRAILING_STOP_LIMIT'}
@@ -311,6 +317,8 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         return out
 
     def check_capacity(self, order, existing=None):
+        if _native_capacity is not None and type(order) is dict:
+            return _native_capacity(self.broker, order, existing, number, ACTIVE, TradeError)
         acc, env = order['acc_id'], order['env']
         cap = self.broker.capacity(order, existing['order_id'] if existing else None)
         remaining = order['qty'] - (float(number(existing.get('dealt_qty'), '券商已成交数量', positive=False)) if existing else 0)
@@ -348,6 +356,8 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         return order
 
     def preview(self, owner, data):
+        if _native_preview is not None and type(data) is dict:
+            return _native_preview(self, owner, data, secrets.token_urlsafe, time.time, TradeError)
         kind = data.get('action', 'PLACE')
         if kind not in {'PLACE', 'MODIFY', 'CANCEL'}:
             raise TradeError('不支持的操作')

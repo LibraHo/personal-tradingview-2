@@ -68,7 +68,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 账本、成交历史、每日复盘 | ledger、ledger_broker、review、TradeBook、DailyReview | 成交归属、关联、编辑及跨日统计 | 成交日图已接入自有 Rust 图表库。每日复盘面板与周统计使用 Rust SQLite 快照；每日与每周复盘写入、纪律管理和账本反向引用写入使用 Rust 事务，账本分页、计划和成交详情、反向引用以及完整导出由 Rust 读取，账本编辑与浏览器页面仍由原入口处理。 |
 | 盘面分析、Agent 与开放接口 | market_analysis、analysis_jobs、api_management、integrations/openclaw | 异步任务状态、令牌作用域、读写契约 | 盘面分析的任务准入、轮询、过期淘汰和 SQLite 报告归档走 Rust。行情采样、Agent 调用与外部接口仍由原服务处理。 |
 | OpenD 登录与连接管理 | opend_login_api、opend_connection、integrations/opend_login | 登录生命周期、重试、恢复订阅 | Rust 管理逻辑 K 线和原生通道的映射、时段升级、订阅限额及闲置退订。连接、登录与协议传输仍由 SDK 适配器和原独立 OpenD 提供。 |
-| HTTPS 交易台、账户、预览、下单与撤改 | trade_api、trading、opend_broker、chart_gateway | 身份与来源校验、幂等、未知订单人工核对 | 交易台的盘口选价走 Rust/WASM，操作日志的读写、券商身份绑定、重启恢复、保护方案与提交记录的原子写入走 Rust SQLite。独立 Rust 交易库读取 V1 平台密码派生记录，负责初始化和登录校验。Rust 还校验 HTTPS 请求来源、会话归属、CSRF 以及普通和复盘请求的大小，保留画线及 Agent 的专用鉴权入口。TLS、预览、下单与撤改仍由原交易服务接收；云端使用模拟券商回归。 |
+| HTTPS 交易台、账户、预览、下单与撤改 | trade_api、trading、opend_broker、chart_gateway | 身份与来源校验、幂等、未知订单人工核对 | 交易台的盘口选价走 Rust/WASM，操作日志的读写、券商身份绑定、重启恢复、保护方案与提交记录的原子写入走 Rust SQLite。独立 Rust 交易库读取 V1 平台密码派生记录，负责初始化和登录校验。Rust 还校验 HTTPS 请求来源、会话归属、CSRF 以及普通和复盘请求的大小，保留画线及 Agent 的专用鉴权入口。新增、改单和撤单的预览流程及购买力、持仓和可卖数量检查已接入 Rust。订单标准化、TLS 接入以及实际券商提交仍由原交易服务处理；云端使用模拟券商回归。 |
 
 ## 首次验收范围
 
@@ -345,3 +345,5 @@ Rust 管理多个周期共用一条 OpenD 原生 K 线通道。美股两小时�
 同仓独立 crate `native/trading` 负责平台凭证。沿用 V1 盐值与 PBKDF2-HMAC-SHA256 的 600,000 次迭代。初始化码与凭证文件以 0600 权限原子创建，多个进程共享同一卷时只有一方能完成初始化。云端对照覆盖 V1 记录直接登录、V2 新建记录由 V1 算法验证、Unicode 密码、重启和四个并发初始化请求。
 
 交易网关把 ASGI 路径、方法、来源及会话字段交给独立交易 crate 作准入判断。19 组离线 HTTP 对照走实际中间件，覆盖普通与复盘请求、未登录与已登录、公开主题、画线和 Agent 专用入口；除 V2 已有的 WASM 内容策略外逐项比较状态码、响应正文与响应头。
+
+预览回放使用模拟券商对照 V1 的 31 种输入，核对公开预览、内部原单快照、20 秒有效期、异常与所有券商读取的先后次序。覆盖精确小数购买力、部分成交、冻结持仓、仍在途的买单以及原单属性；预览期间券商下单与撤改单调用数均为零。

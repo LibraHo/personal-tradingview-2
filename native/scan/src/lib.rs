@@ -22,6 +22,7 @@ mod opend_chips;
 mod opend_quotes;
 mod opend_streams;
 mod opening_range;
+mod order_preview;
 mod plan_calendar;
 mod plan_observation;
 mod review;
@@ -388,6 +389,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(review::review_dashboard, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_mentions, module)?)?;
     module.add_class::<trade_log::TradeLog>()?;
+    module.add_function(wrap_pyfunction!(order_preview::trade_preview, module)?)?;
+    module.add_function(wrap_pyfunction!(order_preview::trade_capacity, module)?)?;
     module.add_class::<trading_credentials::OperatorCredentials>()?;
     module.add_class::<trade_sessions::TradingSessions>()?;
     module.add_function(wrap_pyfunction!(trade_sessions::trading_owner, module)?)?;
