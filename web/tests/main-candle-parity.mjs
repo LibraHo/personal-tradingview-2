@@ -327,6 +327,22 @@ export async function compareCharts() {
       charts.forEach(c=>c.clearCrosshairPosition());
       await check(step+' mouse drag',rows[37]);
       if(!panCount || Math.abs(charts[0].timeScale().getVisibleLogicalRange().to-preDrag.to)<1)throw Error('drag did not pan');
+      const previousGrid=structuredClone(charts[0].options().grid);
+      const previousCursor=structuredClone(charts[0].options().crosshair);
+      for(const style of [0,1,2,3,4]){
+        const reverseStyle=4-style;
+        for(const chart of charts){
+          chart.applyOptions({grid:{
+            vertLines:{style,color:'#985bb2',visible:style!==3},horzLines:{style:reverseStyle,color:'#99bcdd',visible:style!==2}
+          },crosshair:{mode:style%3,vertLine:{style,width:1+style%3,color:'#cc6677',visible:style!==2},
+                      horzLine:{style:reverseStyle,width:1+reverseStyle%3,color:'#009988',visible:style!==3}}});
+          mouse(chart,'mousemove',160,70);
+        }
+        await check(step+' pane grid and pointer style '+style,rows[37]);
+        charts.forEach((c,i)=>c.setCrosshairPosition(rows[37].close,rows[37].time,series[i]));
+        await check(step+' pane grid and linked cursor style '+style,rows[37]);
+      }
+      charts.forEach(c=>{c.clearCrosshairPosition();c.applyOptions({grid:previousGrid,crosshair:previousCursor})});
       const countBeforeScale=panCount;
       for(const chart of charts) {
         const pane=chart.panes()[0].getHTMLElement(),box=pane.getBoundingClientRect();

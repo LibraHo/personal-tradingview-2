@@ -1,4 +1,5 @@
 import {version,createChartEx,defaultHorzScaleBehavior,type ChartOptions,type DeepPartial,type IChartApi,type Time,type TickMarkWeightValue} from 'lightweight-charts';
+import {installPaneLines} from './paneLines';
 import {plotGeometry} from './plotGeometry';
 
 export function marketTimeAxis(module:WebAssembly.Module){
@@ -25,6 +26,7 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
  const chart=createChartEx<Time,typeof axis>(element,axis,{...options,
   localization:{dateFormat:"dd MMM 'yy",...options.localization}});
  installTickSelection(chart,module);
+ installPaneLines(chart,module);
  return chart;
 }
 

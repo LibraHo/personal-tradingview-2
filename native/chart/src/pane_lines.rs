@@ -1,0 +1,91 @@
+//! Pixel alignment and dash patterns for pane grids and crosshair strokes.
+//! Adapted from Lightweight Charts v5.2.1, Copyright TradingView, Apache-2.0.
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct Lines {
+    positions: Vec<f64>,
+    // width, dash lengths, along-axis start/end, then perpendicular positions
+    stroke: Vec<f64>,
+}
+
+impl Lines {
+    fn layout(&mut self, grid: bool, scale: f64, width: f64, length: f64, style: u8) {
+        let (dash, gap) = match style {
+            1 => (width, width),
+            2 => (2.0 * width, 2.0 * width),
+            3 => (6.0 * width, 6.0 * width),
+            4 => (width, 4.0 * width),
+            _ => (0.0, 0.0),
+        };
+        let correction = if width % 2.0 != 0.0 { 0.5 } else { 0.0 };
+        let (start, end) = if grid {
+            (correction - width, correction + length + width)
+        } else {
+            (0.0, length)
+        };
+        self.stroke.clear();
+        self.stroke.extend([width, dash, gap, start, end]);
+        for &position in &self.positions {
+            let at = (position * scale + 0.5).floor();
+            if grid || at >= 0.0 {
+                self.stroke.push(at + correction);
+            }
+        }
+    }
+}
+
+thread_local! {static LINES:RefCell<Lines>=RefCell::default();}
+
+#[no_mangle]
+pub extern "C" fn pane_line_positions(count: usize) -> *mut f64 {
+    LINES.with_borrow_mut(|lines| {
+        lines.positions.resize(count, 0.0);
+        lines.positions.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn pane_line_stroke(
+    grid: bool,
+    scale: f64,
+    line_width: f64,
+    fallback: f64,
+    length: f64,
+    style: u8,
+) -> *const f64 {
+    LINES.with_borrow_mut(|lines| {
+        let pixels = line_width.floor();
+        // Canvas ignores a zero lineWidth and retains the preceding width.
+        let width = if grid {
+            pixels.max(1.0)
+        } else if pixels > 0.0 {
+            pixels
+        } else {
+            fallback
+        };
+        lines.layout(grid, scale, width, length, style);
+        lines.stroke.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn pane_line_count() -> usize {
+    LINES.with_borrow(|lines| lines.stroke.len() - 5)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bitmap_offsets_dash_and_negative_coordinates() {
+        let mut lines = Lines {
+            positions: vec![-0.5, 1.25],
+            ..Default::default()
+        };
+        lines.layout(true, 2.0, 1.0, 40.0, 4);
+        assert_eq!(lines.stroke, [1.0, 1.0, 4.0, -0.5, 41.5, -0.5, 3.5]);
+        lines.layout(false, 2.0, 2.0, 40.0, 3);
+        assert_eq!(lines.stroke, [2.0, 12.0, 12.0, 0.0, 40.0, 3.0]);
+    }
+}
