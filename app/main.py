@@ -61,22 +61,12 @@ LONG_RETENTION_DAYS = max(DAILY_RETENTION_DAYS,WEEKLY_HISTORY_DAYS,MONTHLY_HISTO
 CN_VOLUME_HISTORY_DAYS = 60
 
 def default_history_days(period, symbol=''):
-    if symbol.startswith(('SH.', 'SZ.')) and period in ('60m', '120m'):
-        return max(DEFAULT_DAYS, CN_VOLUME_HISTORY_DAYS)
-    if symbol.startswith(('SH.', 'SZ.')) and period == '240m':
-        return DAILY_HISTORY_DAYS
-    # Five calendar days can hold only 24 mainland 30-minute candles after a
-    # weekend. Both the chart and scanner need history before the crossover.
-    if period in {'15m', '30m', '60m', '120m', '240m'}:
-        return min(RETENTION_DAYS, max(DEFAULT_DAYS, 30))
-    return {'1d':DAILY_HISTORY_DAYS,'1w':WEEKLY_HISTORY_DAYS,'1mo':MONTHLY_HISTORY_DAYS}.get(period,DEFAULT_DAYS)
+    return native_cache.history_days(sys.modules[__name__], period, symbol, False)
+
 
 def retention_days(period, symbol=''):
-    if symbol.startswith(('SH.', 'SZ.')) and period in ('60m', '120m'):
-        return max(RETENTION_DAYS, CN_VOLUME_HISTORY_DAYS)
-    if symbol.startswith(('SH.', 'SZ.')) and period == '240m':
-        return DAILY_RETENTION_DAYS
-    return LONG_RETENTION_DAYS if period in {'1w','1mo'} else DAILY_RETENTION_DAYS if period=='1d' else RETENTION_DAYS
+    return native_cache.history_days(sys.modules[__name__], period, symbol, True)
+
 
 MODES = {'all', 'extended', 'regular'}
 listeners: dict[tuple[str, str, str], set[asyncio.Queue]] = {}
@@ -184,16 +174,7 @@ def sync_state(key):
 
 
 def refresh_span(key, days, known_days=0, latest=None, last_success=0):
-    # Existing caches survive migration; do not redownload their old bars to warm RAM.
-    # A small overlap corrects the latest, still-changing candles after reconnects.
-    if known_days and days > known_days:
-        return days
-    if latest is None and not known_days:
-        return days
-    reference = latest if latest is not None else last_success
-    zone = ET if key[0].startswith('US.') else CN_TZ
-    missing = (datetime.now(zone).date() - datetime.fromtimestamp(reference, zone).date()).days + 2
-    return min(days, max(2, missing))
+    return native_cache.history_refresh_span(sys.modules[__name__], key, days, known_days, latest, last_success)
 
 
 def save_sync_state(key, days):
@@ -633,35 +614,25 @@ def cache_key(key):
 
 
 def history_needs_refresh(key, days, known, success):
-    age = time.monotonic()-last_fetch[cache_key(key)] if cache_key(key) in last_fetch else time.time()-success
-    return not known or age > REFRESH or days > known
+    return native_cache.history_needs_refresh(sys.modules[__name__], key, days, known, success)
 
 
 @scoped
 async def refresh_history(key, days, force=False):
     started = time.monotonic()
+    app = sys.modules[__name__]
     async with fetch_locks.setdefault(key, asyncio.Lock()):
         known, success, latest = await asyncio.to_thread(sync_state, key)
-        if not history_needs_refresh(key, days, known, success):
-            if not force or last_fetch.get(cache_key(key), 0) >= started:
-                return None
-        failure = history_failures.get(cache_key(key))
-        if failure and failure[0] > started - 15 and (not force or failure[0] >= started):
+        fetch, failure = native_cache.history_admit(app, key, days, known, success, force, started)
+        if not fetch:
             return failure
         try:
             span = refresh_span(key, days, known, latest, success) if known else days
             await asyncio.to_thread(market_data.history, key, span)
         except Exception as exc:
-            now = time.monotonic()
-            for old in [k for k, entry in history_failures.items() if entry[0] <= now - 15]:
-                del history_failures[old]
-            code = 'permission_denied' if isinstance(exc, QuotePermissionError) else 'quote_unavailable'
-            history_failures[cache_key(key)] = (now, code, str(exc))
-            return history_failures[cache_key(key)]
+            return native_cache.history_receipt(app, key, exc)
         await asyncio.to_thread(save_sync_state, key, days)
-        last_fetch[cache_key(key)] = time.monotonic()
-        history_failures.pop(cache_key(key), None)
-        return None
+        return native_cache.history_receipt(app, key, None)
 
 
 @scoped
@@ -695,32 +666,11 @@ async def bars_response(symbol: str, period: str = '5m', mode: str = 'all', days
 @scoped
 async def bars(symbol: str, period: str = '5m', mode: str = 'all', days: int | None = None, limit: int = 5000,
                refresh: bool = False, prefer_cache: bool = False, adjustment: Literal['none'] | None = None):
-    try:
-        key = validate(symbol, period, mode)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    if days is None:
-        days = default_history_days(period, symbol)
-    days = min(max(days, 1), retention_days(period, symbol))
-    limit = min(max(limit, 1), 10000)
-    if prefer_cache:
-        known, success, _ = await asyncio.to_thread(sync_state, key)
-        cached = await asyncio.to_thread(read_bars, key, days, limit)
-        if cached:
-            stale = refresh or history_needs_refresh(key, days, known, success)
-            failure = history_failures.get(cache_key(key))
-            if stale and not refresh and failure and failure[0] > time.monotonic() - 15:
-                return {'bars': cached, 'stale': True, 'error': failure[2], 'error_code': failure[1],
-                        'source': 'nas_cache', 'last_success': success}
-            return {'bars': cached, 'stale': stale, 'revalidate': stale, 'source': 'nas_cache',
-                    'last_success': success}
-    failure = await refresh_history(key, days, refresh)
-    rows = await asyncio.to_thread(read_bars, key, days, limit)
-    if failure:
-        if not rows:
-            raise HTTPException(503, f'{market_data.for_market(symbol).provider.source_id} 行情不可用：{failure[2]}')
-        return {'bars': rows, 'stale': True, 'error': failure[2], 'error_code': failure[1], 'source': 'nas_cache'}
-    return {'bars': rows, 'stale': False, 'source': 'nas_cache'}
+    request = native_cache.BarsRequest(sys.modules[__name__], symbol, period, mode, days, limit, refresh, prefer_cache)
+    done, value = request.step(None)
+    while not done:
+        done, value = request.step(await value)
+    return value
 
 
 def remember_history_window(key, start, end):
