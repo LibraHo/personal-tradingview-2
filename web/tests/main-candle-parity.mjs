@@ -281,7 +281,7 @@ export async function compareCharts() {
     canvas.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,view:window,touches:points.map(finger),
       targetTouches:points.map(finger),changedTouches:changed.map(finger)}));
   }
-  async function check(name, row) {
+  async function check(name, row, requireGreen=true) {
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const [a,b]=charts.map(c=>c.takeScreenshot(true,true));
     if(a.width!==b.width||a.height!==b.height)throw Error(name+' screenshot dimensions differ');
@@ -293,7 +293,7 @@ export async function compareCharts() {
       if(lhs[i]===69 && lhs[i+1]===202 && lhs[i+2]===166) ink++;
     }
     const coords=charts.map((c,i)=>[c.timeScale().timeToCoordinate(row.time),series[i].priceToCoordinate(row.close)]);
-    if(differing || !ink || coords[0].some((n,i)=>n===null || n!==coords[1][i])) {
+    if(differing || (requireGreen&&!ink) || coords[0].some((n,i)=>n===null || n!==coords[1][i])) {
       const differencePixels=[];
       for(let i=0;i<lhs.length && differencePixels.length<5;i+=4){
         if(lhs[i]!==rhs[i] || lhs[i+1]!==rhs[i+1] || lhs[i+2]!==rhs[i+2]){
@@ -333,6 +333,17 @@ export async function compareCharts() {
       for(const chart of charts)chart.applyOptions({crosshair:{mode:3}});
       const probe=rows[36];
       await check(step+' magnet initial pane',probe);
+      // Translucent paints expose a layer-order difference even at identical coordinates.
+      const layered=rows.map((r,i)=>({...r,color:i%3?'rgba(27,180,191,.44)':undefined,
+        wickColor:i%2?'rgba(224,92,55,.35)':undefined,borderColor:i%3?'rgba(40,100,210,.54)':undefined}));
+      series.forEach(s=>s.setData([...layered,blank]));
+      for(const span of [54,1100])for(const [wicks,borders] of [[true,true],[true,false],[false,true],[false,false]]){
+        charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from:37-span/2,to:37+span/2}));
+        series.forEach(s=>s.applyOptions({wickVisible:wicks,borderVisible:borders}));
+        await check(step+' layered candles '+[span,wicks,borders],probe,false);
+      }
+      series.forEach(s=>{s.applyOptions({wickVisible:true,borderVisible:true});s.setData([...rows,blank])});
+      charts.forEach(c=>c.timeScale().fitContent());
       for(const key of ['open','high','low','close']){
         charts.forEach((c,i)=>c.setCrosshairPosition(probe[key],probe.time,series[i]));
         await check(step+' OHLC magnet '+key,probe);

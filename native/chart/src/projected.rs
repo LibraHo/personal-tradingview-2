@@ -2,12 +2,7 @@
 //! Copyright (c) 2026 TradingView, Inc. Apache-2.0; see LICENSE-lightweight-charts.
 //! Rasterise an OHLC bar onto an existing bitmap price/time scale. Dimensions
 //! follow the V1 layout, including the narrow-bar and odd/even wick alignment.
-use std::cell::Cell;
-
-#[link(wasm_import_module = "canvas")]
-extern "C" {
-    fn rect(kind: u32, x: f64, y: f64, width: f64, height: f64);
-}
+use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy, Default)]
 struct Layout {
@@ -18,10 +13,7 @@ struct Layout {
     prev_wick: Option<f64>,
     prev_border: Option<f64>,
 }
-thread_local! { static FRAME: Cell<Layout> = Cell::default(); }
-
-#[no_mangle]
-pub extern "C" fn begin_candles(spacing: f64, ratio: f64) {
+fn candle_layout(spacing: f64, ratio: f64) -> Layout {
     let wick = ratio.floor();
     let scaled = spacing * ratio;
     let mut width = if (2.5..=4.0).contains(&spacing) {
@@ -33,13 +25,13 @@ pub extern "C" fn begin_candles(spacing: f64, ratio: f64) {
     if width >= 2.0 && width % 2.0 != wick % 2.0 {
         width -= 1.0;
     }
-    FRAME.set(Layout {
+    Layout {
         ratio,
         spacing: scaled,
         width,
         wick,
         ..Layout::default()
-    });
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -280,20 +272,86 @@ pub extern "C" fn price_y(price: f64) -> f64 {
     }
 }
 
-fn paint(color: u32, x: f64, y: f64, w: f64, h: f64) {
-    if w != 0.0 && h != 0.0 {
-        unsafe { rect(color, x, y, w, h) }
-    }
-}
-
 fn clipped_left(left: f64, right: f64, previous: Option<f64>) -> f64 {
     previous.map_or(left, |p| left.max(p + 1.0).min(right))
 }
 
-// Coordinates arrive from the host's public scale API. The vertical pixel
-// ratio can differ from the horizontal one on a resized high-DPI canvas.
+// One input row contains a logical index, four prices (or projected Y values)
+// and the original open/close for selecting up/down colors on a fallback axis.
+type Input = [f64; 7];
+type Rectangle = [f64; 6]; // input index, color slot, x, y, width, height
+
+#[derive(Default)]
+struct Batch {
+    input: Vec<Input>,
+    layers: [Vec<Rectangle>; 3],
+}
+thread_local! {static BATCH: RefCell<Batch> = RefCell::default();}
+
 #[no_mangle]
-pub extern "C" fn projected_candle(
+pub extern "C" fn candle_rows(count: usize) -> *mut f64 {
+    BATCH.with_borrow_mut(|b| {
+        b.input.resize(count, [0.; 7]);
+        b.input.as_mut_ptr().cast()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn candle_frame(
+    width: f64,
+    spacing: f64,
+    factor: f64,
+    right: f64,
+    horizontal: f64,
+    vertical: f64,
+    wicks: bool,
+    borders: bool,
+) {
+    let mut layout = candle_layout(spacing * factor, horizontal);
+    BATCH.with_borrow_mut(|batch| {
+        for layer in &mut batch.layers {
+            layer.clear();
+        }
+        for (i, &[index, open, high, low, close, raw_open, raw_close]) in
+            batch.input.iter().enumerate()
+        {
+            if index.is_nan() {
+                continue;
+            }
+            let x = crate::viewport::bar_x(width, spacing, right, index);
+            let down = usize::from(!(raw_close >= raw_open));
+            let mut paint = |part: usize, x, y, w, h| {
+                if w != 0.0 && h != 0.0 {
+                    batch.layers[part].push([i as f64, (part * 2 + down) as f64, x, y, w, h]);
+                }
+            };
+            raster(
+                &mut layout,
+                x,
+                open,
+                high,
+                low,
+                close,
+                vertical,
+                wicks,
+                borders,
+                &mut paint,
+            );
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn candle_rects(layer: usize) -> *const f64 {
+    BATCH.with_borrow(|b| b.layers[layer].as_ptr().cast())
+}
+#[no_mangle]
+pub extern "C" fn candle_rect_count(layer: usize) -> usize {
+    BATCH.with_borrow(|b| b.layers[layer].len())
+}
+
+fn raster(
+    f: &mut Layout,
     x: f64,
     open: f64,
     high: f64,
@@ -302,9 +360,8 @@ pub extern "C" fn projected_candle(
     vertical: f64,
     wicks: bool,
     borders: bool,
-    wick_only: bool,
+    paint: &mut impl FnMut(usize, f64, f64, f64, f64),
 ) {
-    let mut f = FRAME.get();
     let (open, high, low, close) = (price_y(open), price_y(high), price_y(low), price_y(close));
     let pixel = |v: f64| (v * vertical + 0.5).floor();
     let x = (x * f.ratio + 0.5).floor();
@@ -323,10 +380,6 @@ pub extern "C" fn projected_candle(
             pixel(low) - bottom,
         );
         f.prev_wick = Some(right);
-    }
-    if wick_only {
-        FRAME.set(f);
-        return;
     }
     let left = x - (f.width / 2.0).floor();
     let right = left + f.width - 1.0;
@@ -355,5 +408,4 @@ pub extern "C" fn projected_candle(
             bottom - top + 1.0 - 2.0 * inset,
         );
     }
-    FRAME.set(f);
 }

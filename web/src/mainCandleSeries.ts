@@ -12,10 +12,11 @@ type Engine = {
   linear_prices(from:number,to:number,fromY:number,toY:number):number;
   log_prices(from:number,to:number,fromY:number,toY:number,zeroY:number,oneY:number,hundredY:number):number;
   host_prices():void;
-  bar_x(width:number,spacing:number,right:number,index:number):number;
-  begin_candles(spacing:number, ratio:number):void;
-  projected_candle(x:number,open:number,high:number,low:number,close:number,
-    verticalRatio:number,wicks:boolean,borders:boolean,wickOnly:boolean):void;
+  memory: WebAssembly.Memory;
+  candle_rows(count:number):number;
+  candle_frame(width:number,spacing:number,factor:number,right:number,horizontal:number,vertical:number,wicks:boolean,borders:boolean):void;
+  candle_rects(layer:number):number;
+  candle_rect_count(layer:number):number;
 };
 
 /** Relative and indexed modes are affine in raw price for each series.
@@ -67,16 +68,7 @@ export function configureCandleAxis(engine:Pick<Engine,'candle_axis'>,series:obj
 export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appearance:Partial<Options>, pane=0) {
   let data:PaneRendererCustomData<Time,Input>;
   let options:Options;
-  let ctx:CanvasRenderingContext2D|undefined;
-  let wick='', border='', body='';
-  const instance = new WebAssembly.Instance(module,{canvas:{
-    rect(kind:number,x:number,y:number,width:number,height:number) {
-      if (!ctx) return;
-      ctx.fillStyle = kind===0 ? wick : kind===1 ? border : body;
-      ctx.fillRect(x,y,width,height);
-    },
-    label() {},
-  }});
+  const instance = new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}});
   const engine = instance.exports as unknown as Engine;
   const renderer:ICustomSeriesPaneRenderer = {
     draw(target,priceToY) {
@@ -85,33 +77,40 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
       if (!range || !logical) return;
       const width=chart.paneSize().width;
       target.useBitmapCoordinateSpace(({context,horizontalPixelRatio,verticalPixelRatio})=>{
-        ctx=context;
-        try {
-          engine.begin_candles(data.barSpacing*data.conflationFactor,horizontalPixelRatio);
-          const prices=series.priceScale();
-          const mode=prices.options().mode;
-          const native=configureCandleAxis(engine,series,mode);
-          if(!native)engine.host_prices();
-          const drawBars=(wicks:boolean,wickOnly:boolean)=>{
-            for (let i=range.from;i<range.to;i++) {
-              const {time:index,barColor,originalData:bar}=data.bars[i];
-              const x=engine.bar_x(width,data.barSpacing,logical.to,index);
-              const open=native?bar.open:priceToY(bar.open), high=native?bar.high:priceToY(bar.high);
-              const low=native?bar.low:priceToY(bar.low), close=native?bar.close:priceToY(bar.close);
-              if (open===null || high===null || low===null || close===null) continue;
-              const up=bar.close>=bar.open;
-              wick=bar.wickColor ?? (up?options.wickUpColor:options.wickDownColor);
-              border=bar.borderColor ?? (up?options.borderUpColor:options.borderDownColor);
-              body=barColor || (up?options.upColor:options.downColor);
-              engine.projected_candle(x,open,high,low,close,verticalPixelRatio,wicks,options.borderVisible,wickOnly);
+        const mode=series.priceScale().options().mode;
+        const native=configureCandleAxis(engine,series,mode);
+        if(!native)engine.host_prices();
+        const count=range.to-range.from, ptr=engine.candle_rows(count);
+        const inputs=new Float64Array(engine.memory.buffer,ptr,count*7);
+        for(let i=0;i<count;i++){
+          const {time,originalData:b}=data.bars[range.from+i];
+          const at=i*7;
+          inputs[at]=time;
+          inputs[at+1]=inputs[at+5]=b.open;
+          inputs[at+2]=b.high;inputs[at+3]=b.low;
+          inputs[at+4]=inputs[at+6]=b.close;
+          if(!native){
+            for(let k=1;k<=4;k++){
+              const y=priceToY(inputs[at+k]);
+              if(y===null){inputs[at]=NaN;break}
+              inputs[at+k]=y;
             }
-          };
-          // At subpixel spacing two adjacent candles can cover the same pixel.
-          // Paint all wicks first, preserving the host's layer order.
-          const overlap=options.wickVisible && data.barSpacing*data.conflationFactor*horizontalPixelRatio<Math.floor(horizontalPixelRatio);
-          if(overlap)drawBars(true,true);
-          drawBars(options.wickVisible&&!overlap,false);
-        } finally {ctx=undefined}
+          }
+        }
+        engine.candle_frame(width,data.barSpacing,data.conflationFactor,logical.to,
+          horizontalPixelRatio,verticalPixelRatio,options.wickVisible,options.borderVisible);
+        const defaults=[options.wickUpColor,options.wickDownColor,options.borderUpColor,
+          options.borderDownColor,options.upColor,options.downColor];
+        for(let layer=0;layer<3;layer++){
+          const commands=new Float64Array(engine.memory.buffer,engine.candle_rects(layer),engine.candle_rect_count(layer)*6);
+          for(let at=0;at<commands.length;at+=6){
+            const {originalData:bar,barColor}=data.bars[range.from+commands[at]];
+            const slot=commands[at+1];
+            context.fillStyle=layer===0?bar.wickColor??defaults[slot]:
+              layer===1?bar.borderColor??defaults[slot]:barColor||defaults[slot];
+            context.fillRect(commands[at+2],commands[at+3],commands[at+4],commands[at+5]);
+          }
+        }
       });
     },
   };
