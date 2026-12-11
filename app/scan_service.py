@@ -1,7 +1,6 @@
 """Durable scan jobs, versioned plans, monitoring and incremental signal events."""
 import asyncio
 import hashlib
-import os
 import json
 import sqlite3
 from . import monitor_sessions, native_cache
@@ -28,12 +27,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot, job_summary
 
 
-_native_batch = None
-if os.getenv('NAS_MARKET_RUST_COMPARE', '0') == '1':
-    try:
-        from nasmarket_scan_native import ScanBatch as _native_batch
-    except ImportError:
-        pass
+from nasmarket_scan_native import ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
 
 
 def needs_raw_prices(plan):
@@ -846,16 +840,7 @@ class ScanService:
                     token = self.job_connection.set(native_cache.job_session())
                 if self.halt_requested(j):
                     return
-                j = self.get('jobs', j['id'])
-                if j.get('market_feed', '') != self.feed_identity():
-                    raise ValueError('行情源或复权口径已变更，请发起新扫描')
-                if j.get('timing_version', 1) != self.timing_version(j['plan']):
-                    if j.get('done'):
-                        raise ValueError('K 线时间口径已更新，请发起新扫描')
-                    j.update(timing_version=self.timing_version(j['plan']), fingerprint=self.fingerprint(j['plan']))
-                j.update(status='running', started=j.get('started') or time.time(), phase='resolving_scope',
-                         phase_started_at=time.time(), finished=None)
-                self.put('jobs', j)
+                j = scan_job_start(self, j['id'], time.time)
                 p = j.get('execution_plan') or j['plan']
                 raw_prices = needs_raw_prices(p)
                 targets = j.get('targets') or (monitor or {}).get('targets') or targets
@@ -913,23 +898,18 @@ class ScanService:
                         covered.update(scope_markets(scope))
                     j['excluded_markets'] = sorted(covered - eligible_markets)
                     targets = [t for t in targets if market_of(t['symbol']) in eligible_markets]
-                batch = _native_batch(p, periods_by_symbol, j['results']) if _native_batch is not None else None
-                total = batch.total(targets) if batch else sum(len(periods_by_symbol.get(t['symbol'], p['periods'])) for t in targets)
+                batch = _native_batch(p, periods_by_symbol, j['results'])
+                total = batch.total(targets)
                 j.update(targets=targets, total=total)
                 if self.halt_requested(j):
                     return
                 self.put('jobs', j)
-                completed = set() if batch else {(row['symbol'], row['period']) for row in j['results']}
                 triggered = None
                 for target in targets:
                     if triggered:
                         break
                     symbol = target['symbol']
-                    if batch:
-                        remaining, needed = batch.work(symbol)
-                    else:
-                        remaining = [period for period in periods_by_symbol.get(symbol,p['periods']) if (symbol, period) not in completed]
-                        needed = list(dict.fromkeys(remaining + [rule['period'] for rule in p['rules'] if rule.get('period')]))
+                    remaining, needed = batch.work(symbol)
                     if not remaining:
                         continue
                     data, errors = {}, {}
@@ -956,13 +936,7 @@ class ScanService:
                         if current_session:
                             row['session_mode'] = current_session.mode if period.endswith('m') else 'regular'
                         try:
-                            if batch:
-                                batch.check_inputs(period, errors)
-                            else:
-                                required = set([period] + [rule['period'] for rule in p['rules'] if rule.get('period')])
-                                failures = [key + ': ' + value for key, value in errors.items() if key in required]
-                                if failures:
-                                    raise ValueError('; '.join(failures))
+                            batch.check_inputs(period, errors)
                             with self.scan_phase(j, 'evaluating', symbol, period):
                                 with self.main.chart_prices(symbol, 'none') if raw_prices else nullcontext():
                                     values = await self.evaluate_history(data,p,period,monitor,symbol)
@@ -979,17 +953,7 @@ class ScanService:
                                     row['review_close']=current_session.close_for(period)
                                 elif market_of(symbol)=='CN' and period.endswith('m') and not monitor.get('schedule'):
                                     interval_window = (current_session.start, current_session.end)
-                            if batch:
-                                expiry = batch.project(row, values, data, period, time.time)
-                            else:
-                                found = [value for value in values[-p.get('lookback', 1):] if value['match']]
-                                value = (found[-1] if found else values[-1]) if values else {
-                                    'match':False, 'valid':False, 'checks':[], 'note':'所选时段尚无符合时间要求的 K 线'}
-                                providers = sorted({bar['provider'] for key in required for bar in data[key] if bar.get('provider')})
-                                row.update(value, status='matched' if value['match'] else 'unmatched',
-                                           source=data[period][-1].get('provider', 'nas_cache'), bar_providers=providers,
-                                           adjustment=data[period][-1].get('adjustment'), data_time=data[period][-1]['time'], detected_at=time.time())
-                                expiry=min(getattr(data[key],'valid_until',int(time.time()//60)*60+60) for key in required)
+                            expiry = batch.project(row, values, data, period, time.time)
                             j['reuse_before']=min(expiry,j.get('reuse_before',expiry))
                             if monitor and (values or interval_window):
                                 triggered = self.record(monitor, p, row, values, coverage_start=coverage_start,
@@ -1003,39 +967,16 @@ class ScanService:
                                 return
                             row.update(status='failed', error=str(error), detected_at=time.time())
                             j['failures'].append(row)
-                        j['results'].append(row)
-                        j['done'] += 1
-                        j['matched_count'] = j.get('matched_count', 0) + int(row['status'] == 'matched')
-                        self.save_progress(j, row)
-                        if triggered:
-                            j['stop_reason'] = 'once_triggered'
+                        if scan_job_save_row(self, j, row, triggered):
                             break
                 if self.halt_requested(j):
                     return
-                incomplete = monitor and not triggered and j['done'] < j['total']
-                if incomplete:
-                    expired = validity_status(self.get('monitors', monitor['id']), time.time()) == 'expired'
-                    j['error'] = '监控已到期，本次检查结束' if expired else '已离开监控时段，剩余标的将在下个时段重新检查'
-                status = ('partial' if j['done'] else 'cancelled') if incomplete else ('partial' if j['failures'] else 'completed')
-                j.update(status=status, phase='finished',
-                         finished=time.time(), current_symbol=None, current_period=None)
-                self.put('jobs', j)
+                scan_job_settle(self, j, monitor, triggered, time.time, validity_status)
         except asyncio.CancelledError:
-            current = self.get('jobs', j['id'])
-            if current['status'] in ('pausing', 'cancelling'):
-                self.halt_requested(current)
-            elif current['status'] not in ('queued', 'paused', 'cancelled'):
-                current.update(status='interrupted', phase='interrupted', finished=time.time(), recoverable=True,
-                               error='服务关闭；可继续完成剩余标的')
-                self.put('jobs', current)
+            scan_job_abort(self, j, True, None, time.time)
             raise
         except Exception as error:
-            current = self.get('jobs', j['id'])
-            if current['status'] in ('pausing', 'cancelling'):
-                self.halt_requested(current)
-            else:
-                current.update(status='failed', phase='failed', finished=time.time(), error=str(error))
-                self.put('jobs', current)
+            scan_job_abort(self, j, False, error, time.time)
         finally:
             if token is not None:
                 self.job_connection.get().close()

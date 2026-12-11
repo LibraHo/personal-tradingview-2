@@ -495,6 +495,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         scan_boundaries::scan_history_limits,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(scan_batch::scan_job_settle, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_batch::scan_job_abort, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_batch::scan_job_save_row, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_batch::scan_job_start, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
     module.add_function(wrap_pyfunction!(
         notifications::notification_collect,

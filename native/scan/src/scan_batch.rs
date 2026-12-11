@@ -194,3 +194,153 @@ impl ScanBatch {
         Ok(earliest.unwrap())
     }
 }
+
+/// Resolve the terminal state using the current monitor at the time of settlement.
+#[pyfunction]
+pub fn scan_job_settle(
+    service: &Bound<'_, PyAny>,
+    job: &Bound<'_, PyDict>,
+    monitor: &Bound<'_, PyAny>,
+    triggered: &Bound<'_, PyAny>,
+    clock: &Bound<'_, PyAny>,
+    validity: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    let j = job.as_any();
+    let incomplete = monitor.is_truthy()?
+        && !triggered.is_truthy()?
+        && j.get_item("done")?.lt(j.get_item("total")?)?;
+    let status = if incomplete {
+        let latest = service.call_method1("get", ("monitors", monitor.get_item("id")?))?;
+        let expired = validity.call1((latest, clock.call0()?))?.eq("expired")?;
+        job.set_item(
+            "error",
+            if expired {
+                "监控已到期，本次检查结束"
+            } else {
+                "已离开监控时段，剩余标的将在下个时段重新检查"
+            },
+        )?;
+        if j.get_item("done")?.is_truthy()? {
+            "partial"
+        } else {
+            "cancelled"
+        }
+    } else if j.get_item("failures")?.is_truthy()? {
+        "partial"
+    } else {
+        "completed"
+    };
+    let finished = clock.call0()?;
+    job.set_item("status", status)?;
+    job.set_item("phase", "finished")?;
+    job.set_item("finished", finished)?;
+    job.set_item("current_symbol", job.py().None())?;
+    job.set_item("current_period", job.py().None())?;
+    service.call_method1("put", ("jobs", job))?;
+    Ok(())
+}
+
+/// Re-read committed control state before acknowledging cancellation or a job error.
+#[pyfunction]
+pub fn scan_job_abort(
+    service: &Bound<'_, PyAny>,
+    job: &Bound<'_, PyAny>,
+    cancelled: bool,
+    error: &Bound<'_, PyAny>,
+    clock: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    let current = service.call_method1("get", ("jobs", job.get_item("id")?))?;
+    let status = current.get_item("status")?;
+    if status.eq("pausing")? || status.eq("cancelling")? {
+        service.call_method1("halt_requested", (current,))?;
+        return Ok(());
+    }
+    if cancelled && (status.eq("queued")? || status.eq("paused")? || status.eq("cancelled")?) {
+        return Ok(());
+    }
+    let finished = clock.call0()?;
+    let changes = PyDict::new(job.py());
+    let phase = if cancelled { "interrupted" } else { "failed" };
+    changes.set_item("status", phase)?;
+    changes.set_item("phase", phase)?;
+    changes.set_item("finished", finished)?;
+    if cancelled {
+        changes.set_item("recoverable", true)?;
+        changes.set_item("error", "服务关闭；可继续完成剩余标的")?;
+    } else {
+        changes.set_item("error", error.str()?)?
+    }
+    current.call_method1("update", (changes,))?;
+    service.call_method1("put", ("jobs", current))?;
+    Ok(())
+}
+
+/// The last row is committed before a once-only signal marks the scan as stopped.
+#[pyfunction]
+pub fn scan_job_save_row(
+    service: &Bound<'_, PyAny>,
+    job: &Bound<'_, PyDict>,
+    row: &Bound<'_, PyDict>,
+    triggered: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let j = job.as_any();
+    j.get_item("results")?.call_method1("append", (row,))?;
+    job.set_item("done", j.get_item("done")?.add(1)?)?;
+    let matched = row.as_any().get_item("status")?.eq("matched")?;
+    job.set_item(
+        "matched_count",
+        j.call_method1("get", ("matched_count", 0))?
+            .add(i32::from(matched))?,
+    )?;
+    service.call_method1("save_progress", (job, row))?;
+    let stopped = triggered.is_truthy()?;
+    if stopped {
+        job.set_item("stop_reason", "once_triggered")?
+    }
+    Ok(stopped)
+}
+
+/// Source and candle timing are part of the saved plan's resumability contract.
+#[pyfunction]
+pub fn scan_job_start<'py>(
+    service: &Bound<'py, PyAny>,
+    id: &Bound<'py, PyAny>,
+    clock: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let job = service.call_method1("get", ("jobs", id))?;
+    if job
+        .call_method1("get", ("market_feed", ""))?
+        .ne(service.call_method0("feed_identity")?)?
+    {
+        return Err(PyValueError::new_err(
+            "行情源或复权口径已变更，请发起新扫描",
+        ));
+    }
+    let plan = job.get_item("plan")?;
+    if job
+        .call_method1("get", ("timing_version", 1))?
+        .ne(service.call_method1("timing_version", (&plan,))?)?
+    {
+        if job.call_method1("get", ("done",))?.is_truthy()? {
+            return Err(PyValueError::new_err("K 线时间口径已更新，请发起新扫描"));
+        }
+        let timing = service.call_method1("timing_version", (&plan,))?;
+        let fingerprint = service.call_method1("fingerprint", (plan,))?;
+        job.set_item("timing_version", timing)?;
+        job.set_item("fingerprint", fingerprint)?;
+    }
+    let old = job.call_method1("get", ("started",))?;
+    let started = if old.is_truthy()? {
+        old
+    } else {
+        clock.call0()?
+    };
+    let phase_time = clock.call0()?;
+    job.set_item("status", "running")?;
+    job.set_item("started", started)?;
+    job.set_item("phase", "resolving_scope")?;
+    job.set_item("phase_started_at", phase_time)?;
+    job.set_item("finished", job.py().None())?;
+    service.call_method1("put", ("jobs", &job))?;
+    Ok(job)
+}

@@ -28,6 +28,40 @@ NATIVE_MODES = {'reader', 'native', *SQLITE_MODES}
 JOURNAL_MODES = {'sessions', 'prior-batch', 'prior-macd', 'per-call-journal', 'prior-lifecycle', 'prior-decisions'}
 
 
+class ReferenceBatch:
+    """V1 batch planning and evidence projection for the isolated comparison worker."""
+    def __init__(self, plan, overrides, results):
+        self.plan = plan
+        self.overrides = overrides
+        self.completed = {(r['symbol'], r['period']) for r in results}
+        self.dependencies = [r['period'] for r in plan['rules'] if r.get('period')]
+
+    def total(self, targets):
+        return sum(len(self.overrides.get(t['symbol'], self.plan['periods'])) for t in targets)
+
+    def work(self, symbol):
+        remaining = [p for p in self.overrides.get(symbol, self.plan['periods']) if (symbol,p) not in self.completed]
+        return remaining, list(dict.fromkeys(remaining + self.dependencies))
+
+    def check_inputs(self, period, errors):
+        required = {period, *self.dependencies}
+        failures = [key + ': ' + value for key,value in errors.items() if key in required]
+        if failures:
+            raise ValueError('; '.join(failures))
+
+    def project(self, row, values, data, period, clock):
+        required = {period, *self.dependencies}
+        found = [v for v in values[-self.plan.get('lookback',1):] if v['match']]
+        chosen = (found[-1] if found else values[-1]) if values else {
+            'match':False, 'valid':False, 'checks':[], 'note':'所选时段尚无符合时间要求的 K 线'}
+        providers = sorted({bar['provider'] for k in required for bar in data[k] if bar.get('provider')})
+        last = data[period][-1]
+        row.update(chosen, status='matched' if chosen['match'] else 'unmatched',
+                   source=last.get('provider','nas_cache'), bar_providers=providers,
+                   adjustment=last.get('adjustment'), data_time=last['time'], detected_at=clock())
+        return min(getattr(data[k],'valid_until',int(clock()//60)*60+60) for k in required)
+
+
 def seed(directory, symbols, bars):
     from benchmark_scanner import fixture, PERIOD, PLAN
     from app import main as market
@@ -106,7 +140,7 @@ def run_job(directory, mode, reader, verify):
         if mode in SESSION_MODES:
             from app import scan_service
             if mode == 'prior-batch':
-                stack.enter_context(patch.object(scan_service, '_native_batch', None))
+                stack.enter_context(patch.object(scan_service, '_native_batch', ReferenceBatch))
             elif scan_service._native_batch is None:
                 raise RuntimeError('missing Rust batch planning')
         if mode in ('python','prior-decisions') and hasattr(scan_engine, 'scan_evaluate'):
