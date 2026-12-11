@@ -19,7 +19,7 @@ python -m pip install -r requirements.txt -r requirements-dev.txt
 mkdir -p data
 export DB_PATH="$PWD/data/market.sqlite3"
 export MARKET_DATA_PROVIDER=disabled BROKER_PROVIDER=disabled
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8089
+python -m app.transport chart --host 127.0.0.1 --port 8089
 ```
 
 正式行情源、复权和历史缓存的 scope 必须一致。要对照现有数据，先用 SQLite backup 创建独立快照，再使用与快照相同的行情源配置。NAS 试运行使用独立 Compose 项目、数据目录和宿主端口。

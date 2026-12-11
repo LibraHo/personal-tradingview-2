@@ -34,27 +34,9 @@ fn service(trading: bool) -> Command {
     let mut command = Command::new("python3");
     command.args([
         "-m",
-        "uvicorn",
-        if trading {
-            "app.trade_api:app"
-        } else {
-            "app.main:app"
-        },
-        "--host",
-        "0.0.0.0",
-        "--port",
-        if trading { "8443" } else { "8000" },
-        "--workers",
-        "1",
+        "app.transport",
+        if trading { "trade" } else { "chart" },
     ]);
-    if trading {
-        command
-            .args(["--no-proxy-headers", "--ssl-keyfile"])
-            .arg(env::var_os("TRADING_TLS_KEY").unwrap_or_else(|| "/tls/key.pem".into()))
-            .arg("--ssl-certfile")
-            .arg(env::var_os("TRADING_TLS_CERT").unwrap_or_else(|| "/tls/cert.pem".into()))
-            .arg("--no-access-log");
-    }
     command
 }
 

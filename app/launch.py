@@ -1,5 +1,4 @@
 """Run the chart and TLS trading services in one container, with shared fate."""
-import os
 import signal
 import subprocess
 import sys
@@ -7,12 +6,7 @@ import threading
 
 
 def commands():
-    return [
-        [sys.executable,'-m','uvicorn','app.main:app','--host','0.0.0.0','--port','8000','--workers','1'],
-        [sys.executable,'-m','uvicorn','app.trade_api:app','--host','0.0.0.0','--port','8443','--workers','1',
-         '--no-proxy-headers','--ssl-keyfile',os.getenv('TRADING_TLS_KEY','/tls/key.pem'),
-         '--ssl-certfile',os.getenv('TRADING_TLS_CERT','/tls/cert.pem'),'--no-access-log'],
-    ]
+    return [[sys.executable, '-m', 'app.transport', role] for role in ('chart','trade')]
 
 
 def run(service_commands=None,shutdown_timeout=25):

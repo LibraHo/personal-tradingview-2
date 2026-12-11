@@ -22,7 +22,7 @@ class NativeLauncherTests(unittest.TestCase):
             shim.write_text('#!'+sys.executable+'\n'+"""
 import json, os, signal, sys, time
 from pathlib import Path
-role='chart' if sys.argv[3]=='app.main:app' else 'trade'
+role=sys.argv[3]
 root=Path(os.environ['FIXTURE_ROOT'])
 def stop(*args):
     (root/(role+'.stopped')).touch()

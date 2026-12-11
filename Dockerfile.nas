@@ -25,7 +25,7 @@ FROM moomoo-opend:local
 WORKDIR /srv/market
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN python3 -m pip install --no-cache-dir --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
-    fastapi==0.115.12 'uvicorn[standard]==0.34.2' tzdata==2026.1
+    fastapi==0.115.12 granian==2.8.10 websockets==15.0.1 tzdata==2026.1
 COPY --from=scan-native /tmp/launcher-target/release/nas-market-run /usr/local/bin/
 COPY --from=scan-native /wheels/ /tmp/nasmarket-wheels/
 RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl \

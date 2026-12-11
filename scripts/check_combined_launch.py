@@ -1,5 +1,6 @@
 """Start both real HTTP entry points with ephemeral storage, TLS and disabled providers."""
 import argparse
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -8,17 +9,48 @@ import subprocess
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPSHandler, ProxyHandler, build_opener
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
+from websockets.legacy.client import connect
 
 
-def check(launcher):
+def certificate(root, kind):
+    key, cert = root/'key.pem', root/'cert.pem'
+    if kind == 'ec':
+        subprocess.run(['openssl','ecparam','-genkey','-noout','-name','prime256v1','-out',str(key)],
+                       check=True,capture_output=True)
+        create = ['-key',str(key)]
+    else:
+        create = ['-newkey','rsa:2048','-nodes','-keyout',str(key)]
+    subprocess.run(['openssl','req','-x509','-new',*create,'-days','1','-subj','/CN=localhost',
+                    '-addext','subjectAltName=IP:127.0.0.1','-out',str(cert)],check=True,capture_output=True)
+    if kind == 'rsa':
+        original = root/'initial.pem'
+        key.rename(original)
+        subprocess.run(['openssl','pkey','-in',str(original),'-traditional','-out',str(key)],
+                       check=True,capture_output=True)
+    return key,cert
+
+
+async def compare_streams(tls, cookie):
+    query = '?symbol=US.SPY&period=1m&mode=regular'
+    async with connect('ws://127.0.0.1:8000/api/stream'+query,open_timeout=3) as chart:
+        status = json.loads(await asyncio.wait_for(chart.recv(),5))
+    assert status['type']=='status' and status['connected'] is False, status
+    async with connect('wss://127.0.0.1:8443/api/market/stream'+query,ssl=tls,
+                       origin='https://127.0.0.1:8443',extra_headers={'Cookie':cookie},open_timeout=3) as gateway:
+        assert json.loads(await asyncio.wait_for(gateway.recv(),5)) == status
+
+
+def check(launcher, kind, *, force_protocol=True):
     with tempfile.TemporaryDirectory() as storage:
         root = Path(storage)
-        key, cert = root/'key.pem', root/'cert.pem'
-        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
-                        '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1',
-                        '-keyout',str(key),'-out',str(cert)], check=True, capture_output=True)
-        http = build_opener(ProxyHandler({}),HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
+        key, cert = certificate(root, kind)
+        tls = ssl.create_default_context(cafile=str(cert))
+        if force_protocol and kind == 'rsa':
+            tls.minimum_version = tls.maximum_version = ssl.TLSVersion.TLSv1_2
+        if force_protocol and kind == 'ec':
+            tls.minimum_version = ssl.TLSVersion.TLSv1_3
+        http = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
         def get(url):
             with http.open(url,timeout=2) as response:
                 return response.read()
@@ -49,15 +81,25 @@ def check(launcher):
                     assert e.code==401
                 else:
                     raise AssertionError('unauthenticated accounts request was accepted')
+                # Exercise the platform login in a temporary volume. No trading account is connected.
+                body = json.dumps({'password':'offline-test-password','setup_code':(root/'trade/setup-code.txt').read_text()})
+                request = Request(trade+'/api/trade/setup',data=body.encode(),
+                                  headers={'Origin':trade,'Content-Type':'application/json'})
+                with http.open(request,timeout=5) as response:
+                    cookie = response.headers['Set-Cookie'].split(';',1)[0]
+                    assert json.load(response)['authenticated']
+                asyncio.run(compare_streams(tls,cookie))
             finally:
                 if child.poll() is None:
                     child.terminate()
                     if child.wait(timeout=32) != 0:
                         raise RuntimeError(f'launcher did not stop gracefully, exit {child.returncode}')
-        print('HTTP chart and TLS trade services ready, protected accounts verified, both workers stopped')
+        print(f'{kind}: HTTP and TLS pages, platform login, WS and WSS feeds matched; both workers stopped')
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--launcher',default='nas-market-run')
-    check(parser.parse_args().launcher)
+    launcher = parser.parse_args().launcher
+    for kind in ('pkcs8','rsa','ec'):
+        check(launcher,kind)
