@@ -24,6 +24,7 @@ mod plan_calendar;
 mod plan_observation;
 mod review;
 mod rule_timeline;
+mod scan_batch;
 mod scan_decisions;
 mod settings;
 mod strategy;
@@ -338,6 +339,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_windows, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_slot, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_fixed, module)?)?;
+    module.add_class::<scan_batch::ScanBatch>()?;
     module.add_class::<opend_chips::StockScreenCache>()?;
     module.add_function(wrap_pyfunction!(opend_chips::stock_screen_request, module)?)?;
     module.add_function(wrap_pyfunction!(opend_chips::stock_screen_page, module)?)?;

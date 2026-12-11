@@ -1,6 +1,7 @@
 """Durable scan jobs, versioned plans, monitoring and incremental signal events."""
 import asyncio
 import hashlib
+import os
 import json
 import sqlite3
 from . import monitor_sessions, native_cache
@@ -22,6 +23,14 @@ from .scan_session_data import extended_bars, session_values, us_segments
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows, market_segments
 from .scan_audit import execution_plan, scope_snapshot, scope_summary, job_summary
+
+
+_native_batch = None
+if os.getenv('NAS_MARKET_RUST_COMPARE', '0') == '1':
+    try:
+        from nasmarket_scan_native import ScanBatch as _native_batch
+    except ImportError:
+        pass
 
 
 def needs_raw_prices(plan):
@@ -1026,21 +1035,26 @@ class ScanService:
                         covered.update(scope_markets(scope))
                     j['excluded_markets'] = sorted(covered - eligible_markets)
                     targets = [t for t in targets if market_of(t['symbol']) in eligible_markets]
-                j.update(targets=targets, total=sum(len(periods_by_symbol.get(t['symbol'], p['periods'])) for t in targets))
+                batch = _native_batch(p, periods_by_symbol, j['results']) if _native_batch is not None else None
+                total = batch.total(targets) if batch else sum(len(periods_by_symbol.get(t['symbol'], p['periods'])) for t in targets)
+                j.update(targets=targets, total=total)
                 if self.halt_requested(j):
                     return
                 self.put('jobs', j)
-                completed = {(row['symbol'], row['period']) for row in j['results']}
+                completed = set() if batch else {(row['symbol'], row['period']) for row in j['results']}
                 triggered = None
                 for target in targets:
                     if triggered:
                         break
                     symbol = target['symbol']
-                    remaining = [period for period in periods_by_symbol.get(symbol,p['periods']) if (symbol, period) not in completed]
+                    if batch:
+                        remaining, needed = batch.work(symbol)
+                    else:
+                        remaining = [period for period in periods_by_symbol.get(symbol,p['periods']) if (symbol, period) not in completed]
+                        needed = list(dict.fromkeys(remaining + [rule['period'] for rule in p['rules'] if rule.get('period')]))
                     if not remaining:
                         continue
                     data, errors = {}, {}
-                    needed = list(dict.fromkeys(remaining + [rule['period'] for rule in p['rules'] if rule.get('period')]))
                     for period in needed:
                         current_session = await available(market_of(symbol)) if monitor else None
                         if monitor and not current_session:
@@ -1064,10 +1078,13 @@ class ScanService:
                         if current_session:
                             row['session_mode'] = current_session.mode if period.endswith('m') else 'regular'
                         try:
-                            required = set([period] + [rule['period'] for rule in p['rules'] if rule.get('period')])
-                            failures = [key + ': ' + value for key, value in errors.items() if key in required]
-                            if failures:
-                                raise ValueError('; '.join(failures))
+                            if batch:
+                                batch.check_inputs(period, errors)
+                            else:
+                                required = set([period] + [rule['period'] for rule in p['rules'] if rule.get('period')])
+                                failures = [key + ': ' + value for key, value in errors.items() if key in required]
+                                if failures:
+                                    raise ValueError('; '.join(failures))
                             with self.scan_phase(j, 'evaluating', symbol, period):
                                 with self.main.chart_prices(symbol, 'none') if raw_prices else nullcontext():
                                     values = await self.evaluate_history(data,p,period,monitor,symbol)
@@ -1084,14 +1101,17 @@ class ScanService:
                                     row['review_close']=current_session.close_for(period)
                                 elif market_of(symbol)=='CN' and period.endswith('m') and not monitor.get('schedule'):
                                     interval_window = (current_session.start, current_session.end)
-                            found = [value for value in values[-p.get('lookback', 1):] if value['match']]
-                            value = (found[-1] if found else values[-1]) if values else {
-                                'match':False, 'valid':False, 'checks':[], 'note':'所选时段尚无符合时间要求的 K 线'}
-                            providers = sorted({bar['provider'] for key in required for bar in data[key] if bar.get('provider')})
-                            row.update(value, status='matched' if value['match'] else 'unmatched',
-                                       source=data[period][-1].get('provider', 'nas_cache'), bar_providers=providers,
-                                       adjustment=data[period][-1].get('adjustment'), data_time=data[period][-1]['time'], detected_at=time.time())
-                            expiry=min(getattr(data[key],'valid_until',int(time.time()//60)*60+60) for key in required)
+                            if batch:
+                                expiry = batch.project(row, values, data, period, time.time)
+                            else:
+                                found = [value for value in values[-p.get('lookback', 1):] if value['match']]
+                                value = (found[-1] if found else values[-1]) if values else {
+                                    'match':False, 'valid':False, 'checks':[], 'note':'所选时段尚无符合时间要求的 K 线'}
+                                providers = sorted({bar['provider'] for key in required for bar in data[key] if bar.get('provider')})
+                                row.update(value, status='matched' if value['match'] else 'unmatched',
+                                           source=data[period][-1].get('provider', 'nas_cache'), bar_providers=providers,
+                                           adjustment=data[period][-1].get('adjustment'), data_time=data[period][-1]['time'], detected_at=time.time())
+                                expiry=min(getattr(data[key],'valid_until',int(time.time()//60)*60+60) for key in required)
                             j['reuse_before']=min(expiry,j.get('reuse_before',expiry))
                             if monitor and (values or interval_window):
                                 triggered = self.record(monitor, p, row, values, coverage_start=coverage_start,

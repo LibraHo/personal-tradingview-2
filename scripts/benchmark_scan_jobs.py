@@ -21,10 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).resolve()
 
 
-SESSION_MODES = {'sessions', 'prior-macd', 'prior-journal', 'per-call-journal', 'prior-lifecycle', 'prior-decisions'}
+SESSION_MODES = {'sessions', 'prior-batch', 'prior-macd', 'prior-journal', 'per-call-journal', 'prior-lifecycle', 'prior-decisions'}
 SQLITE_MODES = {'inprocess', *SESSION_MODES}
 NATIVE_MODES = {'reader', 'native', *SQLITE_MODES}
-JOURNAL_MODES = {'sessions', 'prior-macd', 'per-call-journal', 'prior-lifecycle', 'prior-decisions'}
+JOURNAL_MODES = {'sessions', 'prior-batch', 'prior-macd', 'per-call-journal', 'prior-lifecycle', 'prior-decisions'}
 
 
 def seed(directory, symbols, bars):
@@ -102,6 +102,12 @@ def run_job(directory, mode, reader, verify):
             if market.native_cache.read_local is None:
                 raise RuntimeError('missing in-process Rust SQLite reader')
             stack.enter_context(patch.object(market, '_python_history_rows', side_effect=AssertionError('unexpected sqlite3 fallback')))
+        if mode in SESSION_MODES:
+            from app import scan_service
+            if mode == 'prior-batch':
+                stack.enter_context(patch.object(scan_service, '_native_batch', None))
+            elif scan_service._native_batch is None:
+                raise RuntimeError('missing Rust batch planning')
         if mode == 'prior-decisions':
             stack.enter_context(patch.object(scan_engine, '_native_scan_rules', None))
         if mode == 'prior-lifecycle':
@@ -197,6 +203,8 @@ def compare(args, directory):
 
     invoke('seed', ROOT)
     modes = ['v1', 'python', 'native', 'inprocess', 'sessions'] + (['reader'] if args.reader else [])
+    if args.compare_batch:
+        modes.append('prior-batch')
     if args.compare_decisions:
         modes.append('prior-decisions')
     if args.compare_lifecycle:
@@ -243,11 +251,12 @@ if __name__ == '__main__':
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--symbols', type=int, default=128)
     parser.add_argument('--bars', type=int, default=512)
+    parser.add_argument('--compare-batch', action='store_true', help='also time the preceding scan work planner and result assembly')
     parser.add_argument('--compare-decisions', action='store_true', help='also time Python decision assembly on the same Rust scan backend')
     parser.add_argument('--compare-lifecycle', action='store_true', help='also time Python checkpoints and control polling on the same Rust journal')
     parser.add_argument('--compare-journal', action='store_true', help='also time the preceding Python scan journal')
     parser.add_argument('--compare-macd', action='store_true', help='also time the preceding production MACD implementation')
-    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'inprocess', 'sessions', 'prior-macd', 'prior-journal', 'per-call-journal', 'prior-lifecycle', 'prior-decisions', 'reader'), help=argparse.SUPPRESS)
+    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'inprocess', 'sessions', 'prior-batch', 'prior-macd', 'prior-journal', 'per-call-journal', 'prior-lifecycle', 'prior-decisions', 'reader'), help=argparse.SUPPRESS)
     parser.add_argument('--directory', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--verify', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
