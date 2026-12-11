@@ -103,7 +103,10 @@ class OpenDBroker:
         return self.unpack(ctx.accinfo_query(acc_id=int(acc), trd_env=env, currency='USD'))
 
     def orders(self, acc, env, refresh=True):
-        return self.unpack(self.ensure().order_list_query(
+        ctx = self.ensure()
+        if opend_accounts.supported(ctx, 'order_list_query'):
+            return opend_portfolio.orders(ctx, int(acc), env, refresh)
+        return self.unpack(ctx.order_list_query(
             order_market='US', acc_id=int(acc), trd_env=env, refresh_cache=refresh))
 
     def capacity(self, order, order_id=None):

@@ -48,6 +48,7 @@ mod opend_chips;
 mod opend_funds;
 mod opend_history;
 mod opend_order_flow;
+mod opend_orders;
 mod opend_positions;
 mod opend_push;
 mod opend_quotes;
@@ -406,6 +407,11 @@ fn compare_series(
 
 #[pymodule]
 fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(
+        opend_orders::opend_orders_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_orders::opend_orders_page, module)?)?;
     module.add_function(wrap_pyfunction!(opend_funds::opend_funds_request, module)?)?;
     module.add_function(wrap_pyfunction!(opend_funds::opend_funds_page, module)?)?;
     module.add_function(wrap_pyfunction!(

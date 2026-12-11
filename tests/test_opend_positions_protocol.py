@@ -22,7 +22,7 @@ def replay():
     from moomoo.common import utils
     from moomoo.common.constant import ProtoId
     from moomoo.common.pb import (Trd_GetAccList_pb2 as accounts, Trd_GetPositionList_pb2 as positions,
-                                  Trd_GetFunds_pb2 as funds)
+                                  Trd_GetFunds_pb2 as funds, Trd_GetOrderList_pb2 as orders)
 
     reference = OpenDBroker
     if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
@@ -72,6 +72,27 @@ def replay():
     other.s2c.funds.pdtSeq = ''
     other.s2c.funds.riskLevel = other.s2c.funds.dtStatus = other.s2c.funds.exposureLevel = 900
 
+    order_book = orders.Response(retType=0)
+    for i in range(33):
+        order = order_book.s2c.orderList.add(code='BRK.B', name='离线', orderIDEx='000'+str(2**64+i),
+                    qty=i+0.25, createTime='2026-10-01 09:35:08.001', updateTime='',
+                    trdSide=i, orderType=i, orderStatus=i, secMarket=[0,2,31,111,999][i%5],
+                    trdMarket=i, orderID=2**64-1-i, fillQty=i, timeInForce=i, session=i)
+        if i%2:
+            order.fillOutsideRTH = bool(i%3)
+            order.price = order.fillAvgPrice = float('nan') if i==1 else 0.125
+            order.trailValue = order.trailSpread = order.auxPrice = float('inf') if i==3 else -0.0
+            order.jpAccType=order.strategyType=order.currency=order.trailType=i
+            order.lastErrMsg='撤销'; order.remark=''; order.expireTime='2026-12-01'; order.orderAmount=i/3
+        leg = order.comboLegs.add()
+        leg.security.market = [1,2,11,21,22,31,101,999][i%8]
+        leg.security.code = '股票'+str(i)
+        if i%2:
+            leg.side=i
+            leg.qtyRatio=i/3
+            leg.positionID=2**64-1
+            leg.predSide=1
+    order_book.s2c.orderList.add()
     class Context(OpenSecTradeContext):
         def __init__(self, native, account_reply, position_reply):
             self._OpenTradeContextBase__security_firm = 'FUTUINC'
@@ -81,7 +102,7 @@ def replay():
             self._OpenTradeContextBase__last_acc_list = []
             self.native = native
             self.replies = {ProtoId.Trd_GetAccList:account_reply, ProtoId.Trd_GetPositionList:position_reply,
-                            ProtoId.Trd_GetFunds:position_reply}
+                            ProtoId.Trd_GetFunds:position_reply, ProtoId.Trd_GetOrderList:position_reply}
             self.frames = []
 
         def get_sync_conn_id(self): return 12
@@ -89,14 +110,14 @@ def replay():
         def close(self, *args): pass
 
         def _get_sync_query_processor(self, pack, unpack):
-            assert (pack in (opend_accounts._pack, opend_portfolio._pack_positions, opend_portfolio._pack_funds)) == self.native
+            assert (pack in (opend_accounts._pack, opend_portfolio._pack_positions, opend_portfolio._pack_funds, opend_portfolio._pack_orders)) == self.native
             def query(**kwargs):
                 status, detail, frame, proto, serial = pack(**kwargs)
                 self.frames.append((proto, serial, frame))
                 return (status, detail, None) if status else unpack(self.replies[proto])
             return query
 
-    def run(native, env, acc, accs, reply):
+    def run(native, env, acc, accs, reply, refresh=True):
         ctx = Context(native, accs, reply)
         broker = (OpenDBroker if native else reference)()
         broker.ctx = ctx
@@ -106,10 +127,10 @@ def replay():
                 supported.return_value = False
             try:
                 fetch = broker.funds if isinstance(reply,funds.Response) else broker.positions
-                result = ('ok', fetch(str(acc), env))
+                result = ('ok', broker.orders(str(acc),env,refresh) if isinstance(reply,orders.Response) else fetch(str(acc), env))
             except BrokerRejected as error:
                 result = ('error', str(error))
-        return json.dumps([result,ctx._OpenTradeContextBase__last_acc_list],ensure_ascii=False,allow_nan=False), ctx.frames
+        return json.dumps([result,ctx._OpenTradeContextBase__last_acc_list],ensure_ascii=False,allow_nan=False,default=vars), ctx.frames
 
     comparisons = 0
     with patch.object(utils, 'get_unique_id32', return_value=55):
@@ -128,6 +149,12 @@ def replay():
                             old, new = run(False,*args), run(True,*args)
                             assert new == old, (env,acc,wire,encrypted,new,old)
                             comparisons += 1
+                        for reply in [order_book, orders.Response(retType=0), orders.Response(retType=-99,retMsg='交易柜台离线'*200)]:
+                            for refresh in (True,False):
+                                args=(env,acc,ledger,reply,refresh)
+                                old,new=run(False,*args),run(True,*args)
+                                assert old==new,(env,acc,wire,encrypted,refresh,old,new)
+                                comparisons+=1
     return comparisons
 
 
@@ -143,7 +170,7 @@ class PositionsProtocolTests(unittest.TestCase):
         env = {**os.environ, 'PYTHONPATH':os.pathsep.join(sys.path)}
         proc = subprocess.run([sys.executable,__file__,'replay'], env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode,0,proc.stderr)
-        self.assertIn('280 portfolio replays',proc.stdout)
+        self.assertIn('520 portfolio replays',proc.stdout)
 
 
 if __name__ == '__main__' and 'replay' in sys.argv:

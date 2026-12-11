@@ -4,6 +4,7 @@ pub mod funds;
 pub mod history;
 pub mod kline;
 pub mod order_flow;
+pub mod orders;
 pub mod positions;
 pub mod push;
 pub mod snapshot;
