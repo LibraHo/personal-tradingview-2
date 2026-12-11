@@ -106,3 +106,9 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 计划、策略和保护 | tests/test_strategies.py、tests/test_protection.py、web/test-trade-plans.mjs |
 | 账本、复盘和分析 | tests/test_ledger.py、tests/test_review.py、tests/test_analysis_jobs.py |
 | 交易、登录与外部客户端 | tests/test_trade_api.py、tests/test_opend_login_lifecycle.py、tests/test_openclaw_scan_client.py |
+
+## 行情标准化与逐笔、期权
+
+历史、开盘五分钟和实时推送共用 Rust 的 OHLC、UTC 秒、量额及扩展字段校验。对匹配标的、周期、时段、复权和时间的离散筹码分布，Rust 计算 WINNER 与 COST，严格保留 95% 边界及 85% 累计份额。行情快照保留来源、缺值、负涨跌幅和原行序。超出原生整数范围的筹码及提供自定义映射行为的输入沿用 Python 兼容路径。
+
+OpenD 逐笔保留完整序号，期权链按合约首次出现顺序每批取 400 个快照，Rust 汇总各行权价的看涨和看跌成交量。缺少成交量与零成交分别呈现。SDK 调用、权限错误和限流仍由原适配器负责。设置 `NAS_MARKET_RUST_QUOTES=0` 可对照原实现；测试也可通过 `NAS_MARKET_V1_REFERENCE` 指向冻结的 V1 源码。

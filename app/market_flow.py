@@ -1,5 +1,13 @@
 """Read-only inputs for the order flow and option volume panels."""
 import math
+import os
+
+_native_ticks = _native_options = None
+if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
+    try:
+        from nasmarket_scan_native import ticker_rows as _native_ticks, option_volumes as _native_options
+    except ImportError:
+        pass
 
 
 def quote_result(result):
@@ -12,6 +20,12 @@ def quote_result(result):
 def option_profile(ctx, symbol, expiry, rate_limit):
     rate_limit()
     chain = quote_result(ctx.get_option_chain(symbol, start=expiry, end=expiry))
+    def snapshots(codes):
+        rate_limit()
+        return quote_result(ctx.get_market_snapshot(codes))
+
+    if _native_options is not None:
+        return _native_options(chain, snapshots)
     rows = {}
     contracts = {}
     for item in chain:
@@ -22,8 +36,7 @@ def option_profile(ctx, symbol, expiry, rate_limit):
             rows.setdefault(strike, {'strike': strike, 'call': None, 'put': None})
     codes = list(contracts)
     for offset in range(0, len(codes), 400):
-        rate_limit()
-        for item in quote_result(ctx.get_market_snapshot(codes[offset:offset + 400])):
+        for item in snapshots(codes[offset:offset + 400]):
             contract = contracts.get(item['code'])
             volume = item.get('volume')
             if contract is None or volume is None or not math.isfinite(volume) or volume < 0:
@@ -34,8 +47,11 @@ def option_profile(ctx, symbol, expiry, rate_limit):
 
 
 def ticker_rows(ctx, symbol):
+    rows = quote_result(ctx.get_rt_ticker(symbol, num=1000))
+    if _native_ticks is not None:
+        return _native_ticks(rows)
     result = []
-    for row in quote_result(ctx.get_rt_ticker(symbol, num=1000)):
+    for row in rows:
         price, volume = float(row['price']), float(row['volume'])
         if not (math.isfinite(price) and math.isfinite(volume) and price > 0 and volume > 0):
             continue

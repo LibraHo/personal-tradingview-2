@@ -1,6 +1,7 @@
 """Canonical market-data contract. Adapters translate vendor symbols, times and units."""
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -10,6 +11,15 @@ from datetime import date
 from decimal import Decimal
 from importlib import import_module
 from typing import Protocol
+
+_native_bar = _native_snapshots = _native_chips = None
+if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
+    try:
+        from nasmarket_scan_native import (normalize_bar as _native_bar, normalize_snapshots as _native_snapshots,
+                                           chip_levels as _native_chips)
+    except ImportError:
+        pass
+
 
 ADJUSTMENTS = {'none': '不复权', 'qfq': '前复权', 'hfq': '后复权'}
 
@@ -63,6 +73,10 @@ def historical_chip_fields(distribution, key, adjustment, timestamp, close):
     levels = distribution.get('levels')
     if not isinstance(levels, list) or not levels:
         return {}
+    if _native_chips is not None and type(levels) is list:
+        result = _native_chips(levels, close)
+        if result is not None:
+            return result
     prices = []
     for point in levels:
         if not isinstance(point, (tuple, list)) or len(point) != 2:
@@ -85,6 +99,8 @@ def historical_chip_fields(distribution, key, adjustment, timestamp, close):
 
 
 def normalize_bar(row, key=None, adjustment=None):
+    if _native_bar is not None and type(row) is dict and ('fields' not in row or type(row['fields']) is dict):
+        return _native_bar(row, key, adjustment, historical_chip_fields)
     bar = {field: float(row[field]) for field in ('open', 'high', 'low', 'close')}
     if not all(math.isfinite(x) for x in bar.values()):
         raise ValueError('行情源返回了无效 OHLC 价格')
@@ -177,6 +193,8 @@ class MarketData:
     def snapshots(self, symbols):
         rows, stale = self.feature('snapshots')(symbols)
         requested = set(symbols)
+        if _native_snapshots is not None:
+            return _native_snapshots(rows, requested, self.provider.source_id), stale
         result = []
         for row in rows:
             symbol = row.get('symbol')
