@@ -6,6 +6,9 @@ use rusqlite::{
     Connection, OptionalExtension, Result, Row, TransactionBehavior,
 };
 
+pub const SCHEMA: &str = include_str!("scan_schema.sql");
+pub const QUEUE_SCHEMA: &str = include_str!("scan_queue_schema.sql");
+
 pub struct Checkpoint {
     pub job: Value,
     pub progress: Value,

@@ -80,6 +80,7 @@ mod scan_evaluate;
 mod scan_history_rows;
 mod scan_operand;
 mod scan_plan;
+mod scan_restart;
 mod scan_scheduler;
 mod scan_scope;
 mod scan_session_gate;
@@ -466,6 +467,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
     module.add_function(wrap_pyfunction!(scan_signals::scan_record_signals, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_restart::scan_init, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_restart::scan_restart, module)?)?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
     module.add_class::<scan_session_gate::ScanSessionGate>()?;
     module.add_function(wrap_pyfunction!(

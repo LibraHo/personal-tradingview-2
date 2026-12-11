@@ -27,7 +27,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot, job_summary
 
 
-from nasmarket_scan_native import ScanSessionGate, scan_schedule_state, ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
+from nasmarket_scan_native import scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
 
 
 def needs_raw_prices(plan):
@@ -80,64 +80,7 @@ class ScanService:
         self.session_calendars = {}
 
     def init(self):
-        with self.db() as db:
-            db.execute(ROUTES_SCHEMA)
-            db.executescript('''
-            CREATE TABLE IF NOT EXISTS scan_plans(id TEXT PRIMARY KEY, version INTEGER, payload TEXT, updated REAL);
-            CREATE TABLE IF NOT EXISTS scan_jobs(id TEXT PRIMARY KEY, payload TEXT, updated REAL);
-            CREATE TABLE IF NOT EXISTS scan_monitors(id TEXT PRIMARY KEY, payload TEXT, updated REAL);
-            CREATE TABLE IF NOT EXISTS scan_deleted_monitors(id TEXT PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS scan_events(cursor INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE, monitor_id TEXT, symbol TEXT, payload TEXT);
-            CREATE TABLE IF NOT EXISTS scan_run_signals(event_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, reason TEXT NOT NULL);
-            CREATE INDEX IF NOT EXISTS scan_signals_job ON scan_run_signals(job_id);
-            CREATE TABLE IF NOT EXISTS scan_checkpoints(monitor_id TEXT, symbol TEXT, period TEXT, payload TEXT, PRIMARY KEY(monitor_id,symbol,period));
-            CREATE TABLE IF NOT EXISTS scan_tokens(id TEXT PRIMARY KEY, digest TEXT UNIQUE, name TEXT, scopes TEXT, created REAL, revoked INTEGER DEFAULT 0);
-            ''')
-        with self.db() as db:
-            db.executescript("""
-            CREATE TABLE IF NOT EXISTS scan_job_history(id TEXT PRIMARY KEY, created REAL, queued REAL, status TEXT, market TEXT, plan_id TEXT, payload TEXT);
-            CREATE TABLE IF NOT EXISTS scan_job_pending_results(job_id TEXT, position INTEGER, payload TEXT NOT NULL,
-                PRIMARY KEY(job_id,position));
-            CREATE INDEX IF NOT EXISTS scan_job_history_created ON scan_job_history(created DESC,id DESC);
-            CREATE INDEX IF NOT EXISTS scan_job_history_monitor ON scan_job_history(json_extract(payload,'$.monitor_id'),created DESC,id DESC);
-            CREATE INDEX IF NOT EXISTS scan_job_history_queue ON scan_job_history(status,queued,id);
-            CREATE INDEX IF NOT EXISTS scan_monitor_active_jobs ON scan_job_history(json_extract(payload,'$.monitor_id'),created DESC,id DESC)
-                WHERE status IN ('queued','running','pausing','paused','cancelling');
-            CREATE INDEX IF NOT EXISTS scan_monitor_past_jobs ON scan_job_history(json_extract(payload,'$.monitor_id'),json_extract(payload,'$.finished') DESC,id DESC)
-                WHERE status IN ('completed','partial','failed','cancelled','interrupted');
-            CREATE TABLE IF NOT EXISTS scan_requests(request_id TEXT PRIMARY KEY, fingerprint TEXT, job_id TEXT, created REAL);
-            CREATE INDEX IF NOT EXISTS scan_jobs_status ON scan_jobs(json_extract(payload,'$.status'));
-            CREATE INDEX IF NOT EXISTS scan_jobs_finished ON scan_jobs(json_extract(payload,'$.status'),json_extract(payload,'$.finished'));
-            CREATE INDEX IF NOT EXISTS scan_jobs_created ON scan_jobs(json_extract(payload,'$.created') DESC);
-            CREATE INDEX IF NOT EXISTS scan_jobs_history_order ON scan_jobs(coalesce(json_extract(payload,'$.created'),updated) DESC,id DESC);
-            CREATE INDEX IF NOT EXISTS scan_jobs_fingerprint ON scan_jobs(json_extract(payload,'$.fingerprint'));
-            """)
-            active = db.execute("SELECT id FROM scan_jobs WHERE json_extract(payload,'$.status') IN ('running','pausing','cancelling')").fetchall()
-            legacy = db.execute("SELECT id,json_extract(payload,'$.plan') FROM scan_jobs WHERE json_extract(payload,'$.fingerprint') IS NULL AND json_extract(payload,'$.plan') IS NOT NULL").fetchall()
-        for row in active:
-            job = self.get('jobs', row[0])
-            if job['status'] in ('pausing', 'cancelling'):
-                job.update(status='paused' if job['status']=='pausing' else 'cancelled',
-                           phase='paused' if job['status']=='pausing' else 'cancelled',
-                           finished=None if job['status']=='pausing' else time.time())
-                self.put('jobs', job)
-                continue
-            job.update(status='interrupted', phase='interrupted', finished=time.time(), recoverable=True,
-                       error='服务重启，任务已中断；可继续完成剩余标的')
-            self.put('jobs', job)
-            if job.get('monitor_id'):
-                self.set_monitor_flags(job['monitor_id'],last_status='interrupted',next_run=0,force_run=True)
-        # Commit historical fingerprints together to avoid a disk sync per job at startup.
-        migrations = [(('legacy:' if self.feed_identity() else '') + self.fingerprint(json.loads(snapshot), version=1), ident) for ident, snapshot in legacy]
-        if migrations:
-            with self.db() as db:
-                db.executemany("UPDATE scan_jobs SET payload=json_set(payload,'$.fingerprint',?) WHERE id=?", migrations)
-
-        # Build compact legacy history once; polling must not parse every full result payload.
-        with self.db() as db:
-            missing = db.execute("SELECT j.payload FROM scan_jobs j LEFT JOIN scan_job_history h ON h.id=j.id WHERE h.id IS NULL").fetchall()
-            for row in missing:
-                self.store_job_summary(db, json.loads(row[0]))
+        scan_init(self, ROUTES_SCHEMA, time.time)
 
     @staticmethod
     def job_summary_row(job):
@@ -1245,34 +1188,7 @@ class ScanService:
 
     async def start(self):
         self.init()
-        cutoff = time.time()-600
-        recovery = self.native_queue_rows('recovery', cutoff)
-        if recovery is None:
-            with self.db() as db:
-                recovery = db.execute("SELECT payload FROM scan_jobs WHERE json_extract(payload,'$.status')='interrupted' AND updated>=?", (cutoff,)).fetchall()
-        for row in recovery:
-            job = json.loads(row[0])
-            if job.get('monitor_id'):
-                with self.db() as db:
-                    if self.monitor_deleted(db,job['monitor_id']):
-                        continue
-            if not job.get('recoverable') and not str(job.get('error', '')).startswith(('服务关闭', '服务重启')):
-                continue
-            job.update(status='queued', phase='queued', finished=None, error=None)
-            job.setdefault('controls', []).append({'action':'resume','time':time.time(),'reason':'service_restart'})
-            self.put('jobs', job)
-            if job.get('monitor_id'):
-                self.set_monitor_flags(job['monitor_id'],force_run=False)
-        queued = self.native_queue_rows('startup')
-        if queued is None:
-            with self.db() as db:
-                queued = db.execute("SELECT id,json_extract(payload,'$.monitor_id') FROM scan_jobs WHERE json_extract(payload,'$.status')='queued' ORDER BY coalesce(json_extract(payload,'$.queued_at'),json_extract(payload,'$.created')),id").fetchall()
-        for ident, monitor_id in queued:
-            try:
-                monitor = self.get('monitors', monitor_id) if monitor_id else None
-            except KeyError:
-                continue  # Removed after reading the queue.
-            self.queue_job(ident, monitor)
+        scan_restart(self, time.time)
         self.worker = asyncio.create_task(self.schedule())
 
     async def stop(self):

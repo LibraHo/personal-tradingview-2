@@ -116,3 +116,56 @@ class SchedulerParity(unittest.TestCase):
         self.assertEqual(len(expected),len(actual))
         for step,(left,right) in enumerate(zip(expected,actual)):
             self.assertEqual(left,right,step)
+
+    def restart(self, module, database):
+        import json
+        @contextmanager
+        def connect():
+            with closing(sqlite3.connect(database)) as db:
+                db.row_factory = sqlite3.Row
+                with db:
+                    yield db
+        def build():
+            return module.ScanService(SimpleNamespace(connect_db=connect),None)
+        now = 1792152000.25
+        with patch('time.time',return_value=now),patch.object(module,'uid',return_value='seed'):
+            service=build()
+            service.init()
+            with connect() as db:
+                db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)')
+            service.queue_job=lambda *_:None
+            asyncio.run(service.submit(plan()))
+            template=service.get('jobs','seed')
+            service.put('monitors',{'id':'m','enabled':True,'plan':plan(),'interval_seconds':60})
+            cases=[('queued',{}),('running',{'monitor_id':'m'}),('pausing',{}),('cancelling',{}),
+                   ('interrupted',{'error':'服务重启，任务已中断'}),('interrupted',{'error':'服务关闭'}),
+                   ('interrupted',{'error':'manual failure'}),('interrupted',{'recoverable':True,'updated':now-601}),
+                   ('interrupted',{'recoverable':True,'monitor_id':'removed'}),
+                   ('queued',{'monitor_id':'gone'}),('completed',{})]
+            with connect() as db:
+                db.execute('DELETE FROM scan_jobs')
+                db.execute('DELETE FROM scan_job_history')
+                db.execute("INSERT INTO scan_deleted_monitors VALUES('removed')")
+                for i,(status,fields) in enumerate(cases):
+                    value={**template,'id':str(i),'queued_at':now-i,'status':status,'phase':status,**fields}
+                    value.pop('fingerprint')
+                    db.execute('INSERT INTO scan_jobs VALUES(?,?,?)',(str(i),module.dump(value),value['updated']))
+            service=build()
+            launched=[]
+            service.queue_job=lambda ident,monitor:launched.append((ident,monitor and monitor['id']))
+            async def start():
+                await service.start()
+                service.worker.cancel()
+                await service.stop()
+            asyncio.run(start())
+            with connect() as db:
+                rows=[[tuple(row) for row in db.execute('SELECT * FROM '+table+' ORDER BY id')]
+                      for table in ('scan_jobs','scan_job_history','scan_monitors')]
+            self.assertEqual(launched,[('5',None),('4',None),('1','m'),('0',None)])
+            self.assertEqual(json.loads(rows[0][0][1])['status'],'queued')
+            return launched,rows
+
+    def test_restore_fifo_and_rebuild_legacy_checkpoints(self):
+        old=importlib.import_module(legacy().__package__+'.scan_service')
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(self.restart(old,Path(root)/'v1'),self.restart(scan_service,Path(root)/'v2'))
