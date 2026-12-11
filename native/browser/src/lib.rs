@@ -142,6 +142,7 @@ mod guide;
 mod entry;
 mod guide_text;
 mod js_text;
+mod operator_login;
 mod security_search;
 mod watchlist;
 

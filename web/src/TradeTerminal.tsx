@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowLeft,LockKeyhole,ShieldCheck,RefreshCw,LogOut,Settings2,ArrowUpRight,ArrowDownRight} from 'lucide-react';
+import OperatorLoginCard from './OperatorLoginCard';
+import {takeSetupCode,type LoginAuth,type SubmitLogin} from './operatorLogin';
 import {checkedTicket,ticketBody} from './tradeTicket';
 import {bookLimit, manualLimit} from './bookLimit';
 import {BookLimitField, useTradingBook} from './BookLimitField';
@@ -17,11 +19,11 @@ const activeStates=['UNSUBMITTED','WAITING_SUBMIT','SUBMITTING','SUBMITTED','FIL
 const money=(v:any)=>v==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(Number(v));
 const clock=(v:number)=>new Date(v*1000).toLocaleTimeString('zh-CN',{hour12:false});
 
-export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticated,onSessionEnd,productRequest}:{productRequest?:{product:'stocks'|'options'};chartSymbol?:string;embedded?:boolean;onAuthenticated?:(csrf:string)=>void;onSessionEnd?:()=>void}={}){
+export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticated,onSessionEnd,productRequest,initialAuth}:{initialAuth?:LoginAuth;productRequest?:{product:'stocks'|'options'};chartSymbol?:string;embedded?:boolean;onAuthenticated?:(csrf:string)=>void;onSessionEnd?:()=>void}={}){
  const [activeProduct,setActiveProduct]=useState<'stocks'|'options'>(productRequest?.product||((new URLSearchParams(location.search).get('intent')==='options')?'options':'stocks'));
  const [shortcut,setShortcut]=useState<'close'|'stop'|null>(null),[closeKind,setCloseKind]=useState('NORMAL'),[manualClosePrice,setClosePrice]=useState(''),[closeSession,setCloseSession]=useState('RTH');
  const [stopConfig,setStopConfig]=useState<Row>({percent:2.5,mode:'STOP',tolerance:0});
- const [auth,setAuth]=useState<Row|null>(null),[password,setPassword]=useState(''),[setup,setSetup]=useState('');
+ const [auth,setAuth]=useState<Row|null>(initialAuth??null),[setup,setSetup]=useState('');
  const [accounts,setAccounts]=useState<Row[]>([]),[account,setAccount]=useState(''),[state,setState]=useState<Row>({});
  const [snapshot,setSnapshot]=useState<Row>({positions:[],orders:[],funds:[]}),[journal,setJournal]=useState<Row[]>([]);
  const [symbol,setSymbol]=useState(()=>new URLSearchParams(location.search).get('symbol')||'US.SNDK');
@@ -34,7 +36,7 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  const [prefs,setPrefs]=useState<{quantities:number[];stops:number[];templates:Row[];option_quantities?:number[]}>({quantities:[10,50,100],stops:[1,2.5,3],templates:[]}),[prefsOpen,setPrefsOpen]=useState(false);
  const [templateDraft,setTemplateDraft]=useState<Row[]>([]);
  const [qtyText,setQtyText]=useState('10,50,100'),[stopText,setStopText]=useState('1,2,3'),[now,setNow]=useState(Date.now()/1000);
- const csrf=useRef(''),actionBusy=useRef(false),refreshBusy=useRef(false),accountRef=useRef(account),authRef=useRef(false);
+ const csrf=useRef(initialAuth?.csrf||''),actionBusy=useRef(false),refreshBusy=useRef(false),accountRef=useRef(account),authRef=useRef(false);
  const pendingEdit=useRef<Row|null>(null),ticketGeneration=useRef(0);
  accountRef.current=account;authRef.current=!!auth?.authenticated;
  const selectedOption=isOptionCode(symbol);
@@ -70,9 +72,10 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  };
  useEffect(()=>{
   ticketGeneration.current++;
-  const fragment=new URLSearchParams(location.hash.slice(1));setSetup(fragment.get('setup')||'');
-  if(location.hash)history.replaceState(null,'',location.pathname+location.search);
-  api('auth').then(a=>{setAuth(a);csrf.current=a.csrf||''}).catch(e=>setError(e.message));
+  if(!initialAuth){
+   setSetup(takeSetupCode());
+   api('auth').then(a=>{setAuth(a);csrf.current=a.csrf||''}).catch(e=>setError(e.message));
+  }
   const tick=setInterval(()=>setNow(Date.now()/1000),1000);return()=>clearInterval(tick);
  },[]);
  const loadAccounts=async()=>{
@@ -113,9 +116,9 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   const q=await api('quote?code='+encodeURIComponent(code));setQuote(q);
   if(!followTicket)setLimit(old=>old||String(q.last_price));
  });
- const login=()=>perform(async()=>{
-  const a=await api(auth?.setup_required?'setup':'login',{password,setup_code:setup||undefined});
-  setPassword('');setSetup('');csrf.current=a.csrf;setAuth(a);onAuthenticated?.(a.csrf);
+ const login:SubmitLogin=(endpoint,fields)=>void perform(async()=>{
+  const a=await api(endpoint,fields);
+  setSetup('');csrf.current=a.csrf;setAuth(a);onAuthenticated?.(a.csrf);
  });
  const execute=async(p:Preview)=>{
   const operation_id=crypto.randomUUID();setPreview(null);
@@ -166,18 +169,8 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  });
  const logout=()=>perform(async()=>{const r=await api('logout',{});setAuth({authenticated:false});setQuick(false);setState({});setNotice(r.message);onSessionEnd?.()});
 
- if(!auth?.authenticated)return <div className="trade-terminal trade-login"><div className="trade-login-card">
-  {!embedded&&<ThemeToggle/>}
-  <div className="trade-brand"><ShieldCheck size={25}/><span>NAS MARKET <b>TRADE</b></span></div>
-  <h1>{auth?.setup_required?'设置交易平台':'登录交易平台'}</h1>
-  <p>连接已配置的券商，在浏览器中管理美股持仓和订单。</p>
-  <div className="trade-lock-note"><LockKeyhole size={17}/>平台密码与 券商交易密码分开。登录平台不会解锁实盘。</div>
-  {auth?.setup_required&&<label>一次性初始化码<input aria-label="一次性初始化码" type="password" value={setup} onChange={e=>setSetup(e.target.value)} autoComplete="off"/></label>}
-  <form onSubmit={e=>{e.preventDefault();void login()}}><label>{auth?.setup_required?'设置平台密码（至少 12 个字符）':'平台密码'}<input aria-label="平台密码" type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete={auth?.setup_required?'new-password':'current-password'}/></label>
-  <button className="trade-primary" disabled={busy||!auth} type="submit">{busy?'正在验证…':auth?.setup_required?'设置并进入':'登录'}</button></form>
-  {error&&<div role="alert" className="trade-error">{error}</div>}{notice&&<div className="trade-notice">{notice}</div>}
-  <small>使用 HTTPS 加密连接。交易密码只在实盘解锁时输入，不保存到 NAS。</small>
- </div></div>;
+ if(!auth?.authenticated)return <OperatorLoginCard auth={auth} busy={busy} error={error} notice={notice}
+  embedded={embedded} setupCode={setup} onSubmit={login}/>;
 
  return <div className={`trade-terminal ${embedded?"trade-embedded":""}`}>
   <header className="trade-header"><div className="trade-brand"><ShieldCheck size={24}/><span>NAS MARKET <b>TRADE</b></span></div>

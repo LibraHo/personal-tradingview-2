@@ -34,6 +34,8 @@ pub extern "C" fn entry_route(path_len: usize, view_len: usize, intent: bool, pu
                     )));
         if public && sensitive {
             2
+        } else if !public && (path == b"/chart" || path == b"/trade") {
+            3
         } else {
             0
         }

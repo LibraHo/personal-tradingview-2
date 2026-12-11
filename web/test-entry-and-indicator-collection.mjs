@@ -21,7 +21,7 @@ for(const path of ['/','/chart','/chart/','/chart//','/trade','/trade/','/trades
    const q=new URLSearchParams(query),p=path.replace(/\/$/,'');
    const protectedLink=p==='/trade'||(p==='/chart'&&(q.has('intent')||q.get('view')==='api'||
     ['notifications','connection','agents','cache'].includes(q.get('settings'))));
-   const expected=q.get('view')==='indicator-guide'?1:publicEntry&&protectedLink?2:0;
+   const expected=q.get('view')==='indicator-guide'?1:publicEntry&&protectedLink?2:!publicEntry&&['/trade','/chart'].includes(p)?3:0;
    assert.equal(marketEntry(path,q,publicEntry),expected,[path,query,publicEntry].join(' '));
   }
  }

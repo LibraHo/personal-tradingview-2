@@ -4,7 +4,7 @@ import './theme.css';
 import './market-table.css';
 
 import {createThemeModel, type Theme} from './themeModel';
-import {applyTheme,initialTheme,observeTheme,sharedTheme} from './themeSync';
+import {applyTheme,observeTheme,sharedTheme} from './themeSync';
 const ThemeContext = createContext<{
   theme: Theme;
   toggleTheme: () => void;
@@ -16,7 +16,7 @@ const ThemeContext = createContext<{
 });
 
 export function ThemeProvider({children}: {children: ReactNode}) {
-  const [model] = useState(() => createThemeModel(initialTheme));
+  const [model] = useState(() => createThemeModel(document.documentElement.dataset.theme==='light'?'light':'dark'));
   const [{theme, ready, saving, error}, setState] = useState(() => model.state());
 
   useEffect(()=>applyTheme(theme),[theme]);

@@ -1410,14 +1410,16 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
 
   </div>;
 }
-function SecureChart(){
- const [auth,setAuth]=useState<boolean|null>(null);
- useEffect(()=>{fetch('/api/trade/auth').then(r=>r.json()).then(a=>{setChartCsrf(a.csrf||'');setAuth(!!a.authenticated)}).catch(()=>setAuth(false))},[]);
+function SecureChart({initialAuth}:{initialAuth?:import('./operatorLogin').LoginAuth}){
+ const [auth,setAuth]=useState<boolean|null>(initialAuth?!!initialAuth.authenticated:null);
+ useEffect(()=>{if(initialAuth)return;fetch('/api/trade/auth').then(r=>r.json()).then(a=>{setChartCsrf(a.csrf||'');setAuth(!!a.authenticated)}).catch(()=>setAuth(false))},[]);
  if(auth===null)return <div className="trade-login">正在检查交易平台登录状态…</div>;
  return auth?<App onSessionEnd={()=>{setChartCsrf('');setAuth(false)}}/>:<TradeTerminal onAuthenticated={token=>{setChartCsrf(token);setAuth(true)}}/>;
 }
-function Entry(){
+function Entry({initialAuth}:{initialAuth?:import('./operatorLogin').LoginAuth}){
  const path=location.pathname.replace(/\/$/,'');
- return path==='/trade'?<TradeTerminal/>:secureChart?<SecureChart/>:<App/>;
+ return path==='/trade'?<TradeTerminal initialAuth={initialAuth}/>:secureChart?<SecureChart initialAuth={initialAuth}/>:<App/>;
 }
-createRoot(document.getElementById('root')!).render(<ThemeProvider><Entry/></ThemeProvider>);
+export function mountMain(initialAuth?:import('./operatorLogin').LoginAuth){
+ createRoot(document.getElementById('root')!).render(<ThemeProvider><Entry initialAuth={initialAuth}/></ThemeProvider>);
+}
