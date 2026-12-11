@@ -74,15 +74,7 @@ impl HistoryPage {
     }
 }
 
-pub(crate) fn normalized_bar<'py>(
-    py: Python<'py>,
-    us: bool,
-    parse: &Bound<'py, PyAny>,
-    text: &str,
-    prices: [f64; 4],
-    volume: Option<f64>,
-    turnover: Option<f64>,
-) -> PyResult<Bound<'py, PyDict>> {
+fn local_stamp(text: &str, us: bool, parse: &Bound<'_, PyAny>) -> PyResult<i64> {
     let zone = if us {
         chrono_tz::America::New_York
     } else {
@@ -105,10 +97,22 @@ pub(crate) fn normalized_bar<'py>(
     } else {
         None
     };
-    let stamp = match stamp {
-        Some(v) => v,
-        None => parse.call1((text, us))?.extract()?,
-    };
+    match stamp {
+        Some(v) => Ok(v),
+        None => parse.call1((text, us))?.extract(),
+    }
+}
+
+pub(crate) fn normalized_bar<'py>(
+    py: Python<'py>,
+    us: bool,
+    parse: &Bound<'py, PyAny>,
+    text: &str,
+    prices: [f64; 4],
+    volume: Option<f64>,
+    turnover: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let stamp = local_stamp(text, us, parse)?;
     if !prices.iter().all(|p| p.is_finite()) {
         return Err(PyValueError::new_err("行情源返回了无效 OHLC 价格"));
     }
@@ -136,4 +140,185 @@ pub fn opend_history_page<'py>(
         Ok(page) => Ok((0, String::new(), Some(Py::new(py, HistoryPage(page))?))),
         Err(msg) => Ok((-1, msg, None)),
     }
+}
+
+/// A replaced SDK context may return DataFrames with extra vendor fields (including
+/// non-string scalars). Preserve those records through the same bar normalizer.
+#[pyfunction]
+pub fn opend_frame_bars<'py>(
+    frame: &Bound<'py, PyAny>,
+    symbol: &str,
+    parse: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = frame.py();
+    let result = PyList::empty(py);
+    let none = py.None().into_bound(py);
+    for record in frame.call_method1("to_dict", ("records",))?.try_iter()? {
+        let record = record?;
+        let stamp = local_stamp(
+            &record.get_item("time_key")?.str()?.to_string(),
+            symbol.starts_with("US."),
+            parse,
+        )?;
+        let bar = PyDict::new(py);
+        bar.call_method1("update", (&record,))?;
+        bar.set_item("time", stamp)?;
+        result.append(crate::market_data::normalize_bar(
+            py, &bar, &none, &none, None,
+        )?)?;
+    }
+    Ok(result)
+}
+
+/// The SDK processor deals with one packet at a time. Wait for the complete
+/// logical page before parsing local dates, as the SDK propagates packet errors first.
+#[pyfunction]
+pub fn opend_history_pages<'py>(
+    ctx: &Bound<'py, PyAny>,
+    query: &Bound<'py, PyAny>,
+    kwargs: &Bound<'py, PyDict>,
+    max_count: &Bound<'py, PyAny>,
+    initial: &Bound<'py, PyAny>,
+    parse: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    use pyo3::IntoPyObjectExt;
+    let py = ctx.py();
+    let mut remaining = max_count.clone();
+    let mut next = py.None().into_bound(py);
+    let mut cursor = initial.clone();
+    let pages = PyList::empty(py);
+    loop {
+        let message = kwargs.copy()?;
+        let limit = if remaining.lt(1000)? {
+            remaining.clone()
+        } else {
+            1000.into_bound_py_any(py)?
+        };
+        message.set_item("max_num", limit)?;
+        message.set_item("conn_id", ctx.call_method0("get_sync_conn_id")?)?;
+        message.set_item("next_req_key", &cursor)?;
+        message.set_item("security_firm", ctx.call_method0("get_security_firm")?)?;
+        let reply = query.call((), Some(&message))?;
+        let status = reply.get_item(0)?;
+        if status.is_truthy()? {
+            return Ok((status, reply.get_item(1)?, next));
+        }
+        let page = reply.get_item(2)?;
+        pages.append(&page)?;
+        remaining = remaining.sub(page.len()?)?;
+        next = page.getattr("next_key")?;
+        if remaining.le(0)? || next.is_none() {
+            break;
+        }
+        cursor = next.clone();
+    }
+    let bars = PyList::empty(py);
+    let us = kwargs
+        .as_any()
+        .get_item("code")?
+        .call_method1("startswith", ("US.",))?;
+    for page in pages {
+        bars.call_method1("extend", (page.call_method1("bars", (&us, parse))?,))?;
+    }
+    Ok((0.into_bound_py_any(py)?, bars.into_any(), next))
+}
+
+#[pyfunction]
+pub fn opend_fetch_bars<'py>(
+    module: &Bound<'py, PyAny>,
+    bridge: &Bound<'py, PyAny>,
+    key: &Bound<'py, PyAny>,
+    days: &Bound<'py, PyAny>,
+    end_date: &Bound<'py, PyAny>,
+    adjustment: &Bound<'py, PyAny>,
+    sdk: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = module.py();
+    let symbol = key.get_item(0)?;
+    let period = key.get_item(1)?;
+    let ctx = bridge.call_method0("ensure")?;
+    let us = symbol.call_method1("startswith", ("US.",))?.is_truthy()?;
+    let end = if end_date.is_truthy()? {
+        end_date.clone()
+    } else {
+        let zone = module.getattr(if us { "ET" } else { "CN_TZ" })?;
+        module
+            .getattr("datetime")?
+            .call_method1("now", (zone,))?
+            .call_method0("date")?
+    };
+    let interval = PyDict::new(py);
+    interval.set_item("days", days)?;
+    let start = end.sub(module.getattr("timedelta")?.call((), Some(&interval))?)?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("code", &symbol)?;
+    kwargs.set_item("start", start.str()?)?;
+    kwargs.set_item("end", end.str()?)?;
+    let kind = module.call_method1("opend_kline", (&symbol, &period))?;
+    kwargs.set_item(
+        "ktype",
+        sdk.getattr("KLType")?
+            .getattr(kind.downcast_into::<pyo3::types::PyString>()?)?,
+    )?;
+    let basis = adjustment
+        .call_method0("upper")?
+        .downcast_into::<pyo3::types::PyString>()?;
+    kwargs.set_item("autype", sdk.getattr("AuType")?.getattr(basis)?)?;
+    kwargs.set_item("max_count", 1000)?;
+    let session = sdk.getattr("Session")?;
+    let session = if module.getattr("LONG_PERIODS")?.contains(&period)? || !us {
+        session.getattr("NONE")?
+    } else {
+        let mode = module
+            .getattr("MODES")?
+            .get_item(key.get_item(2)?)?
+            .downcast_into::<pyo3::types::PyString>()?;
+        session.getattr(mode)?
+    };
+    kwargs.set_item("session", session)?;
+    let history = module.getattr("opend_history")?;
+    let native = history.call_method1("supported", (&ctx,))?.is_truthy()?;
+    let mut cursor = py.None().into_bound(py);
+    let mut bars = PyList::empty(py).into_any();
+    loop {
+        bridge.call_method0("rate_limit")?;
+        kwargs.set_item("page_req_key", cursor)?;
+        let reply = if native {
+            history.getattr("read")?.call((&ctx,), Some(&kwargs))?
+        } else {
+            ctx.getattr("request_history_kline")?
+                .call((), Some(&kwargs))?
+        };
+        let rows = reply.get_item(1)?;
+        if reply.get_item(0)?.ne(sdk.getattr("RET_OK")?)? {
+            bridge.call_method1("raise_quote_error", (&symbol, &rows))?;
+        }
+        let rows = if native {
+            rows
+        } else {
+            module.call_method1("frame_to_bars", (rows, &symbol))?
+        };
+        bars.call_method1("extend", (rows,))?;
+        cursor = reply.get_item(2)?;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    if module
+        .call_method1("is_us_hour", (&symbol, &period))?
+        .is_truthy()?
+    {
+        if bridge.getattr("sinks")?.contains(key)? && end_date.is_none() && adjustment.eq("qfq")? {
+            bridge.call_method1("remember_hours", (key, &bars))?;
+        }
+        bars = module.call_method1(
+            "aggregate_hours",
+            (&bars, period, bridge.getattr("bar_label")?),
+        )?;
+    }
+    bridge.setattr(
+        "last_activity",
+        module.getattr("time")?.call_method0("monotonic")?,
+    )?;
+    Ok(bars)
 }

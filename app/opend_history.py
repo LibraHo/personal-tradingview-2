@@ -3,6 +3,7 @@ import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from nasmarket_scan_native import opend_history_pages
 from .opend_wire import pack_quote
 
 _native_request = _native_page = None
@@ -59,24 +60,7 @@ def read(ctx, *, code, start, end, ktype, autype, session, max_count, page_req_k
     status, detail, start, end = normalize_start_end_date(start,end,365)
     if status:
         return status, detail, None
-    remaining = max_count
-    next_key = None
-    complete = []
-    query = ctx._get_sync_query_processor(_pack,_unpack)
-    while True:
-        status, detail, page = query(code=code,start_date=start,end_date=end,ktype=ktype,autype=autype,
-            fields=KL_FIELD.ALL_REAL,max_num=min(1000,remaining),conn_id=ctx.get_sync_conn_id(),
-            next_req_key=page_req_key,extended_time=False,session=session,security_firm=ctx.get_security_firm())
-        if status:
-            return status, detail, next_key
-        complete.append(page)
-        remaining -= len(page)
-        next_key = page_req_key = page.next_key
-        if remaining<=0 or page_req_key is None:
-            break
-    # Preserve SDK error ordering: transport/pagination completes before the
-    # DataFrame path would validate prices and convert local timestamps.
-    bars = []
-    for page in complete:
-        bars.extend(page.bars(code.startswith('US.'),_parse_time))
-    return 0,bars,next_key
+    query = ctx._get_sync_query_processor(_pack, _unpack)
+    fields = dict(code=code, start_date=start, end_date=end, ktype=ktype, autype=autype,
+                  fields=KL_FIELD.ALL_REAL, extended_time=False, session=session)
+    return opend_history_pages(ctx, query, fields, max_count, page_req_key, _parse_time)

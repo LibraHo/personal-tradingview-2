@@ -1,10 +1,13 @@
 """OpenD adapter for normalized market data and live subscriptions."""
 import math
 import os
+import sys
 import threading
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+from nasmarket_scan_native import opend_frame_bars, opend_fetch_bars
 
 from .depth import DepthFeed
 from .hour_bars import aggregate_hours, hour_bucket, is_us_hour
@@ -13,7 +16,7 @@ from . import opend_history
 from .opend_wire import pack_snapshot
 from .opend_connection import connect_quote_context
 from .opend_chips import ChipPages, request_page
-from .market_data import QuotePermissionError, normalize_bar
+from .market_data import QuotePermissionError
 from .stock_search import search_directory
 
 _native_update = _native_kline = _native_subscribe = _native_release = _native_snapshot_page = _native_snapshot_cache = None
@@ -58,12 +61,7 @@ def period_from_push(value):
     return label if label in PERIODS else {'day':'1d','week':'1w','mon':'1mo'}.get(label)
 
 def frame_to_bars(frame, symbol):
-    result = []
-    zone = ET if symbol.startswith('US.') else CN_TZ
-    for record in frame.to_dict('records'):
-        dt = datetime.strptime(str(record['time_key']), '%Y-%m-%d %H:%M:%S').replace(tzinfo=zone)
-        result.append(normalize_bar({**record, 'time': int(dt.timestamp())}))
-    return result
+    return opend_frame_bars(frame, symbol, opend_history._parse_time)
 
 
 class OpenDMarket:
@@ -209,35 +207,11 @@ class OpenDMarket:
         self.basis_errors.clear()
 
     def fetch_bars(self, key, days, end_date, adjustment):
-        from moomoo import KLType, AuType, Session, RET_OK
+        import moomoo
         with self.lock:
             self.check_permission(key[0])
             try:
-                ctx = self.ensure()
-                end = end_date or datetime.now(ET if key[0].startswith('US.') else CN_TZ).date()
-                start = end - timedelta(days=days)
-                kwargs = dict(code=key[0], start=str(start), end=str(end), ktype=getattr(KLType, opend_kline(key[0], key[1])),
-                              autype=getattr(AuType, adjustment.upper()), max_count=1000, session=Session.NONE if key[1] in LONG_PERIODS or not key[0].startswith('US.') else getattr(Session, MODES[key[2]]))
-                native_history = opend_history.supported(ctx)
-                all_bars, page = [], None
-                while True:
-                    self.rate_limit()
-                    if native_history:
-                        ret, data, page = opend_history.read(ctx, **kwargs, page_req_key=page)
-                    else:
-                        ret, data, page = ctx.request_history_kline(**kwargs, page_req_key=page)
-                    if ret != RET_OK:
-                        self.raise_quote_error(key[0], data)
-                    all_bars.extend(data if native_history else frame_to_bars(data, key[0]))
-                    if page is None:
-                        break
-                if is_us_hour(key[0], key[1]):
-                    # Retain the in-progress native candles for the next 2h/4h push.
-                    if key in self.sinks and end_date is None and adjustment == 'qfq':
-                        self.remember_hours(key, all_bars)
-                    all_bars = aggregate_hours(all_bars, key[1], self.bar_label)
-                self.last_activity = time.monotonic()
-                return all_bars
+                return opend_fetch_bars(sys.modules[__name__], self, key, days, end_date, adjustment, moomoo)
             except QuotePermissionError:
                 raise
             except Exception as exc:

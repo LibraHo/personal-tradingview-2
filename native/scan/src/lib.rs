@@ -609,6 +609,13 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(opend_history::opend_history_page, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_history::opend_frame_bars, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_history::opend_history_pages,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_history::opend_fetch_bars, module)?)?;
+
     module.add_function(wrap_pyfunction!(
         opend_order_flow::opend_flow_request,
         module
