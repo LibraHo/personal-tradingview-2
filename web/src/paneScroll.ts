@@ -1,3 +1,4 @@
+import {bindPaneTracking} from './paneTracking';
 import type {plotGeometry} from './plotGeometry';
 
 type Kernel = ReturnType<typeof plotGeometry>;
@@ -53,6 +54,7 @@ export function paneScrollBinder(kernel:Kernel,dev:boolean){
  return (widget:Widget)=>{
   if(bound.has(widget))return;
   bound.add(widget);
+  bindPaneTracking(widget,kernel,dev);
   let stage=0, x=0, y=0, at=0;
   let motion:ReturnType<typeof momentum>|null=null;
   widget[f.move]=(event:Widget)=>{

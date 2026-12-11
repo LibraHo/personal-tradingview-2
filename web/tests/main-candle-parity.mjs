@@ -222,6 +222,50 @@ async function checkPaneMomentum(charts){
  return cases;
 }
 
+async function checkPaneTracking(charts){
+ const dev=Boolean(charts[0].timeScale()._private__timeScale);
+ const f=dev?{widget:'_private__chartWidget',panes:'_private__paneWidgets',model:'_private__model',
+  anchor:'_private__startTrackPoint',original:'_private__initCrosshairPosition',exit:'_private__exitTrackingModeOnNextTry',
+  long:'_private__longTap',cross:'_internal_crosshairSource',x:'_internal_appliedX',y:'_internal_appliedY',visible:'_internal_visible',
+  start:'_internal_touchStartEvent',move:'_internal_touchMoveEvent',end:'_internal_touchEndEvent',longTap:'_internal_longTapEvent',
+  mouse:'_internal_mouseMoveEvent',set:'_private__setCrosshairPosition',touch:'_internal_isTouch'}:
+  {widget:'hv',panes:'nM',model:'sn',anchor:'Km',original:'Zm',exit:'Gm',long:'Ym',cross:'Vd',x:'ni',y:'si',visible:'It',
+   start:'Op',move:'Tp',end:'Vp',longTap:'Xp',mouse:'Sp',set:'lw',touch:'Jp'};
+ const series=charts.map(c=>[c.addSeries(LineSeries,{},0),c.addSeries(LineSeries,{},1)]);
+ const data=Array.from({length:48},(_,i)=>({time:1704067200+i*60,value:100+Math.sin(i)}));
+ series.flat().forEach(s=>s.setData(data));
+ const gestures=[
+  ['start','end'],['start','longTap','end'],['start','longTap','move','end'],
+  ['start','longTap','end','start','end'],['start','longTap','move','end','start','move','end'],
+  ['start','longTap','longTap','move','mouse','end'],['set','start','longTap','move','end'],
+  ['start','longTap','move','clear','start','move','end'],
+ ];
+ let cases=0;
+ try{
+  for(const pane of [0,1])for(const exitMode of [0,1])for(const actions of gestures){
+   charts.forEach(c=>{c.applyOptions({trackingMode:{exitMode}});c.timeScale().fitContent();c.clearCrosshairPosition()});
+   await new Promise(requestAnimationFrame);
+   const replay=chart=>{
+    const w=chart[f.widget][f.panes][pane],cross=w[f.model]()[f.cross](),log=[];
+    w[f.long]=false;w[f.anchor]=null;w[f.original]=null;w[f.exit]=false;
+    actions.forEach((name,i)=>{
+     const x=[15,84.25,-33,9000,74.5,19,88][i],y=[12,32.75,900,-50,50,3,22][i];
+     const e={clientX:x,clientY:y,localX:x,localY:y,[f.touch]:name!=='mouse'};
+     if(name==='clear')chart.clearCrosshairPosition();
+     else if(name==='set')w[f.set](x,y,e);
+     else w[f[name]](e);
+     log.push(JSON.stringify([w[f.long],w[f.exit],w[f.anchor],w[f.original],cross[f.visible](),cross[f.x](),cross[f.y]()]));
+    });
+    return log;
+   };
+   const [a,b]=charts.map(replay);
+   if(a.some((entry,i)=>entry!==b[i]))throw Error('pane tracking '+[pane,exitMode,actions]+' '+JSON.stringify([a,b]));
+   cases++;
+  }
+ }finally{charts.forEach((c,i)=>{c.applyOptions({trackingMode:{exitMode:1}});c.clearCrosshairPosition();series[i].forEach(s=>c.removeSeries(s))})}
+ return cases;
+}
+
 async function checkPriceGestures(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
@@ -387,7 +431,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
+  return steps.length+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
