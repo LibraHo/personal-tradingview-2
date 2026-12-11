@@ -59,7 +59,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 |---|---|---|---|
 | 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 | 主图的蜡烛、指标绘制与部分交互已接入 Rust；报价快照走 Rust。自选组、标的编辑、美股和 A 股的主图恢复、旧版分组和窗格读取已接入 Rust/WASM。本地证券目录的结果排序和去重走 Rust。输入框的本地匹配与选股判定由 Rust/WASM 处理，多图页面、远端请求和目录刷新仍由原界面与服务组织。 |
 | 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 指标说明页已使用独立 Rust/WASM 状态与 DOM 入口，说明正文和搜索在主图内共用。共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、九转、AROON 及 11 个 OHLCV 指标走 Rust。公式编辑器与受限 Python 执行仍在原入口。 |
-| 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 | 命中、吸附、测量与拖动的几何运算已接入 Rust。画线编辑、修订、权限与持久化仍在原入口。 |
+| 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 | 命中、吸附、测量与拖动的几何运算已接入 Rust。盘面分析的 K 线分型、波段端点和缠论参考笔候选走 Rust。画线编辑、修订、权限与持久化仍在原入口。 |
 | 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 | 规范 K 线读写、UTC 校验、交易时段、未来时间网格和美股 2/4 小时聚合已接入 Rust。历史补齐与行情源调度仍在 Python。 |
 | 板块、市场雷达、涨跌停、资金流 | radar、market_analytics、market_flow、capital_flow | 路由、排序、来源和权限不足 | 官方资金流字段、成交分类及分钟和日 VWAP 已接入 Rust。日历和行情请求、SQLite 事务、雷达、板块与涨跌停仍由 Python 服务管理。 |
 | 盘口、逐笔、筹码、期权 | depth、opend_chips、option_tools | 时间、盘口方向、空值、行情权限 | 筹码直方图的 WINNER/COST、逐笔标准化与按行权价汇总已接入 Rust。订单流面板通过 Rust/WASM 合并成交、计算分钟足迹与累计成交量差。盘口订阅、行情限流和读取权限仍由 SDK 适配器管理。 |
@@ -204,3 +204,9 @@ OpenD 本地目录在 SQLite 版本变化或 30 秒缓存到期时构建 Rust `S
 `tests/test_analysis_job_registry.py` 用同一时钟和任务顺序与 V1 核对运行中、失败、归档结果、满额和过期响应。另以八个同时到达的请求验证两项准入，并检查执行器拒绝及归档异常的结果。
 
 盘面分析的提交、归档列表和详情继续使用既有 HTTP 契约。文件数据库上的报告归档由 `native/storage/src/reports.rs` 读写原表与索引。两种入口共享原有 SQLite 库和浏览器归档键的 SHA-256 摘要。看盘入口使用 WAL 并可创建文件，交易网关以读写模式打开已有文件。列表按完成入库顺序倒排，每页 30 条，按第 31 条是否存在决定下一页游标。任务 ID 冲突时保留原报告，跨归档所有者查询返回原来的未找到响应。`tests/test_analysis_archive_store.py` 在 V1 创建的数据库中交替使用看盘和网关写入，比较三页结果和详情，并覆盖四个并发重复写入及网关文件不存在的情形。
+
+### 盘面分析的分型、波段和缠论参考笔
+
+`native/scan/src/analysis_strokes.rs` 按原方向合并包含关系，分别保留真实最高价、最低价的来源 K 线。相邻顶底分型必须满足原间距、顺序及区间高低点约束。Rust 保存各条路径的长度、累计价差与前一分型，按 V1 顺序处理同分候选，回溯最后七个端点。普通波段与双侧相邻两根确认的分型也使用同一份影线输入。返回值指向原始 K 线和字段，原有端点格式、整数与浮点数表示、画线 ID 和已保存标注可继续对应。
+
+`tests/test_analysis_stroke_parity.py` 对照 V1 的分型、波段、斐波那契、形态及参考笔输出，包括证据文本与画线 ID。67 组输入覆盖空窗口、相等价格、包含合并、整数、浮点数和超出双精度精确表示范围的整数。大整数继续按原算术路径处理。8 个各有 639 根 K 线的云端样本生成 48 条相同参考线，六轮中位数为 V1 76.59 ms、Rust 1.66 ms，计时范围为参考笔候选和结果生成。

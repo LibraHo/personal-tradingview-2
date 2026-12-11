@@ -8,6 +8,12 @@ from typing import NamedTuple
 from fastapi import HTTPException
 from .chart_patterns import chart_patterns
 
+try:
+    from nasmarket_scan_native import (stroke_anchors as _native_strokes, swing_chain as _native_swing,
+                                       wick_pivots as _native_pivots)
+except ImportError:
+    _native_strokes = _native_swing = _native_pivots = None
+
 
 FOCUS = {'levels': '最新价附近、经价格反应验证的支撑位与压力位', 'range': '震荡区间和成交密集带', 'strokes': '按交替分型连接的参考笔',
          'fibonacci': '最近确认波段的斐波那契回撤'}
@@ -33,6 +39,9 @@ def geometry(kind, *anchors):
 
 def pivots(bars):
     """Require two neighbors on each side and skip ambiguous outside bars."""
+    turns = _native_pivots(bars) if _native_pivots is not None else None
+    if turns is not None:
+        return turns
     result = []
     for i in range(2, len(bars) - 2):
         around = bars[i-2:i] + bars[i+1:i+3]
@@ -134,6 +143,9 @@ def range_candidates(bars):
 
 
 def swing_anchors(bars, turns):
+    found = _native_swing(bars, turns) if _native_swing is not None else None
+    if found is not None:
+        return [point(bars[row], column) for row, column in found]
     chain = []
     for i, column in turns:
         if not chain:
@@ -180,7 +192,7 @@ def chan_bars(bars):
     return merged
 
 
-def stroke_candidates(bars):
+def _python_stroke_anchors(bars):
     candles = chan_bars(bars)
     # For each fractal, keep the longest valid chain ending there. For competing
     # same-kind endpoints, total travel favors the more extreme price.
@@ -210,13 +222,22 @@ def stroke_candidates(bars):
                 chain, travel = previous + [anchor], candidate_distance
         paths.append((i, top, chain, travel))
     if not paths:
-        return []
+        return len(candles), []
     _, _, chain, _ = max(paths, key=lambda p: (len(p[2]), p[3], p[0]))
-    anchors = chain[-7:]
+    return len(candles), chain[-7:]
+
+
+def stroke_candidates(bars):
+    found = _native_strokes(bars) if _native_strokes is not None else None
+    if found is None:
+        count, anchors = _python_stroke_anchors(bars)
+    else:
+        count, indices = found
+        anchors = [point(bars[row], column) for row, column in indices]
     if len(anchors) < 2:
         return []
     return [{'id':'swing-strokes','label':'缠论参考笔',
-             'evidence':f'{len(bars)} 根已收盘 K 线经包含处理后为 {len(candles)} 根。'
+             'evidence':f'{len(bars)} 根已收盘 K 线经包含处理后为 {count} 根。'
                         '相邻顶、底分型之间至少留一根独立 K 线。末笔端点可随新分型延伸。',
              'lines':[geometry('trend', a, b) for a,b in zip(anchors,anchors[1:])]}]
 

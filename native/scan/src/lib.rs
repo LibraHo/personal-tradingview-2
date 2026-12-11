@@ -1,5 +1,6 @@
 mod analysis_archive;
 mod analysis_jobs;
+mod analysis_strokes;
 mod calendar;
 mod capital;
 mod chart_grid;
@@ -258,6 +259,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(capital::vwap_minutes, module)?)?;
     module.add_function(wrap_pyfunction!(capital::vwap_daily, module)?)?;
     module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_strokes::wick_pivots, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_strokes::swing_chain, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_strokes::stroke_anchors, module)?)?;
     module.add_class::<analysis_archive::ReportArchive>()?;
     module.add_class::<analysis_jobs::AnalysisRegistry>()?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
