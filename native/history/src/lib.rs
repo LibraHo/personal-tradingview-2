@@ -1,7 +1,9 @@
 //! Indexed reads shared by the market service and in-process scanner.
-//! Every call uses its own read-only SQLite connection and statement snapshot.
+//! Reads use a read-only connection and statement snapshot. Writes use one transaction per batch.
+mod write;
 use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
 use std::{path::Path, time::Duration};
+pub use write::write;
 
 #[cfg(feature = "sqlite-extension")]
 pub use rusqlite::ffi;

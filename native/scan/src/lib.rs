@@ -1,6 +1,7 @@
 mod calendar;
 mod chart_grid;
 mod history;
+mod history_write;
 mod hour_bars;
 mod market_data;
 mod market_flow;
@@ -217,6 +218,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(calendar::annotate_bars, module)?)?;
     module.add_function(wrap_pyfunction!(history::bind_sqlite, module)?)?;
     module.add_function(wrap_pyfunction!(history::read_history, module)?)?;
+    module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(sma, module)?)?;
     module.add_function(wrap_pyfunction!(compare_series, module)?)

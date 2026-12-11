@@ -293,13 +293,17 @@ def save_bars(key, bars):
         if bar['time'] in tail_times and bar.get('observed_at'):
             fields['_observed_at'] = bar['observed_at']
         return json.dumps(fields,allow_nan=False) if fields else None
+    rows = [(scope, *key, b['time'], b['open'], b['high'], b['low'], b['close'], b['volume'], b['turnover'],
+             extra_fields(b), b.get('provider') or scope.split('/')[0].split('~')[0]) for b in bars]
+    if native_cache.write_local is not None and not any(
+            (t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (int, float, str, bytes, type(None))):
+        if native_cache.write_local(DB, rows, native_cache.database_error):
+            return
     with connect_db() as db:
         db.executemany('''INSERT INTO bars VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(scope,symbol,period,mode,time) DO UPDATE SET
             open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,
-            volume=excluded.volume,turnover=excluded.turnover,extra_fields=excluded.extra_fields,origin=excluded.origin''',
-            [(scope, *key, b['time'], b['open'], b['high'], b['low'], b['close'], b['volume'], b['turnover'],
-              extra_fields(b), b.get('provider') or scope.split('/')[0].split('~')[0]) for b in bars])
+            volume=excluded.volume,turnover=excluded.turnover,extra_fields=excluded.extra_fields,origin=excluded.origin''', rows)
 
 
 def read_bars(key, days, limit, *, include_observation=False):
