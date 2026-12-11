@@ -84,7 +84,7 @@ EXISTING = r"""(async()=>{
 })()"""
 
 @contextmanager
-def serve(dist, mock=MOCK):
+def serve(dist, mock=MOCK, tls=None):
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self,*args,**kwargs):super().__init__(*args,directory=str(dist),**kwargs)
         def log_message(self,*args):pass
@@ -95,8 +95,10 @@ def serve(dist, mock=MOCK):
             self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8')
             self.end_headers();self.wfile.write(data)
     with ThreadingHTTPServer(('127.0.0.1',0),Handler) as http:
+        if tls:
+            http.socket=tls.wrap_socket(http.socket,server_side=True)
         thread=Thread(target=http.serve_forever,daemon=True);thread.start()
-        try:yield 'http://127.0.0.1:'+str(http.server_port)
+        try:yield ('https' if tls else 'http')+'://127.0.0.1:'+str(http.server_port)
         finally:http.shutdown();thread.join()
 
 

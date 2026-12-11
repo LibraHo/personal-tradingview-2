@@ -58,6 +58,7 @@ jobs:
           python scripts/check_indicator_guide.py --dist web/dist
           python scripts/check_public_entry.py --dist web/dist
           python scripts/check_operator_login.py --dist web/dist
+          python scripts/check_api_management.py --dist web/dist
           python scripts/check_cache_panel.py --dist web/dist
           python scripts/check_chip_summary.py
           python scripts/check_stock_search.py --dist web/dist

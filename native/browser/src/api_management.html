@@ -1,0 +1,10 @@
+<div class="api-summary"><div><strong>OpenClaw 基础地址</strong><code data-base></code><small>NAS 容器可信内网：http://market:8000/api/v1；Authorization: Bearer &lt;token&gt;</small></div><div><strong>增量读取事件</strong><code>GET /api/v1/events?after=0&amp;limit=100</code><small>保存返回游标，以 event_id 去重；Token 不放入 URL。</small></div></div>
+<h3>API 凭证</h3><p>为 OpenClaw 写复盘启用「复盘读取」和「复盘写入」。复盘入口为 <code>/api/v1/review</code>。凭证管理权限可创建或撤销其他凭证，请仅授予管理客户端。</p>
+<fieldset disabled><label>凭证名称<input maxlength="100" value="OpenClaw 只读"></label><div class="api-permissions"></div><button data-action="create">创建凭证</button></fieldset>
+<div class="api-secret"><label>新凭证（仅本次可见）<input readonly autocomplete="off" type="password"></label><button data-action="copy">复制新凭证</button><button data-action="clear">已保存，清除显示</button></div>
+<div class="api-table"><table class="market-table"><thead><tr><th>名称</th><th>权限</th><th>创建时间</th><th>状态 / 操作</th></tr></thead><tbody></tbody></table></div>
+<section class="drawing-api-access"></section>
+<h3>全部接口目录</h3><p>目录读取两个服务实际注册的 OpenAPI。交易接口只接受网页登录会话，不接受扫描凭证；此页不执行交易请求。代理路径与原始接口分别标明来源。</p>
+<div class="api-filters"><input aria-label="搜索接口" placeholder="搜索路径、方法、说明或权限"><select aria-label="接口分类"><option value="">全部分类</option></select><button data-action="download" disabled>下载两个服务的 OpenAPI</button><button data-action="refresh">刷新目录</button><span>0 个接口</span></div>
+<div class="api-routes"></div>
+<template data-streams><h3>实时推送</h3><details><summary>数据模型定义（components）</summary><pre></pre></details></template>

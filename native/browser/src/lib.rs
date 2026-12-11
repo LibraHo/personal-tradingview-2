@@ -146,6 +146,7 @@ mod operator_login;
 mod security_search;
 mod watchlist;
 
+mod api_management;
 mod cache_panel;
 mod chip_summary;
 mod drawing_access;
