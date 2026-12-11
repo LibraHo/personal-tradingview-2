@@ -11,6 +11,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
+from nasmarket_scan_native import api_scope
 from .scan_api import bearer, token_scopes
 from . import ledger, ledger_broker
 from .native_cache import database_error
@@ -179,7 +180,7 @@ def revision_check(old, revision):
 
 def install(app: FastAPI, connect_db, database_path=None):
     def authorize(request: Request, credential: HTTPAuthorizationCredentials | None = Depends(bearer)):
-        scope = 'review:read' if request.method == 'GET' else 'review:write'
+        scope = api_scope(request.method, request.url.path, True)
         if scope not in token_scopes(connect_db, credential):
             raise HTTPException(403, 'Token 缺少 ' + scope + ' 权限')
 

@@ -1,15 +1,14 @@
 """Versioned, scoped agent API and same-origin browser scan controls."""
 import asyncio
-import hashlib
 import json
-import secrets
 import time
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
+from nasmarket_scan_native import allowed_scopes, api_scope, issue_scoped_token, trading_owner as token_digest
 from .entry_urls import event_chart_url
-from .scan_service import JobConflict, dump, uid
+from .scan_service import JobConflict, dump
 from .monitor_validity import MAX_EXPIRY, normalize_validity, validity_status, stop_monitor
 
 
@@ -121,14 +120,14 @@ class Monitor(BaseModel):
 class CreateMonitor(Monitor):
     request_id: str | None = Field(default=None,pattern=r'^[a-f0-9]{32}$')
 
-API_SCOPES = {'read', 'manage', 'tokens', 'review:read', 'review:write'}
+API_SCOPES = set(allowed_scopes())
 bearer = HTTPBearer(auto_error=False)
 
 
 def token_scopes(db_factory, credential):
     if not credential:
         raise HTTPException(401, '需要 Bearer API token', headers={'WWW-Authenticate': 'Bearer'})
-    digest = hashlib.sha256(credential.credentials.encode()).hexdigest()
+    digest = token_digest(credential.credentials)
     with db_factory() as db:
         row = db.execute('SELECT scopes FROM scan_tokens WHERE digest=? AND revoked=0', (digest,)).fetchone()
     if not row:
@@ -137,20 +136,19 @@ def token_scopes(db_factory, credential):
 
 
 def issue_token(db_factory, name, scopes):
-    if not isinstance(scopes, list) or not scopes or any(not isinstance(s, str) or s not in API_SCOPES for s in scopes):
-        raise ValueError('权限无效')
-    scopes = list(dict.fromkeys(scopes))
-    token=secrets.token_urlsafe(40); ident=uid()
+    response, digest = issue_scoped_token(scopes)
     with db_factory() as db:
-        db.execute('INSERT INTO scan_tokens VALUES(?,?,?,?,?,0)',(ident,hashlib.sha256(token.encode()).hexdigest(),name,dump(scopes),time.time()))
-    return {'id':ident,'token':token,'scopes':scopes}
+        db.execute('INSERT INTO scan_tokens VALUES(?,?,?,?,?,0)',
+                   (response['id'], digest, name, dump(response['scopes']), time.time()))
+    return response
+
 
 def install(app, service):
     from .market_analytics import Analytics
     analytics=Analytics(service)
     def authorize(request:Request, credential:HTTPAuthorizationCredentials|None=Depends(bearer)):
-        scopes=token_scopes(service.db, credential);needed='read' if request.method=='GET' else 'manage'
-        if '/tokens' in request.url.path:needed='tokens'
+        scopes = token_scopes(service.db, credential)
+        needed = api_scope(request.method, request.url.path, False)
         if needed not in scopes: raise HTTPException(403,'Token 缺少 '+needed+' 权限')
 
     api=APIRouter(prefix='/api/v1',dependencies=[Depends(authorize)],tags=['OpenClaw market API'])

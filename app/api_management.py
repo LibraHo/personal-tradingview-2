@@ -10,6 +10,7 @@ import urllib.request
 from contextlib import contextmanager
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
+from nasmarket_scan_native import api_inventory
 from .scan_api import API_SCOPES, issue_token
 
 
@@ -53,31 +54,7 @@ def install(app):
             schemas['market'] = market_schema()
         except (OSError, ValueError) as exc:
             errors.append('行情接口目录加载失败：' + type(exc).__name__)
-        items = []
-        for source, schema in schemas.items():
-            for path, methods in schema.get('paths', {}).items():
-                if not path.startswith('/api/') and path != '/health':
-                    continue
-                for method, operation in methods.items():
-                    if method not in {'get','post','put','patch','delete','head','options'}:
-                        continue
-                    if path.startswith('/api/v1/review/'):
-                        auth = 'Bearer · ' + ('review:read' if method == 'get' else 'review:write')
-                        category = 'OpenClaw / 每日复盘'
-                    elif path.startswith('/api/v1/'):
-                        auth = 'Bearer · ' + ('tokens' if '/tokens' in path else 'read' if method == 'get' else 'manage')
-                        category = 'OpenClaw / 数据与扫描'
-                    elif path.startswith('/api/drawings/'):
-                        auth, category = '独立画线 Bearer', '画线'
-                    elif source == 'https':
-                        public = path in {'/health','/api/trade/auth','/api/trade/login','/api/trade/setup'}
-                        auth = '公开入口 / 登录流程' if public else 'HTTPS 登录会话' + (' + CSRF' if method not in {'get','head'} else '')
-                        category = 'API 管理' if path.startswith(prefix) else '交易与安全入口'
-                    else:
-                        auth, category = '可信内网浏览器接口；HTTPS 入口需登录', '行情与浏览器工作区'
-                    items.append({'source':source,'path':path,'method':method.upper(),
-                        'category':category,'auth':auth,'summary':operation.get('summary',''),
-                        'description':operation.get('description',''),'operation':operation})
+        items = api_inventory(schemas)
         return {'items':items, 'schemas':schemas, 'errors':errors,
                 'websockets':[{'path':'/api/stream','source':'market','auth':'可信内网行情推送'},
                               {'path':'/api/market/stream','source':'https','auth':'HTTPS 登录会话'}]}

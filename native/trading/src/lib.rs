@@ -4,6 +4,7 @@ pub mod gateway;
 #[cfg(unix)]
 pub mod login_socket;
 pub mod order;
+pub mod scopes;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use pbkdf2::pbkdf2_hmac;
 use sha2::Sha256;

@@ -46,6 +46,7 @@ mod review;
 mod rule_timeline;
 mod scan_batch;
 mod scan_decisions;
+mod scoped_api;
 mod settings;
 mod sixpulse;
 mod strategy;
@@ -457,6 +458,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(alpaca::alpaca_pages, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_aggregate, module)?)?;
     module.add_class::<tencent_archive::TencentHistory>()?;
+    module.add_function(wrap_pyfunction!(scoped_api::allowed_scopes, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::api_scope, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::issue_scoped_token, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::api_inventory, module)?)?;
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;
