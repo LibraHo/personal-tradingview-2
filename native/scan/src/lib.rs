@@ -9,6 +9,7 @@ mod market_data;
 mod market_flow;
 mod rule_timeline;
 mod settings;
+mod strategy;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -162,18 +163,23 @@ impl Comparison {
     }
 }
 
+fn comparison_number(value: &Bound<'_, PyAny>) -> Option<f64> {
+    if let Ok(number) = value.downcast_exact::<PyFloat>() {
+        return Some(number.value());
+    }
+    const MAX_EXACT: u64 = 1 << 53;
+    let number: i64 = value.downcast_exact::<PyInt>().ok()?.extract().ok()?;
+    (number.unsigned_abs() <= MAX_EXACT).then_some(number as f64)
+}
+
 fn comparison_values(series: &Bound<'_, PyList>) -> Option<Vec<Option<f64>>> {
     series
         .iter()
         .map(|value| {
             if value.is_none() {
                 Some(None)
-            } else if let Ok(number) = value.downcast_exact::<PyFloat>() {
-                Some(Some(number.value()))
             } else {
-                const MAX_EXACT: u64 = 1 << 53;
-                let number: i64 = value.downcast_exact::<PyInt>().ok()?.extract().ok()?;
-                (number.unsigned_abs() <= MAX_EXACT).then_some(Some(number as f64))
+                comparison_number(&value).map(Some)
             }
         })
         .collect()
@@ -232,6 +238,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(aroon, module)?)?;
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
+    module.add_function(wrap_pyfunction!(strategy::strategy_closed, module)?)?;
+    module.add_function(wrap_pyfunction!(strategy::strategy_signal, module)?)?;
     module.add_class::<job_store::ScanJobSession>()?;
     module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_control_state, module)?)?;

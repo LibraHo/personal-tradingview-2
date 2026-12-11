@@ -2,11 +2,19 @@
 import copy
 import json
 import math
+import os
 import re
 import time
 
 from .indicators import calculate, check_inputs
 from .python_indicator_worker import validate_code, validate_inputs
+
+_native_closed = _native_signal = None
+if os.getenv('NAS_MARKET_RUST_STRATEGIES', '1') != '0':
+    try:
+        from nasmarket_scan_native import strategy_closed as _native_closed, strategy_signal as _native_signal
+    except ImportError:
+        pass
 
 PERIOD_SECONDS={'1m':60,'5m':300,'15m':900,'30m':1800,'60m':3600}
 BUILTINS={'EMA','SMA','VWAP','BBI','MACD','RSI','BOLL','ATR','DMI','VOLUME'}
@@ -98,7 +106,8 @@ def evaluate(config,bars,now=None,python_runner=None):
     duration=PERIOD_SECONDS[config['period']]
     def ends_at(bar):
         return bar['time'] if bar.get('bar_label') == 'end' else bar['time'] + duration
-    closed=[b for b in bars if ends_at(b)+3<=now]
+    closed = (_native_closed(bars, duration, now) if _native_closed is not None
+              else [b for b in bars if ends_at(b)+3<=now])
     if len(closed)<2:raise ValueError('至少需要两根已完成 K 线；等待收线或加载更多历史')
     series={field:[b[field] for b in closed] for field in ('close','open','high','low','volume')}
     for source in config['sources']:
@@ -108,6 +117,8 @@ def evaluate(config,bars,now=None,python_runner=None):
             values=python_runner(p['code'],closed,p.get('inputs',{}))['values']
         else:values=calculate(closed,source['name'],p,p.get('reset','session'))
         for label,values_list in values.items():series[source['id']+':'+label]=values_list
+    if _native_signal is not None:
+        return _native_signal(config, closed, series, check_inputs, duration)
     def value(ref,index):
         if isinstance(ref,(int,float)):return ref
         if ref not in series:raise ValueError('找不到指标输出线：'+str(ref))
