@@ -76,6 +76,7 @@ mod trade_log;
 mod trade_sessions;
 mod trading_credentials;
 mod trading_presets;
+mod watchlists;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -390,6 +391,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(aroon, module)?)?;
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
+    module.add_function(wrap_pyfunction!(watchlists::watchlist_import, module)?)?;
+    module.add_function(wrap_pyfunction!(watchlists::watchlist_merge, module)?)?;
+    module.add_function(wrap_pyfunction!(watchlists::watchlist_validate, module)?)?;
     module.add_function(wrap_pyfunction!(settings::get_public_setting, module)?)?;
     module.add_function(wrap_pyfunction!(settings::put_public_setting, module)?)?;
     module.add_function(wrap_pyfunction!(settings::drawing_workspace, module)?)?;

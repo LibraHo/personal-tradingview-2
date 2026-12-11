@@ -28,7 +28,7 @@ pub fn setting<'py>(
     cell(py, found)
 }
 
-fn cell(py: Python<'_>, found: Option<Value>) -> PyResult<Py<PyAny>> {
+pub(crate) fn cell(py: Python<'_>, found: Option<Value>) -> PyResult<Py<PyAny>> {
     match found {
         None | Some(Value::Null) => Ok(py.None()),
         Some(Value::Text(s)) => s.into_py_any(py),
@@ -58,7 +58,7 @@ pub fn drawing_workspace(
     .map_err(|e| crate::history_write::sqlite_error(error, e))?
 }
 
-fn http_error(py: Python<'_>, code: u16, detail: Option<&str>) -> PyErr {
+pub(crate) fn http_error(py: Python<'_>, code: u16, detail: Option<&str>) -> PyErr {
     let exception = py
         .import("fastapi")
         .and_then(|m| m.getattr("HTTPException"))

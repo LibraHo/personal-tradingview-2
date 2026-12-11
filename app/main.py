@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from inspect import signature
 import json
 import math
@@ -40,6 +39,7 @@ ET = ZoneInfo('America/New_York')
 CN_TZ = ZoneInfo('Asia/Shanghai')
 DB = os.getenv('DB_PATH', '/data/market.sqlite3')
 
+from nasmarket_scan_native import watchlist_import, watchlist_merge, watchlist_validate
 from nasmarket_scan_native import get_public_setting, put_public_setting, setting as _native_setting
 
 MAX_STREAMS = int(os.getenv('MAX_ACTIVE_STREAMS', '32'))
@@ -1051,47 +1051,7 @@ async def strategy_evaluate(request: StrategyEvaluation):
 
 
 def merge_watchlists(workspace, remote_groups, provider='opend', selected_markets=('US','CN')):
-    workspace = workspace if isinstance(workspace, dict) else {}
-    if not isinstance(workspace.get('markets'), dict):
-        workspace = {'activeMarket': 'US', 'markets': {'US': workspace, 'CN': {}}}
-    markets = workspace['markets']
-    summary = {'US': {'groups': 0, 'symbols': 0}, 'CN': {'groups': 0, 'symbols': 0},
-               'unsupported_symbols': 0}
-    for market in ('US', 'CN'):
-        current = markets.get(market)
-        if not isinstance(current, dict):
-            current = {}
-        groups = current.get('groups')
-        if not isinstance(groups, list):
-            groups = []
-        if not groups:
-            defaults = os.getenv('DEFAULT_SYMBOLS', 'US.SNDK,US.SNXX,US.SNDQ').split(',') if market == 'US' else []
-            groups = [{'id': 'featured', 'name': '精选', 'symbols': defaults}]
-        current['groups'] = groups
-        markets[market] = current
-    prefix = 'moomoo' if provider == 'opend' else 'feed-' + provider
-    for remote in remote_groups:
-        valid = [s for s in remote['symbols'] if SYMBOL_RE.fullmatch(s)]
-        summary['unsupported_symbols'] += len(remote['symbols']) - len(valid)
-        for market, codes in (('US', [s for s in valid if s.startswith('US.')]),
-                              ('CN', [s for s in valid if s.startswith(('SH.', 'SZ.'))])):
-            if market not in selected_markets:
-                continue
-            groups = markets[market]['groups']
-            group_id = prefix + '-' + hashlib.sha256((remote['kind'] + ':' + remote['name']).encode()).hexdigest()[:16]
-            existing = next((g for g in groups if isinstance(g, dict) and g.get('id') == group_id), None)
-            if existing is None:
-                if not codes:
-                    continue
-                name = remote['name'][:24]
-                if any(isinstance(g, dict) and g.get('name') == name for g in groups):
-                    name = (remote['name'][:15] + ' · ' + provider)[:24]
-                existing = {'id': group_id, 'name': name, 'symbols': []}
-                groups.append(existing)
-            existing['symbols'] = list(dict.fromkeys(codes))
-            summary[market]['groups'] += 1
-            summary[market]['symbols'] += len(existing['symbols'])
-    return workspace, summary
+    return watchlist_merge(workspace, remote_groups, provider, selected_markets, SYMBOL_RE)
 
 
 merge_moomoo_groups = merge_watchlists
@@ -1111,33 +1071,13 @@ async def import_watchlists(market: str | None = None):
     for provider, (feed, markets) in by_source.items():
         try:
             remote = await asyncio.to_thread(feed.feature('watchlists'))
-            if not isinstance(remote, list):
-                raise ValueError('自选分组须为列表')
-            for group in remote:
-                if (not isinstance(group, dict) or not isinstance(group.get('name'), str) or not isinstance(group.get('kind'), str)
-                        or not isinstance(group.get('symbols'), list) or not all(isinstance(s, str) for s in group['symbols'])):
-                    raise ValueError('自选分组格式无效')
+            watchlist_validate(remote)
             imports.append((provider, markets, remote))
         except ValueError as exc:
             raise HTTPException(422,str(exc))
         except Exception as exc:
             raise HTTPException(502,f'读取 {provider} 自选分组失败：{exc}')
-    with connect_db() as db:
-        db.execute('BEGIN IMMEDIATE')
-        row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
-        workspace = json.loads(row['value']) if row else {}
-        summary = {'US':{'groups':0,'symbols':0},'CN':{'groups':0,'symbols':0},'unsupported_symbols':0}
-        for provider, markets, remote in imports:
-            workspace, part = merge_watchlists(workspace, remote, provider, markets)
-            for m in markets:
-                summary[m] = part[m]
-            summary['unsupported_symbols'] += part['unsupported_symbols']
-        payload = json.dumps(workspace, ensure_ascii=False)
-        if len(payload) > 100_000:
-            raise HTTPException(413, '自选分组超出工作区容量')
-        db.execute('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                   ('workspace', payload))
-    return {'value': workspace, 'summary': summary, 'remote_groups':sum(len(rows) for _,_,rows in imports), 'providers':list(by_source)}
+    return watchlist_import(DB, imports, SYMBOL_RE, native_cache.database_error)
 
 
 def public_setting(key, payload=None, initialize=False):

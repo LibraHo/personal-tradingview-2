@@ -62,11 +62,27 @@ pub fn workspace<T, E>(
     };
     if let Some((payload, revision)) = update {
         let mut put = tx.prepare_cached(
-            "INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+            "INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         )?;
         put.execute(["workspace", &payload])?;
         put.execute(["drawing_revision", &revision])?;
     }
     tx.commit()?;
     Ok(Ok(response))
+}
+
+/// Import external watchlists into the latest workspace while preserving concurrent browser edits.
+pub fn import_groups<T, E>(
+    path: &Path,
+    edit: impl FnOnce(Option<Value>) -> Result<(T, String), E>,
+) -> Result<Result<T, E>, Error> {
+    let mut db = connect(path)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let (result, payload) = match edit(value(&tx, "workspace")?) {
+        Ok(edit) => edit,
+        Err(error) => return Ok(Err(error)),
+    };
+    tx.execute("INSERT INTO settings VALUES('workspace',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [payload])?;
+    tx.commit()?;
+    Ok(Ok(result))
 }
