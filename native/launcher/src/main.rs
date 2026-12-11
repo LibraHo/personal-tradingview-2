@@ -8,6 +8,7 @@ mod chart_http;
 mod drawing_routes;
 mod drawing_value;
 mod drawing_workspace;
+mod health;
 mod http_reply;
 mod ledger_edits;
 mod ledger_import;
@@ -169,12 +170,14 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let result = match mode.as_deref().and_then(|v| v.to_str()) {
+        Some("health-chart") => health::run(false),
+        Some("health-combined") => health::run(true),
         Some("chart") => launch(false),
         Some("combined") => launch(true),
         Some("market-http") => watch_signals().and_then(|_| chart_http::run(false)),
         Some("trade-https") => watch_signals().and_then(|_| chart_http::run(true)),
         _ => {
-            eprintln!("usage: nas-market-run chart|combined");
+            eprintln!("usage: nas-market-run chart|combined|health-chart|health-combined");
             return ExitCode::from(2);
         }
     };

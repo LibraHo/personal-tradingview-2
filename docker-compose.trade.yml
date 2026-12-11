@@ -15,7 +15,7 @@ services:
     cpus: 1.5
     stop_grace_period: 35s
     healthcheck:
-      test: ["CMD", "python3", "-m", "app.health"]
+      test: ["CMD", "nas-market-run", "health-combined"]
       interval: 30s
       timeout: 8s
       retries: 3

@@ -250,6 +250,9 @@ def check(launcher, kind, *, force_protocol=True):
                     assert response.status==413 and json.loads(response.read())=={'detail':'请求过大'}
                 finally:
                     conn.close()
+                for check_mode in ('health-chart','health-combined'):
+                    subprocess.run([launcher,check_mode],env={**env,'HTTP_PROXY':'http://127.0.0.1:1','HTTPS_PROXY':'http://127.0.0.1:1'},
+                                   timeout=8,check=True)
                 entry = get(chart+'/')
                 assert b'data-market-entry="public" data-lan-origin="https://example.test"' in entry
                 for path in ('/chart?symbol=US.SPY', '/trade', '/arbitrary-frontend-route'):
