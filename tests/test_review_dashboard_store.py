@@ -80,6 +80,46 @@ class DashboardStoreTests(unittest.TestCase):
             db.execute("UPDATE review_days SET value=? WHERE market='CN' AND day='2025-01-01'",(raw.encode('utf-16'),))
         self.compare('CN','2025-01-01')
 
+    def test_daily_weekly_writes_and_rejected_edits_match_v1(self):
+        # Reopen each server on the same initial rows, including ledger references.
+        from app import ledger
+        from app.scan_api import issue_token
+        ident = 'b'*32
+        with self.connect() as db:
+            ledger.schema(db)
+            db.execute("INSERT INTO ledger_plans VALUES ('US',?,'US.AAPL',1,'2025-01-01','{}')", (ident,))
+            db.execute('CREATE TABLE scan_tokens(id TEXT PRIMARY KEY, digest TEXT UNIQUE, name TEXT, scopes TEXT, created REAL, revoked INTEGER DEFAULT 0)')
+        headers = {'Authorization': 'Bearer '+issue_token(self.connect, 'fixture', ['review:write','review:read'])['token']}
+        day = '/api/v1/review/days/2025-02-03?market=US'
+        week = '/api/review/weeks/2025-02-05?market=US'
+        link = '[[plan:'+ident+'|计划]]'
+        def exercise(client):
+            outputs = []
+            def request(method, path, payload):
+                r = client.request(method,path,headers=headers,json=payload)
+                outputs.append((r.status_code,r.json()))
+            request('PUT',day,{'revision':0,'traded':True,'violations':['us-default-1','us-default-1'],
+                    'symbols':[{'symbol':' us.aapl ','name':' 苹果 '}], 'lesson':link+' [[us.aapl|苹果]]'})
+            request('PATCH',day,{'revision':1,'context':'[[plan:'+ident+'|旧名]]'})
+            request('PATCH',day,{'revision':2,'lesson':'[[fill:'+'1'*32+']]'})
+            request('PATCH',day,{'revision':1,'traded':False})
+            request('PUT',week,{'revision':0,'focus_rule_id':'us-default-1','action':link})
+            request('PUT',week,{'revision':1,'focus_rule_id':'cn-default-1'})
+            with self.connect() as db:
+                refs=[tuple(r) for r in db.execute('SELECT * FROM review_ledger_refs ORDER BY day,journal_kind,kind,record_id')]
+                days=[json.loads(r[0]) for r in db.execute("SELECT value FROM review_days WHERE day='2025-02-03'")]
+                weeks=[json.loads(r[0]) for r in db.execute("SELECT value FROM review_weeks WHERE week='2025-02-03'")]
+                db.execute("DELETE FROM review_days WHERE day='2025-02-03'")
+                db.execute("DELETE FROM review_weeks WHERE week='2025-02-03'")
+                db.execute('DELETE FROM review_ledger_refs')
+            return outputs,refs,days,weeks
+        with patch('time.time',return_value=1738580000.25):
+            expected = exercise(self.legacy)
+            actual = exercise(self.current)
+        self.assertEqual(actual, expected)
+        self.assertEqual([r[0] for r in actual[0]],[200,200,422,409,200,422])
+        self.assertEqual(len(actual[1]),2)
+
     def test_native_list_and_single_day_match_v1_token_routes(self):
         from app.scan_api import issue_token
         with self.connect() as db:

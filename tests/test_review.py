@@ -26,7 +26,7 @@ class ReviewTests(unittest.TestCase):
 
         self.app = FastAPI()
         self.connect = connect
-        install(self.app, connect)
+        install(self.app, connect, database_path=lambda: self.path)
         self.client = TestClient(self.app)
 
     def tearDown(self):

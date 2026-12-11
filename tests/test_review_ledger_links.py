@@ -26,7 +26,7 @@ class LedgerCitationTests(unittest.TestCase):
 
         app = FastAPI()
         self.connect = connect
-        install(app, connect)
+        install(app, connect, database_path=lambda: self.tmp.name + '/ledger.db')
         self.client = TestClient(app)
         self.base = '/api/review/'
         result = self.client.post(self.base + 'ledger/plans?market=CN', json={

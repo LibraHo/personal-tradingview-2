@@ -16,7 +16,7 @@ pub struct Window<'a> {
     pub month_end: &'a str,
 }
 
-fn symbol(code: &str, market: &str) -> bool {
+pub(super) fn symbol(code: &str, market: &str) -> bool {
     let Some((exchange, id)) = code.split_once('.') else {
         return false;
     };
@@ -81,7 +81,7 @@ pub fn mentions(market: &str, fields: [&str; 4]) -> Vec<(String, String)> {
     names
 }
 
-fn read_json(raw: ValueRef<'_>) -> Option<Value> {
+pub(super) fn read_json(raw: ValueRef<'_>) -> Option<Value> {
     match raw {
         ValueRef::Text(s) | ValueRef::Blob(s) => serde_json::from_slice(s).ok(),
         _ => None,
@@ -185,7 +185,7 @@ fn reader(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-fn rule_rows(db: &Connection, market: &str) -> Result<Option<Vec<Value>>> {
+pub(super) fn rule_rows(db: &Connection, market: &str) -> Result<Option<Vec<Value>>> {
     let mut rules = Vec::new();
     let mut stmt = db.prepare("SELECT * FROM review_rules WHERE market=? ORDER BY created,id")?;
     let names = stmt

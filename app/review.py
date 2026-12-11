@@ -18,9 +18,9 @@ from .native_cache import database_error
 try:
     from nasmarket_scan_native import (review_dashboard as _native_dashboard, review_mentions as _native_mentions,
                                        review_rules as _native_rules, review_save_rule as _native_save_rule,
-                                       review_days as _native_days)
+                                       review_days as _native_days, review_save_entry as _native_save_entry)
 except ImportError:
-    _native_dashboard = _native_mentions = _native_rules = _native_save_rule = _native_days = None
+    _native_dashboard = _native_mentions = _native_rules = _native_save_rule = _native_days = _native_save_entry = None
 
 
 Market = Literal['CN', 'US']
@@ -201,13 +201,6 @@ def install(app: FastAPI, connect_db, database_path=None):
                 WHERE market=? AND kind=? AND record_id IN ({placeholders}) ORDER BY day DESC,kind''',
                 (market, kind, *ids))
             return {'items': [dict(row) for row in rows]}
-    # Schema is initialized on access so existing databases upgrade without an external migration.
-    def prepare(db, write=False):
-        init_schema(db)
-        if write:
-            ledger.schema(db)
-            db.execute('BEGIN IMMEDIATE')
-
     def review_path(db):
         path = database_path() if _native_dashboard is not None and database_path else None
         if (path and str(path) != ':memory:' and not str(path).startswith('file:')
@@ -217,10 +210,13 @@ def install(app: FastAPI, connect_db, database_path=None):
             return path
         return None
 
-    def begin_rule(db, market, rule_id, title, created, active, revision):
-        prepare(db)
+    def prepare_write(db):
+        init_schema(db)
         ledger.schema(db)
-        path = review_path(db)
+        return review_path(db)
+
+    def begin_rule(db, market, rule_id, title, created, active, revision):
+        path = prepare_write(db)
         if path is not None and revision <= 2**63-1:
             status, result = _native_save_rule(path, market, rule_id, title, created, active, revision, database_error)
             if status == 200:
@@ -248,7 +244,7 @@ def install(app: FastAPI, connect_db, database_path=None):
         start = week_start(selected)
         end = start + timedelta(days=6)
         with connect_db() as db:
-            prepare(db)
+            init_schema(db)
             path = review_path(db)
             if path is not None:
                 month_last = calendar.monthrange(selected.year, selected.month)[1]
@@ -289,7 +285,7 @@ def install(app: FastAPI, connect_db, database_path=None):
     @agent.get('/rules', summary='列出交易纪律及其版本、启停状态')
     def list_rules(market: Market, active: bool | None = None):
         with connect_db() as db:
-            prepare(db)
+            init_schema(db)
             path = review_path(db)
             if path is not None:
                 rows = _native_rules(path, market, database_error, active)
@@ -338,17 +334,37 @@ def install(app: FastAPI, connect_db, database_path=None):
             db.execute('UPDATE review_rules SET title=?,active=?,revision=revision+1 WHERE id=?', (title, body.active, rule_id))
             return rule_dict(db.execute('SELECT * FROM review_rules WHERE id=?', (rule_id,)).fetchone())
 
+    def merge_day(old, body):
+        previous = {key: old[key] for key in DailyInput.model_fields if key != 'violations'} if old else {'traded': True}
+        if old:
+            previous['violations'] = [v['id'] for v in old['violations']]
+        return DailyInput.model_validate({**previous, **body.model_dump(exclude_unset=True)})
+
+    def begin_entry(db, market, day, body, *, weekly=False, partial=False):
+        path = prepare_write(db)
+        if path is not None and body.revision < 2**63-1:
+            def merge(raw):
+                return json.dumps(merge_day(json.loads(raw), body).model_dump())
+            status, result = _native_save_entry(path, market, day, weekly, body.revision,
+                                                '' if partial else json.dumps(body.model_dump()),
+                                                merge, time.time, database_error)
+            if status == 200:
+                return json.loads(result)
+            if status:
+                raise HTTPException(status, result)
+        db.execute('BEGIN IMMEDIATE')
+        return None
+
     def write_day(day: str, market: Market, body: DailyInput, partial=False):
         parse_day(day)
         with connect_db() as db:
-            prepare(db, True)
+            saved = begin_entry(db, market, day, body, partial=partial)
+            if saved is not None:
+                return day_with_mentions(saved)
             old = decode(db.execute('SELECT value FROM review_days WHERE market=? AND day=?', (market, day)).fetchone())
             revision_check(old, body.revision)
             if partial:
-                previous = {key: old[key] for key in DailyInput.model_fields if key != 'violations'} if old else {'traded': True}
-                if old:
-                    previous['violations'] = [v['id'] for v in old['violations']]
-                body = DailyInput.model_validate({**previous, **body.model_dump(exclude_unset=True)})
+                body = merge_day(old, body)
             catalog = {r['id']: r for r in rules(db, market)}
             snapshots = {v['id']: v for v in old['violations']} if old else {}
             violations = []
@@ -392,7 +408,7 @@ def install(app: FastAPI, connect_db, database_path=None):
     def get_day(day: str, market: Market):
         parse_day(day)
         with connect_db() as db:
-            prepare(db)
+            init_schema(db)
             path = review_path(db)
             if path is not None:
                 result = _native_days(path, market, day, day, '2100-01-01', 1, database_error)
@@ -415,7 +431,7 @@ def install(app: FastAPI, connect_db, database_path=None):
         if start and end and start > end:
             raise HTTPException(422, '起始日期不能晚于结束日期')
         with connect_db() as db:
-            prepare(db)
+            init_schema(db)
             path = review_path(db)
             if path is not None:
                 result = _native_days(path, market, start or '2000-01-01', end or '2099-12-31',
@@ -432,7 +448,9 @@ def install(app: FastAPI, connect_db, database_path=None):
     def save_week(day: str, market: Market, body: WeeklyInput):
         start = week_start(parse_day(day)).isoformat()
         with connect_db() as db:
-            prepare(db, True)
+            saved = begin_entry(db, market, start, body, weekly=True)
+            if saved is not None:
+                return saved
             old = decode(db.execute('SELECT value FROM review_weeks WHERE market=? AND week=?', (market, start)).fetchone())
             revision_check(old, body.revision)
             title = ''
@@ -461,7 +479,7 @@ def install(app: FastAPI, connect_db, database_path=None):
     @app.get('/api/review/export')
     def export(market: Market):
         with connect_db() as db:
-            prepare(db)
+            init_schema(db)
             ledger.schema(db)
             db.execute('BEGIN')
             return {'version': 2, 'market': market, 'exported_at': time.time(), 'rules': rules(db, market),

@@ -73,11 +73,15 @@ pub fn review_save_rule(
     let result = py
         .allow_threads(|| review::save_rule(&path, market, id, title, change))
         .map_err(|e| sqlite_error(error, e))?;
-    Ok(match result {
+    Ok(rule_response(result))
+}
+
+fn rule_response(result: review::RuleResult) -> (u16, String) {
+    match result {
         review::RuleResult::Saved(row) => (200, row.to_string()),
         review::RuleResult::Invalid(status, message) => (status, message.to_owned()),
         review::RuleResult::Legacy => (0, String::new()),
-    })
+    }
 }
 
 #[pyfunction]
@@ -96,4 +100,39 @@ pub fn review_days(
         review::day_page(&path, market, start, end, before, limit).map(|v| v.map(|r| r.to_string()))
     })
     .map_err(|e| sqlite_error(error, e))
+}
+
+#[pyfunction]
+pub fn review_save_entry(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    date: &str,
+    weekly: bool,
+    revision: i64,
+    body: &str,
+    merge: Py<PyAny>,
+    clock: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    use nas_market_storage::review_write::{self, Entry};
+    bind_sqlite(py)?;
+    let entry = Entry {
+        path: &path,
+        market,
+        day: date,
+        weekly,
+        revision,
+        body,
+    };
+    let result = py
+        .allow_threads(|| {
+            review_write::write_entry(
+                entry,
+                |old| Python::with_gil(|py| merge.call1(py, (old,))?.extract::<String>(py)),
+                || Python::with_gil(|py| clock.call0(py)?.extract::<f64>(py)),
+            )
+        })
+        .map_err(|e| sqlite_error(error, e))??;
+    Ok(rule_response(result))
 }
