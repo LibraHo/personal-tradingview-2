@@ -3,8 +3,10 @@ import asyncio
 import json
 import logging
 import math
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from datetime import date, datetime, timedelta, timezone
+
+from nasmarket_scan_native import plan_retry, plan_schedule
 
 from . import ledger
 from .plan_daily import LOOKBACK, ZONES, session, _native_slots, _native_series, _native_outcome, _native_summary
@@ -267,36 +269,14 @@ class Tracker:
         with ledger.transaction(self.connect) as db:
             states = {r[0]:(r[1],r[2]) for r in db.execute("""SELECT end,retry_at,json_extract(value,'$.attempts')
                 FROM ledger_plan_bars WHERE market=? AND id=? AND day>=?""",(market,plan['id'],cutoff))}
-        pending = []
-        upcoming = []
-        for period in periods:
-            prev = None
-            for slot in grid(period):
-                start,end,day = slot
-                previous,prev = prev,end
-                if day<cutoff:
-                    continue
-                idx = bisect_left(stamps,end)-1
-                if idx<0:
-                    continue
-                version = versions[idx]
-                if version['status']!='active' or (version.get('details') or {}).get('tracking_period')!=period:
-                    continue
-                if end+5>now:
-                    upcoming.append(end+5)
-                    break
-                state = states.get(end)
-                if state and (not state[0] or state[0]>now):
-                    if state[0]:
-                        upcoming.append(state[0])
-                    continue
-                pending.append((slot,period,version,previous,state))
+        grids = {period: grid(period) for period in periods}
+        pending, upcoming = plan_schedule(versions, stamps, grids, states, cutoff, now)
         plan_key = plan['id'],plan['revision']
         if not pending:
             self.next_check[plan_key] = min(upcoming, default=now+86400)
             return
         rows = []
-        for slot,period,version,previous,state in sorted(pending,key=lambda p:p[0][1]):
+        for slot,period,version,previous,state in pending:
             series = await feed(period,'regular',retry=bool(state))
             details = version['details']
             rule = (details.get('risk') or {}).get('defense_reference')
@@ -309,13 +289,7 @@ class Tracker:
             attempts = 1+(state[1] if state else 0)
             row.update(attempts=attempts,next_retry=None)
             if row['error']:
-                delay = (300,1800,7200,86400)[min(attempts-1,3)]
-                if period in ('1d','1w','1mo'):
-                    # Coalesce failed long-period checks with the next trading day's close.
-                    next_sessions = [int(session(market,d,k)[1])+5 for d,k in days.items() if d>str(today)
-                                     and k in ('WHOLE','MORNING','AFTERNOON')]
-                    delay = max(60,min(next_sessions, default=int(now)+86400)-int(now))
-                row['next_retry'] = int(now)+delay
+                row['next_retry'] = plan_retry(market, period, str(today), now, attempts, days, session)
                 upcoming.append(row['next_retry'])
             rows.append(row)
         await asyncio.to_thread(persist,self.connect,market,plan,rows,days,now)
