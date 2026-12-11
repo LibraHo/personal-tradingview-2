@@ -1,10 +1,12 @@
 """Read the same V1 review database through both HTTP dashboard implementations."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from datetime import date, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
+from threading import Barrier
 import sqlite3
 import tempfile
 import unittest
@@ -76,6 +78,37 @@ class DashboardStoreTests(unittest.TestCase):
             db.rollback()
             raw=db.execute("SELECT value FROM review_days WHERE market='CN' AND day='2025-01-01'").fetchone()[0]
             db.execute("UPDATE review_days SET value=? WHERE market='CN' AND day='2025-01-01'",(raw.encode('utf-16'),))
+        self.compare('CN','2025-01-01')
+
+    def test_native_list_and_single_day_match_v1_token_routes(self):
+        from app.scan_api import issue_token
+        with self.connect() as db:
+            db.execute('CREATE TABLE scan_tokens(id TEXT PRIMARY KEY, digest TEXT UNIQUE, name TEXT, scopes TEXT, created REAL, revoked INTEGER DEFAULT 0)')
+        token = issue_token(self.connect, 'fixture', ['review:read'])['token']
+        headers = {'Authorization': 'Bearer '+token}
+        for path in ('rules', 'rules?active=false', 'days?limit=1', 'days?limit=17&before=2025-01-03',
+                     'days?start=2025-01-12&end=2025-01-15', 'days/2025-01-01', 'days/2025-08-01'):
+            endpoint = '/api/v1/review/'+path+('&' if '?' in path else '?')+'market=CN'
+            expected = self.legacy.get(endpoint, headers=headers)
+            actual = self.current.get(endpoint, headers=headers)
+            self.assertEqual((actual.status_code, actual.json()), (expected.status_code, expected.json()))
+            self.assertEqual(self.current.get(endpoint).status_code, 401)
+
+    def test_duplicate_title_and_simultaneous_revision(self):
+        def race(request):
+            gate = Barrier(2, timeout=5)
+            def run(i):
+                gate.wait()
+                return request(i)
+            with ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(run, range(2)))
+            self.assertEqual(sorted(r.status_code for r in results), [200,409])
+            return next(r.json() for r in results if r.status_code==200)
+        created = race(lambda _: self.current.post('/api/review/rules?market=CN',json={'title':'并发纪律'}))
+        path = '/api/review/rules/'+created['id']+'?market=CN'
+        edited = race(lambda i:self.current.put(path,json={'title':'修订'+str(i),'revision':1,'active':False}))
+        self.assertEqual((edited['revision'],edited['active']), (2,False))
+        self.assertEqual(self.current.put(path,json={'title':'修订','revision':1,'active':True}).status_code,409)
         self.compare('CN','2025-01-01')
 
     def test_mention_boundaries_and_original_fields(self):

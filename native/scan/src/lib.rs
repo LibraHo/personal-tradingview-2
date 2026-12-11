@@ -271,6 +271,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(analysis_strokes::stroke_anchors, module)?)?;
     module.add_class::<analysis_archive::ReportArchive>()?;
     module.add_class::<analysis_jobs::AnalysisRegistry>()?;
+    module.add_function(wrap_pyfunction!(review::review_rules, module)?)?;
+    module.add_function(wrap_pyfunction!(review::review_save_rule, module)?)?;
+    module.add_function(wrap_pyfunction!(review::review_days, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_dashboard, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_mentions, module)?)?;
     module.add_class::<trade_log::TradeLog>()?;

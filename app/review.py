@@ -13,11 +13,14 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 from .scan_api import bearer, token_scopes
 from . import ledger, ledger_broker
+from .native_cache import database_error
 
 try:
-    from nasmarket_scan_native import review_dashboard as _native_dashboard, review_mentions as _native_mentions
+    from nasmarket_scan_native import (review_dashboard as _native_dashboard, review_mentions as _native_mentions,
+                                       review_rules as _native_rules, review_save_rule as _native_save_rule,
+                                       review_days as _native_days)
 except ImportError:
-    _native_dashboard = _native_mentions = None
+    _native_dashboard = _native_mentions = _native_rules = _native_save_rule = _native_days = None
 
 
 Market = Literal['CN', 'US']
@@ -205,6 +208,28 @@ def install(app: FastAPI, connect_db, database_path=None):
             ledger.schema(db)
             db.execute('BEGIN IMMEDIATE')
 
+    def review_path(db):
+        path = database_path() if _native_dashboard is not None and database_path else None
+        if (path and str(path) != ':memory:' and not str(path).startswith('file:')
+                and type(db) is sqlite3.Connection and not db.in_transaction and db.row_factory is sqlite3.Row
+                and db.text_factory is str and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters
+                                                       for t in (str, int, float, bool))):
+            return path
+        return None
+
+    def begin_rule(db, market, rule_id, title, created, active, revision):
+        prepare(db)
+        ledger.schema(db)
+        path = review_path(db)
+        if path is not None and revision <= 2**63-1:
+            status, result = _native_save_rule(path, market, rule_id, title, created, active, revision, database_error)
+            if status == 200:
+                return json.loads(result)
+            if status:
+                raise HTTPException(status, result)
+        db.execute('BEGIN IMMEDIATE')
+        return None
+
     def rules(db, market):
         return [rule_dict(r) for r in db.execute(
             'SELECT * FROM review_rules WHERE market=? ORDER BY created,id', (market,))]
@@ -224,11 +249,8 @@ def install(app: FastAPI, connect_db, database_path=None):
         end = start + timedelta(days=6)
         with connect_db() as db:
             prepare(db)
-            path = database_path() if _native_dashboard is not None and database_path else None
-            if (path and str(path) != ':memory:' and not str(path).startswith('file:')
-                    and type(db) is sqlite3.Connection and not db.in_transaction and db.row_factory is sqlite3.Row
-                    and db.text_factory is str and (str, sqlite3.PrepareProtocol) not in sqlite3.adapters):
-                from .native_cache import database_error
+            path = review_path(db)
+            if path is not None:
                 month_last = calendar.monthrange(selected.year, selected.month)[1]
                 dates = (day, start.isoformat(), end.isoformat(), (start-timedelta(days=7)).isoformat(),
                          selected.replace(day=1).isoformat(), selected.replace(day=month_last).isoformat())
@@ -268,6 +290,11 @@ def install(app: FastAPI, connect_db, database_path=None):
     def list_rules(market: Market, active: bool | None = None):
         with connect_db() as db:
             prepare(db)
+            path = review_path(db)
+            if path is not None:
+                rows = _native_rules(path, market, database_error, active)
+                if rows is not None:
+                    return {'items': json.loads(rows)}
             items = rules(db, market)
         return {'items': [r for r in items if active is None or r['active'] == active]}
 
@@ -278,14 +305,17 @@ def install(app: FastAPI, connect_db, database_path=None):
         if not title:
             raise HTTPException(422, '请输入交易纪律')
         with connect_db() as db:
-            prepare(db, True)
+            rule_id, created = uuid.uuid4().hex, time.time()
+            saved = begin_rule(db, market, rule_id, title, created, True, 0)
+            if saved is not None:
+                return saved
             existing = rules(db, market)
             if any(r['title'] == title for r in existing):
                 raise HTTPException(409, '已有同名纪律，可在管理中重新启用')
             if len(existing) >= 100:
                 raise HTTPException(422, '每个市场最多保存 100 条纪律')
-            result = {'id': uuid.uuid4().hex, 'market': market, 'title': title,
-                      'active': True, 'revision': 1, 'created': time.time()}
+            result = {'id': rule_id, 'market': market, 'title': title,
+                      'active': True, 'revision': 1, 'created': created}
             db.execute('INSERT INTO review_rules VALUES(:id,:market,:title,:active,:revision,:created)', result)
         return result
 
@@ -296,7 +326,9 @@ def install(app: FastAPI, connect_db, database_path=None):
         if not title:
             raise HTTPException(422, '请输入交易纪律')
         with connect_db() as db:
-            prepare(db, True)
+            saved = begin_rule(db, market, rule_id, title, 0, body.active, body.revision)
+            if saved is not None:
+                return saved
             old = db.execute('SELECT * FROM review_rules WHERE id=? AND market=?', (rule_id, market)).fetchone()
             if not old:
                 raise HTTPException(404, '纪律不存在')
@@ -361,6 +393,14 @@ def install(app: FastAPI, connect_db, database_path=None):
         parse_day(day)
         with connect_db() as db:
             prepare(db)
+            path = review_path(db)
+            if path is not None:
+                result = _native_days(path, market, day, day, '2100-01-01', 1, database_error)
+                if result is not None:
+                    items = json.loads(result)['items']
+                    if not items:
+                        raise HTTPException(404, '此日期尚未复盘')
+                    return items[0]
             entry = decode(db.execute('SELECT value FROM review_days WHERE market=? AND day=?', (market, day)).fetchone())
         if entry is None:
             raise HTTPException(404, '此日期尚未复盘')
@@ -376,6 +416,12 @@ def install(app: FastAPI, connect_db, database_path=None):
             raise HTTPException(422, '起始日期不能晚于结束日期')
         with connect_db() as db:
             prepare(db)
+            path = review_path(db)
+            if path is not None:
+                result = _native_days(path, market, start or '2000-01-01', end or '2099-12-31',
+                                      before or '2100-01-01', limit, database_error)
+                if result is not None:
+                    return json.loads(result)
             rows = db.execute('''SELECT value FROM review_days WHERE market=? AND day BETWEEN ? AND ?
                 AND day < ? ORDER BY day DESC LIMIT ?''',
                 (market, start or '2000-01-01', end or '2099-12-31', before or '2100-01-01', limit + 1)).fetchall()

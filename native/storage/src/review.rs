@@ -179,49 +179,161 @@ fn rule_value(raw: ValueRef<'_>) -> Option<Value> {
     }
 }
 
-pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Value>> {
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+fn reader(path: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::from_secs(5))?;
-    let tx = db.transaction()?;
+    Ok(db)
+}
+
+fn rule_rows(db: &Connection, market: &str) -> Result<Option<Vec<Value>>> {
     let mut rules = Vec::new();
-    let mut ranking = HashMap::new();
-    {
-        let mut stmt =
-            tx.prepare("SELECT * FROM review_rules WHERE market=? ORDER BY created,id")?;
-        let names = stmt
-            .column_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let mut rows = stmt.query([market])?;
-        while let Some(row) = rows.next()? {
-            let mut rule = Map::new();
-            for (i, key) in names.iter().enumerate() {
-                let Some(v) = rule_value(row.get_ref(i)?) else {
-                    return Ok(None);
-                };
-                rule.insert(key.clone(), v);
-            }
-            let Some(active) = rule.get("active").and_then(Value::as_i64) else {
+    let mut stmt = db.prepare("SELECT * FROM review_rules WHERE market=? ORDER BY created,id")?;
+    let names = stmt
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let mut rows = stmt.query([market])?;
+    while let Some(row) = rows.next()? {
+        let mut rule = Map::new();
+        for (i, key) in names.iter().enumerate() {
+            let Some(v) = rule_value(row.get_ref(i)?) else {
                 return Ok(None);
             };
-            rule.insert("active".into(), Value::Bool(active != 0));
-            let (Some(id), Some(title)) = (
-                rule.get("id").and_then(Value::as_str),
-                rule.get("title").and_then(Value::as_str),
-            ) else {
-                return Ok(None);
-            };
-            ranking.insert(
-                id.to_owned(),
-                Rule {
-                    title: title.to_owned(),
-                    count: 0,
-                    previous: 0,
-                },
-            );
-            rules.push(Value::Object(rule));
+            rule.insert(key.clone(), v);
         }
+        let Some(active) = rule.get("active").and_then(Value::as_i64) else {
+            return Ok(None);
+        };
+        rule.insert("active".into(), Value::Bool(active != 0));
+        rules.push(Value::Object(rule));
+    }
+    Ok(Some(rules))
+}
+
+pub fn list_rules(path: &Path, market: &str, active: Option<bool>) -> Result<Option<Value>> {
+    Ok(rule_rows(&reader(path)?, market)?.map(|mut rules| {
+        rules.retain(|r| active.is_none_or(|a| r["active"].as_bool() == Some(a)));
+        Value::Array(rules)
+    }))
+}
+
+pub enum SaveRule {
+    Add { created: f64 },
+    Update { active: bool, revision: i64 },
+}
+
+pub enum RuleResult {
+    Saved(Value),
+    Invalid(u16, &'static str),
+    Legacy,
+}
+
+pub fn save_rule(
+    path: &Path,
+    market: &str,
+    id: &str,
+    title: &str,
+    change: SaveRule,
+) -> Result<RuleResult> {
+    let mut db = crate::open_wal(path)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(rules) = rule_rows(&tx, market)? else {
+        return Ok(RuleResult::Legacy);
+    };
+    let saved = match change {
+        SaveRule::Add { created } => {
+            if rules.iter().any(|r| r["title"] == title) {
+                return Ok(RuleResult::Invalid(409, "已有同名纪律，可在管理中重新启用"));
+            }
+            if rules.len() >= 100 {
+                return Ok(RuleResult::Invalid(422, "每个市场最多保存 100 条纪律"));
+            }
+            tx.execute(
+                "INSERT INTO review_rules VALUES(?,?,?,1,1,?)",
+                rusqlite::params![id, market, title, created],
+            )?;
+            json!({"id":id,"market":market,"title":title,"active":true,"revision":1,"created":created})
+        }
+        SaveRule::Update { active, revision } => {
+            let Some(old) = rules.iter().find(|r| r["id"] == id) else {
+                return Ok(RuleResult::Invalid(404, "纪律不存在"));
+            };
+            if old["revision"] != revision {
+                return Ok(RuleResult::Invalid(
+                    409,
+                    "这条记录已在其他页面更新。当前草稿已保留，请重新读取后核对。",
+                ));
+            }
+            if rules.iter().any(|r| r["title"] == title && r["id"] != id) {
+                return Ok(RuleResult::Invalid(409, "已有同名纪律"));
+            }
+            tx.execute(
+                "UPDATE review_rules SET title=?,active=?,revision=revision+1 WHERE id=?",
+                rusqlite::params![title, active, id],
+            )?;
+            let saved =
+                rule_rows(&tx, market)?.and_then(|rows| rows.into_iter().find(|r| r["id"] == id));
+            let Some(saved) = saved else {
+                return Ok(RuleResult::Legacy);
+            };
+            saved
+        }
+    };
+    tx.commit()?;
+    Ok(RuleResult::Saved(saved))
+}
+
+// None denotes an old representation that the caller can decode using its
+// SQLite adapter. A missing day is represented by a JSON null response.
+pub fn day_page(
+    path: &Path,
+    market: &str,
+    start: &str,
+    end: &str,
+    before: &str,
+    limit: usize,
+) -> Result<Option<Value>> {
+    let db = reader(path)?;
+    let mut stmt=db.prepare("SELECT value FROM review_days WHERE market=? AND day BETWEEN ? AND ? AND day<? ORDER BY day DESC LIMIT ?")?;
+    let mut rows = stmt.query(rusqlite::params![market, start, end, before, limit + 1])?;
+    let mut items = Vec::new();
+    let mut cursor = Value::Null;
+    while let Some(row) = rows.next()? {
+        if items.len() == limit {
+            let Some(day) = items.last().and_then(|v: &Value| v.get("day")) else {
+                return Ok(None);
+            };
+            cursor = day.clone();
+            break;
+        }
+        let Some(record) = read_json(row.get_ref(0)?).and_then(annotate) else {
+            return Ok(None);
+        };
+        items.push(record);
+    }
+    Ok(Some(json!({"items":items,"next_before":cursor})))
+}
+
+pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Value>> {
+    let mut db = reader(path)?;
+    let tx = db.transaction()?;
+    let Some(rules) = rule_rows(&tx, market)? else {
+        return Ok(None);
+    };
+    let mut ranking = HashMap::new();
+    for rule in &rules {
+        let (Some(id), Some(title)) = (rule["id"].as_str(), rule["title"].as_str()) else {
+            return Ok(None);
+        };
+        ranking.insert(
+            id.to_owned(),
+            Rule {
+                title: title.to_owned(),
+                count: 0,
+                previous: 0,
+            },
+        );
     }
     let mut previous_weekly = Value::Null;
     let mut weekly = json!({"market":market,"week":w.start,"revision":0,"focus_rule_id":"","focus_title":"","action":"","summary":""});
