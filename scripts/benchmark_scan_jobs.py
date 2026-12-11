@@ -166,9 +166,10 @@ def run_job(directory, mode, reader, verify):
         if mode == 'prior-macd':
             stack.enter_context(patch.object(indicators, 'native_macd', None))
         if mode in SESSION_MODES:
-            if market.scan_calendar._native_annotate is None or market.scan_calendar.native_session_fields is None:
+            if not (getattr(market.scan_calendar, 'market_annotate', None) or getattr(market.scan_calendar, '_native_annotate', None)) or market.scan_calendar.native_session_fields is None:
                 raise RuntimeError('missing Rust session routines')
-            stack.enter_context(patch.object(market.scan_calendar, '_annotate_python', side_effect=AssertionError('unexpected calendar fallback')))
+            if hasattr(market.scan_calendar, '_annotate_python'):
+                stack.enter_context(patch.object(market.scan_calendar, '_annotate_python', side_effect=AssertionError('unexpected calendar fallback')))
             if hasattr(market, '_python_session_fields'):
                 stack.enter_context(patch.object(market, '_python_session_fields', side_effect=AssertionError('unexpected timezone fallback')))
         if mode == 'reader':

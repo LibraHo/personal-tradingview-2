@@ -2,7 +2,9 @@ import json
 import unittest
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from unittest.mock import patch
+import importlib.util
+from pathlib import Path
+import os
 
 from app import main, scan_calendar as calendar
 
@@ -14,6 +16,13 @@ except ImportError:
 
 @unittest.skipUnless(annotate_bars, 'Rust session routines required')
 class NativeCalendarTests(unittest.TestCase):
+    def setUp(self):
+        root=os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not root:self.skipTest('requires frozen scan calendar')
+        spec=importlib.util.spec_from_file_location('_v1_sessions',Path(root)/'app/scan_calendar.py')
+        self.old=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.old)
+
     def test_regular_sessions_against_zoneinfo(self):
         for us,zone in [(True,'America/New_York'),(False,'Asia/Shanghai')]:
             tz = ZoneInfo(zone)
@@ -36,16 +45,14 @@ class NativeCalendarTests(unittest.TestCase):
                             bars = [dict(time=t,bar_label=label,fields={'x':1}) for t in stamps]
                             now = stamps[len(stamps)//2]
                             with self.subTest(zone=zone,date=date,period=period,kind=kind,label=label):
-                                with patch.object(calendar,'_native_annotate',None):
-                                    try:
-                                        reference = calendar.annotate(bars,symbol,period,days,now)
-                                    except ValueError as exc:
-                                        with self.assertRaises(ValueError) as error:
-                                            annotate_bars(bars,us,period,days,now)
-                                        self.assertEqual(str(error.exception),str(exc))
-                                        continue
-                                with patch.object(calendar,'_native_annotate',annotate_bars):
-                                    actual = calendar.annotate(bars,symbol,period,days,now)
+                                try:
+                                    reference=self.old.annotate(bars,symbol,period,days,now)
+                                except ValueError as exc:
+                                    with self.assertRaises(ValueError) as error:
+                                        calendar.annotate(bars,symbol,period,days,now)
+                                    self.assertEqual(str(error.exception),str(exc))
+                                    continue
+                                actual=calendar.annotate(bars,symbol,period,days,now)
                                 self.assertEqual(json.dumps(actual), json.dumps(reference))
                                 self.assertTrue(all('open_time' not in b for b in bars))
 
@@ -56,9 +63,31 @@ class NativeCalendarTests(unittest.TestCase):
         bars = [dict(time=t,bar_label='start') for t in stamps]
         days = {'2026-11-27':'MORNING','2026-11-30':'WHOLE'}
         for period in ['5m','1w','1mo']:
-            expected = calendar._annotate_python(bars,'US.TEST',period,days,stamps[-1])
+            expected = self.old.annotate(bars,'US.TEST',period,days,stamps[-1])
             actual = annotate_bars(bars,True,period,days,stamps[-1])
             self.assertEqual(json.dumps(actual),json.dumps(expected))
         self.assertIsNone(annotate_bars([{'time':stamps[-1]+.5}],True,'1m',days,stamps[-1]))
         with self.assertRaisesRegex(ValueError,'周期交易日历缺失'):
             annotate_bars(bars,True,'1w',{},stamps[-1])
+
+    def test_fractional_bars_lunch_half_days_and_special_periods(self):
+        from collections import UserDict
+        def observed(fn,*args):
+            try:return fn(*args)
+            except Exception as exc:return type(exc).__name__,str(exc)
+        for symbol,zone in [('US.TEST','America/New_York'),('SH.600000','Asia/Shanghai')]:
+            midnight=datetime(2025,3,10,tzinfo=ZoneInfo(zone)).timestamp()
+            stamps=[midnight+m*60+0.375 for m in (400,570,571,689,690,750,780,781,850,959,960,1220)]
+            for kind in ('WHOLE','MORNING','CLOSED'):
+                days=UserDict({'2025-03-10':kind,'2025-03-11':'WHOLE'})
+                for p in ('5m','240m','90m','0m','bad','1w','1mo'):
+                    for label in ('start','end'):
+                        rows=tuple(UserDict(time=t,bar_label=label) for t in stamps)
+                        args=(rows,symbol,p,days,stamps[-1])
+                        self.assertEqual(observed(calendar.annotate,*args),observed(self.old.annotate,*args))
+                    for t in stamps:
+                        args=(symbol,p,days,t)
+                        self.assertEqual(observed(calendar.latest_intraday_close,*args),observed(self.old.latest_intraday_close,*args))
+                for t in stamps:
+                    args=(symbol,days,t)
+                    self.assertEqual(observed(calendar.expected_day,*args),observed(self.old.expected_day,*args))

@@ -43,7 +43,7 @@ cargo build --manifest-path native/cache/Cargo.toml --release --locked
 python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
 ```
 
-单独验证 HTTP 读取时，先初始化 V2 数据库，在两个进程中设置同一绝对路径的 DB_PATH 和同一 NAS_MARKET_CACHE_PORT（例如 3101）。运行上面构建的 Rust 程序，再启动看盘服务。取消端口变量后，近期读取也走进程内路径。设置 NAS_MARKET_RUST_HISTORY=0、NAS_MARKET_RUST_SESSIONS=0 后重启，可分别对照 Python 读取和时段实现。
+单独验证 HTTP 读取时，先初始化 V2 数据库，在两个进程中设置同一绝对路径的 DB_PATH 和同一 NAS_MARKET_CACHE_PORT（例如 3101）。运行上面构建的 Rust 程序，再启动看盘服务。取消端口变量后，近期读取也走进程内路径。设置 NAS_MARKET_RUST_HISTORY=0 后重启可对照 SQLite 读取。时段标注直接使用 Rust，冻结的 V1 提供独立的对照实现。
 
 ## 验收
 
