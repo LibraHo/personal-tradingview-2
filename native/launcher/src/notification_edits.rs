@@ -108,28 +108,6 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Input> {
     Some(input)
 }
 
-fn ordinary_url(url: &str) -> bool {
-    // Other URL spellings (including IPv6 literals, userinfo and invalid ports)
-    // are checked by the original URL parser before any settings are changed.
-    let Some((scheme, tail)) = url.split_once("://") else {
-        return false;
-    };
-    let authority = tail.split(['/', '?']).next().unwrap_or("");
-    let (host, port) = authority
-        .split_once(':')
-        .map_or((authority, None), |(h, p)| (h, Some(p)));
-    matches!(scheme, "https" | "http")
-        && !host.is_empty()
-        && host
-            .bytes()
-            .all(|v| v.is_ascii_alphanumeric() || matches!(v, b'-' | b'.'))
-        && port.is_none_or(|p| {
-            !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) && p.parse::<u16>().is_ok()
-        })
-        && url.len() <= 4096
-        && url.bytes().all(|c| (33..=126).contains(&c) && c != b'#')
-}
-
 pub(super) fn save(
     db: &Connection,
     id: Option<&str>,
@@ -201,8 +179,8 @@ pub(super) fn save(
         .url
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| old_secret.url.clone());
-    if !ordinary_url(&url) {
-        return Ok(None);
+    if !nas_market_trading::destination::webhook(&url) {
+        return invalid(nas_market_trading::destination::INVALID_WEBHOOK);
     }
     let explicit_headers = input.headers.is_some();
     let headers = input.headers.unwrap_or(old_secret.headers);

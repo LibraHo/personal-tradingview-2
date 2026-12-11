@@ -1,5 +1,6 @@
 //! The TLS trading gateway's local operator credentials. Broker credentials are separate.
 pub mod chart_proxy;
+pub mod destination;
 pub mod gateway;
 pub mod login_input;
 #[cfg(unix)]

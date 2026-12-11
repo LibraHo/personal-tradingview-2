@@ -1,3 +1,4 @@
+mod agent_settings;
 mod alpaca;
 mod alpaca_reference;
 mod analysis_archive;
@@ -575,6 +576,26 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
     module.add_function(wrap_pyfunction!(
         monitor_notice::monitor_start_message,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        agent_settings::operator_webhook_url,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        agent_settings::agent_setting_read,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        agent_settings::agent_setting_save,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        agent_settings::agent_server_config,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        agent_settings::agent_active_config,
         module
     )?)?;
     module.add_class::<scan_cache_coverage::ScanCacheCoverage>()?;

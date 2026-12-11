@@ -227,3 +227,23 @@ class NotificationMessageParity(unittest.TestCase):
                                 monitor['session_windows']=windows
                                 with self.subTest(date=date,tz=tz,scope=scope,mode=mode):
                                     self.assertEqual(notifications.start_message(monitor),old.start_message(monitor))
+
+    def test_operator_destinations_against_installed_url_parser(self):
+        import urllib.parse
+        from nasmarket_scan_native import operator_webhook_url
+        for base in ('http://', 'HTTPS://', 'http:/', 'https:\n//'):
+            for host in ('example.invalid','localhost','','@host',':@host','u@host','@u@host',
+                         '[::1]','[127.0.0.1]','[fe80::1%25eth0]','[vA.local]','[vA.]','x[::1]',
+                         '[::1]trailing','[::1','x]','local host','host＠example','例子.example'):
+                for port in ('',':',':00065535',':65536',':+42',':foo'):
+                    for tail in ('','/path','?x=y','#','#x','/%2f#'):
+                        url=base+host+port+tail
+                        try:
+                            parsed=urllib.parse.urlsplit(url)
+                            valid=(parsed.scheme in ('http','https') and bool(parsed.hostname)
+                                   and not (parsed.username or parsed.password or parsed.fragment))
+                            _=parsed.port
+                            valid=bool(valid and url.isascii() and all(33<=ord(c)<=126 for c in url))
+                        except ValueError:
+                            valid=False
+                        self.assertEqual(operator_webhook_url(url),valid,url)

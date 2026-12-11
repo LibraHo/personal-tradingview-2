@@ -1,7 +1,7 @@
 """Durable, channel-independent delivery of scanner events. No market subscriptions."""
 import asyncio
 from .entry_urls import event_chart_url
-from nasmarket_scan_native import monitor_start_message, notification_message
+from nasmarket_scan_native import monitor_start_message, notification_message, operator_webhook_url
 import json
 import logging
 import os
@@ -290,14 +290,7 @@ class Notifications:
             old_credentials = json.loads(previous['secret']) if previous else {'url':'','headers':{}}
             url = body.get('url') or old_credentials['url']
             headers = body.get('headers') if body.get('headers') is not None else old_credentials['headers']
-            try:
-                parsed = urllib.parse.urlsplit(url)
-                valid = parsed.scheme in ('https','http') and parsed.hostname and not (parsed.username or parsed.password or parsed.fragment)
-                _ = parsed.port
-                valid = valid and url.isascii() and not any(ord(c)<33 or ord(c)>126 for c in url)
-            except (ValueError, TypeError):
-                valid = False
-            if not valid or len(url)>4096:
+            if not operator_webhook_url(url):
                 raise ValueError('请填写有效的 HTTP 或 HTTPS 请求地址；中文参数需 URL 编码')
             if (not isinstance(headers,dict) or len(headers)>20 or any(
                     not re.fullmatch(r'[A-Za-z0-9-]{1,80}',k) or not isinstance(v,str) or len(v)>4096
