@@ -1,3 +1,4 @@
+mod alpaca;
 mod analysis_archive;
 mod analysis_jobs;
 mod analysis_levels;
@@ -450,6 +451,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(trading_presets::trade_presets, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_forward, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_review_day, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca::alpaca_bucket, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca::alpaca_snapshots, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca::alpaca_pages, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca::alpaca_aggregate, module)?)?;
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;

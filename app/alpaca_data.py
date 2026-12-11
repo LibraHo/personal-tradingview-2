@@ -11,7 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from .market_data import finite_number, normalize_bar
+from nasmarket_scan_native import alpaca_aggregate, alpaca_bucket, alpaca_pages, alpaca_snapshots
 
 
 ET = ZoneInfo('America/New_York')
@@ -49,31 +49,7 @@ def period_start(day, period):
 
 
 def bucket_time(stamp, period, mode, sessions, overnight_feed):
-    day = stamp.date()
-    wall = stamp.time()
-    night = wall >= time(20) or wall < time(4)
-    if night != overnight_feed:
-        return None
-    session_day = day + timedelta(days=1) if wall >= time(20) else day
-    hours = sessions.get(session_day)
-    if not hours:
-        return None
-    opening, closing = hours
-    if opening <= wall < closing:
-        anchor = datetime.combine(day, opening, ET)
-    elif mode == 'regular':
-        return None
-    elif night:
-        prior = day if wall >= time(20) else day - timedelta(days=1)
-        anchor = datetime.combine(prior, time(20), ET)
-    else:
-        anchor = datetime.combine(day, time(4) if wall < opening else closing, ET)
-    if period in LONG:
-        first = period_start(day, period)
-        return int(datetime.combine(first, time.min, ET).timestamp())
-    seconds = PERIOD_MINUTES[period] * 60
-    start = int(anchor.timestamp())
-    return start + (int(stamp.timestamp()) - start) // seconds * seconds
+    return alpaca_bucket(stamp, period, mode, sessions, overnight_feed, ET)
 
 
 class AlpacaData:
@@ -145,30 +121,7 @@ class AlpacaData:
         return days
 
     def _bars(self, code, start, end, minutes, basis, feed):
-        params = {'symbols': code, 'start': start.isoformat(), 'end': end.isoformat(), 'timeframe': f'{minutes}Min',
-                  'feed': feed, 'adjustment': ADJUST[basis], 'limit': 10000, 'sort': 'asc'}
-        tokens = set()
-        last_time = None
-        while True:
-            response = self._get(self.data_url, '/v2/stocks/bars', params)
-            bars = response['bars'] or {}
-            if not isinstance(bars, dict) or set(bars) - {code}:
-                raise ValueError('Alpaca K 线响应证券不符')
-            for row in bars.get(code, []):
-                stamp = local_time(row['t'])
-                if last_time is not None and stamp <= last_time:
-                    raise ValueError('Alpaca K 线时间重复或乱序')
-                if not start <= stamp <= end:
-                    raise ValueError('Alpaca K 线超出请求范围')
-                last_time = stamp
-                yield stamp, row
-            token = response.get('next_page_token')
-            if not token:
-                return
-            if token in tokens:
-                raise ValueError('Alpaca 返回了重复的分页令牌')
-            tokens.add(token)
-            params['page_token'] = token
+        return alpaca_pages(self, code, start, end, minutes, basis, feed, local_time)
 
     def fetch_bars(self, key, days, end_date, adjustment):
         symbol, period, mode = key
@@ -188,51 +141,14 @@ class AlpacaData:
             return []
         sessions = self._sessions(start_day, end.date() + timedelta(days=int(mode == 'all')))
         minutes = min(30, PERIOD_MINUTES.get(period, 30))
-        candles = {}
-        feeds = (self.feed, 'boats') if mode == 'all' else (self.feed,)
-        for feed in feeds:
-            for stamp, row in self._bars(code, start, end, minutes, adjustment, feed):
-                bucket = bucket_time(stamp, period, mode, sessions, feed == 'boats')
-                if bucket is None:
-                    continue
-                incoming = normalize_bar({'time':bucket, 'open':row['o'], 'high':row['h'], 'low':row['l'],
-                                          'close':row['c'], 'volume':row.get('v')})
-                current = candles.get(bucket)
-                if current is None:
-                    candles[bucket] = incoming
-                else:
-                    current['high'] = max(current['high'], incoming['high'])
-                    current['low'] = min(current['low'], incoming['low'])
-                    current['close'] = incoming['close']
-                    a, b = current['volume'], incoming['volume']
-                    current['volume'] = None if a is None or b is None else a + b
-        return [candles[t] for t in sorted(candles)]
+        return alpaca_aggregate(self, code, period, mode, start, end, minutes, adjustment, sessions, ET)
 
     def snapshots(self, symbols):
         if not symbols:
             return [], False
         codes = {ticker(symbol): symbol for symbol in symbols}
         data = self._get(self.data_url, '/v2/stocks/snapshots', {'symbols':','.join(codes), 'feed':self.feed})
-        result = []
-        for code, snapshot in data.items():
-            if code not in codes:
-                raise ValueError('Alpaca 报价返回了未请求的证券')
-            trade = snapshot.get('latestTrade') or {}
-            stamp = local_time(trade['t']) if trade.get('t') else None
-            price = finite_number(trade.get('p')) if trade.get('u') not in ('incorrect','canceled') else None
-            closes = []
-            for name in ('dailyBar', 'prevDailyBar'):
-                bar = snapshot.get(name) or {}
-                close = finite_number(bar.get('c'))
-                if stamp and close and bar.get('t'):
-                    day = local_time(bar['t']).date()
-                    if day < stamp.date():
-                        closes.append((day, close))
-            previous = max(closes)[1] if closes else None
-            result.append({'symbol':codes[code], 'price':price,
-                           'change_percent':100*(price / previous - 1) if price is not None and previous else None,
-                           'update_time':stamp.isoformat() if stamp else None})
-        return result, False
+        return alpaca_snapshots(data, codes, local_time), False
 
     def _directory(self):
         today = datetime.now(ET).date()

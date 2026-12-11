@@ -51,6 +51,22 @@ fn field_name(name: &Bound<'_, PyAny>) -> PyResult<bool> {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_'))
 }
 
+pub(super) const PRICE_FIELDS: [&str; 4] = ["open", "high", "low", "close"];
+
+pub(super) fn prices<'py>(
+    mut field: impl FnMut(usize) -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<[f64; 4]> {
+    let mut values = [0.; 4];
+    for (i, price) in values.iter_mut().enumerate() {
+        *price = number(&field(i)?)?;
+    }
+    if values.iter().all(|v| v.is_finite()) {
+        Ok(values)
+    } else {
+        Err(PyValueError::new_err("行情源返回了无效 OHLC 价格"))
+    }
+}
+
 #[pyfunction]
 pub fn normalize_bar<'py>(
     py: Python<'py>,
@@ -60,14 +76,9 @@ pub fn normalize_bar<'py>(
     chips: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let bar = PyDict::new(py);
-    let mut finite = true;
-    for field in ["open", "high", "low", "close"] {
-        let v = number(&row.as_any().get_item(field)?)?;
-        finite &= v.is_finite();
-        bar.set_item(field, v)?;
-    }
-    if !finite {
-        return Err(PyValueError::new_err("行情源返回了无效 OHLC 价格"));
+    let values = prices(|i| row.as_any().get_item(PRICE_FIELDS[i]))?;
+    for (field, price) in PRICE_FIELDS.into_iter().zip(values) {
+        bar.set_item(field, price)?;
     }
     let stamp = row.as_any().get_item("time")?;
     if !stamp.is_instance_of::<PyInt>() || !stamp.gt(0)? || !stamp.lt(10_000_000_000_i64)? {
