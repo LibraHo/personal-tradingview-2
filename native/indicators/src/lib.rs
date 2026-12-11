@@ -4,6 +4,9 @@ pub mod directional;
 pub mod extra;
 #[cfg(target_arch = "wasm32")]
 mod extra_browser;
+pub mod formula;
+#[cfg(target_arch = "wasm32")]
+mod formula_browser;
 
 #[derive(Clone, Copy)]
 pub enum EmaFormula {

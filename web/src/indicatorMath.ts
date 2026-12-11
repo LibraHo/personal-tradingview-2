@@ -4,6 +4,12 @@ import wasm from './wasm/indicators.wasm?url&inline';
 type Series = (number | null)[];
 interface Engine {
   memory: WebAssembly.Memory;
+  formula_text(size: number): number;
+  formula_compile(): number;
+  formula_bars(size: number): number;
+  formula_run(): number;
+  formula_error_len(): number;
+  formula_error_ptr(): number;
   reserve_points(count: number): number;
   calculate_bollinger(period: number, multiplier: number): number;
   calculate_macd(fast: number, slow: number, signal: number): number;
@@ -15,7 +21,7 @@ interface Engine {
 
 let engine: Engine | undefined;
 
-function instance(): Engine {
+export function indicatorEngine(): Engine {
   if (!engine) {
     engine = new WebAssembly.Instance(compileInlineWasm(wasm)).exports as unknown as Engine;
   }
@@ -34,7 +40,7 @@ function writeSeries(engine: Engine, values: Series) {
 
 function calculate(values: Series, period: number, operation: number): Series {
   if (!values.length) return [];
-  const engine = instance();
+  const engine = indicatorEngine();
   const pointer = writeSeries(engine, values);
   engine.calculate(operation, period);
   // Calculation can grow WASM memory, invalidating the input view.
@@ -63,7 +69,7 @@ export function directional(bars: Ohlcv[], dmi: boolean, period: number, multipl
 }
 
 function barLines(bars: Ohlcv[], names: string[], run: (wasm: Engine) => number) {
-  const wasm = instance();
+  const wasm = indicatorEngine();
   const address = wasm.reserve_bars(bars.length);
   const input = new Float64Array(wasm.memory.buffer, address, bars.length * 4);
   bars.forEach((bar, i) => {
@@ -77,7 +83,7 @@ function barLines(bars: Ohlcv[], names: string[], run: (wasm: Engine) => number)
 }
 
 export function bollinger(values: Series, period: number, scale: number) {
-  const wasm = instance();
+  const wasm = indicatorEngine();
   writeSeries(wasm, values);
   return unpackLines(wasm, wasm.calculate_bollinger(period, scale), values.length, ['mid', 'upper', 'lower']);
 }
@@ -91,7 +97,7 @@ function unpackLines(wasm: Engine, result: number, length: number, names: string
 }
 
 export function macd(values: Series, fast: number, slow: number, signalPeriod: number) {
-  const wasm = instance();
+  const wasm = indicatorEngine();
   writeSeries(wasm, values);
   const pointer = wasm.calculate_macd(fast, slow, signalPeriod);
   const view = new Float64Array(wasm.memory.buffer, pointer, values.length * 3);

@@ -58,7 +58,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 用户能力 | V1 → V2 基线模块 | 关键验收 | 当前实现 |
 |---|---|---|---|
 | 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 | 主图的蜡烛、指标绘制与部分交互已接入 Rust；报价快照走 Rust。自选组、标的编辑、美股和 A 股的主图恢复、旧版分组和窗格读取已接入 Rust/WASM。本地证券目录的结果排序和去重走 Rust。输入框的本地匹配与选股判定由 Rust/WASM 处理，多图页面、远端请求和目录刷新仍由原界面与服务组织。 |
-| 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 指标说明页已使用独立 Rust/WASM 状态与 DOM 入口，说明正文和搜索在主图内共用。共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、RSI、ATR、DMI、布林带、九转、AROON 及 11 个 OHLCV 指标走 Rust。公式编辑器与受限 Python 执行仍在原入口。 |
+| 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 指标说明页已使用独立 Rust/WASM 状态与 DOM 入口，说明正文和搜索在主图内共用。共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、RSI、ATR、DMI、布林带、九转、AROON 及 11 个 OHLCV 指标走 Rust。自定义 OHLCV 公式的解析、错误检查与序列求值已从 TypeScript 移入 Rust。编辑界面与受限 Python 执行仍在原入口。 |
 | 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 | 命中、吸附、测量与拖动的几何运算已接入 Rust。盘面分析的 K 线分型、波段端点、缠论参考笔、支撑压力、震荡区间与成交密集带候选走 Rust。工作区与画线修订号在同一 Rust SQLite 事务中读写。画线编辑、数据格式校验及令牌鉴权仍由原接口处理。 |
 | 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 | 规范 K 线读写、UTC 校验、交易时段、未来时间网格和美股 2/4 小时聚合已接入 Rust。历史补齐与行情源调度仍在 Python。 |
 | 板块、市场雷达、涨跌停、资金流 | radar、market_analytics、market_flow、capital_flow | 路由、排序、来源和权限不足 | 官方资金流字段、成交分类及分钟和日 VWAP 已接入 Rust。日历和行情请求、SQLite 事务、雷达、板块与涨跌停仍由 Python 服务管理。 |
@@ -273,3 +273,7 @@ ATR 的真实波幅、两条止损带，以及 DMI 的正负方向线与 ADX，�
 ### 工作区和画线的一致性
 
 浏览器保存工作区、增删改画线和切换显隐都使用 Rust SQLite 事务。读取在同一快照获取工作区与修订号，写入先获取写锁，再校验修订号、合并冲突并同时提交两行。旧版绘图记录的清洗和 HTTP 鉴权沿用原入口。固定 V1 回放对照 HTTP 响应以及数据库原文；并发测试核对两个相同修订的写入只有一个成功，故障测试在第二行触发 SQLite 错误后核对第一行也已回滚。
+
+### 自定义公式
+
+自定义公式编辑时的语法检查和看盘时的逐根求值均使用 Rust/WASM。支持 OHLCV 字段及别名、四则运算、括号、SMA、EMA、REF、HHV、LLV、ABS、MAX、MIN；界面保留原先的 240 个 UTF-16 代码单元上限。用冻结 V1 的 TypeScript 程序验证 4,212 组输入与结果，逐项比较解析错误、求值错误、空值和浮点结果。同一套样本的 V1 摘要进入持续集成。独立的受限 Python 指标执行器另行迁移。
