@@ -1417,16 +1417,7 @@ function SecureChart(){
  return auth?<App onSessionEnd={()=>{setChartCsrf('');setAuth(false)}}/>:<TradeTerminal onAuthenticated={token=>{setChartCsrf(token);setAuth(true)}}/>;
 }
 function Entry(){
- const query=new URLSearchParams(location.search);
  const path=location.pathname.replace(/\/$/,'');
- const protectedLink=path==='/trade'||(path==='/chart'&&(query.has('intent')||query.get('view')==='api'||
-  ['notifications','connection','agents','cache'].includes(query.get('settings')||'')));
- if(protectedLink&&document.documentElement.dataset.marketEntry==='public'){
-  const target=new URL(path+location.search,tradingOrigin);
-  return <main className="trade-login"><section><h2>打开安全入口</h2>{target.origin===location.origin?
-   <p>这个地址的请求到达了只读行情服务。请将安全入口转发到 NAS 的 HTTPS 交易网关，或配置独立的 PUBLIC_TRADING_URL。</p>:
-   <a href={target.href}>继续到 HTTPS {target.host}</a>}<p><a href="/">返回行情</a></p></section></main>;
- }
  return path==='/trade'?<TradeTerminal/>:secureChart?<SecureChart/>:<App/>;
 }
 createRoot(document.getElementById('root')!).render(<ThemeProvider><Entry/></ThemeProvider>);

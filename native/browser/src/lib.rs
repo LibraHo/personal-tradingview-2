@@ -139,6 +139,7 @@ mod flow;
 mod flow_view;
 mod guide;
 
+mod entry;
 mod guide_text;
 mod js_text;
 mod security_search;

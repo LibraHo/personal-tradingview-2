@@ -70,7 +70,7 @@ def serve(path,theme):
         try:yield f'http://127.0.0.1:{server.server_port}',requests
         finally:server.shutdown();thread.join()
 
-async def capture(socket,width,url,theme):
+async def capture(socket,width,url,theme,replay=REPLAY):
     async with websockets.connect(socket,max_size=8*1024*1024) as ws:
         seq=0
         async def send(method,params):
@@ -84,19 +84,26 @@ async def capture(socket,width,url,theme):
         await send('Page.enable',{})
         await send('Page.navigate',{'url':url})
         while json.loads(await ws.recv()).get('method')!='Page.loadEventFired':pass
-        value=await send('Runtime.evaluate',dict(expression=REPLAY.replace('EXPECTED_THEME',json.dumps(theme)),awaitPromise=True,returnByValue=True,userGesture=True))
+        value=await send('Runtime.evaluate',dict(expression=replay.replace('EXPECTED_THEME',json.dumps(theme)),awaitPromise=True,returnByValue=True,userGesture=True))
         if 'exceptionDetails' in value:raise RuntimeError(value['exceptionDetails'])
         return value['result']['value']
 
-def run(path,width,route,theme,migrated):
-    with serve(path,theme) as (origin,requests), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+def inspect_page(url,width,theme,replay=REPLAY,ignore_test_certificate=False):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         chrome=shutil.which('chromium') or shutil.which('google-chrome')
+        flags=['--ignore-certificate-errors'] if ignore_test_certificate else []
         with process([chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--no-proxy-server',
-                      '--disable-background-networking','--user-data-dir='+profile,'--remote-debugging-port=0','about:blank']) as child:
+                      '--disable-background-networking','--user-data-dir='+profile,'--remote-debugging-port=0',*flags,'about:blank']) as child:
             port=wait_until(lambda:(Path(profile)/'DevToolsActivePort').read_text().splitlines()[0],child)
-            with urlopen(f'http://127.0.0.1:{port}/json/list',timeout=4) as reply:
-                socket=next(tab['webSocketDebuggerUrl'] for tab in json.load(reply) if tab['type']=='page')
-            result=asyncio.run(asyncio.wait_for(capture(socket,width,origin+route+'?view=indicator-guide#MACD',theme),60))
+            def page_socket():
+                with urlopen(f'http://127.0.0.1:{port}/json/list',timeout=4) as reply:
+                    return [tab['webSocketDebuggerUrl'] for tab in json.load(reply) if tab['type']=='page'][0]
+            socket=wait_until(page_socket,child)
+            return asyncio.run(asyncio.wait_for(capture(socket,width,url,theme,replay),60))
+
+def run(path,width,route,theme,migrated):
+    with serve(path,theme) as (origin,requests):
+        result=inspect_page(origin+route+'?view=indicator-guide#MACD',width,theme)
         if migrated:
             assert not any('/main-' in r and r.endswith('.js') for r in requests),requests
         api=set(r for r in requests if r.startswith('/api/'))
