@@ -58,25 +58,22 @@ struct Ticks {
     times: Vec<f64>,
     weights: Vec<u8>,
 }
-impl Ticks {
-    fn fill(&mut self, mut previous: Option<f64>) {
-        let first = previous.is_none();
-        let mut total = 0.0;
-        self.weights.clear();
-        for &t in &self.times {
-            self.weights.push(previous.map_or(0, |p| weight(p, t)));
-            if first {
-                // In V1 timestamp zero is a falsy previous timestamp.
-                if let Some(p) = previous.filter(|p| *p != 0.0) {
-                    total += t - p;
-                }
+pub(crate) fn fill_weights(mut previous: Option<f64>, times: &[f64], weights: &mut [u8]) {
+    let first = previous.is_none();
+    let mut total = 0.0;
+    for (&t, out) in times.iter().zip(weights.iter_mut()) {
+        *out = previous.map_or(0, |p| weight(p, t));
+        if first {
+            // In V1 timestamp zero is a falsy previous timestamp.
+            if let Some(p) = previous.filter(|p| *p != 0.0) {
+                total += t - p;
             }
-            previous = Some(t);
         }
-        if first && self.times.len() > 1 {
-            let t = self.times[0];
-            self.weights[0] = weight(t - (total / (self.times.len() - 1) as f64).ceil(), t);
-        }
+        previous = Some(t);
+    }
+    if first && times.len() > 1 {
+        let t = times[0];
+        weights[0] = weight(t - (total / (times.len() - 1) as f64).ceil(), t);
     }
 }
 
@@ -91,7 +88,8 @@ pub extern "C" fn tick_times(count: usize) -> *mut f64 {
 #[no_mangle]
 pub extern "C" fn tick_weights(has_previous: bool, previous: f64) -> *const u8 {
     TICKS.with_borrow_mut(|s| {
-        s.fill(has_previous.then_some(previous));
+        s.weights.resize(s.times.len(), 0);
+        fill_weights(has_previous.then_some(previous), &s.times, &mut s.weights);
         s.weights.as_ptr()
     })
 }

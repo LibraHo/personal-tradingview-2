@@ -1,9 +1,10 @@
+import {installSlotUpdates,type TimeSlotEngine} from './timeSlotUpdates';
 import {installTimeCoordinates} from './timeCoordinates';
 import type {IChartApi,Time} from 'lightweight-charts';
 import {registerTimeline} from './chartViewport';
 
 type TimePoint<T>={time:T;originalTime:Time};
-type IndexEngine=Parameters<typeof installTimeCoordinates>[1] & {
+type IndexEngine=Parameters<typeof installTimeCoordinates>[1] & TimeSlotEngine & {
  memory:WebAssembly.Memory;
  timeline_resize(size:number):number;
  timeline_find(key:number,nearest:boolean):number;
@@ -21,11 +22,15 @@ export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,key
  const engine=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as IndexEngine;
  installTimeCoordinates(host,engine,dev);
  let points:TimePoint<T>[]=[];
- host[fields.update]=(next:TimePoint<T>[],changed:number)=>{
-  const start=Number.isInteger(changed)&&changed>=0&&changed<=points.length&&changed<=next.length?changed:0;
+ function fill(next:TimePoint<T>[],start:number){
   const ptr=engine.timeline_resize(next.length);
   const keys=new Float64Array(engine.memory.buffer,ptr,next.length);
   for(let i=start;i<next.length;i++)keys[i]=key(next[i].time);
+ }
+ installSlotUpdates(chart,engine,key,dev,(next,start)=>{if(next===points)fill(next,start)});
+ host[fields.update]=(next:TimePoint<T>[],changed:number)=>{
+  const start=Number.isInteger(changed)&&changed>=0&&changed<=points.length&&changed<=next.length?changed:0;
+  fill(next,start);
   points=next;
   update.call(host,next,changed);
  };

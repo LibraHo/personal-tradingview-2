@@ -178,6 +178,7 @@ mod projected;
 
 mod autoscale;
 mod timeline;
+mod time_merge;
 mod viewport;
 
 #[cfg(target_arch = "wasm32")]

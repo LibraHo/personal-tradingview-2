@@ -212,6 +212,17 @@ async function checkTimeline(module,geometry){
   ['append whitespace',i=>overlay[i].update({time:t(8)})],
   ['replace whitespace',i=>overlay[i].update({time:t(8),value:10})],
   ['historical correction',i=>main[i].update({time:t(2),value:17},true)],
+  ['overlap two histories',i=>overlay[i].setData([0,1,2,3,5,7,8,9].map(n=>({time:t(n),value:n+10})))],
+  ['pop shared and interior slots',i=>overlay[i].pop(6)],
+  ['insert after an interior removal',i=>main[i].update({time:t(6),value:16})],
+  ['replace entire history at identical times',i=>main[i].setData([0,2,5,6].map(n=>({time:t(n),value:n+8})))],
+  ['extension with a carried prefix',i=>main[i].setData([0,2,5,6,7,8,9].map(n=>({time:t(n),value:n+10})))],
+  ['shrink to a common prefix',i=>main[i].setData([0,2,5].map(n=>({time:t(n),value:n+11})))],
+  ['pop a fractional count',i=>main[i].pop(1.75)],
+  ['pop zero',i=>main[i].pop(0)],
+  ['pop through oldest shared time',i=>main[i].pop(99)],
+  ['pop from empty series',i=>main[i].pop()],
+  ['append after empty series',i=>main[i].update({time:t(4),value:11})],
   ['drop extra timestamps',i=>charts[i].removeSeries(overlay[i])],
   ['clear all points',i=>main[i].setData([])],
   ['business day originals',i=>main[i].setData([{time:{year:2024,month:1,day:3},value:4},
@@ -220,7 +231,12 @@ async function checkTimeline(module,geometry){
  ];
  try{
   for(const [name,change] of steps){
-   charts.forEach((_,i)=>change(i));
+   const changed=charts.map((_,i)=>change(i));
+   if(Array.isArray(changed[0])&&JSON.stringify(changed[0])!==JSON.stringify(changed[1]))throw Error('popped rows '+name);
+   for(let index=-1;index<=12;index++)for(const direction of [-1,0,1]){
+    const values=main.map(s=>s.dataByIndex(index,direction));
+    if(JSON.stringify(values[0])!==JSON.stringify(values[1]))throw Error('reindexed rows '+name+' '+index);
+   }
    scales.forEach(s=>s.setVisibleLogicalRange({from:-2,to:10}));
    await new Promise(resolve=>requestAnimationFrame(resolve));
    for(const index of [-10.5,-4,-1,0,1.25,2,7,9,10,12,1000000000]){
