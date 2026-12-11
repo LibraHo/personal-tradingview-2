@@ -150,6 +150,7 @@ mod watchlist;
 mod watch_quote;
 
 #[cfg(target_arch = "wasm32")]
+mod agent_panel;
 mod analytics_view;
 mod api_management;
 mod cache_panel;
