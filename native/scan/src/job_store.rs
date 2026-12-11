@@ -8,7 +8,7 @@ use pyo3::{
 };
 use std::path::PathBuf;
 
-fn cell(py: Python<'_>, value: Value) -> PyResult<Py<PyAny>> {
+pub(crate) fn cell(py: Python<'_>, value: Value) -> PyResult<Py<PyAny>> {
     match value {
         Value::Text(s) => s.into_py_any(py),
         Value::Null => Ok(py.None()),

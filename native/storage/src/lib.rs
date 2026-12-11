@@ -84,3 +84,5 @@ pub fn with_job_connection<T>(
     }
     action(&mut open_wal(path)?)
 }
+
+pub mod strategies;

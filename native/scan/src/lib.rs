@@ -10,6 +10,7 @@ mod market_flow;
 mod rule_timeline;
 mod settings;
 mod strategy;
+mod strategy_store;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -240,6 +241,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
     module.add_function(wrap_pyfunction!(strategy::strategy_closed, module)?)?;
     module.add_function(wrap_pyfunction!(strategy::strategy_signal, module)?)?;
+    module.add_class::<strategy_store::StrategyDatabase>()?;
     module.add_class::<job_store::ScanJobSession>()?;
     module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_control_state, module)?)?;
