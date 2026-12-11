@@ -14,11 +14,12 @@ from .opend_chips import ChipPages, request_page
 from .market_data import QuotePermissionError, normalize_bar
 from .stock_search import search_directory
 
-_native_kline = _native_subscribe = _native_release = None
+_native_kline = _native_subscribe = _native_release = _native_snapshot_page = _native_snapshot_cache = None
 if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
     try:
         from nasmarket_scan_native import (opend_kline as _native_kline, opend_release as _native_release,
-                                           opend_subscribe as _native_subscribe)
+                                           opend_subscribe as _native_subscribe, opend_snapshot_page as _native_snapshot_page,
+                                           opend_snapshot_cache as _native_snapshot_cache)
     except ImportError:
         pass
 
@@ -219,36 +220,56 @@ class OpenDMarket:
     def snapshots(self, symbols):
         from moomoo import RET_OK
         key = tuple(sorted(set(symbols)))
+        def fetch():
+            ctx = self.ensure()
+            self.rate_limit()
+            if (_native_snapshot_page is not None and key and
+                    callable(getattr(type(ctx), '_get_sync_query_processor', None)) and
+                    callable(getattr(type(ctx), 'get_security_firm', None))):
+                from moomoo.common.utils import merge_qot_mkt_stock_str
+                from moomoo.quote.quote_query import MarketSnapshotQuery
+                def unpack(message):
+                    return _native_snapshot_page(message.SerializePartialToString(), merge_qot_mkt_stock_str)
+                query = ctx._get_sync_query_processor(MarketSnapshotQuery.pack_req, unpack)
+                result, detail, rows = query(stock_list=list(key), conn_id=ctx.get_sync_conn_id(),
+                                             security_firm=ctx.get_security_firm())
+                if result != RET_OK:
+                    raise RuntimeError(str(detail))
+                return rows
+            ret, data = ctx.get_market_snapshot(list(key))
+            if ret != RET_OK:
+                raise RuntimeError(str(data))
+            def number(row, field):
+                value = row.get(field)
+                try:
+                    value = float(value)
+                    return value if math.isfinite(value) else None
+                except (TypeError, ValueError):
+                    return None
+            items = []
+            for row in data.to_dict('records'):
+                price = number(row, 'last_price')
+                previous = number(row, 'prev_close_price')
+                items.append({
+                    'symbol': str(row['code']), 'name': str(row.get('name') or ''),
+                    'price': price,
+                    'change_percent': round((price / previous - 1) * 100, 2) if price is not None and previous and previous > 0 else None,
+                    'pre_price': number(row, 'pre_price'), 'pre_change_percent': number(row, 'pre_change_rate'),
+                    'after_price': number(row, 'after_price'), 'after_change_percent': number(row, 'after_change_rate'),
+                    'overnight_price': number(row, 'overnight_price'), 'overnight_change_percent': number(row, 'overnight_change_rate'),
+                    'update_time': str(row.get('update_time') or ''),
+                })
+            return items
+
         with self.lock:
+            if _native_snapshot_cache is not None:
+                return _native_snapshot_cache(self.snapshot_cache, key, time.monotonic, fetch,
+                                              lambda name, value: setattr(self, name, value))
             cached = self.snapshot_cache.get(key)
             if cached and time.monotonic() - cached[0] < 15:
                 return cached[1], False
             try:
-                ctx = self.ensure()
-                self.rate_limit()
-                ret, data = ctx.get_market_snapshot(list(key))
-                if ret != RET_OK:
-                    raise RuntimeError(str(data))
-                def number(row, field):
-                    value = row.get(field)
-                    try:
-                        value = float(value)
-                        return value if math.isfinite(value) else None
-                    except (TypeError, ValueError):
-                        return None
-                items = []
-                for row in data.to_dict('records'):
-                    price = number(row, 'last_price')
-                    previous = number(row, 'prev_close_price')
-                    items.append({
-                        'symbol': str(row['code']), 'name': str(row.get('name') or ''),
-                        'price': price,
-                        'change_percent': round((price / previous - 1) * 100, 2) if price is not None and previous and previous > 0 else None,
-                        'pre_price': number(row, 'pre_price'), 'pre_change_percent': number(row, 'pre_change_rate'),
-                        'after_price': number(row, 'after_price'), 'after_change_percent': number(row, 'after_change_rate'),
-                        'overnight_price': number(row, 'overnight_price'), 'overnight_change_percent': number(row, 'overnight_change_rate'),
-                        'update_time': str(row.get('update_time') or ''),
-                    })
+                items = fetch()
                 self.snapshot_cache[key] = (time.monotonic(), items)
                 self.last_activity = time.monotonic()
                 return items, False

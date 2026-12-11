@@ -18,6 +18,7 @@ mod market_data;
 mod market_flow;
 mod monitor_clock;
 mod opend_chips;
+mod opend_quotes;
 mod opend_streams;
 mod opening_range;
 mod plan_calendar;
@@ -340,6 +341,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_slot, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_fixed, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
+    module.add_function(wrap_pyfunction!(opend_quotes::opend_snapshot_page, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_quotes::opend_snapshot_cache,
+        module
+    )?)?;
     module.add_class::<opend_chips::StockScreenCache>()?;
     module.add_function(wrap_pyfunction!(opend_chips::stock_screen_request, module)?)?;
     module.add_function(wrap_pyfunction!(opend_chips::stock_screen_page, module)?)?;
