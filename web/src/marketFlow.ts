@@ -1,3 +1,5 @@
+import {browserInstance} from './browserModel';
+
 export type Tick = {
  sequence: string;
  time: string;
@@ -9,57 +11,99 @@ type Level = {price: number; buy: number; sell: number; neutral: number};
 type Bar = {time: string; delta: number; cvd: number; levels: Level[]};
 export type Flow = {start: string; last: Tick; cvd: number; bars: Bar[]; gap: boolean};
 
-export function mergeFlow(previous: Flow|null, snapshot: Tick[]): Flow|null {
- const ticks = snapshot.filter(tick => /^\d+$/.test(tick.sequence) &&
-  /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(tick.time))
-  .sort((a,b) => a.time.slice(0,10).localeCompare(b.time.slice(0,10)) ||
-   (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : BigInt(a.sequence) > BigInt(b.sequence) ? 1 : 0));
- if (!ticks.length) return previous;
- const date = ticks[ticks.length-1].time.slice(0,10);
- if (previous && date < previous.last.time.slice(0,10)) return previous;
- const current = ticks.filter(t => t.time.startsWith(date));
- const sameDay = previous?.last.time.startsWith(date) ? previous : null;
- const lastSequence = sameDay ? BigInt(sameDay.last.sequence) : -1n;
- const fresh = current.filter(t => BigInt(t.sequence) > lastSequence);
- if (!fresh.length) return previous;
- const gap = !!sameDay && !current.some(t => t.sequence === sameDay.last.sequence);
- const base = gap ? null : sameDay;
- let cvd = base?.cvd ?? 0;
- let last = base?.last;
- const bars = base?.bars.slice() ?? [];
- const changed = new Map<string, {bar: Bar; prices: Map<number, Level>}>();
- for (const tick of fresh) {
-  if (last?.sequence === tick.sequence) continue;
-  const time = tick.time.slice(0,16);
-  let entry = changed.get(time);
-  if (!entry) {
-   const index = bars.findIndex(bar => bar.time === time);
-   const existing = bars[index];
-   const bar = existing ? {...existing, levels: existing.levels.map(level => ({...level}))}
-    : {time, delta: 0, cvd, levels: []};
-   entry = {bar, prices: new Map(bar.levels.map(level => [level.price,level]))};
-   changed.set(time, entry);
-   if (index < 0) bars.push(bar);
-   else bars[index] = bar;
-  }
-  const {bar, prices} = entry;
-  let level = prices.get(tick.price);
-  if (!level) {
-   level = {price: tick.price, buy: 0, sell: 0, neutral: 0};
-   prices.set(tick.price, level);
-   bar.levels.push(level);
-  }
-  const side = tick.direction === 'BUY' ? 'buy' : tick.direction === 'SELL' ? 'sell' : 'neutral';
-  const delta = side === 'buy' ? tick.volume : side === 'sell' ? -tick.volume : 0;
-  level[side] += tick.volume;
-  bar.delta += delta;
-  cvd += delta;
-  last = tick;
- }
- let running = cvd - bars.reduce((sum, bar) => sum + bar.delta, 0);
- const ordered = bars.sort((a,b) => a.time.localeCompare(b.time)).map(bar => {
-  running += bar.delta;
-  return {...bar, cvd: running};
+type FlowEngine = {
+ memory: WebAssembly.Memory;
+ flow_begin(keep:boolean): void;
+ flow_words(length:number): number;
+ flow_prior(sequenceLength:number): void;
+ flow_tick(sequenceLength:number, price:number, volume:number, side:number, index:number): void;
+ flow_select(): number;
+ flow_prior_bar(index:number, delta:number): boolean;
+ flow_prior_level(price:number, buy:number, sell:number, neutral:number): void;
+ flow_finish(cvd:number): number;
+ flow_length(): number;
+ flow_view_numbers(length:number): number;
+ flow_line(): number;
+ flow_footprint(): number;
+};
+let engine: FlowEngine;
+
+function words(engine:FlowEngine,sequence:string,time:string) {
+ const count=Math.min(time.length,19);
+ const length=sequence.length+count;
+ const ptr=engine.flow_words(length);
+ const buffer=new Uint16Array(engine.memory.buffer,ptr,length);
+ for(let i=0;i<sequence.length;i++)buffer[i]=sequence.charCodeAt(i);
+ for(let i=0;i<count;i++)buffer[sequence.length+i]=time.charCodeAt(i);
+ return sequence.length;
+}
+
+function applySnapshot(engine:FlowEngine, previous:Flow|null, snapshot:Tick[], resident:boolean):Flow|null {
+ engine.flow_begin(resident);
+ if(previous)engine.flow_prior(words(engine,previous.last.sequence,previous.last.time));
+ snapshot.forEach((t,index)=>{
+  if(typeof t.sequence!=='string'||typeof t.time!=='string')return;
+  engine.flow_tick(words(engine,t.sequence,t.time),t.price,t.volume,t.direction==='BUY'?1:t.direction==='SELL'?2:0,index);
  });
- return {start: base?.start ?? fresh[0].time, last: last!, cvd, bars: ordered.slice(-390), gap: gap || !!base?.gap};
+ const merge=engine.flow_select();
+ if(merge===0)return previous;
+ const base=merge===1?previous:null;
+ if(!resident)base?.bars.forEach((bar,i)=>{
+  words(engine,'',bar.time);
+  if(engine.flow_prior_bar(i,bar.delta)){
+   for(const p of bar.levels)engine.flow_prior_level(p.price,p.buy,p.sell,p.neutral);
+  }
+ });
+ const ptr=engine.flow_finish(base?.cvd??0);
+ const result=new Float64Array(engine.memory.buffer,ptr,engine.flow_length());
+ const [cvd,first,last]=result;
+ const bars:Bar[]=[];
+ for(let i=3;i<result.length;){
+  const origin=result[i++],delta=result[i++],cumulative=result[i++],count=result[i++];
+  const old=origin>=0?base!.bars[origin]:null;
+  const levels=count<0?old!.levels:[];
+  for(let n=0;n<count;n++)levels.push({...old?.levels[n],price:result[i++],buy:result[i++],sell:result[i++],neutral:result[i++]});
+  const time=old?old.time:snapshot[-1-origin].time.slice(0,16);
+  bars.push({...old,time,delta,cvd:cumulative,levels});
+ }
+ return {start:base?.start??snapshot[first].time,last:snapshot[last],cvd,bars,gap:merge===2||!!base?.gap};
+}
+
+// A caller can replay from any saved state. Mounted panels reuse their own minute index.
+export function mergeFlow(previous:Flow|null,snapshot:Tick[]):Flow|null {
+ engine ??= browserInstance() as unknown as FlowEngine;
+ return applySnapshot(engine,previous,snapshot,false);
+}
+
+export function createMarketFlow(){
+ const session=browserInstance() as unknown as FlowEngine;
+ let current:Flow|null=null;
+ return (snapshot:Tick[])=>{
+  current=applySnapshot(session,current,snapshot,true);
+  return current;
+ };
+}
+
+export function flowLine(bars:Bar[]) {
+ engine ??= browserInstance() as unknown as FlowEngine;
+ if(!bars.length)return {points:[],zero:110};
+ const ptr=engine.flow_view_numbers(bars.length*2);
+ const pairs=new Float64Array(engine.memory.buffer,ptr,bars.length*2);
+ bars.forEach((bar,i)=>{
+  pairs[i*2]=Number(bar.time.slice(11,13))*60+Number(bar.time.slice(14,16));
+  pairs[i*2+1]=bar.cvd;
+ });
+ const zero=engine.flow_line();
+ const points=bars.map((_,i)=>[pairs[i*2],pairs[i*2+1]]);
+ return {points,zero};
+}
+
+export function footprint(bar:Bar) {
+ engine ??= browserInstance() as unknown as FlowEngine;
+ const ptr=engine.flow_view_numbers(bar.levels.length*4);
+ const numbers=new Float64Array(engine.memory.buffer,ptr,bar.levels.length*4);
+ bar.levels.forEach((p,i)=>{numbers.set([p.price,p.buy,p.sell,p.neutral],i*4)});
+ const ordered=engine.flow_footprint();
+ const indices=new Uint32Array(engine.memory.buffer,ordered,bar.levels.length+1);
+ return {levels:bar.levels.map((_,i)=>bar.levels[indices[i]]),poc:bar.levels[indices[bar.levels.length]]};
 }

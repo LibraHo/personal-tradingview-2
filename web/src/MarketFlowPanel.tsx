@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {mergeFlow,type Flow,type Tick} from './marketFlow';
+import {createMarketFlow,footprint,flowLine,type Flow,type Tick} from './marketFlow';
 import './market-flow.css';
 
 type ProfileRow = {strike:number;call:number|null;put:number|null};
@@ -70,6 +70,7 @@ function OrderFlow({symbol,tab}:{symbol:string;tab:'cvd'|'footprint'}){
  const [error,setError] = useState('');
  const [minute,setMinute] = useState('');
  useEffect(()=>{
+  const merge=createMarketFlow();
   let timer:ReturnType<typeof setTimeout>;
   let controller:AbortController;
   let stopped=false;
@@ -79,7 +80,7 @@ function OrderFlow({symbol,tab}:{symbol:string;tab:'cvd'|'footprint'}){
     const timeout=setTimeout(()=>controller.abort(),10000);
     try {
      const data=await read<{ticks:Tick[]}>('order-flow',{symbol},controller.signal);
-     if (!stopped) {setFlow(old=>mergeFlow(old,data.ticks));setError('')}
+     if (!stopped) {setFlow(merge(data.ticks));setError('')}
     } catch(e) {
      if (!stopped) setError(e instanceof Error ? e.message : '逐笔行情读取失败');
     } finally {clearTimeout(timeout)}
@@ -93,13 +94,8 @@ function OrderFlow({symbol,tab}:{symbol:string;tab:'cvd'|'footprint'}){
  if (!flow) return <p role={error?'alert':'status'}>{error||'等待常规时段逐笔成交…'}</p>;
  const bars=flow.bars;
  const selected=bars.find(bar=>bar.time===minute) ?? bars[bars.length-1];
- const levels=[...selected.levels].sort((a,b)=>b.price-a.price);
- const poc=levels.reduce((best,level)=>level.buy+level.sell+level.neutral>best.buy+best.sell+best.neutral?level:best,levels[0]);
- const min=Math.min(0,...bars.map(bar=>bar.cvd));
- const max=Math.max(0,...bars.map(bar=>bar.cvd));
- const minutes=(bar:typeof bars[number])=>Number(bar.time.slice(11,13))*60+Number(bar.time.slice(14,16));
- const minuteOffsets=bars.map(bar=>minutes(bar)-minutes(bars[0]));
- const points=bars.map((bar,i)=>[10+580*minuteOffsets[i]/Math.max(1,minuteOffsets[minuteOffsets.length-1]),110-100*(bar.cvd-min)/Math.max(1,max-min)]);
+ const {levels,poc}=footprint(selected);
+ const {points,zero}=flowLine(bars);
  return <>
   <p>美东常规时段 · 累计起点 {flow.start} · 最后一笔 {flow.last.time}</p>
   {flow.gap && <p role="status">近期逐笔出现数据缺口，已从可见成交重新累计。</p>}
@@ -107,7 +103,7 @@ function OrderFlow({symbol,tab}:{symbol:string;tab:'cvd'|'footprint'}){
   {tab==='cvd'? <>
    <p><strong>CVD {amount(flow.cvd)}</strong> 股</p>
    <svg viewBox="0 0 600 120" role="img" aria-label="累计成交量差走势" className="flow-chart">
-    <line x1="10" x2="590" y1={110+100*min/Math.max(1,max-min)} y2={110+100*min/Math.max(1,max-min)} stroke="currentColor" opacity=".35"/>
+    <line x1="10" x2="590" y1={zero} y2={zero} stroke="currentColor" opacity=".35"/>
     <polyline points={points.map(point=>point.join(',')).join(' ')} fill="none" stroke="#3da5ee" strokeWidth="2"/>
     {points.length===1&&<circle cx={points[0][0]} cy={points[0][1]} r="4" fill="#3da5ee"/>}
    </svg>
