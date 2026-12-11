@@ -47,6 +47,7 @@ mod protection;
 mod radar;
 mod review;
 mod rule_timeline;
+mod scan_audit;
 mod scan_batch;
 mod scan_decisions;
 mod scoped_api;
@@ -380,6 +381,12 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_windows, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_slot, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_fixed, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_execution_plan, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_scope_snapshot, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_scope_summary, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_job_summary, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_fingerprint, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_timing_version, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
     module.add_function(wrap_pyfunction!(
         notifications::notification_collect,

@@ -22,6 +22,7 @@ from .scan_calendar import TradingCalendar
 from .scan_session_data import extended_bars, session_values, us_segments
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows, market_segments
+from nasmarket_scan_native import scan_fingerprint, scan_timing_version
 from .scan_audit import execution_plan, scope_snapshot, scope_summary, job_summary
 
 
@@ -446,55 +447,17 @@ class ScanService:
 
     @staticmethod
     def timing_version(plan):
-        periods = set(plan['periods'])
-        periods.update(rule['period'] for rule in plan['rules'] if rule.get('period'))
-        version = 2 if any(period.endswith('m') for period in periods) else 1
-        if needs_raw_prices(plan):
-            version += 2
-        if any(operand['name']=='MACD' and operand.get('line') in STRUCTURE_LINES
-               for rule in plan['rules'] for operand in (rule['left'],rule['right'])):
-            version += 4
-        return version+8
+        return scan_timing_version(plan, STRUCTURE_LINES)
 
     def fingerprint(self, plan, *, legacy_timing=False, version=None):
         scope = json.loads(dump(plan.get('scope', {'kind': 'all'})))
-        for field in ('groups', 'symbols'):
-            if field in scope:
-                scope[field] = sorted(set(scope[field]))
-        scope.pop('selection', None)
-        scope_version = None
+        workspace = None
         if scope.get('kind', 'all') in ('all', 'groups', 'favorites'):
             with self.db() as db:
                 row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
             workspace = json.loads(row[0]) if row else {}
-            markets = workspace.get('markets', {'US': workspace})
-            selected = []
-            for market, value in markets.items():
-                if scope.get('market') and scope['market'] != market:
-                    continue
-                for group in value.get('groups', []):
-                    ident = market + ':' + group['id']
-                    if scope.get('kind') == 'groups' and ident not in scope.get('groups', []):
-                        continue
-                    if scope.get('kind') == 'favorites' and group['id'] != 'radar-favorites':
-                        continue
-                    selected.extend(group.get('symbols', []))
-            scope_version = sorted(set(selected))
-        rules = []
-        for rule in plan['rules']:
-            normalized = {key: value for key, value in rule.items() if key != 'name'}
-            for key, default in [('period', None), ('offset', 0), ('temporal', 'current'),
-                                 ('window', 1), ('min_count', 1), ('max_count', None)]:
-                normalized.setdefault(key, default)
-            for side in ('left', 'right'):
-                normalized[side] = {'line': '', 'params': {}, 'value': 6, 'scale': 1, 'offset': 0, **rule[side]}
-            rules.append(normalized)
-        content = {'market_feed': self.feed_identity(), 'rules': rules, 'scope': scope, 'scope_version': scope_version,
-                   'periods': sorted(set(plan['periods'])), 'join': plan.get('join', 'all'),
-                   'lookback': plan.get('lookback', 1), 'live': plan.get('live', True)}
         timing = self.timing_version(plan) if version is None else version
-        if timing != 1 and not legacy_timing:
-            content['timing_version'] = timing
+        content = scan_fingerprint(plan, scope, workspace, self.feed_identity(), timing, legacy_timing)
         return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     def job_view(self, job, reused=False, reuse_reason=None, queue_positions=None):
