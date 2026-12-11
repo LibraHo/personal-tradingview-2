@@ -21,12 +21,12 @@ class TradeLogStoreTests(unittest.TestCase):
         self.engine = trading.TradeEngine(Path(temp.name)/'模拟.db', self.broker)
         self.account = '123456789123456789'
         self.reference = trading
-        if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+        if root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'):
             spec = spec_from_file_location('app._v1_trade_log',Path(root)/'app/trading.py')
             self.reference = module_from_spec(spec)
             spec.loader.exec_module(self.reference)
         # Bind the original read methods to a separate client using the same fixture.
-        self.old = object.__new__(self.reference.TradeEngine)
+        self.old = self.reference.TradeEngine.__new__(self.reference.TradeEngine)
         self.old.path = self.engine.path
         self.old.account = self.engine.account
         with self.engine.db() as db:
