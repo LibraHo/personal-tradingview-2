@@ -1,0 +1,294 @@
+//! Read a single snapshot for the public and authenticated review dashboards.
+use rusqlite::{types::ValueRef, Connection, OpenFlags, Result};
+use serde_json::{json, Map, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
+
+pub struct Window<'a> {
+    pub day: &'a str,
+    pub start: &'a str,
+    pub end: &'a str,
+    pub previous: &'a str,
+    pub month_start: &'a str,
+    pub month_end: &'a str,
+}
+
+fn symbol(code: &str, market: &str) -> bool {
+    let Some((exchange, id)) = code.split_once('.') else {
+        return false;
+    };
+    match market {
+        "US" => {
+            exchange.eq_ignore_ascii_case("US")
+                && (1..=12).contains(&id.len())
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+        }
+        "CN" => {
+            (exchange.eq_ignore_ascii_case("SH") || exchange.eq_ignore_ascii_case("SZ"))
+                && id.len() == 6
+                && id.bytes().all(|b| b.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
+
+pub fn mentions(market: &str, fields: [&str; 4]) -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = Vec::new();
+    let mut indices: HashMap<String, usize> = HashMap::new();
+    for field in fields {
+        let mut rest = field;
+        while let Some(open) = rest.find("[[") {
+            let text = &rest[open + 2..];
+            // A nested '[' can start another mention. Always advance on invalid
+            // input, without rescanning an arbitrarily long malformed suffix.
+            let boundary = text
+                .char_indices()
+                .take(100)
+                .find(|(_, c)| matches!(c, '[' | ']' | '\r' | '\n'));
+            if let Some((end, ']')) = boundary {
+                if text[end..].starts_with("]]") {
+                    let token = &text[..end];
+                    let (code, name) = token
+                        .split_once('|')
+                        .map_or((token, None), |(c, n)| (c, Some(n)));
+                    if symbol(code, market)
+                        && name.is_none_or(|s| {
+                            !s.is_empty() && !s.contains('|') && s.chars().count() <= 80
+                        })
+                    {
+                        let key = code.to_ascii_uppercase();
+                        let name = name.unwrap_or("").trim_matches(|c: char| {
+                            c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+                        });
+                        let i = *indices.entry(key.clone()).or_insert_with(|| {
+                            names.push((key, String::new()));
+                            names.len() - 1
+                        });
+                        if names[i].1.is_empty() {
+                            names[i].1 = name.to_owned();
+                        }
+                        rest = &text[end + 2..];
+                        continue;
+                    }
+                }
+            }
+            rest = &rest[open + 1..];
+        }
+    }
+    names
+}
+
+fn read_json(raw: ValueRef<'_>) -> Option<Value> {
+    match raw {
+        ValueRef::Text(s) | ValueRef::Blob(s) => serde_json::from_slice(s).ok(),
+        _ => None,
+    }
+}
+
+fn annotate(mut entry: Value) -> Option<Value> {
+    let market = entry.get("market")?.as_str()?;
+    if !matches!(market, "US" | "CN") {
+        return None;
+    }
+    let text = |field: &str| entry.get(field)?.as_str();
+    let names = mentions(
+        market,
+        [
+            text("context")?,
+            text("reason")?,
+            text("lesson")?,
+            text("plan")?,
+        ],
+    );
+    entry["mentioned_symbols"] = names
+        .into_iter()
+        .map(|(symbol, name)| json!({"symbol":symbol,"name":name}))
+        .collect();
+    Some(entry)
+}
+
+struct Rule {
+    title: String,
+    count: usize,
+    previous: usize,
+}
+#[derive(Default)]
+struct Totals {
+    days: usize,
+    traded: usize,
+    clean: usize,
+    previous: usize,
+}
+
+fn summarize(
+    day: &Value,
+    current: bool,
+    totals: &mut Totals,
+    rules: &mut HashMap<String, Rule>,
+) -> Option<()> {
+    let violations = day["violations"].as_array()?;
+    if current {
+        totals.days += 1;
+        totals.traded += usize::from(day["traded"].as_bool()?);
+        totals.clean += usize::from(violations.is_empty());
+    } else {
+        totals.previous += 1;
+    }
+    for violation in violations {
+        let id = violation["id"].as_str()?;
+        let title = violation["title"].as_str()?;
+        let rule = rules.entry(id.to_owned()).or_insert_with(|| Rule {
+            title: title.to_owned(),
+            count: 0,
+            previous: 0,
+        });
+        if current {
+            rule.count += 1;
+        } else {
+            rule.previous += 1;
+        }
+    }
+    Some(())
+}
+
+fn history_item(day: &Value) -> Option<Value> {
+    let mut symbols = HashSet::new();
+    for item in day["symbols"]
+        .as_array()?
+        .iter()
+        .chain(day["mentioned_symbols"].as_array()?)
+    {
+        symbols.insert(item.get("symbol")?.as_str()?);
+    }
+    Some(
+        json!({"day":day.get("day")?,"traded":day.get("traded")?,"violation_count":day["violations"].as_array()?.len(),
+        "symbol_count":symbols.len(),"lesson":day.get("lesson")?}),
+    )
+}
+
+fn rule_value(raw: ValueRef<'_>) -> Option<Value> {
+    match raw {
+        ValueRef::Null => Some(Value::Null),
+        ValueRef::Integer(i) => Some(Value::from(i)),
+        ValueRef::Real(f) if f.is_finite() => Some(Value::from(f)),
+        ValueRef::Text(s) => Some(Value::from(std::str::from_utf8(s).ok()?)),
+        _ => None,
+    }
+}
+
+pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Value>> {
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    let tx = db.transaction()?;
+    let mut rules = Vec::new();
+    let mut ranking = HashMap::new();
+    {
+        let mut stmt =
+            tx.prepare("SELECT * FROM review_rules WHERE market=? ORDER BY created,id")?;
+        let names = stmt
+            .column_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut rows = stmt.query([market])?;
+        while let Some(row) = rows.next()? {
+            let mut rule = Map::new();
+            for (i, key) in names.iter().enumerate() {
+                let Some(v) = rule_value(row.get_ref(i)?) else {
+                    return Ok(None);
+                };
+                rule.insert(key.clone(), v);
+            }
+            let Some(active) = rule.get("active").and_then(Value::as_i64) else {
+                return Ok(None);
+            };
+            rule.insert("active".into(), Value::Bool(active != 0));
+            let (Some(id), Some(title)) = (
+                rule.get("id").and_then(Value::as_str),
+                rule.get("title").and_then(Value::as_str),
+            ) else {
+                return Ok(None);
+            };
+            ranking.insert(
+                id.to_owned(),
+                Rule {
+                    title: title.to_owned(),
+                    count: 0,
+                    previous: 0,
+                },
+            );
+            rules.push(Value::Object(rule));
+        }
+    }
+    let mut previous_weekly = Value::Null;
+    let mut weekly = json!({"market":market,"week":w.start,"revision":0,"focus_rule_id":"","focus_title":"","action":"","summary":""});
+    {
+        let mut stmt =
+            tx.prepare("SELECT week,value FROM review_weeks WHERE market=? AND week IN (?,?)")?;
+        let mut rows = stmt.query([market, w.start, w.previous])?;
+        while let Some(row) = rows.next()? {
+            let Some(v) = read_json(row.get_ref(1)?) else {
+                return Ok(None);
+            };
+            if row.get_ref(0)?.as_str()? == w.previous {
+                previous_weekly = v;
+            } else if v.as_object().is_some_and(|obj| !obj.is_empty()) {
+                weekly = v;
+            } else if !v.is_null() && !v.is_object() {
+                return Ok(None);
+            }
+        }
+    }
+    let mut entry = Value::Null;
+    let mut history = Vec::new();
+    let mut totals = Totals::default();
+    {
+        let mut stmt=tx.prepare("SELECT day,value FROM review_days WHERE market=? AND (day BETWEEN ? AND ? OR day BETWEEN ? AND ?) ORDER BY day")?;
+        let mut rows = stmt.query([market, w.previous, w.end, w.month_start, w.month_end])?;
+        while let Some(row) = rows.next()? {
+            let day = row.get_ref(0)?.as_str()?;
+            let Some(record) = read_json(row.get_ref(1)?).and_then(annotate) else {
+                return Ok(None);
+            };
+            if day >= w.previous
+                && day <= w.end
+                && summarize(&record, day >= w.start, &mut totals, &mut ranking).is_none()
+            {
+                return Ok(None);
+            }
+            if day >= w.month_start && day <= w.month_end {
+                let Some(item) = history_item(&record) else {
+                    return Ok(None);
+                };
+                history.push(item);
+            }
+            if day == w.day {
+                entry = record;
+            }
+        }
+    }
+    history.reverse();
+    let mut ranked = ranking
+        .into_iter()
+        .filter(|(_, r)| r.count + r.previous > 0)
+        .collect::<Vec<_>>();
+    ranked.sort_by(|(a, x), (b, y)| {
+        y.count
+            .cmp(&x.count)
+            .then(y.previous.cmp(&x.previous))
+            .then(a.cmp(b))
+    });
+    let ranked: Vec<_> = ranked
+        .into_iter()
+        .map(|(id, r)| json!({"id":id,"title":r.title,"count":r.count,"previous_count":r.previous}))
+        .collect();
+    Ok(Some(
+        json!({"market":market,"day":w.day,"rules":rules,"entry":entry,"week_start":w.start,"week_end":w.end,
+        "previous_weekly":previous_weekly,"weekly":weekly,"history":history,
+        "stats":{"reviewed_days":totals.days,"trading_days":totals.traded,"clean_days":totals.clean,"violation_days":totals.days-totals.clean,
+        "previous_reviewed_days":totals.previous,"ranking":ranked}}),
+    ))
+}

@@ -2,6 +2,7 @@
 import calendar
 import json
 import re
+import sqlite3
 import time
 import uuid
 from datetime import date, timedelta
@@ -12,6 +13,12 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 from .scan_api import bearer, token_scopes
 from . import ledger, ledger_broker
+
+try:
+    from nasmarket_scan_native import review_dashboard as _native_dashboard, review_mentions as _native_mentions
+except ImportError:
+    _native_dashboard = _native_mentions = None
+
 
 Market = Literal['CN', 'US']
 DEFAULT_RULES = ['下单前写好交易计划', '控制单笔风险与总仓位', '按计划止损，不随意扩大止损',
@@ -110,6 +117,15 @@ def decode(row):
 def day_with_mentions(entry):
     if entry is None:
         return None
+    if _native_mentions is not None and type(entry) is dict and entry['market'] in ('US', 'CN'):
+        fields = tuple(entry[field] for field in ('context', 'reason', 'lesson', 'plan'))
+        if all(type(value) is str for value in fields):
+            try:
+                matches = _native_mentions(entry['market'], fields)
+            except UnicodeEncodeError:
+                pass  # Historical JSON strings may contain a lone UTF-16 surrogate.
+            else:
+                return {**entry, 'mentioned_symbols': [{'symbol': code, 'name': name} for code, name in matches]}
     names = {}
     pattern = MENTION_PATTERNS[entry['market']]
     for field in ('context', 'reason', 'lesson', 'plan'):
@@ -158,7 +174,7 @@ def revision_check(old, revision):
         raise HTTPException(409, '这条记录已在其他页面更新。当前草稿已保留，请重新读取后核对。')
 
 
-def install(app: FastAPI, connect_db):
+def install(app: FastAPI, connect_db, database_path=None):
     def authorize(request: Request, credential: HTTPAuthorizationCredentials | None = Depends(bearer)):
         scope = 'review:read' if request.method == 'GET' else 'review:write'
         if scope not in token_scopes(connect_db, credential):
@@ -208,6 +224,17 @@ def install(app: FastAPI, connect_db):
         end = start + timedelta(days=6)
         with connect_db() as db:
             prepare(db)
+            path = database_path() if _native_dashboard is not None and database_path else None
+            if (path and str(path) != ':memory:' and not str(path).startswith('file:')
+                    and type(db) is sqlite3.Connection and not db.in_transaction and db.row_factory is sqlite3.Row
+                    and db.text_factory is str and (str, sqlite3.PrepareProtocol) not in sqlite3.adapters):
+                from .native_cache import database_error
+                month_last = calendar.monthrange(selected.year, selected.month)[1]
+                dates = (day, start.isoformat(), end.isoformat(), (start-timedelta(days=7)).isoformat(),
+                         selected.replace(day=1).isoformat(), selected.replace(day=month_last).isoformat())
+                result = _native_dashboard(path, market, dates, database_error)
+                if result is not None:
+                    return json.loads(result)
             all_rules = rules(db, market)
             entry = day_with_mentions(decode(db.execute('SELECT value FROM review_days WHERE market=? AND day=?', (market, day)).fetchone()))
             weekly = decode(db.execute('SELECT value FROM review_weeks WHERE market=? AND week=?', (market, start.isoformat())).fetchone())

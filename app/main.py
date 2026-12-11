@@ -1341,7 +1341,7 @@ install_market_analysis(app, connect_db, path='/api/market-analysis', synchronou
                         archive_path=lambda: DB, market_db=True)
 
 from .review import install as install_review
-install_review(app, connect_db)
+install_review(app, connect_db, database_path=lambda: DB)
 
 from .radar import install as install_radar
 radar_service = install_radar(app, bridge, connect_db, external=market_data, opend_radar=opend_radar)
