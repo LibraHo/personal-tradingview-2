@@ -13,7 +13,10 @@ pub(super) fn number(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     value.py().get_type::<PyFloat>().call1((value,))?.extract()
 }
 
-fn optional(value: Option<Bound<'_, PyAny>>, nonnegative: bool) -> PyResult<Option<f64>> {
+pub(super) fn optional(
+    value: Option<Bound<'_, PyAny>>,
+    nonnegative: bool,
+) -> PyResult<Option<f64>> {
     let Some(value) = value.filter(|v| !v.is_none()) else {
         return Ok(None);
     };

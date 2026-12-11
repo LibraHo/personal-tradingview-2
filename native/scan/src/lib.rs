@@ -1,4 +1,5 @@
 mod calendar;
+mod capital;
 mod chart_grid;
 mod extra;
 mod history;
@@ -249,6 +250,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(plan_calendar::plan_reference, module)?)?;
     module.add_function(wrap_pyfunction!(plan_observation::plan_outcome, module)?)?;
     module.add_function(wrap_pyfunction!(plan_observation::plan_summary, module)?)?;
+    module.add_class::<capital::VwapBatch>()?;
+    module.add_function(wrap_pyfunction!(capital::vwap_minutes, module)?)?;
+    module.add_function(wrap_pyfunction!(capital::vwap_daily, module)?)?;
+    module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
     module.add_class::<job_store::ScanJobSession>()?;
     module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;

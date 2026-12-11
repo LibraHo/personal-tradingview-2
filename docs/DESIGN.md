@@ -61,7 +61,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、九转、AROON 及 11 个 OHLCV 指标走 Rust。公式编辑器与受限 Python 执行仍在原入口。 |
 | 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 | 命中、吸附、测量与拖动的几何运算已接入 Rust。画线编辑、修订、权限与持久化仍在原入口。 |
 | 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 | 规范 K 线读写、UTC 校验、交易时段、未来时间网格和美股 2/4 小时聚合已接入 Rust。历史补齐与行情源调度仍在 Python。 |
-| 板块、市场雷达、涨跌停、资金流 | radar、market_analytics、market_flow、capital_flow | 路由、排序、来源和权限不足 | 雷达、板块、涨跌停和资金流服务仍由 Python 提供，页面使用 React。 |
+| 板块、市场雷达、涨跌停、资金流 | radar、market_analytics、market_flow、capital_flow | 路由、排序、来源和权限不足 | 官方资金流字段、成交分类及分钟和日 VWAP 已接入 Rust。日历和行情请求、SQLite 事务、雷达、板块与涨跌停仍由 Python 服务管理。 |
 | 盘口、逐笔、筹码、期权 | depth、opend_chips、option_tools | 时间、盘口方向、空值、行情权限 | 筹码直方图的 WINNER/COST、逐笔标准化与按行权价汇总已接入 Rust。订单流面板通过 Rust/WASM 合并成交、计算分钟足迹与累计成交量差。盘口订阅、行情限流和读取权限仍由 SDK 适配器管理。 |
 | 扫描与历史、计划与监控、推送 | scan_api、scan_service、scan_engine、notifications | 幂等提交、暂停恢复、去重、游标、投递回执 | Rust 用于指标、规则对齐、部分条件、进度事务与任务读取。完整检查点、控制命令与重启队列读取已接入 Rust；执行调度、监控和通知仍在 Python。 |
 | 交易计划、策略规则、保护、自动跟踪 | plan_tracking、plan_daily、strategy_api、protection | 有效时段、触发边界与重启 | 策略收线筛选、买卖条件及证据由 Rust 判定，指标源共用指标内核。策略配置、监控修订、收线去重与事件存储已接入 Rust。计划的盘中与日终跟踪使用 Rust 生成时段、定位收线、判断止损止盈并汇总。跟踪调度、计划落库与保护单执行仍沿用原服务。 |
@@ -148,3 +148,9 @@ MACD 的 DIF、信号线和柱线通过一个 Rust 入口逐根更新。扫描�
 `native/browser/src/flow.rs` 按原始十进制序号合并快照。数值顺序与原始序号字符串分别用于排序和重叠判定，支持超长序号和前导零。换日重置累计，重复快照保留先前结果，有新成交且找不到上一笔时从当前可见新成交重新累计并显示缺口。每个标的面板有独立 WASM 实例，保留最近 390 个分钟的数量与价位分布。时间相同的成交保留原始次序，按买入、卖出及未分类分别累计。浏览器可以从已有结果恢复或并行打开其他标的。累计成交量差（CVD）的折线坐标、足迹价位排序和最大成交量价位（POC）由 `native/browser/src/flow_view.rs` 计算，React 负责获取快照并绘制。
 
 `web/test-market-flow-parity.mjs` 使用冻结 V1 逐次核对 519 次快照更新的全部分钟、价位、数量、缺口状态及图形坐标。在云端 Node 上用同一批 9,360 笔成交组成 390 个重叠快照，预热后轮换三种入口计时九轮。整批合并的中位耗时为 V1 40.453 ms、每次重新传入旧分钟的 WASM 43.484 ms、面板复用分钟数据的 WASM 31.494 ms。面板较 V1 耗时减少 22.1%。这组数据仅计合并，不含行情请求、定时等待、React 绘制或 NAS 延迟。复现命令为 `NAS_MARKET_V1_REFERENCE=/path/to/v1 node web/test-market-flow-parity.mjs --benchmark`。
+
+## 资金流与分类 VWAP
+
+`native/scan/src/capital.rs` 按交易所时区整理 OpenD 官方资金流，按时间覆盖重复记录，保留缺值与零。缺少主力净额且大单、特大单均有效时才补算主力。分类 VWAP 使用成交额分档、成交量加权，每个方向分别累计。按最新交易日与整数序号去重，重启后从同一 SQLite 检查点继续，快照出现缺口时只展示新段覆盖范围。美股半日使用原日历的实际收市时间，A 股按两个连续交易时段过滤；精确落在收市时刻的成交计入前一分钟。日汇总保留成交额与成交量，供周、月线按正确权重合并。
+
+行情服务在一个 SQLite 写事务内读取序号、累计分钟、推进检查点、更新日依据及清理旧记录。独立工作进程同时收到相同快照时只累计一次，写入失败可以重试整批。保持原表结构与接口字段。`tests/test_classified_vwap_parity.py` 在两个市场逐次比较冻结 V1 返回值与三张表的全部行，并独立验证并发和失败回滚。设置 `NAS_MARKET_RUST_CAPITAL=0` 可对照兼容实现。
