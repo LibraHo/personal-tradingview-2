@@ -5,6 +5,7 @@ V2 沿用 NAS Market 的 React 看盘和 HTTPS 交易入口，逐项迁移后端
 - [架构、界面语言与迁移计划](docs/DESIGN.md)
 - [V1 → V2 接口对照](docs/ROUTES.md)
 - [扫描内核与云端基准](native/scan/README.md)
+- [完整手动扫描的 V1/V2 对照与复现](docs/SCAN_PARITY.md)
 - [V1 参考文档与操作说明](https://github.com/LibraHo/personal-tradingview-docker/tree/5f5afaa38c7dd43f97323f96c4aa56a508d37760/docs)
 
 ## 本地只读看盘

@@ -1,0 +1,207 @@
+"""Compare completed manual scanner jobs across V1 and V2 on one SQLite snapshot."""
+import argparse
+from contextlib import contextmanager, ExitStack
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import socket
+import sqlite3
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = Path(__file__).resolve()
+
+
+def seed(directory, symbols, bars):
+    from benchmark_scanner import fixture, PERIOD, PLAN
+    from app import main as market
+
+    rows, calendar, observed = fixture(symbols, bars)
+    market.init_db()
+    market.scan_service.init()
+    with patch.object(time, 'time', lambda: observed):
+        for symbol, candles in rows.items():
+            key = symbol, PERIOD, 'regular'
+            for bar in candles[-8:]:
+                bar['observed_at'] = observed
+            market.save_bars(key, candles)
+            market.save_sync_state(key, 3650)
+    plan = market.scan_service.plan({**PLAN, 'scope': {'kind': 'symbols', 'market': 'US', 'symbols': list(rows)}})
+    with market.connect_db() as db, sqlite3.connect(directory / 'snapshot.db') as dest:
+        db.backup(dest)
+    (directory / 'fixture.json').write_text(json.dumps(dict(plan=plan['id'], symbols=list(rows),
+                                                           calendar=calendar, observed=observed)))
+
+
+@contextmanager
+def reader_process(binary):
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    os.environ['NAS_MARKET_CACHE_PORT'] = str(port)
+    proc = subprocess.Popen([binary], stderr=sys.stderr, stdout=sys.stderr)
+    try:
+        for _ in range(100):
+            if proc.poll() is not None:
+                raise RuntimeError('Rust cache exited during startup')
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=.2):
+                    break
+            except OSError:
+                time.sleep(.05)
+        else:
+            raise TimeoutError('Rust cache startup')
+        yield
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def run_job(directory, mode, reader, verify):
+    from fastapi.testclient import TestClient
+    from app import indicators, main as market, scan_engine
+
+    native = mode in ('native', 'reader')
+    for backend in (getattr(indicators, '_native_sma', None), getattr(scan_engine, '_native_compare', None)):
+        if bool(backend) != native:
+            raise RuntimeError(f'Unexpected scan backend for {mode}')
+    fixture = json.loads((directory / 'fixture.json').read_text())
+    observed = fixture['observed']
+    decisions = hashlib.sha256()
+    decision_count = 0
+
+    class FixtureDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(observed, tz)
+
+    # Only external calendar data and the market clock are supplied by the fixture.
+    # Avoid application lifespan tasks (OpenD subscriptions and monitor scheduling).
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(time, 'time', lambda: observed))
+        stack.enter_context(patch.object(market, 'datetime', FixtureDatetime))
+        stack.enter_context(patch.object(market.scan_service.calendar, 'days', lambda symbol: fixture['calendar']))
+        if mode == 'reader':
+            stack.enter_context(reader_process(reader))
+            stack.enter_context(patch.object(market.native_cache, 'PORT', os.environ['NAS_MARKET_CACHE_PORT']))
+            stack.enter_context(patch.object(market, '_read_cached_bars', side_effect=AssertionError('unexpected fallback')))
+        from fastapi import FastAPI
+        from app.scan_api import install
+        if verify:
+            from app import scan_service
+            evaluate = scan_service.evaluate
+
+            def record_decisions(data, plan, period, *args, **kwargs):
+                nonlocal decision_count
+                result = evaluate(data, plan, period, *args, **kwargs)
+                if len(result) != plan['lookback']:
+                    raise ValueError('incomplete decision window')
+                decisions.update(json.dumps(result, sort_keys=True, allow_nan=False).encode())
+                decision_count += len(result)
+                return result
+
+            stack.enter_context(patch.object(scan_service, 'evaluate', record_decisions))
+        api = FastAPI()
+        install(api, market.scan_service)
+        client = stack.enter_context(TestClient(api))
+        start = time.perf_counter()
+        job = client.post('/api/scanner/plans/' + fixture['plan'] + '/run', json={'force': True}).raise_for_status().json()
+        while not job['complete']:
+            if time.perf_counter() - start > 120:
+                raise TimeoutError(job['id'])
+            time.sleep(.025)
+            job = client.get('/api/scanner/jobs/' + job['id']).raise_for_status().json()
+        elapsed = time.perf_counter() - start
+        if job['status'] != 'completed' or job['failures']:
+            raise RuntimeError(str(job['failures'][:1]) or job['status'])
+        results = job['results']
+        if sorted(r['symbol'] for r in results) != sorted(fixture['symbols']):
+            raise RuntimeError('missing or duplicated symbols')
+        hits = sum(r['match'] for r in results)
+        if not hits or not all(r['checks'] for r in results):
+            raise RuntimeError('expected hits and indicator evidence')
+        return dict(seconds=elapsed, hits=hits, results=results,
+                    python_peak_mib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
+                    decisions=[decision_count, decisions.hexdigest()] if verify else None)
+
+
+def compare(args, directory):
+    database = directory / 'run.db'
+    env = dict(os.environ, DB_PATH=str(database), MARKET_DATA_PROVIDER='disabled',
+               MARKET_DATA_ADJUSTMENT='none', BROKER_PROVIDER='disabled', MARKET_DATA_ROUTES='{}')
+    env.pop('NAS_MARKET_CACHE_PORT', None)
+
+    def invoke(mode, source, verify=False):
+        active = '1' if mode in ('native', 'reader') else '0'
+        return subprocess.check_output(
+            [sys.executable, str(SCRIPT), '--worker', mode, '--directory', str(directory),
+             '--symbols', str(args.symbols), '--bars', str(args.bars),
+             *(['--reader', str(args.reader)] if args.reader else []),
+             *(['--verify'] if verify else [])],
+            cwd=directory, env={**env, 'PYTHONPATH': str(source), 'NAS_MARKET_RUST_SMA': active,
+                                'NAS_MARKET_RUST_COMPARE': active}, text=True)
+
+    invoke('seed', ROOT)
+    modes = ['v1', 'python', 'native'] + (['reader'] if args.reader else [])
+    times = {mode: [] for mode in modes}
+    peaks = {mode: [] for mode in modes}
+    reference = None
+    expected_decisions = None
+    for index in range(args.rounds + 1):
+        rotation = max(0, index - 1) % len(modes)
+        for mode in modes[rotation:] + modes[:rotation]:
+            # Each worker gets an independent, pristine database including the same saved plan.
+            for suffix in ('-wal', '-shm'):
+                Path(str(database) + suffix).unlink(missing_ok=True)
+            shutil.copyfile(directory / 'snapshot.db', database)
+            run = json.loads(invoke(mode, args.v1.resolve() if mode == 'v1' else ROOT, verify=index == 0))
+            if reference is None:
+                reference = run['results']
+                expected_decisions = run['decisions']
+                if expected_decisions[0] != args.symbols * 20:
+                    raise RuntimeError('missing scan decisions')
+            if index == 0 and run['decisions'] != expected_decisions:
+                raise RuntimeError(f'{mode} decision window differs from V1')
+            if reference != run['results']:
+                raise RuntimeError(f'{mode} job results differ from V1')
+            if index:
+                times[mode].append(round(run['seconds'] * 1000, 2))
+                peaks[mode].append(run['python_peak_mib'])
+    digest = hashlib.sha256(json.dumps(reference, sort_keys=True).encode()).hexdigest()
+    print(json.dumps(dict(symbols=args.symbols, bars_per_symbol=args.bars, matched=run['hits'],
+                          results_sha256=digest, decision_count=expected_decisions[0],
+                          decisions_sha256=expected_decisions[1], elapsed_ms=times, python_peak_mib=peaks,
+                          median_ms={k: statistics.median(v) for k, v in times.items()}), indent=2))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--v1', type=Path, help='clean checkout of the original V1 source')
+    parser.add_argument('--reader', type=Path, help='also measure the Rust HTTP cache')
+    parser.add_argument('--rounds', type=int, default=4)
+    parser.add_argument('--symbols', type=int, default=128)
+    parser.add_argument('--bars', type=int, default=512)
+    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'reader'), help=argparse.SUPPRESS)
+    parser.add_argument('--directory', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--verify', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.worker == 'seed':
+        seed(args.directory, args.symbols, args.bars)
+    elif args.worker:
+        print(json.dumps(run_job(args.directory, args.worker, args.reader, args.verify)))
+    elif args.v1 and args.rounds > 0 and args.bars >= 70 and args.symbols > 0:
+        if args.reader:
+            args.reader = args.reader.resolve(strict=True)
+        with tempfile.TemporaryDirectory(prefix='scan-jobs-') as tmp:
+            compare(args, Path(tmp))
+    else:
+        parser.error('specify --v1, positive rounds/symbols and at least 70 bars')
