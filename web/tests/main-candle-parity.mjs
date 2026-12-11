@@ -933,6 +933,18 @@ export async function compareCharts() {
       await check('time pointer and primitive labels '+[anchor,text,tick],negative[22]);
       series.forEach((s,i)=>s.detachPrimitive(primitives[i]));
     }
+    for(const [coord,fixed,tick,label] of [[-3,0,true,'开盘 10.50'],[19.5,undefined,false,'买入A'],[80,34,true,''],[225.5,192.25,true,'高低 · 102.34']]){
+      const extra=leftSeries.map((s,i)=>{
+        const view={coordinate:()=>coord,fixedCoordinate:()=>fixed,text:()=>label,textColor:()=>'#ffda65',
+          backColor:()=>'#334567',tickVisible:()=>tick};
+        const primitive={priceAxisViews:()=>[view]};s.attachPrimitive(primitive);
+        charts[i].priceScale('left').applyOptions({ticksVisible:tick,alignLabels:true});
+        charts[i].applyOptions({crosshair:{horzLine:{labelBackgroundColor:'#612f75',labelVisible:true}}});
+        return primitive;
+      });
+      await check('left price badge '+[coord,fixed,tick,label],negative[22]);
+      leftSeries.forEach((s,i)=>s.detachPrimitive(extra[i]));
+    }
     return comparisons;
   } finally {unbindPinch();unbindDrag();unbind();charts.forEach(c=>c.remove())}
 }

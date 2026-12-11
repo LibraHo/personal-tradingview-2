@@ -58,3 +58,76 @@ pub extern "C" fn price_axis_text(left: bool, width: f64, length: f64, padding: 
         }
     });
 }
+
+thread_local! {static BADGE: RefCell<[f64;16]> = const {RefCell::new([0.;16])};}
+
+// Bitmap rectangle, tick and separator followed by the media-space text rectangle.
+#[no_mangle]
+pub extern "C" fn price_badge(
+    right: bool,
+    media_width: f64,
+    bitmap_width: f64,
+    rx: f64,
+    ry: f64,
+    y: f64,
+    border: f64,
+    separator: f64,
+    tick: f64,
+    inner: f64,
+    outer: f64,
+    font: f64,
+    top: f64,
+    bottom: f64,
+    measured: f64,
+    correction: f64,
+) -> *const f64 {
+    let height = font + top + bottom;
+    let width = border + inner + outer + measured.ceil() + tick;
+    let tick_height = ry.floor().max(1.);
+    let mut h = (height * ry + 0.5).floor();
+    if h % 2. != tick_height % 2. {
+        h += 1.;
+    }
+    let edge = if separator > 0. {
+        (separator * rx).floor().max(1.)
+    } else {
+        0.
+    };
+    let w = (width * rx + 0.5).floor();
+    let tick_width = (tick * rx + 0.5).floor();
+    let mid = (y * ry + 0.5).floor() - (ry * 0.5).floor();
+    let y1 = (mid + tick_height / 2. - h / 2.).floor();
+    let y2 = y1 + h;
+    let (inside, outside, tick_x, text_x) = if right {
+        let x = bitmap_width - edge;
+        (
+            x,
+            x - w,
+            x - tick_width,
+            media_width - separator - tick - inner - separator,
+        )
+    } else {
+        (edge, edge + w, edge + tick_width, separator + tick + inner)
+    };
+    BADGE.with_borrow_mut(|f| {
+        *f = [
+            y1,
+            mid,
+            y2,
+            w,
+            h,
+            2. * rx,
+            edge,
+            outside,
+            inside,
+            tick_x,
+            tick_height,
+            bitmap_width,
+            y1 / ry,
+            y2 / ry,
+            text_x,
+            correction,
+        ];
+        f.as_ptr()
+    })
+}

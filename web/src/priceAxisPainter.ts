@@ -1,3 +1,4 @@
+import {installPriceBadges} from './priceBadgePainter';
 import type {plotGeometry} from './plotGeometry';
 
 type Host=Record<string,unknown>;
@@ -20,6 +21,7 @@ const production:typeof development={
 };
 
 export function installPriceAxisPainter(axis:Host,kernel:ReturnType<typeof plotGeometry>,dev:boolean){
+  installPriceBadges(axis,kernel,dev);
   const f=dev?development:production;
   if(typeof axis[f.border]!=='function'||typeof axis[f.draw]!=='function')throw Error('Unsupported price axis painter');
   const renderOptions=()=>(axis[f.renderer] as ()=>Record<string,number>).call(axis);

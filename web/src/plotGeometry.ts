@@ -17,6 +17,8 @@ type Engine={
  align_price_labels(center:number,height:number):void;
  signal_labels(count:number):number;
  select_signal_labels(width:number,focus:number):number;
+ price_badge(right:boolean,mediaWidth:number,bitmapWidth:number,rx:number,ry:number,y:number,border:number,
+  separator:number,tick:number,inner:number,outer:number,font:number,top:number,bottom:number,measured:number,correction:number):number;
  price_axis_frame(count:number):number;
  price_axis_border(left:boolean,width:number,size:number,ratio:number):void;
  price_axis_strokes(left:boolean,width:number,length:number,rx:number,ry:number):void;
