@@ -1,3 +1,4 @@
+import {bindPaneSources} from './paneSources';
 import type {plotGeometry} from './plotGeometry';
 
 type Host=Record<string,any>;
@@ -24,6 +25,8 @@ const production:typeof development={
 export function installPaneModel(model:Host,kernel:ReturnType<typeof plotGeometry>,dev:boolean){
  const f=dev?development:production;
  const panes=model[f.panes] as Host[],series=model[f.allSeries] as Host[];
+ const bindSources=bindPaneSources(model,kernel,dev);
+ panes.forEach(bindSources);
  const Pane=panes[0].constructor as new(scale:Host,model:Host)=>Host;
  const required=(p:Host|null)=>{if(p===null)throw Error('Value is null');return p};
  function edit(op:number,from:number,to=0){
@@ -44,6 +47,7 @@ export function installPaneModel(model:Host,kernel:ReturnType<typeof plotGeometr
  model[f.seriesPane]=(s:Host)=>panes.findIndex(p=>p[f.series]().includes(s));
  model[f.add]=(index?:number)=>{
   const pane=new Pane(model[f.scale],model);
+  bindSources(pane);
   panes.push(pane);
   const mask=model[f.mask](null,3);
   mask[f.notifyPane](index??panes.length-1,{[f.level]:0,[f.auto]:true});

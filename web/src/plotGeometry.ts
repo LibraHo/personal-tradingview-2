@@ -33,6 +33,12 @@ type Engine={
  chart_capture_begin(count:number,left:boolean,right:boolean,time:boolean,paint:boolean):void;
  chart_capture_next(width:number,height:number):number;
  chart_capture_end():void;
+ pane_source_ranks(count:number):number;
+ pane_source_order():number;
+ pane_hover_to_top(count:number,hovered:number,enabled:boolean):boolean;
+ pane_source_destination(order:number,count:number):number;
+ pane_price_axis(visibleOnly:boolean,primaryVisible:boolean,secondaryVisible:boolean,
+  primarySeries:boolean,secondarySeries:boolean,hasSource:boolean):number;
  pane_series_next(operation:number,previous:number,answer:boolean):number;
  pane_edit(op:number,count:number,from:number,to:number):number;
  pane_target(index:number,count:number):number;pane_prune(preserve:boolean,sources:number,count:number):boolean;

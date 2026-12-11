@@ -218,5 +218,6 @@ mod screenshot;
 
 mod hover;
 mod pane_model;
+mod pane_sources;
 mod series;
 mod time_window;

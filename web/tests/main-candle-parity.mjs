@@ -671,6 +671,59 @@ function checkPaneMembership(charts){
  return count;
 }
 
+function checkPaneSourceOrder(charts){
+ const dev='_private__chartWidget' in charts[0];
+ const f=dev?{widget:'_private__chartWidget',model:'_private__model',panes:'_internal_panes',
+  source:'_internal__series',order:'_internal_setSeriesOrder',sorted:'_internal_orderedSources',render:'_internal_orderedSourcesForRendering',
+  hovered:'_internal_hoveredSource',owner:'_internal_source',preferred:'_internal_defaultPriceScale',
+  visible:'_internal_defaultVisiblePriceScale',id:'_internal_id',invalidate:'_private__invalidateSourceCaches',rank:'_internal_setZorder'}:
+  {widget:'hv',model:'sn',panes:'Gn',source:'ae',order:'vu',sorted:'Dt',render:'_u',hovered:'cu',
+   owner:'uu',preferred:'kn',visible:'Zs',id:'pl',invalidate:'Z_',rank:'_n'};
+ const samples=charts.map(chart=>{
+  const options=chart.options();
+  const restore={hoveredSeriesOnTop:options.hoveredSeriesOnTop,defaultVisiblePriceScaleId:options.defaultVisiblePriceScaleId,
+   leftPriceScale:{visible:options.leftPriceScale.visible},rightPriceScale:{visible:options.rightPriceScale.visible}};
+  const api=chart.addPane(true),slot=api.paneIndex(),model=chart[f.widget][f.model],pane=model[f.panes]()[slot];
+  const originalHover=model[f.hovered], series=[],sources=[],log=[];
+  const ids=rows=>rows.map(source=>sources.indexOf(source));
+  const axes=()=>[pane[f.preferred]()?.[f.id]()??null,pane[f.visible]()?.[f.id]()??null];
+  try{
+   for(const scale of [null,'overlay-first','left','right']){
+    if(scale){
+     const next=chart.addSeries(LineSeries,{priceScaleId:scale},slot);
+     series.push(next);sources.push(next[f.source]);
+    }
+    for(const primary of ['left','right'])for(const left of [true,false])for(const right of [true,false]){
+     chart.applyOptions({defaultVisiblePriceScaleId:primary,leftPriceScale:{visible:left},rightPriceScale:{visible:right}});
+     log.push(axes());
+    }
+   }
+   for(const order of [2,0,-9,1.7,Infinity,NaN]){
+    pane[f.order](sources[1],order);
+    const base=pane[f.sorted]();
+    for(const enabled of [true,false])for(const source of [...sources,undefined,{}]){
+     chart.applyOptions({hoveredSeriesOnTop:enabled});
+     model[f.hovered]=()=>({[f.owner]:source});
+     const render=pane[f.render]();
+     log.push([ids(base),ids(render),base===render,render===pane[f.render](),ids(api.getSeries().map(s=>s[f.source]))]);
+    }
+   }
+   for(const [i,z] of [[0,2],[1,0],[2,2]])sources[i][f.rank](z);
+   pane[f.invalidate]();log.push(ids(pane[f.sorted]()));
+   try{pane[f.order]({},1)}catch(e){log.push(e.message)}
+  }finally{
+   model[f.hovered]=originalHover;
+   series.forEach(s=>chart.removeSeries(s));
+   chart.removePane(api.paneIndex());chart.applyOptions(restore);
+  }
+  return log;
+ });
+ for(let i=0;i<samples[0].length;i++){
+  if(JSON.stringify(samples[0][i])!==JSON.stringify(samples[1][i]))throw Error('pane axis or rendering order '+i+' '+JSON.stringify(samples.map(s=>s[i])));
+ }
+ return samples[0].length;
+}
+
 function checkPaneHover(charts){
  const dev='_private__chartWidget' in charts[0];
  const f=dev?{widget:'_private__chartWidget',panes:'_private__paneWidgets',state:'_private__state',
@@ -836,7 +889,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
