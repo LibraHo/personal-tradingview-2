@@ -9,6 +9,8 @@ COPY app/indicator_inputs.json app/tdx_formulas.json /app/
 RUN npm run build
 
 FROM ghcr.io/pyo3/maturin:v1.9.4 AS scan-native
+# The portable TLS build runs OpenSSL's Perl Configure, including IPC::Cmd.
+RUN yum install -y perl-core && yum clean all
 RUN --mount=type=bind,source=native/scan,target=/src/native/scan \
     --mount=type=bind,source=native/trading,target=/src/native/trading \
     --mount=type=bind,source=native/opend,target=/src/native/opend \
