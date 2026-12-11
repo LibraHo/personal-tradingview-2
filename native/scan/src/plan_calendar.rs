@@ -17,7 +17,7 @@ fn market(name: &str) -> Option<bool> {
 
 // Other ISO forms accepted by Python keep their original lexicographic grouping.
 // For distant dates the platform's installed IANA rules remain authoritative.
-fn day(s: &str) -> Option<NaiveDate> {
+pub(super) fn day(s: &str) -> Option<NaiveDate> {
     if s.len() != 10
         || !s.bytes().enumerate().all(|(i, b)| {
             if i == 4 || i == 7 {

@@ -13,6 +13,7 @@ mod hour_bars;
 mod job_store;
 mod market_data;
 mod market_flow;
+mod opening_range;
 mod plan_calendar;
 mod plan_observation;
 mod rule_timeline;
@@ -270,6 +271,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<analysis_archive::ReportArchive>()?;
     module.add_class::<analysis_jobs::AnalysisRegistry>()?;
     module.add_class::<trade_log::TradeLog>()?;
+    module.add_function(wrap_pyfunction!(opening_range::opening_times, module)?)?;
+    module.add_function(wrap_pyfunction!(opening_range::opening_bar, module)?)?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
     module.add_class::<job_store::ScanJobSession>()?;

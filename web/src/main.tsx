@@ -672,7 +672,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle||loadedKey!==key||!openingEnabled)return;
   const primitives:ReturnType<typeof openingRangeLines>[]=[];let issue='';
   if(opening.key===key&&opening.data?.status==='ready')for(const ind of activeIndicators.filter(ind=>ind.name==='ORB5'))try{
-   const primitive=openingRangeLines(opening.data,ind.params,ind.colors,time=>drawingTimeCoordinate(geometry,chart,time,barTimes,drawingStep));
+   const primitive=openingRangeLines(opening.data,ind.params,ind.colors,time=>drawingTimeCoordinate(geometry,chart,time,barTimes,drawingStep),geometry);
    candle.attachPrimitive(primitive);primitives.push(primitive);
   }catch(e){issue=String(e)}
   setOpeningStyleError(issue);

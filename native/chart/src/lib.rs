@@ -183,6 +183,7 @@ mod viewport;
 mod session;
 
 mod extremes;
+mod opening;
 
 mod drawing;
 

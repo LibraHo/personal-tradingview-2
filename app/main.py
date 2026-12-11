@@ -1022,9 +1022,8 @@ async def opening_range(symbol: str, date: str | None = None):
         return {**times,'symbol':symbol,'status':'forming','message':'等待常规开盘后5分钟收线'}
     cache_key=f'opening-range.{scope_for(symbol)}.{symbol}.{day}'
     async with fetch_locks.setdefault((symbol,'opening-range',day),asyncio.Lock()):
-        with connect_db() as db:
-            row=db.execute('SELECT value FROM settings WHERE key=?',(cache_key,)).fetchone()
-        cached=json.loads(row[0]) if row else None
+        saved = public_setting(cache_key)
+        cached = json.loads(saved) if saved is not None else None
         label=getattr(market_data.for_market(symbol).provider,'bar_label',os.getenv('OPENING_RANGE_BAR_LABEL','end'))
         ttl=30 if cached and cached.get('status')=='missing' and day==str(today) else 900
         if cached and cached.get('label')==label and time.time()-cached.get('checked',0)<ttl:
@@ -1038,9 +1037,7 @@ async def opening_range(symbol: str, date: str | None = None):
             raise HTTPException(503,f'开盘5分钟行情暂不可用：{exc}')
         result=result or {**times,'symbol':symbol,'status':'missing','message':'当天尚未取得开盘5分钟行情，休市日不画线'}
         result.update(checked=time.time(),label=label)
-        with connect_db() as db:
-            db.execute('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                       (cache_key,json.dumps(result)))
+        public_setting(cache_key, json.dumps(result))
         return {**result,'source':market_data.for_market(symbol).provider.source_id,'stale':False}
 
 
