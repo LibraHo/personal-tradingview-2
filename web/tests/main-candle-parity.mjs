@@ -15,6 +15,8 @@ import {hitTestDrawing as v1Hit} from './fixtures/v1HitTestDrawing';
 import {hitTestDrawing} from '../src/drawingTools';
 import * as referenceTrends from './fixtures/v1TrendExtensions';
 import {trendExtension,drawingTimeCoordinate} from '../src/TrendExtensions';
+import {referenceLinks} from './fixtures/v1ChartLinks';
+import {createChartLinks} from '../src/chartLinks';
 import {loadEngine} from '../src/rustCandleChart';
 
 export async function compareCharts() {
@@ -194,6 +196,58 @@ export async function compareCharts() {
       for(const chart of charts){mouse(chart,'mouseleave',0,0);chart.clearCrosshairPosition()}
       plugins.forEach(plugin=>plugin.detach());
       await check(step+' detached labels',rows[37]);
+      let clock=100,free=[null,null];
+      const groups=[referenceLinks(()=>clock),createChartLinks(module,()=>clock)];
+      // Replay a second tile's events onto each chart. Use different dates for
+      // the source range and the target's candles as in a linked mixed layout.
+      groups.forEach((g,i)=>{
+        g.set(0,{});g.set(1,{chart:charts[i],candle:series[i],showFreeCrosshair:x=>{free[i]=x}});
+        g.ready(0,true);g.ready(1,true);
+      });
+      const linkRange={from:rows[20].time-step/2,to:rows[58].time};
+      clock=449;groups.forEach(g=>g.range(0,linkRange,true));
+      await check(step+' linked initial quiet period',rows[37]);
+      clock=450;groups.forEach(g=>g.range(0,linkRange,true));
+      await check(step+' linked viewport',rows[37]);
+      for(const [name,event] of [['on grid',{time:rows[37].time,point:{x:120,y:65}}],
+                                  ['outside grid',{time:rows[37].time+step/2,point:{x:121,y:66}}],
+                                  ['pointer left',{}]]){
+        groups.forEach(g=>g.cross(0,event));
+        if(free[0]!==free[1] || (name==='on grid'&&free[1]===null))throw Error('linked cursor differs '+name);
+        await check(step+' linked crosshair '+name,rows[37]);
+      }
+      groups.forEach(g=>g.ready(1,false));
+      groups.forEach(g=>g.cross(0,{time:rows[37].time,point:{x:120,y:65}}));
+      if(free.some(x=>x!==null))throw Error('unready target showed crosshair');
+      await check(step+' reloading linked target',rows[37]);
+      const sourceHosts=charts.map(()=>document.body.appendChild(document.createElement('div')));
+      const sources=sourceHosts.map(host=>createChart(host,view));
+      try{
+        const updates=[0,0],moves=[0,0];
+        sources.forEach((source,i)=>{
+          const candle=source.addSeries(CandlestickSeries);
+          candle.setData(rows.filter((_,k)=>k%2===0));
+          source.timeScale().setVisibleLogicalRange({from:12,to:27});
+          groups[i].set(0,{chart:source,candle,showFreeCrosshair(){}});
+          groups[i].ready(0,true);groups[i].ready(1,true);
+        });
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        clock+=400;
+        sources.forEach((source,i)=>{
+          const canvas=source.chartElement().querySelectorAll('canvas')[1],box=canvas.getBoundingClientRect();
+          source.timeScale().subscribeVisibleTimeRangeChange(r=>{updates[i]++;groups[i].range(0,r,true)});
+          source.subscribeCrosshairMove(event=>{moves[i]++;groups[i].cross(0,event)});
+          canvas.dispatchEvent(new WheelEvent('wheel',{clientX:box.left+160,clientY:box.top+85,deltaY:-90,bubbles:true,cancelable:true}));
+        });
+        await check(step+' linked wheel from sparse source',rows[37]);
+        if(updates.some(n=>n===0))throw Error('linked wheel did not change source dates');
+        sources.forEach(s=>{mouse(s,'mouseenter',155,90);mouse(s,'mousemove',155,90)});
+        await check(step+' linked mouse from sparse source',rows[37]);
+        if(moves.some(n=>n===0)||free[1]===null||free[0]!==free[1])throw Error('linked mouse did not select the same candle '+JSON.stringify({moves,free}));
+      }finally{sources.forEach(c=>c.remove());sourceHosts.forEach(e=>e.remove())}
+      charts.forEach(c=>c.clearCrosshairPosition());
+      charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from:16,to:53}));
+      await check(step+' linked viewport restore',rows[37]);
       const before=charts[0].timeScale().getVisibleLogicalRange();
       for(const chart of charts) {
         const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();

@@ -50,10 +50,6 @@ export function recentLogicalRange(geometry:Geometry,total:number,width:number){
 export function resetPriceScales(chart:IChartApi){
  for(const pane of chart.panes())pane.priceScale('right').applyOptions({autoScale:true,mode:0,scaleMargins:{top:.12,bottom:.12}});
 }
-export function markViewportReady(state:{ready:boolean;suppressSyncUntil:number},ready:boolean,now:number){
- if(ready&&(!state.ready||!Number.isFinite(state.suppressSyncUntil)))state.suppressSyncUntil=now+350;
- state.ready=ready;
-}
 export function resetChartViewport(chart:IChartApi,total:number,geometry:Geometry){
  const scale=chart.timeScale(),range=recentLogicalRange(geometry,total,scale.width());if(!range)return;
  resetPriceScales(chart);

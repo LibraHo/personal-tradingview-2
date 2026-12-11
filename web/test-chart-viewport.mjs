@@ -1,6 +1,6 @@
 import ts from 'typescript';import {readFileSync} from 'node:fs';import assert from 'node:assert/strict';
 const js=ts.transpileModule(readFileSync(new URL('./src/chartViewport.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const {createViewport,recentLogicalRange,resetChartViewport,markViewportReady}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const {createViewport,recentLogicalRange,resetChartViewport}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 const geometry=createViewport(await WebAssembly.compile(readFileSync(new URL('./src/wasm/candles.wasm',import.meta.url))));
 assert.deepEqual(recentLogicalRange(geometry,1000,960),{from:880,to:1005});
 assert.deepEqual(recentLogicalRange(geometry,50,960),{from:0,to:55});
@@ -12,7 +12,19 @@ const chart={panes:()=>[0,1].map(i=>({priceScale:()=>({applyOptions:o=>price.pus
 resetChartViewport(chart,1000,geometry);
 assert.equal(price.length,2);assert.ok(price.every(o=>o.autoScale===true&&o.mode===0&&o.scaleMargins.top>0&&o.scaleMargins.bottom>0));
 assert.deepEqual(ranges,[{from:880,to:1005}]);
-const state={ready:false,suppressSyncUntil:Infinity};markViewportReady(state,true,100);assert.equal(state.suppressSyncUntil,450);
-markViewportReady(state,true,200);assert.equal(state.suppressSyncUntil,450,'ordinary data updates do not extend suppression');
-state.suppressSyncUntil=Infinity;markViewportReady(state,true,300);assert.equal(state.suppressSyncUntil,650,'refresh cannot leave synchronization permanently disabled');
-console.log('Viewport: bounded recent bars, responsive density, sparse/empty data and all-pane price reset passed');
+const linksSource=ts.transpileModule(readFileSync(new URL('./src/chartLinks.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {createChartLinks}=await import('data:text/javascript;base64,'+Buffer.from(linksSource).toString('base64'));
+const module=await WebAssembly.compile(readFileSync(new URL('./src/wasm/candles.wasm',import.meta.url)));
+let now=100;const links=createChartLinks(module,()=>now),received=[];
+const range={from:1,to:2};
+const tile=id=>({chart:{timeScale:()=>({setVisibleRange:r=>{received.push([id,r]);links.range(id,r,true)}})}});
+for(const id of [0,1,2]){links.set(id,tile(id));links.ready(id,true)}
+now=200;links.ready(0,true);
+links.range(0,range,true);assert.deepEqual(received,[],'initial fit stays local');
+now=450;links.range(0,range,false);assert.deepEqual(received,[],'programmatic update stays local');
+links.range(0,range,true);assert.deepEqual(received,[[1,range],[2,range]],'recursion suppressed and ordinary updates preserve initial deadline');
+received.length=0;now=799;links.range(1,range,true);assert.deepEqual(received,[],'late notification ignored');
+links.ready(2,false);now=800;links.range(1,range,true);assert.deepEqual(received,[[0,range]]);
+links.set(0,tile(0));links.ready(0,true);received.length=0;now=900;links.range(0,range,true);assert.deepEqual(received,[]);
+links.delete(1);links.ready(2,true);now=1150;links.range(0,range,true);assert.deepEqual(received,[[2,range]],'replacement and removed panes');
+console.log('Viewport ranges, all-pane reset, linked readiness, reload and delayed feedback passed.');

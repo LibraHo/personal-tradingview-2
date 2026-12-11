@@ -44,7 +44,12 @@ def wait_until(operation, child):
 async def outcome(debugger):
     async with websockets.connect(debugger) as ws:
         expression = 'JSON.stringify(document.body?.dataset || {})'
-        for i in range(200):
+        # Each visual scenario waits for two paint frames. Allow slower CI
+        # renderers to run the full suite at each device pixel ratio.
+        deadline = time.monotonic() + 90
+        i = 0
+        while time.monotonic() < deadline:
+            i += 1
             await ws.send(json.dumps(dict(id=i, method='Runtime.evaluate', params=dict(expression=expression))))
             response = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
             state = json.loads(response['result']['result']['value'])
