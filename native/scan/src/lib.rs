@@ -415,6 +415,15 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(opend_commands::opend_modify_page, module)?)?;
     module.add_function(wrap_pyfunction!(
+        opend_commands::opend_place_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_commands::opend_place_page, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_commands::opend_placed_order,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
         opend_orders::opend_orders_request,
         module
     )?)?;

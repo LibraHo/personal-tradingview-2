@@ -19,11 +19,14 @@ struct Request {
     #[prost(message, required, tag = "1")]
     query: Query,
 }
-pub fn request(header: Header, refresh: bool) -> Vec<u8> {
+pub fn request(header: Header, refresh: bool, id: Option<String>) -> Vec<u8> {
     Request {
         query: Query {
             header,
-            filter: MarketFilter { market: 2 },
+            filter: MarketFilter {
+                market: if id.is_some() { 0 } else { 2 },
+                orders: id.filter(|s| !s.is_empty()).into_iter().collect(),
+            },
             refresh: refresh.then_some(true),
         },
     }

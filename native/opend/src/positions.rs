@@ -14,6 +14,8 @@ pub struct Header {
 }
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct MarketFilter {
+    #[prost(string, repeated, tag = "5")]
+    pub(crate) orders: Vec<String>,
     #[prost(int32, required, tag = "6")]
     pub(crate) market: i32,
 }
@@ -42,7 +44,10 @@ pub fn request(header: Header) -> Vec<u8> {
     Request {
         query: Query {
             header,
-            filter: MarketFilter { market: 2 },
+            filter: MarketFilter {
+                orders: vec![],
+                market: 2,
+            },
             refresh: true,
             asset_category: 0,
             currency: 2,

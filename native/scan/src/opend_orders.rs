@@ -7,12 +7,14 @@ use pyo3::{
 };
 
 #[pyfunction]
+#[pyo3(signature=(environment,account,market,refresh,id=None))]
 pub fn opend_orders_request(
     py: Python<'_>,
     environment: i32,
     account: u64,
     market: i32,
     refresh: bool,
+    id: Option<String>,
 ) -> Bound<'_, PyBytes> {
     PyBytes::new(
         py,
@@ -24,6 +26,7 @@ pub fn opend_orders_request(
                 japan_type: None,
             },
             refresh,
+            id,
         ),
     )
 }

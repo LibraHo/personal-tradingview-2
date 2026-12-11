@@ -203,7 +203,10 @@ class OpenDBroker:
         for key in ('aux_price', 'trail_type', 'trail_value', 'trail_spread'):
             if key in order:
                 kwargs[key] = order[key]
-        ret, data = self.ensure().place_order(**kwargs)
+        ctx = self.ensure()
+        if opend_accounts.supported(ctx, 'place_order'):
+            return opend_commands.place(ctx, kwargs)
+        ret, data = ctx.place_order(**kwargs)
         if ret != 0:
             # The SDK collapses transport failures and broker errors into RET_ERROR.
             # Never assume a RET_ERROR proves that no order reached the broker.

@@ -23,10 +23,10 @@ def _pack_funds(*, environment, account, market, conn_id):
     return pack_quote(body, Request, ProtoId.Trd_GetFunds, conn_id)
 
 
-def _pack_orders(*, environment, account, market, refresh, conn_id):
+def _pack_orders(*, environment, account, market, refresh, conn_id, order_id=None):
     from moomoo.common.constant import ProtoId, TrdEnv, TrdMarket
     from moomoo.common.pb.Trd_GetOrderList_pb2 import Request
-    body = opend_orders_request(TrdEnv.to_number(environment)[1], account, TrdMarket.to_number(market)[1], refresh)
+    body = opend_orders_request(TrdEnv.to_number(environment)[1], account, TrdMarket.to_number(market)[1], refresh, order_id)
     return pack_quote(body, Request, ProtoId.Trd_GetOrderList, conn_id)
 
 
@@ -65,6 +65,10 @@ def funds(ctx, account, environment):
 
 def orders(ctx, account, environment, refresh):
     account, market = opend_accounts.authorized(ctx, account, environment)
+    return selected_orders(ctx, account, environment, market, refresh)
+
+
+def selected_orders(ctx, account, environment, market, refresh, order_id=None):
     # The SDK checks the selected account again immediately before listing orders.
     status, detail = ctx._check_trd_env(environment)
     if status:
@@ -72,7 +76,7 @@ def orders(ctx, account, environment, refresh):
     status, detail, account = ctx._check_acc_id(environment, account)
     if status:
         raise BrokerRejected(str(detail)[:600])
-    return _query(ctx, account, environment, market, _pack_orders, opend_orders_page, refresh=refresh)
+    return _query(ctx, account, environment, market, _pack_orders, opend_orders_page, refresh=refresh, order_id=order_id)
 
 
 def capacity(ctx, order, order_id):
