@@ -9,20 +9,68 @@ pub enum EmaFormula {
     Delta,
 }
 
-pub fn ema(series: &mut [Option<f64>], period: f64, formula: EmaFormula) {
-    let denominator = period + 1.0;
-    let alpha = 2.0 / denominator;
-    let mut previous = None;
-    for slot in series {
-        if let Some(value) = *slot {
-            previous = Some(match (previous, formula) {
-                (None, _) => value,
-                (Some(last), EmaFormula::Weighted) => alpha * value + (1.0 - alpha) * last,
-                (Some(last), EmaFormula::Delta) => last + (value - last) * 2.0 / denominator,
-            });
-            *slot = previous;
+struct Ema {
+    last: Option<f64>,
+    denominator: f64,
+    alpha: f64,
+    formula: EmaFormula,
+}
+
+impl Ema {
+    fn new(period: f64, formula: EmaFormula) -> Self {
+        let denominator = period + 1.0;
+        Self {
+            last: None,
+            denominator,
+            alpha: 2.0 / denominator,
+            formula,
         }
     }
+
+    fn update(&mut self, value: f64) -> f64 {
+        let next = match (self.last, self.formula) {
+            (None, _) => value,
+            (Some(last), EmaFormula::Weighted) => self.alpha * value + (1.0 - self.alpha) * last,
+            (Some(last), EmaFormula::Delta) => last + (value - last) * 2.0 / self.denominator,
+        };
+        self.last = Some(next);
+        next
+    }
+}
+
+pub fn ema(series: &mut [Option<f64>], period: f64, formula: EmaFormula) {
+    let mut state = Ema::new(period, formula);
+    for value in series.iter_mut().flatten() {
+        *value = state.update(*value);
+    }
+}
+
+pub fn macd(
+    closes: impl Iterator<Item = Option<f64>>,
+    fast: f64,
+    slow: f64,
+    signal: f64,
+    formula: EmaFormula,
+) -> Vec<[f64; 3]> {
+    let mut fast = Ema::new(fast, formula);
+    let mut slow = Ema::new(slow, formula);
+    let mut signal = Ema::new(signal, formula);
+    // Browser DIF and histogram operands use JS (v || 0). The scanner
+    // accepts ordinary finite input prices and subtracts the EMA values directly.
+    let operand = |v: f64| {
+        if matches!(formula, EmaFormula::Delta) && (v == 0.0 || v.is_nan()) {
+            0.0
+        } else {
+            v
+        }
+    };
+    closes
+        .map(|close| {
+            let dif = close.map_or(0.0, |v| operand(fast.update(v)) - operand(slow.update(v)));
+            let dea = signal.update(dif);
+            [dif, dea, dif - operand(dea)]
+        })
+        .collect()
 }
 
 pub fn rma(series: &mut [Option<f64>], period: usize) {
@@ -145,6 +193,26 @@ mod browser {
     }
     thread_local! {
         static POINTS: RefCell<Vec<Point>> = const { RefCell::new(Vec::new()) };
+    }
+
+    thread_local! {
+        static MACD: RefCell<Vec<[f64;3]>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[no_mangle]
+    pub extern "C" fn calculate_macd(fast: f64, slow: f64, signal: f64) -> *const f64 {
+        POINTS.with_borrow(|points| {
+            MACD.with_borrow_mut(|output| {
+                *output = macd(
+                    points.iter().map(|p| (p.present != 0.0).then_some(p.value)),
+                    fast,
+                    slow,
+                    signal,
+                    EmaFormula::Delta,
+                );
+                output.as_ptr().cast()
+            })
+        })
     }
 
     #[no_mangle]

@@ -37,3 +37,20 @@ for (const high of [true, false]) for (const n of [1, 3, 5]) {
   });
   assert.deepEqual(aroon(peaks, n, high), reference);
 }
+const {macd} = await loadTS('indicatorMath');
+function priorEma(input, period) {
+  let prev = null;
+  return input.map(x => {
+    if (x === null) return null;
+    prev = prev === null ? x : prev + (x-prev)*2/(period+1);
+    return prev;
+  });
+}
+for (const prices of [[], [-0], values, Array.from({length: 512}, (_,i) => 100 + Math.sin(i)*10 + i/7)]) {
+  for (const [fast, slow, period] of [[12,26,9], [1,1,1], [2.5,50,5], [-1,3,2000]]) {
+    const f = priorEma(prices, fast), s = priorEma(prices, slow);
+    const dif = f.map((v,i) => (v||0)-(s[i]||0));
+    const signal = priorEma(dif, period);
+    assert.deepEqual(macd(prices, fast, slow, period), {macd:dif, signal, hist:dif.map((v,i) => v-(signal[i]||0))});
+  }
+}

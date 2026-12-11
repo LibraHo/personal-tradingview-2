@@ -28,7 +28,7 @@ class NativeSmoothingTests(unittest.TestCase):
         from nasmarket_scan_native import smooth
         bars = [dict(open=v, high=v+1, low=v-1, close=v, volume=10.)
                 for v in [100.0 + math.sin(i) for i in range(90)]]
-        for name in ('EMA', 'MACD', 'ATR', 'EXPMA', 'DEMA', 'TEMA', 'TRIX', 'PPO', 'KC', 'SUPERTREND'):
+        for name in ('EMA', 'ATR', 'EXPMA', 'DEMA', 'TEMA', 'TRIX', 'PPO', 'KC', 'SUPERTREND'):
             with self.subTest(name=name):
                 with patch.object(indicator_math, '_native_smooth', None):
                     reference = indicators.calculate(bars, name)

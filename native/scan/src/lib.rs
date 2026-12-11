@@ -28,6 +28,30 @@ fn float_values(values: &Bound<'_, PyList>) -> Option<Vec<Option<f64>>> {
 }
 
 #[pyfunction]
+fn macd<'py>(
+    py: Python<'py>,
+    values: &Bound<'py, PyList>,
+    fast: f64,
+    slow: f64,
+    signal: f64,
+) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+    let Some(series) = float_values(values) else {
+        return Ok(None);
+    };
+    if series.iter().any(Option::is_none) {
+        return Ok(None);
+    }
+    let lines = py.allow_threads(move || {
+        nas_market_indicators::macd(series.into_iter(), fast, slow, signal, EmaFormula::Weighted)
+    });
+    let out = pyo3::types::PyDict::new(py);
+    for (col, name) in ["macd", "signal", "hist"].iter().enumerate() {
+        out.set_item(name, PyList::new(py, lines.iter().map(|r| r[col]))?)?;
+    }
+    Ok(Some(out))
+}
+
+#[pyfunction]
 fn smooth(
     py: Python<'_>,
     values: &Bound<'_, PyList>,
@@ -222,6 +246,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(history::read_history, module)?)?;
     module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
+    module.add_function(wrap_pyfunction!(macd, module)?)?;
     module.add_function(wrap_pyfunction!(sma, module)?)?;
     module.add_function(wrap_pyfunction!(compare_series, module)?)
 }

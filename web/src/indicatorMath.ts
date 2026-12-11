@@ -5,6 +5,7 @@ type Series = (number | null)[];
 interface Engine {
   memory: WebAssembly.Memory;
   reserve_points(count: number): number;
+  calculate_macd(fast: number, slow: number, signal: number): number;
   reserve_bars(count: number): number;
   calculate_extra(operation: number, period: number, smoothK: number, smoothD: number): number;
   calculate(operation: number, period: number): void;
@@ -19,15 +20,20 @@ function instance(): Engine {
   return engine;
 }
 
-function calculate(values: Series, period: number, operation: number): Series {
-  if (!values.length) return [];
-  const engine = instance();
+function writeSeries(engine: Engine, values: Series) {
   const pointer = engine.reserve_points(values.length);
   const input = new Float64Array(engine.memory.buffer, pointer, values.length * 2);
   values.forEach((value, i) => {
     input[i * 2] = value === null ? 0 : value;
     input[i * 2 + 1] = Number(value !== null);
   });
+  return pointer;
+}
+
+function calculate(values: Series, period: number, operation: number): Series {
+  if (!values.length) return [];
+  const engine = instance();
+  const pointer = writeSeries(engine, values);
   engine.calculate(operation, period);
   // Calculation can grow WASM memory, invalidating the input view.
   const output = new Float64Array(engine.memory.buffer, pointer, values.length * 2);
@@ -59,4 +65,16 @@ export function extraLines(bars: Ohlcv[], operation: number, names: string[], pe
     const offset = (line * bars.length + i) * 2;
     return view[offset + 1] ? view[offset] : null;
   })]));
+}
+
+export function macd(values: Series, fast: number, slow: number, signalPeriod: number) {
+  const wasm = instance();
+  writeSeries(wasm, values);
+  const pointer = wasm.calculate_macd(fast, slow, signalPeriod);
+  const view = new Float64Array(wasm.memory.buffer, pointer, values.length * 3);
+  return {
+    macd: values.map((_, i) => view[i * 3]),
+    signal: values.map((_, i) => view[i * 3 + 1]),
+    hist: values.map((_, i) => view[i * 3 + 2]),
+  };
 }

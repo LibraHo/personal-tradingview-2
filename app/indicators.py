@@ -1,6 +1,6 @@
 from __future__ import annotations
 import math
-from .indicator_math import smooth
+from .indicator_math import smooth, native_macd
 import json
 import os
 import sys
@@ -108,6 +108,10 @@ def calculate(bars, name, params=None, reset='session'):
         return {'main': [sum(x[i] for x in parts) / len(parts) if all(x[i] is not None for x in parts) else None for i in range(len(bars))]}
     if name == 'MACD':
         fast, slow, signal = (max(1, int(p.get(k, d))) for k, d in [('fast', 12), ('slow', 26), ('signal', 9)])
+        if native_macd is not None and max(fast, slow, signal) < 2**53:
+            result = native_macd(close, fast, slow, signal)
+            if result is not None:
+                return result
         a, b = ema(close, fast), ema(close, slow)
         dif = [x - y for x, y in zip(a, b)]
         dea = ema(dif, signal)

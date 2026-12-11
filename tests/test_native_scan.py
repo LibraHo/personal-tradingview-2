@@ -24,6 +24,23 @@ except ImportError:
 
 @unittest.skipUnless(compare_series is not None, 'optional Rust comparison extension')
 class NativeComparisonTests(unittest.TestCase):
+    def test_macd_full_precision_and_noncanonical_inputs(self):
+        from nasmarket_scan_native import macd
+        from app import indicator_math
+        for closes in ([], [-0.0], [-0., 0., 1e-250, 1., -1.],
+                       [100+i/7+math.sin(i)*10 for i in range(512)]):
+            bars = [dict(close=c, high=c+1, low=c-1, volume=10.) for c in closes]
+            for fast, slow, signal in [(12,26,9), (1,1,1), (50,2,2000)]:
+                params = dict(fast=fast, slow=slow, signal=signal)
+                with patch.object(indicators, 'native_macd', None), patch.object(indicator_math, '_native_smooth', None):
+                    reference = indicators.calculate(bars, 'MACD', params)
+                with patch.object(indicators, 'native_macd', macd), patch.object(indicators, 'ema', side_effect=AssertionError):
+                    actual = indicators.calculate(bars, 'MACD', params)
+                for k, expected in reference.items():
+                    self.assertEqual([x.hex() for x in actual[k]], [x.hex() for x in expected])
+        for series in ([None], [10**80], [math.nan]):
+            self.assertIsNone(macd(series, 12, 26, 9))
+
     def test_all_operators_match_python_with_gaps_and_numeric_boundaries(self):
         values = [None, -1.0, 0, 1, math.nextafter(1., math.inf), 1.0, 2**53, math.inf, math.nan]
         pairs = [(left, right) for left in values for right in values]
@@ -51,7 +68,7 @@ class NativeComparisonTests(unittest.TestCase):
         'SMA test requires CPython 3.11 or 3.12',
     )
     def test_read_only_scan_jobs_return_identical_api_results(self):
-        from nasmarket_scan_native import sma
+        from nasmarket_scan_native import sma, macd
         from app import main as market
         from scripts.benchmark_scanner import PERIOD, PLAN, fixture
 
@@ -99,11 +116,13 @@ class NativeComparisonTests(unittest.TestCase):
                     endpoint = '/api/scanner/plans/' + saved['id'] + '/run'
                     with (
                         patch.object(indicators, '_native_sma', None),
+                        patch.object(indicators, 'native_macd', None),
                         patch.object(scan_engine, '_native_compare', None),
                     ):
                         python_job = run_job(client, endpoint)
                     with (
                         patch.object(indicators, '_native_sma', wraps=sma) as rust_sma,
+                        patch.object(indicators, 'native_macd', wraps=macd) as rust_macd,
                         patch.object(scan_engine, '_native_compare', wraps=compare_series) as rust_compare,
                     ):
                         rust_job = run_job(client, endpoint)
@@ -118,5 +137,6 @@ class NativeComparisonTests(unittest.TestCase):
         def results(job):
             return [{k: v for k, v in row.items() if k != 'detected_at'} for row in job['results']]
         self.assertEqual(results(python_job), results(rust_job))
+        self.assertEqual(rust_macd.call_count, len(rows))
         self.assertEqual(rust_sma.call_count, 2 * len(rows))
         self.assertEqual(rust_compare.call_count, 3 * len(rows))
