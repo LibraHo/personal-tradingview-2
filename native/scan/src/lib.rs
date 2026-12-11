@@ -1,3 +1,4 @@
+mod agent_client;
 mod agent_settings;
 mod alpaca;
 mod alpaca_reference;
@@ -578,6 +579,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         monitor_notice::monitor_start_message,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(agent_client::agent_complete, module)?)?;
     module.add_function(wrap_pyfunction!(
         agent_settings::operator_webhook_url,
         module

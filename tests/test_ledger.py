@@ -331,15 +331,26 @@ class LedgerTests(unittest.TestCase):
                 'bars':[[1700000000+n,19,21,18,20,100+n] for n in range(limit)]}
 
     def test_one_click_existing_agent_and_invalid_response(self):
-        import io
         import json
-        from unittest.mock import Mock
+        from tests.agent_gateway_fixture import gateway
         draft = dict(symbol=CN['symbol'],period='1d',side='BUY',details={'strategy':'limit_up','entry_note':'我的文字'})
-        mock = Mock()
-        def respond(req,timeout):
-            payload=json.loads(req.data)
+        service = self.enterContext(gateway())
+        msg={'title':'回封观察','exit_note':'炸板后撤单','risk_note':'观察流动性'}
+        service.reply = 200, {}, json.dumps({'choices':[{'message':{'content':json.dumps(msg)}}]}).encode()
+        env={'OPENCLAW_BASE_URL':service.url,'OPENCLAW_GATEWAY_TOKEN':'unit-test','OPENCLAW_AGENT_ID':''}
+        with patch.dict('os.environ',env),patch('app.plan_autofill.sample',side_effect=self.quote_frame):
+            result=self.call('autofill',draft)
+            self.assertEqual(result['source'],'openclaw')
+            self.assertNotIn('entry_note',result['fields'])
+            self.assertEqual(result['fields']['title'],'回封观察')
+            self.assertIn('T+1',result['fields']['exit_note'])
+            self.assertTrue(result['coverage'][1]['stale'])
+            self.assertEqual(result['coverage'][0]['count'],80)
+            (path, headers, data), = service.received
+            payload = json.loads(data)
+            self.assertEqual(path, '/v1/chat/completions')
+            self.assertEqual(headers['Authorization'], 'Bearer unit-test')
             self.assertEqual(payload['model'],'openclaw/default')
-            self.assertEqual(req.full_url,'http://localhost:18789/v1/chat/completions')
             self.assertNotIn('我的文字',payload['messages'][1]['content'])
             facts=json.loads(payload['messages'][1]['content'])['facts']
             self.assertEqual(facts['period'], '1d')
@@ -348,19 +359,7 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual([len(f['bars']) for f in facts['frames']], [80,40,40])
             self.assertEqual(facts['ohlcv_columns'][-1], 'volume')
             self.assertIn('T+1', facts['settlement'])
-            msg={'title':'回封观察','exit_note':'炸板后撤单','risk_note':'观察流动性'}
-            return io.BytesIO(json.dumps({'choices':[{'message':{'content':json.dumps(msg)}}]}).encode())
-        mock.open.side_effect=respond
-        env={'OPENCLAW_BASE_URL':'http://localhost:18789','OPENCLAW_GATEWAY_TOKEN':'unit-test','OPENCLAW_AGENT_ID':''}
-        with patch.dict('os.environ',env),patch('app.plan_autofill.sample',side_effect=self.quote_frame),patch('app.agent_client.request.build_opener',return_value=mock):
-            result=self.call('autofill',draft)
-            self.assertEqual(result['source'],'openclaw')
-            self.assertNotIn('entry_note',result['fields'])
-            self.assertEqual(result['fields']['title'],'回封观察')
-            self.assertIn('T+1',result['fields']['exit_note'])
-            self.assertTrue(result['coverage'][1]['stale'])
-            self.assertEqual(result['coverage'][0]['count'],80)
-            mock.open.side_effect=lambda *args,**kw:io.BytesIO(b'{}')
+            service.reply = 200, {}, b'{}'
             self.call('autofill',draft,status=502)
         self.assertEqual(self.call('book')['plans'],[])
 
