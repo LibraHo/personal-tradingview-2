@@ -50,3 +50,25 @@ pub fn trailing(mode: &str, value: f64, snapshot: f64) -> Check {
     }
     Ok(())
 }
+
+/// Percentage distance from the signal's unadjusted closing price.
+pub fn signal_deviation(price: f64, basis: f64) -> f64 {
+    (price / basis - 1.).abs() * 100.
+}
+
+/// Automatic orders round away from the quote at the tick size for the offset price.
+pub fn strategy_limit(last: f64, offset_percent: f64, buy: bool) -> Option<f64> {
+    let direction = if buy { 1. } else { -1. };
+    let raw = last * (1. + offset_percent / 100. * direction);
+    let step = if raw >= 1. { 100. } else { 10000. };
+    let ticks = raw * step;
+    if !ticks.is_finite() || ticks.abs() > (1_u64 << 53) as f64 {
+        return None;
+    }
+    let integer = if buy {
+        (ticks - 1e-8).ceil()
+    } else {
+        (ticks + 1e-8).floor()
+    };
+    Some(if integer == 0. { 0. } else { integer / step })
+}

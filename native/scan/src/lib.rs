@@ -47,6 +47,7 @@ mod scan_decisions;
 mod settings;
 mod sixpulse;
 mod strategy;
+mod strategy_order;
 mod strategy_store;
 mod symbol_search;
 mod trade_log;
@@ -439,6 +440,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(protection::stop_prices, module)?)?;
     module.add_function(wrap_pyfunction!(protection::verify_child_stop, module)?)?;
     module.add_function(wrap_pyfunction!(protection::protection_tick, module)?)?;
+    module.add_function(wrap_pyfunction!(strategy_order::execute_strategy, module)?)?;
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;

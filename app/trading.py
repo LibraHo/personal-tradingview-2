@@ -106,15 +106,6 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin, BrokerAccess):
     def check_capacity(self, order, existing=None):
         return _native_capacity(self.broker, order, existing, number, ACTIVE, TradeError)
 
-    def find_order(self, acc, env, order_id):
-        rows = self.broker.orders(acc, env)
-        order = next((r for r in rows if str(r['order_id']) == str(order_id)), None)
-        if not order or not SYMBOL.fullmatch(str(order.get('code', ''))):
-            raise TradeError('找不到该账号的美股订单')
-        if order.get('order_status') not in ACTIVE:
-            raise TradeError('订单已结束或状态不允许操作')
-        return order
-
     def preview(self, owner, data):
         return _native_preview(self, owner, data, secrets.token_urlsafe, time.time, TradeError)
 
@@ -207,20 +198,6 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin, BrokerAccess):
 
     def reconcile(self, op_id):
         return _native_reconcile(self, op_id, TradeError)
-
-    def acknowledge_unknown(self, op_id, confirmation):
-        op = self.operation(op_id)
-        if not op or op['state'] != 'UNKNOWN' or time.time() - op['created'] < 60:
-            raise TradeError('请至少等待一分钟并先核对券商订单')
-        if confirmation != f'已在券商核对 {op_id}' and not (
-                self.config.source_id == 'opend' and confirmation == f'已在moomoo核对 {op_id}'):
-            raise TradeError('请完整输入核对确认文字')
-        self._settle_operation(op_id, 'MANUALLY_REVIEWED')
-        return self.operation(op_id)
-
-    def strategy_authorize(self, owner, acc, env):
-        self.authorize(owner, acc, env)
-        return {'expires': self.grant['expires'] if env == 'REAL' else time.time()+600}
 
     def strategy_execute(self, owner, config, side, signal, arm):
         from .strategy_execution import execute_strategy

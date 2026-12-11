@@ -166,6 +166,90 @@ impl BrokerAccess {
         Ok(())
     }
 
+    fn strategy_authorize<'py>(
+        slf: &Bound<'py, Self>,
+        owner: &Bound<'py, PyAny>,
+        acc: &Bound<'py, PyAny>,
+        env: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        slf.call_method1("authorize", (owner, acc, env))?;
+        let result = PyDict::new(slf.py());
+        if env.eq("REAL")? {
+            result.set_item("expires", slf.getattr("grant")?.get_item("expires")?)?;
+        } else {
+            result.set_item("expires", now(slf.py(), "time")? + 600.)?;
+        }
+        Ok(result)
+    }
+
+    fn find_order<'py>(
+        slf: &Bound<'py, Self>,
+        acc: &Bound<'py, PyAny>,
+        env: &Bound<'py, PyAny>,
+        order_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let trading = slf.py().import("app.trading")?;
+        for row in slf
+            .getattr("broker")?
+            .call_method1("orders", (acc, env))?
+            .try_iter()?
+        {
+            let row = row?;
+            if row
+                .get_item("order_id")?
+                .str()?
+                .as_any()
+                .eq(order_id.str()?)?
+            {
+                if !row.is_truthy()?
+                    || !trading
+                        .getattr("SYMBOL")?
+                        .call_method1(
+                            "fullmatch",
+                            (row.call_method1("get", ("code", ""))?.str()?,),
+                        )?
+                        .is_truthy()?
+                {
+                    break;
+                }
+                if !trading
+                    .getattr("ACTIVE")?
+                    .contains(get(&row, "order_status")?)?
+                {
+                    return reject(slf.py(), "订单已结束或状态不允许操作");
+                }
+                return Ok(row);
+            }
+        }
+        reject(slf.py(), "找不到该账号的美股订单")
+    }
+
+    fn acknowledge_unknown<'py>(
+        slf: &Bound<'py, Self>,
+        op_id: &Bound<'py, PyAny>,
+        confirmation: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let op = slf.call_method1("operation", (op_id,))?;
+        if !op.is_truthy()?
+            || op.get_item("state")?.ne("UNKNOWN")?
+            || now(slf.py(), "time")?
+                .into_pyobject(slf.py())?
+                .sub(op.get_item("created")?)?
+                .lt(60)?
+        {
+            return reject(slf.py(), "请至少等待一分钟并先核对券商订单");
+        }
+        let id = op_id.str()?;
+        if !confirmation.eq(format!("已在券商核对 {id}"))?
+            && !(slf.getattr("config")?.getattr("source_id")?.eq("opend")?
+                && confirmation.eq(format!("已在moomoo核对 {id}"))?)
+        {
+            return reject(slf.py(), "请完整输入核对确认文字");
+        }
+        slf.call_method1("_settle_operation", (op_id, "MANUALLY_REVIEWED"))?;
+        slf.call_method1("operation", (op_id,))
+    }
+
     fn tick(slf: &Bound<'_, Self>) -> PyResult<()> {
         let py = slf.py();
         let grant = slf.getattr("grant")?;
