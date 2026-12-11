@@ -184,23 +184,6 @@ def install(app: FastAPI, connect_db, database_path=None):
             raise HTTPException(403, 'Token 缺少 ' + scope + ' 权限')
 
     agent = APIRouter(prefix='/api/v1/review', tags=['每日复盘 API'], dependencies=[Depends(authorize)])
-    ledger.install(app, agent, connect_db)
-    ledger_broker.install(app, agent, connect_db)
-
-    @agent.get('/ledger/backlinks', summary='查找引用计划或成交的每日及每周复盘')
-    @app.get('/api/review/ledger/backlinks')
-    def backlinks(market: Market, kind: Literal['plan', 'fill'], id: str = Query(pattern='^[a-f0-9]{32}$')):
-        with connect_db() as db:
-            init_schema(db)
-            ledger.schema(db)
-            if not ledger.reference_exists(db, market, kind, id):
-                raise HTTPException(404, '未找到交易档案')
-            ids = ledger.reference_ids(db, market, kind, id)
-            placeholders = ','.join('?' for _ in ids)
-            rows = db.execute(f'''SELECT DISTINCT journal_kind AS kind, day FROM review_ledger_refs
-                WHERE market=? AND kind=? AND record_id IN ({placeholders}) ORDER BY day DESC,kind''',
-                (market, kind, *ids))
-            return {'items': [dict(row) for row in rows]}
     def review_path(db):
         path = database_path() if _native_dashboard is not None and database_path else None
         if (path and str(path) != ':memory:' and not str(path).startswith('file:')
@@ -210,6 +193,26 @@ def install(app: FastAPI, connect_db, database_path=None):
             return path
         return None
 
+    ledger.install(app, agent, connect_db, read_path=review_path)
+    ledger_broker.install(app, agent, connect_db)
+
+    @agent.get('/ledger/backlinks', summary='查找引用计划或成交的每日及每周复盘')
+    @app.get('/api/review/ledger/backlinks')
+    def backlinks(market: Market, kind: Literal['plan', 'fill'], id: str = Query(pattern='^[a-f0-9]{32}$')):
+        with connect_db() as db:
+            init_schema(db)
+            ledger.schema(db)
+            result = ledger.native_record(review_path(db), market, id, kind+'_refs')
+            if result is not None:
+                return result
+            if not ledger.reference_exists(db, market, kind, id):
+                raise HTTPException(404, '未找到交易档案')
+            ids = ledger.reference_ids(db, market, kind, id)
+            placeholders = ','.join('?' for _ in ids)
+            rows = db.execute(f'''SELECT DISTINCT journal_kind AS kind, day FROM review_ledger_refs
+                WHERE market=? AND kind=? AND record_id IN ({placeholders}) ORDER BY day DESC,kind''',
+                (market, kind, *ids))
+            return {'items': [dict(row) for row in rows]}
     def prepare_write(db):
         init_schema(db)
         ledger.schema(db)
@@ -481,6 +484,11 @@ def install(app: FastAPI, connect_db, database_path=None):
         with connect_db() as db:
             init_schema(db)
             ledger.schema(db)
+            path = review_path(db)
+            if path is not None:
+                result = ledger.native_book(path, market, export=time.time())
+                if result is not None:
+                    return result
             db.execute('BEGIN')
             return {'version': 2, 'market': market, 'exported_at': time.time(), 'rules': rules(db, market),
                     'ledger': ledger.export_book(db, market),

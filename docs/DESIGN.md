@@ -65,7 +65,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 盘口、逐笔、筹码、期权 | depth、opend_chips、option_tools | 时间、盘口方向、空值、行情权限 | 筹码直方图的 WINNER/COST、逐笔标准化与按行权价汇总已接入 Rust。订单流面板通过 Rust/WASM 合并成交、计算分钟足迹与累计成交量差。盘口订阅、行情限流和读取权限仍由 SDK 适配器管理。 |
 | 扫描与历史、计划与监控、推送 | scan_api、scan_service、scan_engine、notifications | 幂等提交、暂停恢复、去重、游标、投递回执 | Rust 用于指标、跨周期规则对齐、比较与时序条件、逐条件证据、组合判定、进度事务与任务读取。完整检查点、控制命令与重启队列读取已接入 Rust；执行调度、监控和通知仍在 Python。 |
 | 交易计划、策略规则、保护、自动跟踪 | plan_tracking、plan_daily、strategy_api、protection | 有效时段、触发边界与重启 | 策略收线筛选、买卖条件及证据由 Rust 判定，指标源共用指标内核。策略配置、监控修订、收线去重与事件存储已接入 Rust。计划的盘中与日终跟踪使用 Rust 生成时段、定位收线、判断止损止盈并汇总。跟踪调度、计划落库与保护单执行仍沿用原服务。 |
-| 账本、成交历史、每日复盘 | ledger、ledger_broker、review、TradeBook、DailyReview | 成交归属、关联、编辑及跨日统计 | 成交日图已接入自有 Rust 图表库。每日复盘面板与周统计使用 Rust SQLite 快照；每日与每周复盘写入、纪律管理和账本反向引用写入使用 Rust 事务，账本编辑与浏览器页面仍由原入口处理。 |
+| 账本、成交历史、每日复盘 | ledger、ledger_broker、review、TradeBook、DailyReview | 成交归属、关联、编辑及跨日统计 | 成交日图已接入自有 Rust 图表库。每日复盘面板与周统计使用 Rust SQLite 快照；每日与每周复盘写入、纪律管理和账本反向引用写入使用 Rust 事务，账本分页、计划和成交详情、反向引用以及完整导出由 Rust 读取，账本编辑与浏览器页面仍由原入口处理。 |
 | 盘面分析、Agent 与开放接口 | market_analysis、analysis_jobs、api_management、integrations/openclaw | 异步任务状态、令牌作用域、读写契约 | 盘面分析的任务准入、轮询、过期淘汰和 SQLite 报告归档走 Rust。行情采样、Agent 调用与外部接口仍由原服务处理。 |
 | OpenD 登录与连接管理 | opend_login_api、opend_connection、integrations/opend_login | 登录生命周期、重试、恢复订阅 | 连接、登录与续订仍由 Python 适配器和原独立 OpenD 提供。 |
 | HTTPS 交易台、账户、预览、下单与撤改 | trade_api、trading、opend_broker、chart_gateway | 身份与来源校验、幂等、未知订单人工核对 | 交易台的盘口选价走 Rust/WASM，操作日志的读写、券商身份绑定、重启恢复、保护方案与提交记录的原子写入走 Rust SQLite。TLS、账户会话、预览、下单与撤改仍在原交易服务；云端使用模拟券商回归。 |
@@ -256,3 +256,8 @@ OpenD 本地目录在 SQLite 版本变化或 30 秒缓存到期时构建 Rust `S
 ### 只读地址的安全入口提示
 
 从只读看盘地址打开交易台或受保护的图表链接时，Rust/WASM 选择独立提示页并决定安全入口，浏览器 URL API 保留原局域网和公网配置的解析行为。该页面直接生成原有提示及链接，复用主题同步，已退出 React 主图入口。实际交易网关的登录、令牌与账户权限继续在服务端校验。云端用本机 HTTP 和临时 HTTPS 服务对照 V1 发布包，核对手机与桌面上的提示正文、链接参数、同源说明和网络请求，并验证 V2 未请求主应用脚本。
+
+
+### 账本和复盘导出
+
+Rust 在一个 SQLite 读事务中生成账本与完整复盘导出。计划保留历次修订，合并成交保留原编号的反向引用。美股手工成交和券商成交沿用小于 60 秒的候选匹配窗口。云端使用冻结的 V1 核对 36 组账本查询及完整导出，覆盖相隔 59.999999 秒与 60 秒的成交、撤销记录、零持仓和期权。并发写入测试在同一事务更新账本和周报，连续导出时逐次核对两端版本一致。

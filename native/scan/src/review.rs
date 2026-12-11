@@ -136,3 +136,67 @@ pub fn review_save_entry(
         .map_err(|e| sqlite_error(error, e))??;
     Ok(rule_response(result))
 }
+
+#[pyfunction]
+#[pyo3(signature=(path,market,error,symbol=None,kind=None,limit=None,offset=0,export=None))]
+pub fn ledger_book(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    error: &Bound<'_, PyAny>,
+    symbol: Option<&str>,
+    kind: Option<&str>,
+    limit: Option<usize>,
+    offset: i64,
+    export: Option<f64>,
+) -> PyResult<Option<String>> {
+    use nas_market_storage::ledger::{snapshot, Page};
+    bind_sqlite(py)?;
+    py.allow_threads(|| {
+        snapshot(
+            &path,
+            Page {
+                market,
+                symbol,
+                kind,
+                limit,
+                offset,
+            },
+            export,
+        )
+        .map(|v| v.map(|r| r.to_string()))
+    })
+    .map_err(|e| sqlite_error(error, e))
+}
+
+#[pyfunction]
+#[pyo3(signature=(path,market,id,kind,error,before_day="9999-12-31",before_bar=4611686018427387904,limit=30))]
+pub fn ledger_detail(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    id: &str,
+    kind: &str,
+    error: &Bound<'_, PyAny>,
+    before_day: &str,
+    before_bar: i64,
+    limit: usize,
+) -> PyResult<Option<String>> {
+    use nas_market_storage::ledger::{detail, Detail};
+    let request = match kind {
+        "plan" => Detail::Plan,
+        "fill" => Detail::Fill,
+        "daily" => Detail::Daily(before_day, limit),
+        "bars" => Detail::Bars(before_bar, limit),
+        "plan_refs" => Detail::References(false),
+        "fill_refs" => Detail::References(true),
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "unknown ledger record",
+            ))
+        }
+    };
+    bind_sqlite(py)?;
+    py.allow_threads(|| detail(&path, market, id, request).map(|v| v.map(|r| r.to_string())))
+        .map_err(|e| sqlite_error(error, e))
+}

@@ -6,7 +6,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 import sqlite3
 import tempfile
 import unittest
@@ -80,6 +80,37 @@ class DashboardStoreTests(unittest.TestCase):
             db.execute("UPDATE review_days SET value=? WHERE market='CN' AND day='2025-01-01'",(raw.encode('utf-16'),))
         self.compare('CN','2025-01-01')
 
+    def test_export_never_mixes_ledger_and_journal_snapshots(self):
+        from app import ledger
+        stop,started=Event(),Event()
+        with self.connect() as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            ledger.schema(db)
+            db.execute("INSERT INTO ledger_accounts VALUES ('US','sample','date',1,'0')")
+            db.execute("INSERT INTO review_weeks VALUES ('US','2025-02-03',?)",(json.dumps({'epoch':'0'}),))
+        def write():
+            with self.connect() as db:
+                epoch=0
+                while not stop.is_set():
+                    epoch+=1
+                    with db:
+                        db.execute("UPDATE ledger_accounts SET source=? WHERE account='sample'",(str(epoch),))
+                        db.execute("UPDATE review_weeks SET value=? WHERE week='2025-02-03'",(json.dumps({'epoch':str(epoch)}),))
+                    started.set()
+                    stop.wait(.002)
+        with ThreadPoolExecutor(1) as pool:
+            writer=pool.submit(write)
+            try:
+                self.assertTrue(started.wait(5))
+                for _ in range(8):
+                    reply=self.current.get('/api/review/export?market=US')
+                    self.assertEqual(reply.status_code,200)
+                    result=reply.json()
+                    self.assertEqual(result['ledger']['accounts'][0]['source'],result['weeks'][-1]['epoch'])
+            finally:
+                stop.set()
+                writer.result(timeout=5)
+
     def test_daily_weekly_writes_and_rejected_edits_match_v1(self):
         # Reopen each server on the same initial rows, including ledger references.
         from app import ledger
@@ -119,6 +150,51 @@ class DashboardStoreTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual([r[0] for r in actual[0]],[200,200,422,409,200,422])
         self.assertEqual(len(actual[1]),2)
+
+    def test_ledger_pages_fill_matching_and_complete_export_match_v1(self):
+        from app import ledger
+        ref=ledger
+        if root:=os.getenv('NAS_MARKET_V1_REFERENCE'):
+            spec=spec_from_file_location('app._v1_ledger_book',Path(root)/'app/ledger.py')
+            ref=module_from_spec(spec)
+            spec.loader.exec_module(ref)
+        prefix='2025-01-01T10:'
+        with self.connect() as db:
+            ledger.schema(db)
+            for i in range(8):
+                sym=('US.AAPL','US.MSFT')[i%2]
+                for rev in (1,2,3):
+                    plan={'id':str(i),'symbol':sym,'revision':rev,'extra':'旧版本'}
+                    db.execute('INSERT INTO ledger_plans VALUES(?,?,?,?,?,?)',
+                               ('US',str(i),sym,rev,'2025-01-0'+str(i+1),json.dumps(plan)))
+            for i,(source,clock) in enumerate([('manual','00:00.000000'),('opend','00:59.999999'),
+                    ('broker:fixture','01:00.000000'),('broker:fixture','00:30.000000'),('manual','00:40.000000')]):
+                fill=dict(id='f'+str(i),market='US',account='account',symbol='US.AAPL',code='US.AAPL',kind='stock',
+                          at=prefix+clock+'+00:00',source=source,side='BUY',qty=1 if i==0 else 1.0,price=11.5,
+                          expiry=None,strike=None,right=None,broker_status='CANCELLED' if i==3 else 'OK',broker_id=None)
+                ledger.write_fill(db,fill)
+            db.execute("UPDATE ledger_fills SET alias_of='f0' WHERE id='f4'")
+            for code,qty,kind in [('US.AAPL',2,'stock'),('US.MSFT',0,'stock'),('US.AAPL260101C1000',1,'option')]:
+                position=dict(symbol='US.AAPL',code=code,qty=qty,kind=kind)
+                db.execute('INSERT INTO ledger_positions VALUES(?,?,?,?,?,?)',('US','account',code,'US.AAPL','date',json.dumps(position)))
+            db.execute('INSERT INTO ledger_accounts VALUES(?,?,?,?,?)',('US','account','date',1,'opend'))
+            db.execute('INSERT INTO ledger_accounts VALUES(?,?,?,?,?)',('US','legacy','date','true','import'))
+        for symbol in ('','US.AAPL','US.MSFT'):
+            for kind in ('','option','stock'):
+                for limit,offset in ((1,0),(2,1),(3,2),(20,99)):
+                    params=dict(market='US',offset=offset,limit=limit)
+                    if symbol:params['symbol']=symbol
+                    if kind:params['kind']=kind
+                    with self.connect() as db:
+                        expected=ref.get_book(db,'US',symbol or None,limit,offset,kind or None)
+                    actual=self.current.get('/api/review/ledger/book',params=params)
+                    self.assertEqual(actual.json(),expected)
+        with patch('time.time',return_value=1738580000.25):
+            actual=self.current.get('/api/review/export?market=US').json()
+            expected=self.legacy.get('/api/review/export?market=US').json()
+        self.assertEqual(actual,expected)
+        f0=next(f for f in actual['ledger']['fills'] if f['id']=='f0')
+        self.assertEqual((f0['aliases'],f0['candidate_ids']),(['f4'],['f1']))
 
     def test_native_list_and_single_day_match_v1_token_routes(self):
         from app.scan_api import issue_token

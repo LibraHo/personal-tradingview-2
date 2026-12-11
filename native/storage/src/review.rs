@@ -88,7 +88,7 @@ pub(super) fn read_json(raw: ValueRef<'_>) -> Option<Value> {
     }
 }
 
-fn annotate(mut entry: Value) -> Option<Value> {
+pub(super) fn annotate(mut entry: Value) -> Option<Value> {
     let market = entry.get("market")?.as_str()?;
     if !matches!(market, "US" | "CN") {
         return None;
@@ -169,7 +169,7 @@ fn history_item(day: &Value) -> Option<Value> {
     )
 }
 
-fn rule_value(raw: ValueRef<'_>) -> Option<Value> {
+pub(super) fn sqlite_value(raw: ValueRef<'_>) -> Option<Value> {
     match raw {
         ValueRef::Null => Some(Value::Null),
         ValueRef::Integer(i) => Some(Value::from(i)),
@@ -179,7 +179,7 @@ fn rule_value(raw: ValueRef<'_>) -> Option<Value> {
     }
 }
 
-fn reader(path: &Path) -> Result<Connection> {
+pub(super) fn reader(path: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::from_secs(5))?;
     Ok(db)
@@ -197,7 +197,7 @@ pub(super) fn rule_rows(db: &Connection, market: &str) -> Result<Option<Vec<Valu
     while let Some(row) = rows.next()? {
         let mut rule = Map::new();
         for (i, key) in names.iter().enumerate() {
-            let Some(v) = rule_value(row.get_ref(i)?) else {
+            let Some(v) = sqlite_value(row.get_ref(i)?) else {
                 return Ok(None);
             };
             rule.insert(key.clone(), v);

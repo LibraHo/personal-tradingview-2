@@ -36,7 +36,7 @@ class LedgerTests(unittest.TestCase):
         self.connect = connect
         app = FastAPI()
         router = APIRouter(prefix='/api/v1/review')
-        ledger.install(app, router, connect)
+        ledger.install(app, router, connect, read_path=lambda db: self.dir.name + '/ledger.db')
         app.include_router(router)
         self.client = TestClient(app)
         self.addCleanup(self.client.close)

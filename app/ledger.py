@@ -12,6 +12,33 @@ from fastapi import HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 
+try:
+    from nasmarket_scan_native import ledger_book as _native_book, ledger_detail as _native_detail
+except ImportError:
+    _native_book = _native_detail = None
+
+
+def native_book(path, market, **query):
+    if _native_book is None:
+        return None
+    from .native_cache import database_error
+    result = _native_book(path, market, database_error, **query)
+    return json.loads(result) if result is not None else None
+
+
+def native_record(path, market, ident, kind, **query):
+    if path is not None and _native_detail is not None and query.get('before_bar', 0) <= 2**63-1:
+        from .native_cache import database_error
+        raw = _native_detail(path, market, ident, kind, database_error, **query)
+        if raw is not None:
+            result = json.loads(raw)
+            if result is None:
+                detail = '未找到交易档案' if kind.endswith('_refs') else '成交不存在' if kind == 'fill' else '计划不存在'
+                fail(detail, 404)
+            return result
+    return None
+
+
 Market = Literal['CN', 'US']
 Side = Literal['BUY', 'SELL', 'SELL_SHORT', 'BUY_BACK']
 Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -799,7 +826,7 @@ def reconcile(db, market, body):
     return fill_view(db, merged)
 
 
-def install(app, agent, connect_db):
+def install(app, agent, connect_db, read_path=None):
     def route(path, method, summary):
         def register(handler):
             agent.add_api_route('/ledger/' + path, handler, methods=[method], summary=summary)
@@ -813,7 +840,16 @@ def install(app, agent, connect_db):
     @route('book', 'GET', '按标的查询交易计划、成交及持仓')
     def book(market: Market, symbol: str | None = None, limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),
              kind: Literal['stock', 'option'] | None = None):
-        with transaction(connect_db) as db:
+        with connect_db() as db:
+            schema(db)
+            path = read_path(db) if read_path else None
+            if path is not None and offset <= 2**63-1:
+                if symbol:
+                    validate_symbol(symbol, market)
+                result = native_book(path, market, symbol=symbol, kind=kind, limit=limit, offset=offset)
+                if result is not None:
+                    return result
+            db.execute('BEGIN')
             return get_book(db, market, symbol, limit, offset, kind)
 
     @route('plans', 'POST', '创建事前交易计划')
@@ -826,9 +862,19 @@ def install(app, agent, connect_db):
         with transaction(connect_db, True) as db:
             return save_plan(db, market, ident, body)
 
+    def read_record(db, market, ident, kind, **params):
+        schema(db)
+        record = native_record(read_path(db) if read_path else None, market, ident, kind, **params)
+        if record is None:
+            db.execute('BEGIN')
+        return record
+
     @route('plans/{ident}', 'GET', '读取计划历次版本与关联成交')
     def get_plan(market: Market, ident: str):
-        with transaction(connect_db) as db:
+        with connect_db() as db:
+            record = read_record(db, market, ident, 'plan')
+            if record is not None:
+                return record
             record = plan_record(db, market, ident)
             links = db.execute('''SELECT id FROM ledger_fills WHERE market=? AND symbol=? AND alias_of IS NULL
                 AND json_extract(value,'$.plan_id')=? ORDER BY at,id''', (market, record['symbol'], ident))
@@ -840,7 +886,10 @@ def install(app, agent, connect_db):
 
     @route('plans/{ident}/bars', 'GET', '按所选周期读取已收盘的点位记录和失败状态')
     def get_bar_history(market: Market, ident: str, before: int | None = Query(None, gt=0), limit: int = Query(30,ge=1,le=365)):
-        with transaction(connect_db) as db:
+        with connect_db() as db:
+            record = read_record(db, market, ident, 'bars', before_bar=before or 2**62, limit=limit)
+            if record is not None:
+                return record
             plan_record(db,market,ident)
             rows = db.execute('SELECT value FROM ledger_plan_bars WHERE market=? AND id=? AND end<? ORDER BY end DESC LIMIT ?',
                               (market,ident,before or 2**62,limit+1)).fetchall()
@@ -849,7 +898,10 @@ def install(app, agent, connect_db):
 
     @route('plans/{ident}/daily', 'GET', '查询收盘跟随点位及止损止盈触及历史')
     def get_daily(market: Market, ident: str, before: date | None = None, limit: int = Query(30, ge=1, le=365)):
-        with transaction(connect_db) as db:
+        with connect_db() as db:
+            record = read_record(db, market, ident, 'daily', before_day=str(before or date.max), limit=limit)
+            if record is not None:
+                return record
             plan_record(db, market, ident)
             rows = db.execute('''SELECT value FROM ledger_plan_daily WHERE market=? AND id=? AND day<?
                 ORDER BY day DESC LIMIT ?''', (market, ident, str(before or date.max), limit+1)).fetchall()
@@ -881,7 +933,10 @@ def install(app, agent, connect_db):
 
     @route('fills/{ident}', 'GET', '读取成交、事前计划版本及复盘')
     def get_fill(market: Market, ident: str):
-        with transaction(connect_db) as db:
+        with connect_db() as db:
+            record = read_record(db, market, ident, 'fill')
+            if record is not None:
+                return record
             return fill_view(db, fill_data(db, market, ident))
 
     @route('positions', 'POST', '同步完整或局部账户持仓截图')
