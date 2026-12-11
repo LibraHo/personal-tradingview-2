@@ -11,6 +11,7 @@ mod history;
 mod history_write;
 mod hour_bars;
 mod job_store;
+mod macd_events;
 mod market_data;
 mod market_flow;
 mod opening_range;
@@ -375,6 +376,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(macd, module)?)?;
+    module.add_function(wrap_pyfunction!(macd_events::macd_wave_events, module)?)?;
     module.add_function(wrap_pyfunction!(rsi, module)?)?;
     module.add_function(wrap_pyfunction!(bollinger, module)?)?;
     module.add_function(wrap_pyfunction!(sma, module)?)?;

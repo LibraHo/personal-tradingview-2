@@ -1,5 +1,13 @@
 """MACD wave events with the same confirmation bars as web/src/macdStructure.ts."""
 import math
+import os
+
+_native_events = None
+if os.getenv('NAS_MARKET_RUST_SMA') == '1':
+    try:
+        from nasmarket_scan_native import macd_wave_events as _native_events
+    except ImportError:
+        pass
 
 STRUCTURE_LINES = ('顶部钝化', '底部钝化', '顶部结构', '底部结构', '顶部钝化消失', '底部钝化消失')
 
@@ -13,6 +21,12 @@ def two_digits(value):
 
 def structure_lines(bars, dif, hist):
     output = {name: [0] * len(bars) for name in STRUCTURE_LINES}
+    if _native_events is not None and all(type(data) is list for data in (bars, dif, hist)):
+        events = _native_events(bars, dif, hist, two_digits)
+        if events is not None:
+            for index, side, kind in events:
+                output[STRUCTURE_LINES[2*kind+side]][index] = 1
+            return output
     references = {1: [], -1: []}
     pending = {}
     side = None
@@ -75,6 +89,12 @@ DIVERGENCE_LINES = ('顶背离', '底背离')
 
 def divergence_lines(bars, dif):
     output = {line: [0] * len(bars) for line in DIVERGENCE_LINES}
+    if _native_events is not None and type(bars) is list and type(dif) is list:
+        events = _native_events(bars, dif)
+        if events is not None:
+            for index, side, _ in events:
+                output[DIVERGENCE_LINES[side]][index] = 1
+            return output
     previous = {}
     valid = 0
     for index, (bar, value) in enumerate(zip(bars, dif)):

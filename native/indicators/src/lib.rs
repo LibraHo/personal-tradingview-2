@@ -7,6 +7,7 @@ mod extra_browser;
 pub mod formula;
 #[cfg(target_arch = "wasm32")]
 mod formula_browser;
+pub mod macd_events;
 
 #[derive(Clone, Copy)]
 pub enum EmaFormula {

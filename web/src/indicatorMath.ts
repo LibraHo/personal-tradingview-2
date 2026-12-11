@@ -4,6 +4,9 @@ import wasm from './wasm/indicators.wasm?url&inline';
 type Series = (number | null)[];
 interface Engine {
   memory: WebAssembly.Memory;
+  macd_event_rows(size: number): number;
+  macd_events(operation: number): number;
+  macd_event_count(): number;
   formula_text(size: number): number;
   formula_compile(): number;
   formula_bars(size: number): number;

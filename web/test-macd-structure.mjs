@@ -57,3 +57,36 @@ for(const [side,sign] of [['top',1],['bottom',-1]]){
  assert.deepEqual(macdDivergences(bars,gap),[]);
 }
 console.log('PASS regular bullish/bearish divergence, equal peaks, missing DIF and signal timing.');
+
+const {createHash}=await import('node:crypto');
+const digest=createHash('sha256');
+let baseline;
+if(process.env.NAS_MARKET_V1_REFERENCE){
+ const {readFileSync}=await import('node:fs');
+ const {join}=await import('node:path');
+ const {default:ts}=await import('typescript');
+ const raw=readFileSync(join(process.env.NAS_MARKET_V1_REFERENCE,'web/src/macdStructure.ts'),'utf8');
+ const js=ts.transpileModule(raw,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+ baseline=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+}
+const rust=await loadTS('macdStructure');
+let seed=8129;
+const next=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)>>>8);
+for(let run=0;run<96;run++){
+ const count=20+next()%240;
+ const bars=Array.from({length:count},()=>({close:next()%300-150,high:next()%300,low:-(next()%300)}));
+ const d=bars.map(()=>((next()%200)-100)*10**(run%12-5));
+ const h=bars.map(()=>next()%7-3);
+ if(run%4===0)d[4]=null;
+ if(run%5===0)d[9]=Number.MIN_VALUE;
+ if(run%6===0)h[11]=Infinity;
+ if(run%7===0)h.splice(17);
+ for(const [name,args] of [['macdStructure',[bars,d,h]],['macdDivergences',[bars,d]],['macdNearCross',[h]]]){
+  const actual=rust[name](...args);
+  const expected=baseline?baseline[name](...args):actual;
+  assert.deepEqual(actual,expected,name);
+  digest.update(JSON.stringify(expected)+'\n');
+ }
+}
+assert.equal(digest.digest('hex'),'17bd838eea523c6267e20941d1159b0a59141080e59b1902b9cd2e9a5eaa34ad');
+console.log('288 MACD event sequences match V1');
