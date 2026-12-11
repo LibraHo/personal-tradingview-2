@@ -200,3 +200,64 @@ pub fn ledger_detail(
     py.allow_threads(|| detail(&path, market, id, request).map(|v| v.map(|r| r.to_string())))
         .map_err(|e| sqlite_error(error, e))
 }
+
+#[pyfunction]
+pub fn ledger_delete_plan(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    id: &str,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    bind_sqlite(py)?;
+    Ok(rule_response(
+        py.allow_threads(|| nas_market_storage::ledger_plans::delete(&path, market, id))
+            .map_err(|e| sqlite_error(error, e))?,
+    ))
+}
+
+#[pyfunction]
+#[pyo3(signature=(path,market,id,revision,request,fingerprint,fields,uuid4,clock,encode,error))]
+pub fn ledger_save_plan(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    id: Option<&str>,
+    revision: i64,
+    request: Option<&str>,
+    fingerprint: &str,
+    fields: &str,
+    uuid4: Py<PyAny>,
+    clock: Py<PyAny>,
+    encode: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    use nas_market_storage::ledger_plans::{save, Change};
+    bind_sqlite(py)?;
+    let change = Change {
+        market,
+        id,
+        revision,
+        request,
+        fingerprint,
+        fields,
+    };
+    let result = py
+        .allow_threads(|| {
+            save(
+                &path,
+                change,
+                || {
+                    Python::with_gil(|py| {
+                        uuid4.call0(py)?.getattr(py, "hex")?.extract::<String>(py)
+                    })
+                },
+                || Python::with_gil(|py| clock.call0(py)?.extract::<String>(py)),
+                |v| {
+                    Python::with_gil(|py| encode.call1(py, (v.to_string(),))?.extract::<String>(py))
+                },
+            )
+        })
+        .map_err(|e| sqlite_error(error, e))??;
+    Ok(rule_response(result))
+}

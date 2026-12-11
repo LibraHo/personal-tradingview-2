@@ -13,9 +13,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 
 try:
-    from nasmarket_scan_native import ledger_book as _native_book, ledger_detail as _native_detail
+    from nasmarket_scan_native import (ledger_book as _native_book, ledger_detail as _native_detail,
+        ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan)
 except ImportError:
-    _native_book = _native_detail = None
+    _native_book = _native_detail = _native_save_plan = _native_delete_plan = None
 
 
 def native_book(path, market, **query):
@@ -666,7 +667,7 @@ def export_book(db, market):
     return get_book(db, market)
 
 
-def save_plan(db, market, ident, body):
+def plan_fields(market, body):
     validate_symbol(body.symbol, market)
     fields = body.model_dump(exclude={'request_id', 'revision'})
     if 'details' not in body.model_fields_set:
@@ -680,6 +681,12 @@ def save_plan(db, market, ident, body):
                 fields['details'].pop(key)
         if 'defense_reference' not in body.details.risk.model_fields_set:
             fields['details']['risk'].pop('defense_reference')
+    return fields
+
+
+def save_plan(db, market, ident, body, fields=None):
+    if fields is None:
+        fields = plan_fields(market, body)
     if ident:
         update_input = {**fields, 'revision': body.revision, 'id': ident}
         if body.request_id and request_record(db, market, 'plan-edit', body.request_id, update_input):
@@ -852,15 +859,35 @@ def install(app, agent, connect_db, read_path=None):
             db.execute('BEGIN')
             return get_book(db, market, symbol, limit, offset, kind)
 
+    def change_plan(market, ident, body=None):
+        from .native_cache import database_error
+        with connect_db() as db:
+            schema(db)
+            path = read_path(db) if read_path else None
+            fields = plan_fields(market, body) if body is not None else None
+            revision = getattr(body, 'revision', 0)
+            if path is not None and _native_save_plan is not None and revision < 2**63-1:
+                if body is None:
+                    status, result = _native_delete_plan(path, market, ident, database_error)
+                else:
+                    request_data = {**fields, 'revision': revision, 'id': ident} if ident else fields
+                    fingerprint = digest(request_data) if body.request_id else ''
+                    status, result = _native_save_plan(path, market, ident, revision, body.request_id,
+                        fingerprint, dump(fields), uuid.uuid4, now, lambda raw: dump(json.loads(raw)), database_error)
+                if status == 200:
+                    return json.loads(result)
+                if status:
+                    fail(result, status)
+            db.execute('BEGIN IMMEDIATE')
+            return delete_plan(db, market, ident) if body is None else save_plan(db, market, ident, body, fields)
+
     @route('plans', 'POST', '创建事前交易计划')
     def create_plan(market: Market, body: NewPlan):
-        with transaction(connect_db, True) as db:
-            return save_plan(db, market, None, body)
+        return change_plan(market, None, body)
 
     @route('plans/{ident}', 'PUT', '保存交易计划的新版本')
     def edit_plan(market: Market, ident: str, body: UpdatePlan):
-        with transaction(connect_db, True) as db:
-            return save_plan(db, market, ident, body)
+        return change_plan(market, ident, body)
 
     def read_record(db, market, ident, kind, **params):
         schema(db)
@@ -913,8 +940,7 @@ def install(app, agent, connect_db, read_path=None):
 
     @route('plans/{ident}', 'DELETE', '删除未被成交或复盘引用的交易计划')
     def remove_plan(market: Market, ident: str):
-        with transaction(connect_db, True) as db:
-            return delete_plan(db, market, ident)
+        return change_plan(market, ident)
 
     @route('plans/{ident}/fills/{fill_id}', 'PUT', '关联已有成交与事前交易计划')
     def attach_fill(market: Market, ident: str, fill_id: str, body: PlanFillLink):

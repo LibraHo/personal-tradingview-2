@@ -398,6 +398,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<analysis_archive::ReportArchive>()?;
     module.add_class::<analysis_jobs::AnalysisRegistry>()?;
     module.add_function(wrap_pyfunction!(review::ledger_detail, module)?)?;
+    module.add_function(wrap_pyfunction!(review::ledger_save_plan, module)?)?;
+    module.add_function(wrap_pyfunction!(review::ledger_delete_plan, module)?)?;
     module.add_function(wrap_pyfunction!(review::ledger_book, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_save_entry, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_rules, module)?)?;

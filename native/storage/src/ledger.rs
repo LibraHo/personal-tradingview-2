@@ -247,7 +247,7 @@ pub fn snapshot(
     ))
 }
 
-fn plan(db: &Connection, market: &str, id: &str) -> Result<Option<Value>> {
+pub(super) fn plan(db: &Connection, market: &str, id: &str) -> Result<Option<Value>> {
     let Some(versions) = values(
         db,
         "SELECT value FROM ledger_plans WHERE market=? AND id=? ORDER BY revision",

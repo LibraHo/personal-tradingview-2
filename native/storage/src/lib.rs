@@ -92,6 +92,7 @@ pub mod reports;
 pub mod trade_log;
 
 pub mod ledger;
+pub mod ledger_plans;
 pub mod review;
 pub mod review_write;
 
