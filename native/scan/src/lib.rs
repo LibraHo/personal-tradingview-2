@@ -15,6 +15,7 @@ mod scan_decisions;
 mod settings;
 mod strategy;
 mod strategy_store;
+mod symbol_search;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -255,6 +256,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(capital::vwap_minutes, module)?)?;
     module.add_function(wrap_pyfunction!(capital::vwap_daily, module)?)?;
     module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
+    module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
     module.add_class::<job_store::ScanJobSession>()?;
     module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;

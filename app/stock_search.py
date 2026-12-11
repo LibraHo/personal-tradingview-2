@@ -6,6 +6,11 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+try:
+    from nasmarket_scan_native import SymbolDirectory
+except ImportError:
+    SymbolDirectory = None
+
 LOG = logging.getLogger(__name__)
 MAX_AGE = 86400
 CHECK_INTERVAL = 300
@@ -120,26 +125,12 @@ def normalized_rows(db, market):
             for code, name, kind, priority in rows]
 
 
-def search_directory(bridge, connect_db, query, limit=12, market='CN'):
-    query = ''.join(query.split()).lower()
+def _rank_python(rows, query, limit):
     topic = query[:-3] if query.endswith('etf') else ''
     fuzzy = bool(re.fullmatch(r'[\u3400-\u9fff]{2,}', topic))
-    with connect_db() as db:
-        versions = tuple(db.execute("SELECT key,value FROM settings WHERE key GLOB 'symbol_directory.*' ORDER BY key"))
-        version = tuple((k, v) for k, v in versions if ('.US' in k) == (market == 'US'))
-        fresh = {k for k, v in version if float(v) > time.time() - MAX_AGE}
-        pending = {key for key, (exchange, _, _) in DIRECTORIES.items()
-                   if (exchange == 'US') == (market == 'US') and key not in fresh}
-        # Directory refreshes invalidate immediately. Names learned from individual quotes
-        # enter the next short-lived snapshot without rebuilding it for each keystroke.
-        cache = vars(bridge).setdefault('_search_rows', {})
-        cached = cache.get(market)
-        if cached is None or cached[0] != version or cached[1] <= time.monotonic():
-            cached = (version, time.monotonic() + 30, normalized_rows(db, market))
-            cache[market] = cached
 
     def ranked():
-        for code, name, kind, priority, symbol, short in cached[2]:
+        for code, name, kind, priority, symbol, short in rows:
             if query == symbol or query == symbol[3:]:
                 rank = 0
             elif query == short:
@@ -159,8 +150,32 @@ def search_directory(bridge, connect_db, query, limit=12, market='CN'):
     matches = {}
     for _, code, _, name, kind in heapq.nsmallest(limit + 2 if query else 0, ranked()):
         matches.setdefault(code, {'symbol':code, 'name':name, 'kind':kind})
+    return list(matches.values())[:limit]
+
+
+def search_directory(bridge, connect_db, query, limit=12, market='CN'):
+    query = ''.join(query.split()).lower()
+    with connect_db() as db:
+        versions = tuple(db.execute("SELECT key,value FROM settings WHERE key GLOB 'symbol_directory.*' ORDER BY key"))
+        version = tuple((k, v) for k, v in versions if ('.US' in k) == (market == 'US'))
+        fresh = {k for k, v in version if float(v) > time.time() - MAX_AGE}
+        pending = {key for key, (exchange, _, _) in DIRECTORIES.items()
+                   if (exchange == 'US') == (market == 'US') and key not in fresh}
+        # Directory refreshes invalidate immediately. Names learned from individual quotes
+        # enter the next short-lived snapshot without rebuilding it for each keystroke.
+        cache = vars(bridge).setdefault('_search_rows', {})
+        cached = cache.get(market)
+        if cached is None or cached[0] != version or cached[1] <= time.monotonic():
+            expires = time.monotonic() + 30
+            rows = normalized_rows(db, market)
+            cached = (version, expires, SymbolDirectory(rows) if SymbolDirectory is not None else rows)
+            cache[market] = cached
+
+    snapshot = cached[2]
+    results = (snapshot.search(query, limit) if SymbolDirectory is not None
+               else _rank_python(snapshot, query, limit))
     refreshing = bool(pending & bridge.refreshing_directories)
     message = ('正在更新证券目录，已显示本地匹配结果。' if refreshing else
                '证券目录暂未完整更新，已搜索本地名称。' if pending else '')
-    return {'results': list(matches.values())[:limit], 'stale': bool(pending),
+    return {'results': results, 'stale': bool(pending),
             'refreshing': refreshing, 'source': 'nas_cache', 'message': message}
