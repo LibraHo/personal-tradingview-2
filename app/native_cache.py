@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from urllib.parse import urlencode
 
+from nasmarket_scan_native import history_status, initialize_history, prune_history
+
 PORT = os.getenv('NAS_MARKET_CACHE_PORT')
 
 read_local = write_local = None

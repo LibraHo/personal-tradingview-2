@@ -1,5 +1,6 @@
 //! Indexed reads shared by the market service and in-process scanner.
 //! Reads use a read-only connection and statement snapshot. Writes use one transaction per batch.
+pub mod lifecycle;
 mod write;
 use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
 use std::{path::Path, time::Duration};
@@ -57,18 +58,22 @@ pub fn read(
     };
     let mut rows = Vec::new();
     while let Some(row) = cursor.next()? {
-        let mut values = Vec::with_capacity(columns.len());
-        for i in 0..columns.len() {
-            values.push(match row.get_ref(i)? {
-                // get::<String> reports invalid UTF-8 rather than panicking.
-                ValueRef::Text(_) => Value::Text(row.get(i)?),
-                other => Value::from(other),
-            });
-        }
-        rows.push(values);
+        rows.push(cells(row, columns.len())?);
     }
     if !matches!(window, Window::Range { .. }) {
         rows.reverse();
     }
     Ok(Table { columns, rows })
+}
+
+fn cells(row: &rusqlite::Row, count: usize) -> Result<Vec<Value>, Error> {
+    let mut values = Vec::with_capacity(count);
+    for i in 0..count {
+        values.push(match row.get_ref(i)? {
+            // get::<String> reports invalid UTF-8 rather than panicking.
+            ValueRef::Text(_) => Value::Text(row.get(i)?),
+            other => Value::from(other),
+        });
+    }
+    Ok(values)
 }

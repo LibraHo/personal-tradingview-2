@@ -12,6 +12,7 @@ mod chart_grid;
 mod depth;
 mod extra;
 mod history;
+mod history_lifecycle;
 mod history_write;
 mod hour_bars;
 mod job_store;
@@ -471,6 +472,12 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(calendar::session_fields, module)?)?;
     module.add_function(wrap_pyfunction!(calendar::annotate_bars, module)?)?;
     module.add_function(wrap_pyfunction!(history::bind_sqlite, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        history_lifecycle::initialize_history,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(history_lifecycle::prune_history, module)?)?;
+    module.add_function(wrap_pyfunction!(history_lifecycle::history_status, module)?)?;
     module.add_function(wrap_pyfunction!(history::read_history, module)?)?;
     module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;

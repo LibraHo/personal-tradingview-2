@@ -112,48 +112,18 @@ def connect_db():
 
 def init_db():
     Path(DB).parent.mkdir(parents=True, exist_ok=True)
-    with connect_db() as db:
-        # Keep unversioned history readable for recovery. Its push basis is unknown.
-        db.execute('BEGIN IMMEDIATE')
-        for table in ('bars', 'cache_sync', 'history_windows'):
-            columns = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
-            if columns and 'scope' not in columns:
-                db.execute(f'ALTER TABLE {table} RENAME TO legacy_{table}')
-        for statement in CACHE_SCHEMA.split(';'):
-            if statement.strip():
-                db.execute(statement)
-        if 'origin' not in {row[1] for row in db.execute('PRAGMA table_info(bars)')}:
-            db.execute('ALTER TABLE bars ADD COLUMN origin TEXT')
-
-
-CACHE_SCHEMA = """
-        CREATE TABLE IF NOT EXISTS bars(scope TEXT NOT NULL, symbol TEXT, period TEXT, mode TEXT, time INTEGER,
-          open REAL, high REAL, low REAL, close REAL, volume REAL, turnover REAL, extra_fields TEXT, origin TEXT,
-          PRIMARY KEY(scope,symbol,period,mode,time));
-        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS cache_sync(scope TEXT NOT NULL,symbol TEXT, period TEXT, mode TEXT,
-          requested_days INTEGER, last_success REAL, PRIMARY KEY(scope,symbol,period,mode));
-        CREATE TABLE IF NOT EXISTS history_windows(scope TEXT NOT NULL,symbol TEXT, period TEXT, mode TEXT,
-          start INTEGER, end INTEGER, checked REAL, PRIMARY KEY(scope,symbol,period,mode,start,end));
-        CREATE TABLE IF NOT EXISTS symbol_names(symbol TEXT PRIMARY KEY, name TEXT, updated REAL);
-        CREATE TABLE IF NOT EXISTS symbol_kinds(symbol TEXT PRIMARY KEY, kind TEXT NOT NULL);
-        """
+    native_cache.initialize_history(DB, native_cache.database_error)
 
 
 def prune_cache():
     now = datetime.now(ET)
-    intraday_cutoff = int((now - timedelta(days=RETENTION_DAYS)).timestamp())
-    daily_cutoff = int((now - timedelta(days=DAILY_RETENTION_DAYS)).timestamp())
-    with connect_db() as db:
-        # Adjusted snapshots from earlier sessions are superseded by a fresh fetch.
-        old = str((now - timedelta(days=2)).date())
-        for table in ('bars', 'history_windows', 'cache_sync'):
-            db.execute(f"DELETE FROM {table} WHERE substr(scope,-10) GLOB '????-??-??' AND substr(scope,-10) < ?", (old,))
-        db.execute("DELETE FROM history_windows WHERE checked < ?", (time.time()-BROWSED_CACHE_DAYS*86400,))
-        db.execute("DELETE FROM bars WHERE period NOT IN ('1d','1w','1mo') AND NOT (period='240m' AND (symbol GLOB 'SH.*' OR symbol GLOB 'SZ.*')) AND time < ? AND (period NOT IN ('60m','120m') OR NOT (symbol GLOB 'SH.*' OR symbol GLOB 'SZ.*') OR time < ?) AND NOT EXISTS (SELECT 1 FROM history_windows w WHERE w.scope=bars.scope AND w.symbol=bars.symbol AND w.period=bars.period AND w.mode=bars.mode AND bars.time BETWEEN w.start AND w.end)", (intraday_cutoff, int((now-timedelta(days=CN_VOLUME_HISTORY_DAYS)).timestamp())))
-        long_cutoff=int((now-timedelta(days=LONG_RETENTION_DAYS)).timestamp())
-        db.execute("DELETE FROM bars WHERE period IN ('1w','1mo') AND time < ?", (long_cutoff,))
-        db.execute("DELETE FROM bars WHERE (period = '1d' OR (period='240m' AND (symbol GLOB 'SH.*' OR symbol GLOB 'SZ.*'))) AND time < ?", (daily_cutoff,))
+    def cutoff(days):
+        return int((now - timedelta(days=days)).timestamp())
+    native_cache.prune_history(
+        DB, str((now - timedelta(days=2)).date()), time.time() - BROWSED_CACHE_DAYS * 86400, cutoff(RETENTION_DAYS),
+        cutoff(CN_VOLUME_HISTORY_DAYS), cutoff(DAILY_RETENTION_DAYS), cutoff(LONG_RETENTION_DAYS),
+        native_cache.database_error,
+    )
 
 
 def validate(symbol, period, mode, *, fill_history=False):
@@ -665,19 +635,13 @@ def retry_quote(symbol: str):
 def cache_status(symbol: str | None = None):
     if symbol is not None and not SYMBOL_RE.fullmatch(symbol.upper()):
         raise HTTPException(400, '股票代码无效')
-    with connect_db() as db:
-        total = db.execute('SELECT COUNT(*) FROM bars').fetchone()[0]
-        rows = []
-        if symbol:
-            scopes = {period: scope_for(symbol, period) for period in PERIODS}
-            for scope in set(scopes.values()):
-                batch = db.execute('SELECT symbol,period,mode,COUNT(*) AS count,MIN(time) AS oldest,MAX(time) AS newest '
-                                   'FROM bars WHERE scope=? AND symbol=? GROUP BY symbol,period,mode', (scope,symbol.upper()))
-                rows.extend(row for row in batch if scopes.get(row['period']) == scope)
-    size = sum(p.stat().st_size for p in [Path(DB), Path(DB+'-wal')] if p.exists())
+    scopes = {period: scope_for(symbol, period) for period in PERIODS} if symbol else {}
+    total, rows, size = native_cache.history_status(
+        DB, (symbol or '').upper(), scopes, list(set(scopes.values())), native_cache.database_error,
+    )
     return {'storage': 'NAS SQLite', 'total_bars': total, 'bytes': size,
             'intraday_retention_days': RETENTION_DAYS, 'daily_retention_days': DAILY_RETENTION_DAYS, 'long_retention_days': LONG_RETENTION_DAYS,
-            'series': [dict(row) for row in rows]}
+            'series': rows}
 
 
 @app.get('/api/trading-config')
