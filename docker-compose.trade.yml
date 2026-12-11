@@ -5,7 +5,7 @@ services:
     environment:
       TRADING_DATA_DIR: /trade-data
       MARKET_INTERNAL_URL: http://127.0.0.1:8000
-    entrypoint: ["python3", "-m", "app.launch"]
+    entrypoint: ["nas-market-run", "combined"]
     ports:
       - "${TRADING_BIND:-127.0.0.1}:${TRADING_PORT:-8443}:8443"
     volumes:

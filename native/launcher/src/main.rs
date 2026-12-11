@@ -1,0 +1,175 @@
+//! Container entry point for the chart and TLS trading services on Linux.
+use std::env;
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, ExitCode};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+static STOP: AtomicBool = AtomicBool::new(false);
+const POLL: Duration = Duration::from_millis(100);
+
+extern "C" fn stopping(_: libc::c_int) {
+    STOP.store(true, Ordering::Relaxed);
+}
+
+fn watch_signals() -> io::Result<()> {
+    // Only a lock-free flag is touched in the signal handler. POSIX exec
+    // resets caught signal dispositions in each service process.
+    let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+    action.sa_sigaction = stopping as *const () as libc::sighandler_t;
+    unsafe {
+        libc::sigemptyset(&mut action.sa_mask);
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            if libc::sigaction(signal, &action, std::ptr::null_mut()) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn service(trading: bool) -> Command {
+    let mut command = Command::new("python3");
+    command.args([
+        "-m",
+        "uvicorn",
+        if trading {
+            "app.trade_api:app"
+        } else {
+            "app.main:app"
+        },
+        "--host",
+        "0.0.0.0",
+        "--port",
+        if trading { "8443" } else { "8000" },
+        "--workers",
+        "1",
+    ]);
+    if trading {
+        command
+            .args(["--no-proxy-headers", "--ssl-keyfile"])
+            .arg(env::var_os("TRADING_TLS_KEY").unwrap_or_else(|| "/tls/key.pem".into()))
+            .arg("--ssl-certfile")
+            .arg(env::var_os("TRADING_TLS_CERT").unwrap_or_else(|| "/tls/cert.pem".into()))
+            .arg("--no-access-log");
+    }
+    command
+}
+
+fn shutdown(children: &mut [Child], timeout: Duration) -> io::Result<()> {
+    let mut failure = None;
+    for child in &mut *children {
+        match child.try_wait() {
+            Ok(None) => {
+                // The child has not been reaped, so its PID cannot have been reused.
+                if unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } == -1 {
+                    let err = io::Error::last_os_error();
+                    if err.raw_os_error() != Some(libc::ESRCH) {
+                        failure = Some(err);
+                    }
+                }
+            }
+            Err(e) => failure = Some(e),
+            Ok(Some(_)) => {}
+        }
+    }
+    let deadline = Instant::now() + timeout;
+    for child in children {
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
+                outcome => {
+                    if let Err(e) = outcome {
+                        failure = Some(e);
+                    }
+                    if let Err(e) = child.kill() {
+                        if e.raw_os_error() != Some(libc::ESRCH) {
+                            failure = Some(e);
+                        }
+                    }
+                    if let Err(e) = child.wait() {
+                        failure = Some(e);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+fn supervise(commands: Vec<Command>, timeout: Duration) -> io::Result<u8> {
+    let mut children = Vec::new();
+    let result = (|| {
+        for mut command in commands {
+            children.push(command.spawn()?);
+        }
+        while !STOP.load(Ordering::Relaxed) {
+            for child in &mut children {
+                if let Some(status) = child.try_wait()? {
+                    // Losing either service is a failure, including exit 0 or a signal.
+                    return Ok(status.code().filter(|n| *n > 0).unwrap_or(1) as u8);
+                }
+            }
+            thread::sleep(POLL);
+        }
+        Ok(0)
+    })();
+    shutdown(&mut children, timeout)?;
+    result
+}
+
+fn main() -> ExitCode {
+    let mut args = env::args_os().skip(1);
+    let mode = args.next();
+    if args.next().is_some() {
+        return ExitCode::from(2);
+    }
+    let result = match mode.as_deref().and_then(|v| v.to_str()) {
+        Some("chart") => Err(service(false).exec()),
+        Some("combined") => watch_signals()
+            .and_then(|_| supervise(vec![service(false), service(true)], Duration::from_secs(25))),
+        _ => {
+            eprintln!("usage: nas-market-run chart|combined");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("nas-market-run: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unresponsive_children_are_killed_and_reaped() {
+        // Have the child acknowledge that SIGTERM is ignored before beginning shutdown.
+        use std::io::{BufRead, BufReader};
+        use std::process::Stdio;
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' TERM; echo ready; exec sleep 30"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ack = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ack)
+            .unwrap();
+        assert_eq!(ack.trim(), "ready");
+        shutdown(std::slice::from_mut(&mut child), Duration::from_millis(100)).unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(
+            child.try_wait().unwrap().unwrap().signal(),
+            Some(libc::SIGKILL)
+        );
+    }
+}

@@ -14,12 +14,15 @@ RUN --mount=type=bind,source=native/scan,target=/src/native/scan \
     --mount=type=bind,source=native/settings,target=/src/native/settings \
     CARGO_TARGET_DIR=/tmp/native-target maturin build --manifest-path /src/native/scan/Cargo.toml \
     --release --locked --features pyo3/abi3-py39 --out /wheels
+RUN --mount=type=bind,source=native/launcher,target=/src/launcher \
+    CARGO_TARGET_DIR=/tmp/launcher-target cargo build --manifest-path /src/launcher/Cargo.toml --release --locked
 
 FROM python:3.11-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=scan-native /tmp/launcher-target/release/nas-market-run /usr/local/bin/
 COPY --from=scan-native /wheels/ /tmp/nasmarket-wheels/
 RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl \
     && python3 -c "from nasmarket_scan_native import drawing_workspace, TradingSessions, rsi, directional, bollinger, ledger_book, ledger_detail, review_save_entry, review_save_rule, review_days, review_rules, review_dashboard, review_mentions, opening_times, opening_bar, TradeLog, range_tests, level_tests, wick_pivots, swing_chain, stroke_anchors, ReportArchive, AnalysisRegistry, SymbolDirectory, read_history, write_history, annotate_bars, session_fields, sma, smooth, aggregate_hours, hour_bucket, chart_grid, nine_turn, aroon, setting, RuleTimeline, ScanRules, compare_series, normalize_bar, normalize_snapshots, chip_levels, ticker_rows, option_volumes, extra_indicator, macd, job_checkpoint, save_job_progress, save_job_checkpoint, job_control_state, job_command, job_queue_rows, ScanJobSession, strategy_closed, strategy_signal, StrategyDatabase, plan_slots, plan_reference, plan_series, plan_session, plan_outcome, plan_summary, VwapBatch, vwap_minutes, vwap_daily, capital_flow_points"
@@ -27,4 +30,4 @@ ENV NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1
 COPY app/ ./app/
 COPY --from=web /web/dist ./app/static/
 EXPOSE 8000
-CMD ["uvicorn","app.main:app","--host","0.0.0.0","--port","8000","--workers","1"]
+CMD ["nas-market-run","chart"]
