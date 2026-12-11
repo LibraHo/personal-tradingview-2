@@ -1,10 +1,10 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import './market-radar.css';
 import LimitBoard from './LimitBoard';
+import MarketEmotion from './MarketEmotion';
 import MarketAnalytics from './MarketAnalytics';
 
 export type RadarItem={symbol:string;name:string;instrument?:string;change?:number|null;turnover?:number|null;up?:number|null;down?:number|null;flat?:number|null;leader?:string};
-type Emotion={source?:string;provider?:string;up:number;down:number;flat:number;total:number;up_ratio:number|null;net_advances:number;limit_up:number|null;limit_down:number|null;scope:string;definition?:string;coverage_note?:string;time_note?:string;updated:number;stale:boolean;error?:string;bins:{label:string;count:number;side:string}[]};
 type Props={market:'US'|'CN';view:'radar'|'emotion';emotionBoard:RadarItem|null;onShowEmotion:(item:RadarItem|null)=>void;favorites:string[];onFavorite:(item:RadarItem)=>void;onOpen:(item:RadarItem)=>void;onScan:(name:string,items:RadarItem[])=>void};
 const types:Record<string,string>={industry:'行业板块',concept:'概念题材',theme:'主题板块',etf:'11 行业 ETF'};
 const percent=(value:number|null|undefined)=>value==null?'—':`${value>0?'+':''}${value.toFixed(2)}%`;
@@ -20,9 +20,8 @@ export default function MarketRadar({market,view,emotionBoard,onShowEmotion,favo
   const [items,setItems]=useState<RadarItem[]>([]),[picked,setPicked]=useState<string[]>([]),[sort,setSort]=useState('change');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0);
   const [sources,setSources]=useState<string[]>([]);
-  const [updated,setUpdated]=useState<number|null>(null),[emotion,setEmotion]=useState<Emotion|null>(null),[emotionError,setEmotionError]=useState('');
+  const [updated,setUpdated]=useState<number|null>(null);
   const [memberOf,setMemberOf]=useState<RadarItem|null>(null),[members,setMembers]=useState<RadarItem[]>([]),[memberError,setMemberError]=useState(''),[memberBusy,setMemberBusy]=useState(false);
-  const selectedEmotion=emotionBoard?.symbol||'';
   const membersDialog=useRef<HTMLDialogElement>(null);
   const membersRequest=useRef<AbortController|null>(null);
   const favoriteSet=useMemo(()=>new Set(favorites),[favorites]);
@@ -30,13 +29,6 @@ export default function MarketRadar({market,view,emotionBoard,onShowEmotion,favo
   useEffect(()=>{
     if(memberOf)membersDialog.current?.showModal();
   },[memberOf]);
-  useEffect(()=>{
-    if(view!=='emotion')return;
-    const controller=new AbortController();setEmotion(null);setEmotionError('');
-    read('radar/emotion?'+new URLSearchParams({market,symbol:selectedEmotion}),controller.signal)
-      .then(setEmotion).catch(e=>{if(!controller.signal.aborted)setEmotionError(e.message)});
-    return ()=>controller.abort();
-  },[market,view,selectedEmotion,refresh]);
   useEffect(()=>{
     if(view!=='radar'||showBoard)return;
     const controller=new AbortController();setSources([]);setItems([]);setPicked([]);setError('');setNotice('');setUpdated(null);setBusy(true);
@@ -113,13 +105,7 @@ export default function MarketRadar({market,view,emotionBoard,onShowEmotion,favo
         </div>
       </dialog>}
     </>:<>
-      <div className="radar-toolbar"><h3>{emotionBoard?.name||'全市场'}涨跌分布</h3>{selectedEmotion&&<button onClick={()=>onShowEmotion(null)}>返回全市场</button>}</div>
-      {emotionError?<p className="radar-error" role="alert">{emotionError}</p>:!emotion?<p role="status">正在读取市场情绪…</p>:<>
-        {emotion.stale&&<p className="radar-warning">正在显示缓存 · {emotion.error}</p>}
-        <div className="emotion-cards">{[['上涨家数',emotion.up],['下跌家数',emotion.down],['平盘家数',emotion.flat],['上涨占比',emotion.up_ratio==null?'—':emotion.up_ratio.toFixed(1)+'%'],['涨跌家数差',emotion.net_advances],...(market==='CN'?[['涨停',emotion.limit_up??'—'],['跌停',emotion.limit_down??'—']]:[])].map(([label,value])=><article key={String(label)}><span>{label}</span><strong>{value}</strong></article>)}</div>
-        <div className="emotion-distribution" aria-label="涨跌分布图">{emotion.bins.map((bin,i)=><div className="emotion-bin" key={i}><span>{bin.label}</span><div><i className={'bin-'+bin.side} style={{width:`${Math.max(0,bin.count/Math.max(1,...emotion.bins.map(b=>b.count))*100)}%`}}/></div><b>{bin.count}</b></div>)}</div>
-        <p className="radar-meta">{emotion.source||emotion.provider||'涨跌分布'} · 范围 {emotion.scope||market} · 抓取 {new Date(emotion.updated*1000).toLocaleString()}。上涨占比按可分类区间计算；涨跌停按数据源单列，未重复加进区间总数。{emotion.coverage_note} {emotion.time_note}</p>
-      </>}
+      <MarketEmotion market={market} board={emotionBoard} refresh={refresh} clear={()=>onShowEmotion(null)}/>
       <MarketAnalytics market={market} onOpen={onOpen}/>
     </>}
   </section>;

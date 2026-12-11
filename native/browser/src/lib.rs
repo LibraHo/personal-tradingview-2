@@ -146,6 +146,8 @@ mod operator_login;
 mod security_search;
 mod watchlist;
 
+#[cfg(target_arch = "wasm32")]
+mod analytics_view;
 mod api_management;
 mod cache_panel;
 mod chip_summary;

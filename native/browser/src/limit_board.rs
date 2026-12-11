@@ -112,7 +112,7 @@ impl Default for Board {
     }
 }
 thread_local! {static PANEL:RefCell<Board>=RefCell::default();}
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
