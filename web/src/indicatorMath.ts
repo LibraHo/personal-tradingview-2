@@ -17,6 +17,10 @@ interface Engine {
   calculate_bollinger(period: number, multiplier: number): number;
   calculate_macd(fast: number, slow: number, signal: number): number;
   reserve_bars(count: number): number;
+  six_params():number;
+  calculate_sixpulse():number;
+  six_votes(size:number):number;
+  six_signals(rows:number,size:number,enter:number,leave:number,live:boolean):number;
   calculate_directional(dmi: boolean, period: number, multiplier: number): number;
   calculate_extra(operation: number, period: number, smoothK: number, smoothD: number): number;
   calculate(operation: number, period: number): void;
@@ -64,6 +68,23 @@ type Ohlcv = {close: number; high: number; low: number; volume: number | null};
 
 export function extraLines(bars: Ohlcv[], operation: number, names: string[], period: number, k: number, d: number) {
   return barLines(bars, names, wasm => wasm.calculate_extra(operation, period, k, d));
+}
+
+const sixPeriods=['fast','slow','signal','kdjPeriod','smoothK','smoothD','rsiFast','rsiSlow','lwrPeriod',
+  'lwrSmooth1','lwrSmooth2','bbi1','bbi2','bbi3','bbi4','mtmFast','mtmFastSmooth','mtmSlow','mtmSlowSmooth'];
+const sixNames=['MACD','KDJ','RSI','LWR','BBI','MTM','SCORE','DIFF','DEA','K','D','RSI1','RSI2','LWR1','LWR2','BBI_VALUE','MMS','MMM'];
+export function sixPulseLines(bars:Ohlcv[],params:Record<string,number>){
+  return barLines(bars,sixNames,wasm=>{
+    const pointer=wasm.six_params(),values=new Uint32Array(wasm.memory.buffer,pointer,sixPeriods.length);
+    sixPeriods.forEach((name,i)=>{values[i]=params[name]});
+    return wasm.calculate_sixpulse();
+  });
+}
+export function sixPulseSignals(lines:Series[],enter:number,leave:number,live:boolean){
+  const wasm=indicatorEngine(),size=lines[0].length,ptr=wasm.six_votes(lines.length*size);
+  const input=new Float64Array(wasm.memory.buffer,ptr,lines.length*size);
+  lines.forEach((line,row)=>line.forEach((v,i)=>{input[row*size+i]=v??NaN}));
+  return unpackLines(wasm,wasm.six_signals(lines.length,size,enter,leave,live),size,['REDS','GREENS','ENTRY','EXIT','STATE']);
 }
 
 export function directional(bars: Ohlcv[], dmi: boolean, period: number, multiplier: number) {

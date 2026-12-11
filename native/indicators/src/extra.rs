@@ -49,7 +49,7 @@ pub fn rolling_sum(values: &[Option<f64>], n: usize) -> Vec<Option<f64>> {
         .collect()
 }
 
-fn average(values: &[Option<f64>], n: usize) -> Vec<Option<f64>> {
+pub(super) fn average(values: &[Option<f64>], n: usize) -> Vec<Option<f64>> {
     rolling_sum(values, n)
         .into_iter()
         .map(|x| x.map(|v| v / n as f64))

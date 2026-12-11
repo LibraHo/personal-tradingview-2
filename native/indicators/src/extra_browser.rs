@@ -60,3 +60,70 @@ pub(super) fn pack(lines: Vec<extra::Line>) -> *const f64 {
         out.as_ptr()
     })
 }
+
+thread_local! {
+    static SIX_PARAMS: RefCell<[u32;19]> = const { RefCell::new([0;19]) };
+    static SIX_VOTES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn six_params() -> *mut u32 {
+    SIX_PARAMS.with_borrow_mut(|p| p.as_mut_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn calculate_sixpulse() -> *const f64 {
+    let p = SIX_PARAMS.with_borrow(|p| p.map(|n| n as usize));
+    if p.contains(&0) {
+        return std::ptr::null();
+    }
+    BARS.with_borrow(|bars| {
+        let result = crate::sixpulse::calculate(bars, &p, SumMode::Plain);
+        pack_series(&crate::sixpulse::LINES, result)
+    })
+}
+
+fn pack_series(
+    names: &[&'static str],
+    result: impl IntoIterator<Item = crate::sixpulse::Series>,
+) -> *const f64 {
+    pack(
+        names
+            .iter()
+            .zip(result)
+            .map(|(name, line)| extra::Line(name, line.into_iter().map(Point::from).collect()))
+            .collect(),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn six_votes(len: usize) -> *mut f64 {
+    SIX_VOTES.with_borrow_mut(|v| {
+        v.resize(len, 0.0);
+        v.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn six_signals(
+    rows: usize,
+    size: usize,
+    enter: f64,
+    leave: f64,
+    live: bool,
+) -> *const f64 {
+    SIX_VOTES.with_borrow(|values| {
+        let votes: Vec<_> = (0..rows)
+            .map(|row| {
+                values[row * size..(row + 1) * size]
+                    .iter()
+                    .map(|v| if v.is_nan() { None } else { Some(*v) })
+                    .collect()
+            })
+            .collect();
+        pack_series(
+            &crate::sixpulse::SIGNALS,
+            crate::sixpulse::signals(&votes, enter, leave, live),
+        )
+    })
+}

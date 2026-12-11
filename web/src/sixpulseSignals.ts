@@ -1,4 +1,5 @@
 import {sixPulseRows} from './sixpulse';
+import {sixPulseSignals} from './indicatorMath';
 export function signalSettings(input:Record<string,unknown>){
  const enabled=Object.hasOwn(input,'enabled')?input.enabled:[...sixPulseRows];
  if(!Array.isArray(enabled)||!enabled.length||enabled.some(x=>typeof x!=='string'||!(sixPulseRows as readonly string[]).includes(x))||new Set(enabled).size!==enabled.length)throw Error('请勾选至少一项不重复的六脉指标');
@@ -9,9 +10,7 @@ export function signalSettings(input:Record<string,unknown>){
  return {enabled:enabled as string[],enter:enter as number,leave:leave as number,confirm};
 }
 export function signalValues(values:Record<string,(number|null)[]>,input:Record<string,unknown>){
- const {enabled,enter,leave,confirm}=signalSettings(input),reds:(number|null)[]=[],greens:(number|null)[]=[],entry:(number|null)[]=[],exit:(number|null)[]=[],states:(number|null)[]=[];let holding=false;
- values.MACD.forEach((_,i)=>{const valid=enabled.every(name=>values[name][i]!==null),r=valid?enabled.reduce((s,name)=>s+values[name][i]!,0):null,g=r===null?null:enabled.length-r;reds.push(r);greens.push(g);
-  if(r===null||g===null||(confirm==='next_bar'&&i===values.MACD.length-1)){entry.push(null);exit.push(null);states.push(null);return}
-  let buy=0,sell=0;if(!holding&&r>=enter){holding=true;buy=1}else if(holding&&g>=leave){holding=false;sell=1}entry.push(buy);exit.push(sell);states.push(Number(holding));
- });return {...values,SCORE:reds,REDS:reds,GREENS:greens,ENTRY:entry,EXIT:exit,STATE:states};
+ const {enabled,enter,leave,confirm}=signalSettings(input);
+ const signals=sixPulseSignals(enabled.map(name=>values[name]),enter,leave,confirm==='live');
+ return {...values,SCORE:signals.REDS,...signals};
 }

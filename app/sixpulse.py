@@ -4,6 +4,8 @@ SMA(X,N,1) is recursive with the first valid observation as seed. MA/HHV/
 LLV require a full window. Undefined ratios stay None, never bearish signals.
 This is a formula port, not a general Mai interpreter or verified moomoo clone.
 """
+import sys
+from nasmarket_scan_native import sixpulse_lines, sixpulse_signals
 from .extra_indicators import average, extreme
 
 DEFAULTS = dict(fast=8, slow=13, signal=5, kdjPeriod=8, smoothK=3,
@@ -31,19 +33,8 @@ def signal_settings(inputs):
 
 def signal_values(values, inputs):
     enabled,enter,leave,confirm=signal_settings(inputs)
-    size=len(values['MACD']);reds=[];greens=[];entry=[];exit_=[];states=[];holding=False
-    for i in range(size):
-        valid=all(values[name][i] is not None for name in enabled)
-        r=sum(values[name][i] for name in enabled) if valid else None
-        g=len(enabled)-r if valid else None
-        reds.append(r);greens.append(g)
-        if not valid or (confirm=='next_bar' and i==size-1):
-            entry.append(None);exit_.append(None);states.append(None);continue
-        buy=sell=0
-        if not holding and r>=enter:holding=True;buy=1
-        elif holding and g>=leave:holding=False;sell=1
-        entry.append(buy);exit_.append(sell);states.append(int(holding))
-    return {**values,'SCORE':reds,'REDS':reds,'GREENS':greens,'ENTRY':entry,'EXIT':exit_,'STATE':states}
+    signals = sixpulse_signals([values[name] for name in enabled], enter, leave, confirm == 'live')
+    return {**values, 'SCORE': signals['REDS'], **signals}
 
 
 def smooth(values, n, exponential=False):
@@ -63,6 +54,11 @@ def ratio(a, b, scale=100):
 
 
 def calculate_sixpulse(bars, p):
+    if isinstance(bars, list) and isinstance(p, dict):
+        lines = sixpulse_lines(bars, p, sys.version_info >= (3, 12))
+        if lines is not None:
+            return lines
+    # Preserve Python arithmetic for custom numeric adapters and arbitrary-precision prices.
     c, h, l = ([b[k] for b in bars] for k in ('close', 'high', 'low'))
     fast, slow = smooth(c, p['fast'], True), smooth(c, p['slow'], True)
     diff = [x-y for x, y in zip(fast, slow)]

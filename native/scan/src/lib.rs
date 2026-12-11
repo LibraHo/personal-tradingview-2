@@ -44,6 +44,7 @@ mod rule_timeline;
 mod scan_batch;
 mod scan_decisions;
 mod settings;
+mod sixpulse;
 mod strategy;
 mod strategy_store;
 mod symbol_search;
@@ -453,6 +454,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(job_store::save_job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_progress, module)?)?;
+    module.add_function(wrap_pyfunction!(sixpulse::sixpulse_lines, module)?)?;
+    module.add_function(wrap_pyfunction!(sixpulse::sixpulse_signals, module)?)?;
     module.add_function(wrap_pyfunction!(extra::extra_indicator, module)?)?;
     module.add_function(wrap_pyfunction!(extra::directional, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::normalize_bar, module)?)?;
