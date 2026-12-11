@@ -61,6 +61,67 @@ def compare_operator_tokens(client, database, origin, cookie, csrf):
     return outputs
 
 
+def compare_notifications(client, database, origin, cookie, csrf):
+    path = '/api/trade/notifications'
+    headers = {'Origin':origin, 'Cookie':cookie, 'X-CSRF-Token':csrf}
+    outputs = []
+
+    def request(method, suffix='', override=None):
+        client.cookies.clear()
+        res = client.request(method, path+suffix, headers={**headers, **(override or {})})
+        assert 'fixture-private' not in res.text
+        return res
+
+    def check(method, suffix='', override=None):
+        res = request(method, suffix, override)
+        outputs.append((path+suffix, res.status_code, res.text, res.headers.get('cache-control')))
+        return res
+
+    check('GET', '/profiles', {'Cookie':'invalid=fixture'})
+    assert check('GET', '/profiles').status_code == 200
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS scan_monitors(id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated REAL NOT NULL)")
+        db.execute("INSERT INTO scan_monitors VALUES('fixture',?,1)", (json.dumps({'id':'fixture','name':'离线','enabled':False}),))
+        for ident in ['z','a']:
+            channel = {'name':'示例 '+ident,'id':ident,'monitor_ids':['fixture'],'all_monitors':False,
+                       'confirmation':'all','enabled':False,'routing_revision':2,'extension':[2**95, 1e-6]}
+            # A future last-attempt keeps this offline queue out of the delivery worker.
+            secret = {'url':'fixture-private' if ident=='z' else '', 'headers':{'demo':'fixture-private'} if ident=='a' else {}}
+            db.execute("INSERT INTO notification_channels VALUES(?,?,?,0,1e12,'',0)",
+                       (ident,json.dumps(channel),json.dumps(secret)))
+        for i in range(106):
+            state = ['pending','retry','sending','delivered','unknown'][i%5]
+            db.execute("""INSERT INTO notification_outbox(id,channel_id,event_id,message,status,next_attempt,created,updated)
+                          VALUES(?,?,?,'{}',?,1e12,?,?)""",
+                       (f'r{i}', 'a' if i%2 else 'z',f'event{i}',state,i+0.25,i+0.75))
+    for suffix in ['', '/profiles']:
+        info = check('GET', suffix).json()
+        assert len(info['records'])==100 and info['records'][0]['id']=='r105'
+        assert [c['id'] for c in info['channels']]==['z','a']
+        assert info['channels'][0]['has_url'] and not info['channels'][0]['has_headers']
+    check('DELETE', '/channels/z', {'X-CSRF-Token':'stale'})
+    check('POST', '/channels/missing/test')
+    accepted = request('POST', '/channels/z/test')
+    receipt = accepted.json()
+    assert accepted.status_code==200 and re.fullmatch('[0-9a-f]{32}',receipt['id']) and receipt['status']=='pending'
+    with sqlite3.connect(database) as db:
+        event, message, created, updated = db.execute("SELECT event_id,message,created,updated FROM notification_outbox WHERE id=?",
+                                                     (receipt['id'],)).fetchone()
+        assert re.fullmatch('test:[0-9a-f]{32}',event) and time.time()-15 < created == updated <= time.time()
+        outputs.append((path,'test message',message,receipt['status']))
+    check('POST','/channels/z/test')
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE notification_outbox SET created=1 WHERE id=?", (receipt['id'],))
+    check('POST','/channels/z/test')
+    check('DELETE','/channels/z')
+    check('DELETE','/channels/z')
+    with sqlite3.connect(database) as db:
+        assert db.execute('SELECT status FROM notification_outbox WHERE id=?',(receipt['id'],)).fetchone()==('cancelled',)
+        changes = db.execute("SELECT id,status FROM notification_outbox WHERE id LIKE 'r%' ORDER BY id").fetchall()
+        outputs.append((path,'persisted',changes))
+    return outputs
+
+
 def replay(client, volume, database):
     cookie = csrf = ''
     outputs = []
@@ -114,6 +175,7 @@ def replay(client, volume, database):
     request('drawing-token',method='GET')
     request('drawing-token',method='GET',headers={'Host':'desk.example:8443'})
     outputs.extend(compare_operator_tokens(client,database,origin,cookie,csrf))
+    outputs.extend(compare_notifications(client,database,origin,cookie,csrf))
     request('setup',{'password':password,'setup_code':code})
     request('login',{'password':'x'*257})
     request('login',{'password':'wrong'})
@@ -153,7 +215,10 @@ def check(reference):
                     deadline=time.monotonic()+30
                     while proc.poll() is None:
                         try:
-                            if client.get('/health').status_code==200:
+                            # Let the chart worker finish startup recovery before seeding
+                            # synthetic pending, retrying and in-flight notifications.
+                            if (client.get('/health').status_code==200 and
+                                    client.get('http://127.0.0.1:8000/api/status').status_code==200):
                                 break
                         except httpx.NetworkError:
                             pass

@@ -13,6 +13,7 @@ use std::path::Path;
 enum Operation {
     Review(crate::review_routes::Route),
     ReviewEdit(crate::review_edits::Edit),
+    PushProfiles,
     Plans,
     Watchlists,
     ScopePreview,
@@ -65,6 +66,7 @@ impl Route {
             (&Method::POST, "tokens") if api => Operation::Issue,
             (&Method::POST, "scope-preview") => Operation::ScopePreview,
             (&Method::GET, "watchlists") => Operation::Watchlists,
+            (&Method::GET, "push-profiles") => Operation::PushProfiles,
             (&Method::GET, "plans") => Operation::Plans,
             (&Method::GET, "events") => Operation::Events,
             (&Method::GET, "jobs") => Operation::Jobs,
@@ -172,6 +174,7 @@ impl Route {
                         json: r#"{"ok":true}"#.into(),
                     })
                 }
+                Operation::PushProfiles => crate::notification_routes::choices(&tx)?,
                 Operation::Plans => {
                     let mut stmt =
                         tx.prepare("SELECT payload FROM scan_plans ORDER BY updated DESC")?;

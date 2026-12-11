@@ -17,6 +17,7 @@ RUN --mount=type=bind,source=native/scan,target=/src/native/scan \
     CARGO_TARGET_DIR=/tmp/native-target maturin build --manifest-path /src/native/scan/Cargo.toml \
     --release --locked --features pyo3/abi3-py39 --out /wheels
 RUN --mount=type=bind,source=native/launcher,target=/src/native/launcher \
+    --mount=type=bind,source=app/notification_schema.sql,target=/src/app/notification_schema.sql \
     --mount=type=bind,source=native/storage,target=/src/native/storage \
     --mount=type=bind,source=native/settings,target=/src/native/settings \
     --mount=type=bind,source=native/trading,target=/src/native/trading \

@@ -609,6 +609,7 @@ mod tests {
             ("/assets/fixture.js", "operator", 200, "", "test"),
             ("/chart?q=1", "", 401, "", r#"{"detail":"登录后访问"}"#),
             ("/trade", "operator", 200, "no-store, max-age=0", "<html data-market-entry=\"public\" data-lan-origin=\"https://example.test\" data-public-origin=\"\" lang='zh'>\n</html>"),
+            ("/api/scanner/push-profiles", "operator", 200, "", r#"{"items":[]}"#),
             ("/api/scanner/watchlists?market=US", "operator", 200, "", r#"{"groups":[],"names":{}}"#),
             ("/api/settings/theme", "operator", 200, "no-store", r#"{"value":null}"#),
             ("/api/settings/theme?since=abc", "operator", 502, "", r#"{"detail":"行情服务暂不可用"}"#),

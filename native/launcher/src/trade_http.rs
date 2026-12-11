@@ -81,7 +81,7 @@ struct Login {
     setup_code: Option<String>,
 }
 
-fn now() -> f64 {
+pub(super) fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -480,6 +480,20 @@ impl Trade {
             }
         }
         if admitted {
+            if let (Some(action), Some(database)) = (
+                crate::notification_routes::Action::parse(req.method(), req.uri().path()),
+                self.database.clone(),
+            ) {
+                match tokio::task::spawn_blocking(move || action.run(&database)).await {
+                    Ok(Ok(Some(reply))) => {
+                        let mut res = response(StatusCode::from_u16(reply.code).unwrap(), "application/json", reply.json);
+                        secure_headers(&mut res);
+                        return res;
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => return internal_error(),
+                }
+            }
             if let (Some(action), Some(database)) = (
                 crate::operator_tokens::Action::parse(req.method(), req.uri().path()),
                 self.database.clone(),

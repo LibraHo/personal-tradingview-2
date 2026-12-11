@@ -14,6 +14,7 @@ mod ledger_routes;
 mod legacy_json;
 mod market_forward;
 mod market_stream;
+mod notification_routes;
 mod operator_tokens;
 mod plan_model;
 mod public_settings;

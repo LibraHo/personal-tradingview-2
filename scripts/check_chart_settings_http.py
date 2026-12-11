@@ -113,6 +113,7 @@ def check(reference):
                 comparisons += compare_plans(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_imports(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review_edits(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_push_profiles(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_tokens(old,new,Path(original.DB),db_path)
@@ -766,6 +767,25 @@ def compare_review_edits(old,new,legacy,database,trusted):
         assert record['title']=='自定义' and record['revision']==1 and record['active'] and abs(time.time()-record['created'])<60
         with sqlite3.connect(db_path) as db:
             assert db.execute('SELECT title,market FROM review_rules WHERE id=?',(record['id'],)).fetchone()==('自定义','US')
+    return count
+
+
+def compare_push_profiles(old, new, legacy, database, trusted):
+    count = 0
+    for populated in (False, True):
+        if populated:
+            for file in (legacy, database):
+                with sqlite3.connect(file) as db:
+                    for ident in ('z', 'a'):
+                        item = {'id':ident, 'name':'名称'+ident, 'enabled':ident=='z', 'extra':{'large':2**95}}
+                        db.execute("INSERT INTO notification_channels VALUES(?,?,?,0,0,'',0)",(ident,json.dumps(item),'fixture-private'))
+        for path, headers in [('/api/scanner/push-profiles',trusted),('/api/v1/push-profiles',{}),
+                              ('/api/v1/push-profiles',{'Authorization':'Bearer fixture-reader'})]:
+            a,b = (client.get(path,headers=headers) for client in (old,new))
+            assert (a.status_code,a.content)==(b.status_code,b.content) and b'fixture-private' not in b.content
+            if populated and b.status_code == 200:
+                assert [r['id'] for r in b.json()['items']]==['z','a']
+            count += 1
     return count
 
 
