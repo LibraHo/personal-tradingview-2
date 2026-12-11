@@ -1,3 +1,4 @@
+import {installAutoScale} from './priceAutoScale';
 import {installPriceGestures} from './priceScaleGesture';
 import {installPriceCoordinates} from './priceCoordinates';
 import {plotGeometry} from './plotGeometry';
@@ -28,6 +29,7 @@ export function installPriceTicks(pane:object,kernel:Kernel,dev:boolean) {
  const host=pane as Host;
  function attach(scale:Host) {
   installPriceGestures(scale,kernel,dev);
+  installAutoScale(scale,kernel,dev);
   const coordinates=installPriceCoordinates(scale,kernel,dev);
   function prepare(builder:Host) {
    builder[f.atY]=coordinates.atY;

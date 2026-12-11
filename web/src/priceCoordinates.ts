@@ -24,10 +24,8 @@ export function installPriceCoordinates(scale:Scale,kernel:ReturnType<typeof plo
  // Use the browser's transcendental functions on the log scale. WASM libm
  // and JavaScript Math.pow can return adjacent doubles at the same pointer.
  const logValue=(value:number,inverse:boolean)=>{
-  if(Math.abs(value)<1e-15)return 0;
-  const formula=scale[f.log] as Record<string,number>,digits=formula[f.digits],offset=formula[f.offset];
-  const magnitude=inverse?Math.pow(10,Math.abs(value)-digits)-offset:Math.log10(Math.abs(value)+offset)+digits;
-  return value<0?-magnitude:magnitude;
+  const formula=scale[f.log] as Record<string,number>;
+  return logPrice(value,formula[f.digits],formula[f.offset],inverse);
  };
  const project=(price:number,base:number,raw:boolean)=>{
   if(read(f.empty))return 0;
@@ -48,4 +46,11 @@ export function installPriceCoordinates(scale:Scale,kernel:ReturnType<typeof plo
  scale[f.logicalY]=logicalY;
  scale[f.atY]=atY;
  return {logicalY,atY};
+}
+
+export function logPrice(price:number,digits:number,offset:number,inverse:boolean) {
+  const magnitude=Math.abs(price);
+  if(magnitude<1e-15)return 0;
+  const value=inverse?Math.pow(10,magnitude-digits)-offset:Math.log10(magnitude+offset)+digits;
+  return price<0?-value:value;
 }

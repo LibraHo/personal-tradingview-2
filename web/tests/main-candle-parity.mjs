@@ -120,6 +120,39 @@ async function checkTimeBounds(charts,series){
  return count;
 }
 
+async function checkAutoScale(charts){
+ const dev=Boolean(charts[0].timeScale()._private__timeScale);
+ const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
+  low:'_internal_minValue',high:'_internal_maxValue',above:'_private__marginAbove',below:'_private__marginBelow',
+  formula:'_private__logFormula',digits:'_internal_logicalOffset',offset:'_internal_coordOffset'}:
+  {source:'ae',scale:'Ft',range:'ar',low:'Je',high:'Qe',above:'vo',below:'mo',formula:'ko',digits:'Ol',offset:'Nl'};
+ const id='bounds-test',stamp=1704067200;
+ const main=charts.map(chart=>chart.addSeries(LineSeries,{priceScaleId:id},1));
+ const other=charts.map(chart=>chart.addSeries(LineSeries,{priceScaleId:id},1));
+ let count=0;
+ try{
+  for(const mode of [0,1,2,3])for(const [base,high,delta,visible] of [
+   [4,9,8,true],[0,5,-1,true],[-9,-3,1,true],[.000000015,.000000016,3e-10,true],
+   [90,90,0,false],[31,41,2,false],
+  ]){
+   charts.forEach((chart,i)=>{
+    main[i].setData([{time:stamp,value:base},{time:stamp+60,value:high}]);
+    other[i].setData([{time:stamp,value:high+delta},{time:stamp+60,value:base+delta}]);
+    main[i].applyOptions({autoscaleInfoProvider:()=>({priceRange:{minValue:base,maxValue:high},margins:{above:3,below:7}})});
+    other[i].applyOptions({visible,autoscaleInfoProvider:()=>({priceRange:{minValue:base+delta,maxValue:high+delta},margins:{above:11,below:2}})});
+    main[i].priceScale().applyOptions({mode,autoScale:true,ensureEdgeTickMarksVisible:count%2===0});
+    chart.timeScale().fitContent();
+   });
+   await new Promise(r=>requestAnimationFrame(r));
+   const [a,b]=main.map(s=>{const host=s[f.source][f.scale](),r=host[f.range](),form=host[f.formula];
+    return [r?.[f.low](),r?.[f.high](),host[f.above],host[f.below],form[f.digits],form[f.offset],s.priceToCoordinate(base),s.priceToCoordinate(high)]});
+   if(a.some((x,i)=>!Object.is(x,b[i])))throw Error('price autoscale '+[mode,base,high,visible]+' '+JSON.stringify([a,b]));
+   count++;
+  }
+ }finally{charts.forEach((c,i)=>{c.removeSeries(other[i]);c.removeSeries(main[i])})}
+ return count;
+}
+
 async function checkPriceGestures(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
@@ -203,7 +236,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts);
+  return steps.length+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

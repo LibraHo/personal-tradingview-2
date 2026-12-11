@@ -77,7 +77,7 @@ impl LogScale {
 
 // Public axis conversions preserve scalar operation order, which differs from
 // rendering a full OHLC batch (the latter precomputes pixels per unit).
-fn relative(price: f64, base: f64, mode: u8) -> f64 {
+pub(super) fn relative(price: f64, base: f64, mode: u8) -> f64 {
     if mode < 2 {
         return price;
     }
