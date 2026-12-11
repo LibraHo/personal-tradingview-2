@@ -191,7 +191,7 @@ pub fn write_entry<E>(
     } else {
         ("review_days", "day")
     };
-    let mut db = crate::open_wal(path)?;
+    let mut db = crate::open_existing_writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let sql = format!("SELECT value FROM {table} WHERE market=? AND {key}=?");
     let stored = tx

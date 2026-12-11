@@ -13,7 +13,7 @@ fn read_plan(db: &Connection, market: &str, id: &str) -> Result<RuleResult> {
 }
 
 pub fn delete(path: &Path, market: &str, id: &str) -> Result<RuleResult> {
-    let mut db = crate::open_wal(path)?;
+    let mut db = crate::open_existing_writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let found = read_plan(&tx, market, id)?;
     if !matches!(found, RuleResult::Saved(_)) {
@@ -70,7 +70,7 @@ pub fn save<E>(
     let Ok(mut fields) = serde_json::from_str::<Value>(fields) else {
         return Ok(Ok(RuleResult::Legacy));
     };
-    let mut db = crate::open_wal(path)?;
+    let mut db = crate::open_existing_writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let kind = if id.is_some() { "plan-edit" } else { "plan" };
     if let Some(key) = request {
@@ -197,7 +197,7 @@ pub fn store_observations<E>(
     mut closed: impl FnMut(&str) -> std::result::Result<bool, E>,
     mut summarize: impl FnMut(Vec<rusqlite::types::Value>) -> std::result::Result<Option<String>, E>,
 ) -> Result<std::result::Result<bool, E>> {
-    let mut db = crate::open_wal(path)?;
+    let mut db = crate::open_existing_writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: Option<i64> = tx.query_row(
         "SELECT max(revision) FROM ledger_plans WHERE market=? AND id=?",

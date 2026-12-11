@@ -302,7 +302,7 @@ pub fn save<E, F: FnOnce() -> Result<String, E>>(
     mut new_id: impl FnMut() -> Result<String, E>,
     encode: impl Fn(&Value) -> Result<String, E>,
 ) -> rusqlite::Result<Result<RuleResult, E>> {
-    let mut db = crate::open_wal(path)?;
+    let mut db = crate::open_existing_writer(path)?;
     db.busy_timeout(Duration::from_millis(timeout))?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     Ok(Ok(match archive(&tx, &s, items, &mut new_id, &encode) {

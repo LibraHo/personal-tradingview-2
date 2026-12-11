@@ -220,7 +220,11 @@ class DashboardStoreTests(unittest.TestCase):
                 results = list(pool.map(run, range(2)))
             self.assertEqual(sorted(r.status_code for r in results), [200,409])
             return next(r.json() for r in results if r.status_code==200)
+        with self.connect() as db:
+            mode = db.execute('PRAGMA journal_mode').fetchone()[0]
         created = race(lambda _: self.current.post('/api/review/rules?market=CN',json={'title':'并发纪律'}))
+        with self.connect() as db:
+            self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0], mode)
         path = '/api/review/rules/'+created['id']+'?market=CN'
         edited = race(lambda i:self.current.put(path,json={'title':'修订'+str(i),'revision':1,'active':False}))
         self.assertEqual((edited['revision'],edited['active']), (2,False))

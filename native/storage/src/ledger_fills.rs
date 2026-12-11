@@ -261,7 +261,7 @@ pub fn change<E>(
     new_id: impl FnOnce() -> std::result::Result<String, E>,
     encode: impl Fn(&Value) -> std::result::Result<String, E>,
 ) -> rusqlite::Result<std::result::Result<RuleResult, E>> {
-    let mut db = crate::open_wal(path)?;
+    let mut db = crate::open_existing_writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     Ok(Ok(match apply(&tx, market, op, new_id, &encode) {
         Ok(fill) => match fill_view(&tx, fill)? {

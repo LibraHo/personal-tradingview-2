@@ -6,6 +6,14 @@ pub mod jobs;
 pub mod scan_submit;
 pub mod restart;
 
+/// Journal and ledger tables already exist. Respect the caller's journal mode
+/// so concurrent first writes do not both attempt an exclusive mode change.
+pub(crate) fn open_existing_writer(database: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    Ok(db)
+}
+
 pub fn open_wal(database: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(
         database,

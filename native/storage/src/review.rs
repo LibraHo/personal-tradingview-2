@@ -236,7 +236,7 @@ pub fn save_rule(
     title: &str,
     change: SaveRule,
 ) -> Result<RuleResult> {
-    let mut db = crate::open_wal(path)?;
+    let mut db = crate::open_existing_writer(path)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(rules) = rule_rows(&tx, market)? else {
         return Ok(RuleResult::Legacy);
