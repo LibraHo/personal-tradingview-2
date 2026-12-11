@@ -152,6 +152,7 @@ mod analytics_view;
 mod api_management;
 mod cache_panel;
 mod chip_summary;
+mod depth_panel;
 mod drawing_access;
 mod limit_board;
 #[cfg(target_arch = "wasm32")]

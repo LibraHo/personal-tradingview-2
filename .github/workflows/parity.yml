@@ -64,6 +64,7 @@ jobs:
           python scripts/check_market_analytics.py --dist web/dist
           python scripts/check_market_rankings.py --dist web/dist
           python scripts/check_flow_panel.py --dist web/dist
+          python scripts/check_depth_panel.py --dist web/dist
           python scripts/check_chip_summary.py
           python scripts/check_stock_search.py --dist web/dist
           python scripts/check_symbol_directory.py
