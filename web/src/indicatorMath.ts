@@ -37,6 +37,10 @@ interface Engine {
   six_votes(size:number):number;
   six_signals(rows:number,size:number,enter:number,leave:number,live:boolean):number;
   calculate_directional(dmi: boolean, period: number, multiplier: number): number;
+  bbi_periods(count: number): number;
+  bbi(): number;
+  vwap_resets(count: number): number;
+  vwap(): number;
   msigm8_lines(fast: number, slow: number, signal: number, valid: number, buffer: number): number;
   msigm8_signals(valid: number, buffer: number): number;
   msigm8_histogram(n: number): number;
@@ -91,6 +95,28 @@ type Ohlcv = {close: number; high: number; low: number; volume: number | null};
 
 export function extraLines(bars: Ohlcv[], operation: number, names: string[], period: number, k: number, d: number) {
   return barLines(bars, names, wasm => wasm.calculate_extra(operation, period, k, d));
+}
+
+export function bbi(closes: Series, periods: number[]) {
+  const wasm = indicatorEngine();
+  writeSeries(wasm, closes);
+  const ptr = wasm.bbi_periods(periods.length);
+  new Float64Array(wasm.memory.buffer, ptr, periods.length).set(periods);
+  return unpackLines(wasm, wasm.bbi(), closes.length, ['main']);
+}
+
+export function vwap(bars: (Ohlcv & {trade_date:string; session_date:string})[], reset: unknown) {
+  return barLines(bars, ['main'], wasm => {
+    const ptr = wasm.vwap_resets(bars.length);
+    const flags = new Uint8Array(wasm.memory.buffer, ptr, bars.length);
+    let previous = '';
+    bars.forEach((bar,i) => {
+      const key = reset === 'never' ? 'all' : reset === 'day' ? bar.trade_date : bar.session_date;
+      flags[i] = Number(key !== previous);
+      previous = key;
+    });
+    return wasm.vwap();
+  });
 }
 
 const msigm8Names = ['SELL_TURN','BUY_TURN','SELL_LEVEL','BUY_LEVEL','SELL_AGE','BUY_AGE',

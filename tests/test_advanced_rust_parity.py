@@ -53,3 +53,31 @@ class AdvancedParity(unittest.TestCase):
                 bars = [bar, {**bar, **change}, {**bar, 'close':3.0}]
                 with self.subTest(change=change, name=name):
                     self.assertEqual(outcome(current,bars,name,{}),outcome(old,bars,name,{}))
+
+
+class AverageParity(unittest.TestCase):
+    def test_bbi_and_vwap_match_each_v1_interpreter(self):
+        from app import indicators
+        old = importlib.import_module(legacy().__package__ + '.indicators')
+        if indicators._native_bbi is None:
+            self.skipTest('requires native BBI and VWAP')
+        def outcome(module, bars, name, p, reset):
+            try:
+                return json.dumps(module.calculate(bars,name,p,reset=reset))
+            except (TypeError, ValueError, ArithmeticError) as exc:
+                return type(exc).__name__, str(exc)
+        for size in (0,1,8,75):
+            for gap in (False,True):
+                bars = []
+                for i in range(size):
+                    c = math.sin(i*.33)*16 if i%9 else 0.
+                    bars.append(dict(high=c+2,low=c-1,close=c,volume=None if gap and i%11==3 else i%7,
+                                     trade_date=str(i//12),session_date=None if i%10==0 else str(i//4)))
+                for periods in ([3,6,12,24],[],[1,1,3.5],[2000],[2**65]):
+                    self.assertEqual(outcome(indicators,bars,'BBI',{'periods':periods},'day'),
+                                     outcome(old,bars,'BBI',{'periods':periods},'day'))
+                for reset in ('day','session','never'):
+                    self.assertEqual(outcome(indicators,bars,'VWAP',{},reset),outcome(old,bars,'VWAP',{},reset))
+        bar = dict(high=3.0, low=1.0, close=2.0, volume=2**53)
+        bars = [bar, {**bar,'volume':1}, {**bar,'volume':-(2**53)}]
+        self.assertEqual(outcome(indicators,bars,'VWAP',{},'never'),outcome(old,bars,'VWAP',{},'never'))

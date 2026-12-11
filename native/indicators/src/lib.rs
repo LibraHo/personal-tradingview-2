@@ -1,5 +1,6 @@
 //! Numerical routines shared by the browser chart and the scan service.
 pub mod advanced;
+pub mod averages;
 pub mod bollinger;
 pub mod directional;
 pub mod extra;
@@ -239,6 +240,35 @@ mod browser {
 
     thread_local! {
         static MACD: RefCell<Vec<[f64;3]>> = const { RefCell::new(Vec::new()) };
+    }
+
+    thread_local! {
+        static BBI_PERIODS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bbi_periods(n: usize) -> *mut f64 {
+        BBI_PERIODS.with_borrow_mut(|p| {
+            p.resize(n, 1.);
+            p.as_mut_ptr()
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn bbi() -> *const f64 {
+        POINTS.with_borrow(|points| {
+            BBI_PERIODS.with_borrow(|periods| {
+                let closes: Vec<_> = points
+                    .iter()
+                    .map(|p| (p.present != 0.).then_some(p.value))
+                    .collect();
+                let values = crate::averages::bbi(&closes, periods, SumMode::Browser);
+                crate::extra_browser::pack(vec![extra::Line(
+                    "main",
+                    values.into_iter().map(extra::Point::from).collect(),
+                )])
+            })
+        })
     }
 
     #[no_mangle]

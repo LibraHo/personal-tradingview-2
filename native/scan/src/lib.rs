@@ -192,6 +192,29 @@ fn smooth(
 }
 
 #[pyfunction]
+fn bbi(
+    py: Python<'_>,
+    values: &Bound<'_, PyList>,
+    periods: Vec<f64>,
+    compensated: bool,
+) -> Option<Vec<Option<f64>>> {
+    if periods.is_empty()
+        || periods
+            .iter()
+            .any(|&p| p < 1. || !p.is_finite() || p.fract() != 0.)
+    {
+        return None;
+    }
+    let closes = float_values(values)?;
+    let mode = if compensated {
+        SumMode::Compensated
+    } else {
+        SumMode::Plain
+    };
+    Some(py.allow_threads(|| nas_market_indicators::averages::bbi(&closes, &periods, mode)))
+}
+
+#[pyfunction]
 fn sma(
     py: Python<'_>,
     values: &Bound<'_, PyList>,
@@ -564,6 +587,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(macd_events::macd_wave_events, module)?)?;
     module.add_function(wrap_pyfunction!(rsi, module)?)?;
     module.add_function(wrap_pyfunction!(bollinger, module)?)?;
+    module.add_function(wrap_pyfunction!(bbi, module)?)?;
+    module.add_function(wrap_pyfunction!(extra::vwap, module)?)?;
     module.add_function(wrap_pyfunction!(sma, module)?)?;
     module.add_function(wrap_pyfunction!(compare_series, module)?)
 }

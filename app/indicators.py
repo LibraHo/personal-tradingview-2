@@ -14,11 +14,12 @@ from .tdx_indicators import calculate_tdx
 INPUTS = json.loads(Path(__file__).with_name('indicator_inputs.json').read_text(encoding='utf8'))
 FIELD_NAMES = {'volume': '成交量（股）', 'turnover': '成交额', 'chip_winner_95': '逐根历史 WINNER(0.95×收盘价)', 'chip_cost_85': '逐根历史 COST(85)'}
 
-_native_sma = _native_bollinger = None
+_native_bbi = _native_vwap = _native_sma = _native_bollinger = None
 if (os.getenv('NAS_MARKET_RUST_SMA') == '1'
         and sys.implementation.name == 'cpython'
         and sys.version_info[:2] in ((3, 11), (3, 12))):
     try:
+        from nasmarket_scan_native import bbi as _native_bbi, vwap as _native_vwap
         from nasmarket_scan_native import sma as _native_sma, bollinger as _native_bollinger
     except ImportError:
         pass
@@ -104,6 +105,10 @@ def calculate(bars, name, params=None, reset='session'):
         return {f'{label}{period}':calc(close,period) for period in dict.fromkeys(periods)}
     if name == 'BBI':
         periods = [max(1, int(x)) for x in p.get('periods', [3, 6, 12, 24])]
+        if _native_bbi is not None and all(x < 2**53 for x in periods):
+            result = _native_bbi(close, periods, sys.version_info[:2] == (3, 12))
+            if result is not None:
+                return {'main': result}
         parts = [sma(close, x) for x in periods]
         return {'main': [sum(x[i] for x in parts) / len(parts) if all(x[i] is not None for x in parts) else None for i in range(len(bars))]}
     if name == 'MACD':
@@ -157,6 +162,14 @@ def calculate(bars, name, params=None, reset='session'):
         dx = [100*abs(x-y)/(x+y) if x+y else 0 for x,y in zip(pdi,mdi)]
         return {'plus_di': pdi, 'minus_di': mdi, 'adx': ema(dx,n)}
     if name == 'VWAP':
+        if _native_vwap is not None and type(bars) is list and all(type(bar) is dict for bar in bars):
+            field = 'trade_date' if reset == 'day' else 'session_date'
+            keys = [bar.get(field) for bar in bars] if reset != 'never' else []
+            if all(type(key) in (str, type(None)) for key in keys):
+                resets = bytes(key != (keys[i-1] if i else None) for i, key in enumerate(keys)) if keys else bytes(len(bars))
+                result = _native_vwap(bars, resets)
+                if result is not None:
+                    return {'main': result}
         result, pv, vol, previous = [], 0, 0, None
         for bar in bars:
             key = bar.get('trade_date') if reset == 'day' else bar.get('session_date')

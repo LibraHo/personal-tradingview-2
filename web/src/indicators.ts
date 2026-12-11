@@ -1,4 +1,4 @@
-import {bollinger, directional, ema, macd, rsi, sma} from './indicatorMath';
+import {bbi, vwap, bollinger, directional, ema, macd, rsi, sma} from './indicatorMath';
 import {capitalLines,isCapitalIndicator} from './capitalFlow';
 import {computeAdvanced} from './advancedIndicators';
 import {advancedCatalog} from './advancedCatalog';
@@ -23,11 +23,11 @@ export function compute(b:Bar[],name:string,params:string):Record<string,(number
     if(!Array.isArray(p.periods)||!p.periods.length||p.periods.length>12||p.periods.some((x:unknown)=>!Number.isInteger(x)||Number(x)<1||Number(x)>2000))throw Error('均线周期须为 1–2000 的整数，最多 12 条');
     return Object.fromEntries([...new Set<number>(p.periods)].map(period=>[`${name==='EMA'?'EMA':'MA'}${period}`,calc(c,period)]));
   }
-  if(name==='BBI'){const a=(p.periods||[3,6,12,24]).map((x:number)=>sma(c,Math.max(1,x))) as (number|null)[][];return {main:c.map((_,i)=>a.every(row=>row[i]!==null)?a.reduce((sum,row)=>sum+(row[i]||0),0)/a.length:null)}}
+  if(name==='BBI')return bbi(c,(p.periods||[3,6,12,24]).map((x:number)=>Math.max(1,x)));
   if(name==='MACD')return macd(c,Number(p.fast)||12,Number(p.slow)||26,Number(p.signal)||9);
   if(name==='BOLL')return bollinger(c,n,Number(p.stddev)||2);
   if(name==='RSI')return {main:rsi(c,n)};
-  if(name==='VWAP'){let pv=0,vol=0,previous='';return {main:b.map(x=>{const key=p.reset==='never'?'all':p.reset==='day'?x.trade_date:x.session_date;if(key!==previous){pv=0;vol=0}previous=key;pv+=(x.high+x.low+x.close)/3*(x.volume ?? NaN);vol+=x.volume ?? NaN;return vol?pv/vol:null})}}
+  if(name==='VWAP')return vwap(b,p.reset);
   if(name==='VOLUME')return {volume:v,average:sma(v,n)};
   if(name==='ATR'||name==='DMI')return directional(b,name==='DMI',n,name==='ATR'?(Number(p.multiplier)||2):0);
   return {};

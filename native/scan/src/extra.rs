@@ -182,6 +182,29 @@ pub fn msigm8<'py>(
 }
 
 #[pyfunction]
+pub fn vwap(
+    py: Python<'_>,
+    rows: &Bound<'_, PyList>,
+    resets: Vec<u8>,
+) -> PyResult<Option<Vec<Option<f64>>>> {
+    let Some(bars) = read_bars(rows, true, true)? else {
+        return Ok(None);
+    };
+    if resets.len() != bars.len() {
+        return Ok(None);
+    }
+    // Python accumulates consecutive integer volumes exactly before the division.
+    // Outside this bound defer to its unbounded integer arithmetic.
+    let limit = (1u64 << 53) as f64 / bars.len().max(1) as f64;
+    if bars.iter().any(|b| b.volume.abs() > limit) {
+        return Ok(None);
+    }
+    Ok(Some(py.allow_threads(|| {
+        nas_market_indicators::averages::vwap(&bars, &resets, false)
+    })))
+}
+
+#[pyfunction]
 pub fn directional<'py>(
     py: Python<'py>,
     rows: &Bound<'py, PyList>,

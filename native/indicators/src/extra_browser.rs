@@ -15,6 +15,30 @@ thread_local! {
     static OPENS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    static VWAP_RESETS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn vwap_resets(n: usize) -> *mut u8 {
+    VWAP_RESETS.with_borrow_mut(|r| {
+        r.resize(n, 0);
+        r.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn vwap() -> *const f64 {
+    BARS.with_borrow(|bars| {
+        VWAP_RESETS.with_borrow(|r| {
+            if r.len() != bars.len() {
+                return std::ptr::null();
+            }
+            pack_series(&["main"], [crate::averages::vwap(bars, r, true)])
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn advanced_params() -> *mut f64 {
     ADVANCED_PARAMS.with_borrow_mut(|p| p.as_mut_ptr())
