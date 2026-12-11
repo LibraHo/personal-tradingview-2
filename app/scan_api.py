@@ -6,7 +6,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
-from nasmarket_scan_native import allowed_scopes, api_scope, issue_scoped_token, trading_owner as token_digest
+from nasmarket_scan_native import (allowed_scopes, scoped_require, scoped_token_read as token_scopes,
+                                   scoped_token_issue, scoped_token_list, scoped_token_revoke)
 from .entry_urls import event_chart_url
 from .scan_service import JobConflict, dump
 from .monitor_validity import MAX_EXPIRY, normalize_validity, validity_status, stop_monitor
@@ -124,23 +125,8 @@ API_SCOPES = set(allowed_scopes())
 bearer = HTTPBearer(auto_error=False)
 
 
-def token_scopes(db_factory, credential):
-    if not credential:
-        raise HTTPException(401, '需要 Bearer API token', headers={'WWW-Authenticate': 'Bearer'})
-    digest = token_digest(credential.credentials)
-    with db_factory() as db:
-        row = db.execute('SELECT scopes FROM scan_tokens WHERE digest=? AND revoked=0', (digest,)).fetchone()
-    if not row:
-        raise HTTPException(401, 'Token 无效或已撤销', headers={'WWW-Authenticate': 'Bearer'})
-    return json.loads(row[0])
-
-
 def issue_token(db_factory, name, scopes):
-    response, digest = issue_scoped_token(scopes)
-    with db_factory() as db:
-        db.execute('INSERT INTO scan_tokens VALUES(?,?,?,?,?,0)',
-                   (response['id'], digest, name, dump(response['scopes']), time.time()))
-    return response
+    return scoped_token_issue(db_factory, name, scopes, dump, time.time)
 
 
 def install(app, service):
@@ -148,8 +134,7 @@ def install(app, service):
     analytics=Analytics(service)
     def authorize(request:Request, credential:HTTPAuthorizationCredentials|None=Depends(bearer)):
         scopes = token_scopes(service.db, credential)
-        needed = api_scope(request.method, request.url.path, False)
-        if needed not in scopes: raise HTTPException(403,'Token 缺少 '+needed+' 权限')
+        scoped_require(scopes, request.method, request.url.path, False)
 
     api=APIRouter(prefix='/api/v1',dependencies=[Depends(authorize)],tags=['OpenClaw market API'])
     browser=APIRouter(prefix='/api/scanner',tags=['Scanner browser'])
@@ -441,7 +426,7 @@ def install(app, service):
 
     @api.get('/tokens')
     def tokens():
-        with service.db() as db:return {'items':[dict(r) for r in db.execute('SELECT id,name,scopes,created,revoked FROM scan_tokens')]}
+        return scoped_token_list(service.db, False)
 
     @api.post('/tokens')
     def token(body:dict):
@@ -450,7 +435,6 @@ def install(app, service):
 
     @api.delete('/tokens/{ident}')
     def revoke(ident:str):
-        with service.db() as db:db.execute('UPDATE scan_tokens SET revoked=1 WHERE id=?',(ident,))
-        return {'ok':True}
+        return scoped_token_revoke(service.db, ident, False)
 
     app.include_router(api);app.include_router(browser)

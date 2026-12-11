@@ -10,7 +10,7 @@ import urllib.request
 from contextlib import contextmanager
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
-from nasmarket_scan_native import api_inventory
+from nasmarket_scan_native import scoped_inventory, scoped_token_list, scoped_token_revoke
 from .scan_api import API_SCOPES, issue_token
 
 
@@ -48,23 +48,12 @@ def install(app):
 
     @app.get(prefix + '/inventory', tags=['API management'])
     def inventory():
-        errors = []
-        schemas = {'https': app.openapi()}
-        try:
-            schemas['market'] = market_schema()
-        except (OSError, ValueError) as exc:
-            errors.append('行情接口目录加载失败：' + type(exc).__name__)
-        items = api_inventory(schemas)
-        return {'items':items, 'schemas':schemas, 'errors':errors,
-                'websockets':[{'path':'/api/stream','source':'market','auth':'可信内网行情推送'},
-                              {'path':'/api/market/stream','source':'https','auth':'HTTPS 登录会话'}]}
+        return scoped_inventory(app, market_schema)
 
     @app.get(prefix + '/tokens', tags=['API management'])
     def tokens():
         try:
-            with token_db() as db:
-                rows = db.execute('SELECT id,name,scopes,created,revoked FROM scan_tokens ORDER BY created DESC').fetchall()
-            return {'items':[{**dict(r),'scopes':json.loads(r['scopes'])} for r in rows]}
+            return scoped_token_list(token_db, True)
         except sqlite3.Error:
             raise HTTPException(503, 'API 凭证库暂不可用')
 
@@ -80,10 +69,6 @@ def install(app):
     @app.delete(prefix + '/tokens/{ident}', tags=['API management'])
     def revoke(ident: str):
         try:
-            with token_db() as db:
-                result = db.execute('UPDATE scan_tokens SET revoked=1 WHERE id=?', (ident,))
-                if not result.rowcount:
-                    raise HTTPException(404, '凭证不存在')
-            return {'ok':True}
+            return scoped_token_revoke(token_db, ident, True)
         except sqlite3.Error:
             raise HTTPException(503, 'API 凭证库暂不可用')

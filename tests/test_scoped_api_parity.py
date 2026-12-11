@@ -66,3 +66,43 @@ class ScopedApiParity(unittest.TestCase):
                 return endpoint()
         for fail in (False,True):
             self.assertEqual(replay(old,fail),replay(api_management,fail))
+
+    def test_operator_and_versioned_token_tables_keep_their_wire_shapes(self):
+        import os
+        from fastapi import HTTPException
+        old_api=importlib.import_module(legacy().__package__+'.api_management')
+        old_scan=importlib.import_module(legacy().__package__+'.scan_api')
+        def run(operator_module,scanner_module,directory):
+            path=Path(directory)/'market.db'
+            with patch.dict(os.environ,DB_PATH=str(path)):
+                app=FastAPI()
+                operator_module.install(app)
+                operator={r.endpoint.__name__:r.endpoint for r in app.routes if '/api-management/tokens' in r.path}
+                @contextmanager
+                def connect():
+                    with closing(sqlite3.connect(path)) as db,db:
+                        db.row_factory=sqlite3.Row
+                        yield db
+                service=SimpleNamespace(db=connect)
+                versioned=FastAPI()
+                scanner_module.install(versioned,service)
+                agent={r.endpoint.__name__:r.endpoint for r in versioned.routes if r.path.startswith('/api/v1/tokens')}
+                def observe(fn,*args):
+                    try:return fn(*args)
+                    except HTTPException as exc:return exc.status_code,exc.detail
+                    except ValueError as exc:return type(exc).__name__,str(exc)
+                out=[observe(operator['tokens']),path.exists()]
+                with connect() as db:
+                    db.execute('CREATE TABLE scan_tokens(id TEXT PRIMARY KEY,digest,name,scopes,created,revoked)')
+                    db.executemany('INSERT INTO scan_tokens VALUES (?,?,?,?,?,0)',[
+                        ('a','first','<a>','["read"]',7),('b','second','b','["tokens","manage"]',12)])
+                out.extend([operator['tokens'](),agent['tokens'](),observe(operator['revoke'],'missing'),
+                            agent['revoke']('missing'),operator['revoke']('a'),operator['revoke']('a'),agent['tokens']()])
+                with connect() as db:
+                    db.execute('UPDATE scan_tokens SET scopes=? WHERE id=?',('["review:read"]'.encode('utf-16'),'a'))
+                out.extend([operator['tokens'](),agent['tokens']()])
+                with connect() as db:db.execute("UPDATE scan_tokens SET scopes='{'")
+                out.append(observe(operator['tokens']))
+                return out
+        with tempfile.TemporaryDirectory() as a,tempfile.TemporaryDirectory() as b:
+            self.assertEqual(run(old_api,old_scan,a),run(api_management,scan_api,b))

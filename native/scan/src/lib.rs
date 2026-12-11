@@ -642,7 +642,13 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<tencent_archive::TencentHistory>()?;
     module.add_function(wrap_pyfunction!(scoped_api::allowed_scopes, module)?)?;
     module.add_function(wrap_pyfunction!(scoped_api::api_scope, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::scoped_require, module)?)?;
     module.add_function(wrap_pyfunction!(scoped_api::issue_scoped_token, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::scoped_token_read, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::scoped_token_issue, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::scoped_token_list, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::scoped_token_revoke, module)?)?;
+    module.add_function(wrap_pyfunction!(scoped_api::scoped_inventory, module)?)?;
     module.add_function(wrap_pyfunction!(scoped_api::api_inventory, module)?)?;
     module.add_function(wrap_pyfunction!(broker_archive::broker_records, module)?)?;
     module.add_function(wrap_pyfunction!(broker_archive::archive_fill, module)?)?;
