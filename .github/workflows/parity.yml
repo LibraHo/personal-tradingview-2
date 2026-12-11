@@ -22,6 +22,8 @@ jobs:
         run: |
           node web/test-rust-candles.mjs
           rustup target add wasm32-unknown-unknown
+          cargo build --manifest-path native/browser/Cargo.toml --release --locked --target wasm32-unknown-unknown
+          cp native/browser/target/wasm32-unknown-unknown/release/nas_market_browser.wasm web/src/wasm/browser.wasm
           cargo build --manifest-path native/indicators/Cargo.toml --release --locked --target wasm32-unknown-unknown
           cp native/indicators/target/wasm32-unknown-unknown/release/nas_market_indicators.wasm web/src/wasm/indicators.wasm
           cargo build --manifest-path native/chart/Cargo.toml --release --locked --target wasm32-unknown-unknown
@@ -43,4 +45,4 @@ jobs:
           done
       - run: |
           docker build -t nas-market-v2 .
-          docker run --rm --network none nas-market-v2 python -c "from app import main, scan_calendar, indicators, indicator_math, hour_bars, scan_engine; assert all((main.native_cache.read_local, scan_calendar._native_annotate, scan_calendar.native_session_fields, indicators._native_sma, indicator_math._native_smooth, hour_bars._native_aggregate, scan_engine._native_compare, scan_engine._native_timeline))"
+          docker run --rm --network none nas-market-v2 python -c "from app import main, scan_calendar, indicators, indicator_math, hour_bars, scan_engine; assert all((main.native_cache.read_local, main._native_setting, scan_calendar._native_annotate, scan_calendar.native_session_fields, indicators._native_sma, indicator_math._native_smooth, hour_bars._native_aggregate, scan_engine._native_compare, scan_engine._native_timeline))"

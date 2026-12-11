@@ -1,9 +1,9 @@
-import {createContext, useContext, useEffect, useRef, useState, type ReactNode} from 'react';
+import {createContext, useContext, useEffect, useState, type ReactNode} from 'react';
 import {Moon, Sun} from 'lucide-react';
 import './theme.css';
 import './market-table.css';
 
-type Theme = 'dark' | 'light';
+import {createThemeModel, type Theme} from './themeModel';
 const storageKey = 'nas-market-theme';
 const endpoint = location.pathname.startsWith('/trade') ? '/api/market/settings/theme' : '/api/settings/theme';
 const ThemeContext = createContext<{
@@ -43,13 +43,8 @@ const initialTheme = readTheme();
 document.documentElement.dataset.theme = initialTheme;
 
 export function ThemeProvider({children}: {children: ReactNode}) {
-  const [theme, setTheme] = useState(initialTheme);
-  const [ready, setReady] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const savedTheme = useRef(initialTheme);
-  const writing = useRef(false);
-  const generation = useRef(0);
+  const [model] = useState(() => createThemeModel(initialTheme));
+  const [{theme, ready, saving, error}, setState] = useState(() => model.state());
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -62,30 +57,19 @@ export function ThemeProvider({children}: {children: ReactNode}) {
 
   useEffect(() => {
     let active = true;
-    let reading = false;
     async function refresh() {
-      if (reading || writing.current || document.hidden) return;
-      reading = true;
-      const expectedGeneration = generation.current;
+      const ticket = model.read(document.hidden);
+      if (!ticket) return;
       try {
         let shared = await sharedTheme();
-        if (shared.value === null) {
+        if (active && shared.value === null) {
           shared = await sharedTheme({value: initialTheme, initialize: true});
         }
-        if (active && !writing.current && expectedGeneration === generation.current && shared.value) {
-          savedTheme.current = shared.value;
-          setTheme(shared.value);
-          setReady(true);
-          setError('');
-        }
+        model.finishRead(ticket, shared.value);
       } catch {
-        if (active && !writing.current && expectedGeneration === generation.current) {
-          setReady(true);
-          setError('读取共享主题失败，请稍后重试');
-        }
-      } finally {
-        reading = false;
+        model.finishRead(ticket, 'error');
       }
+      if (active) setState(model.state());
     }
     void refresh();
     const timer = window.setInterval(() => void refresh(), 5000);
@@ -94,33 +78,24 @@ export function ThemeProvider({children}: {children: ReactNode}) {
     document.addEventListener('visibilitychange', onFocus);
     return () => {
       active = false;
+      model.cancelRead();
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
     };
-  }, []);
+  }, [model]);
 
   async function toggleTheme() {
-    if (!ready || writing.current) return;
-    const next = theme === 'light' ? 'dark' : 'light';
-    const previous = savedTheme.current;
-    writing.current = true;
-    generation.current++;
-    setSaving(true);
-    setError('');
-    setTheme(next);
+    const next = model.write();
+    if (!next) return;
+    setState(model.state());
     try {
       const shared = await sharedTheme({value: next});
-      if (!shared.value) throw new Error('主题未保存');
-      savedTheme.current = shared.value;
-      setTheme(shared.value);
+      model.finishWrite(shared.value);
     } catch {
-      setTheme(previous);
-      setError('主题保存失败，请重试');
-    } finally {
-      writing.current = false;
-      setSaving(false);
+      model.finishWrite('error');
     }
+    setState(model.state());
   }
 
   return <ThemeContext.Provider value={{theme, toggleTheme, ready, saving, error}}>

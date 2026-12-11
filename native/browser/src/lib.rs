@@ -1,0 +1,134 @@
+//! Browser business state. A WASM instance belongs to one mounted application.
+use std::cell::RefCell;
+
+#[derive(Clone, Copy, Default)]
+enum Theme {
+    #[default]
+    Dark = 1,
+    Light = 2,
+}
+
+impl Theme {
+    fn shared(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::Dark),
+            2 => Some(Self::Light),
+            _ => None,
+        }
+    }
+
+    fn toggle(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::Dark,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ThemeSync {
+    display: Theme,
+    saved: Theme,
+    ready: bool,
+    writing: bool,
+    next_ticket: u32,
+    reading: Option<u32>,
+    error: u8,
+}
+
+thread_local! { static STATE: RefCell<ThemeSync> = RefCell::default(); }
+
+#[no_mangle]
+pub extern "C" fn theme_init(light: bool) {
+    let saved = if light { Theme::Light } else { Theme::Dark };
+    STATE.with_borrow_mut(|s| {
+        *s = ThemeSync {
+            display: saved,
+            saved,
+            ..ThemeSync::default()
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn theme_read(hidden: bool) -> u32 {
+    STATE.with_borrow_mut(|s| {
+        if hidden || s.writing || s.reading.is_some() {
+            return 0;
+        }
+        s.next_ticket = s.next_ticket.wrapping_add(1).max(1);
+        s.reading = Some(s.next_ticket);
+        s.next_ticket
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn theme_cancel_read() {
+    STATE.with_borrow_mut(|s| s.reading = None);
+}
+
+#[no_mangle]
+pub extern "C" fn theme_read_complete(ticket: u32, result: u8) {
+    STATE.with_borrow_mut(|s| {
+        if s.reading != Some(ticket) {
+            return;
+        }
+        s.reading = None;
+        if let Some(value) = Theme::shared(result) {
+            s.saved = value;
+            s.display = value;
+            s.ready = true;
+            s.error = 0;
+        } else if result == 3 {
+            s.ready = true;
+            s.error = 1;
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn theme_write() -> u8 {
+    STATE.with_borrow_mut(|s| {
+        if !s.ready || s.writing {
+            return 0;
+        }
+        s.reading = None;
+        s.writing = true;
+        s.error = 0;
+        s.display = s.display.toggle();
+        s.display as u8
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn theme_write_complete(result: u8) {
+    STATE.with_borrow_mut(|s| {
+        if !s.writing {
+            return;
+        }
+        if let Some(value) = Theme::shared(result) {
+            s.saved = value;
+        } else {
+            s.error = 2;
+        }
+        s.display = s.saved;
+        s.writing = false;
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn theme_value() -> u8 {
+    STATE.with_borrow(|s| s.display as u8)
+}
+#[no_mangle]
+pub extern "C" fn theme_ready() -> bool {
+    STATE.with_borrow(|s| s.ready)
+}
+#[no_mangle]
+pub extern "C" fn theme_saving() -> bool {
+    STATE.with_borrow(|s| s.writing)
+}
+#[no_mangle]
+pub extern "C" fn theme_error() -> u8 {
+    STATE.with_borrow(|s| s.error)
+}

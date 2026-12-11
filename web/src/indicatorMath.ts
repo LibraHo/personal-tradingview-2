@@ -1,3 +1,4 @@
+import {compileInlineWasm} from './inlineWasm';
 import wasm from './wasm/indicators.wasm?url&inline';
 
 type Series = (number | null)[];
@@ -12,9 +13,7 @@ let engine: Engine | undefined;
 function calculate(values: Series, period: number, operation: number): Series {
   if (!values.length) return [];
   if (!engine) {
-    const binary = atob(wasm.slice(wasm.indexOf(',') + 1));
-    const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
-    engine = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports as unknown as Engine;
+    engine = new WebAssembly.Instance(compileInlineWasm(wasm)).exports as unknown as Engine;
   }
   const pointer = engine.reserve_points(values.length);
   const input = new Float64Array(engine.memory.buffer, pointer, values.length * 2);

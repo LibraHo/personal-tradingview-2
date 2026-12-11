@@ -3,6 +3,7 @@ mod chart_grid;
 mod history;
 mod hour_bars;
 mod rule_timeline;
+mod settings;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -201,6 +202,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(nine_turn, module)?)?;
     module.add_function(wrap_pyfunction!(aroon, module)?)?;
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
+    module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
     module.add_class::<rule_timeline::RuleTimeline>()?;
     module.add_function(wrap_pyfunction!(hour_bars::hour_bucket, module)?)?;
     module.add_function(wrap_pyfunction!(hour_bars::aggregate_hours, module)?)?;

@@ -40,6 +40,15 @@ from .capital_flow import CapitalFlowService
 ET = ZoneInfo('America/New_York')
 CN_TZ = ZoneInfo('Asia/Shanghai')
 DB = os.getenv('DB_PATH', '/data/market.sqlite3')
+
+_native_setting = None
+if os.getenv('NAS_MARKET_RUST_SETTINGS', '1') != '0':
+    try:
+        from nasmarket_scan_native import bind_sqlite, setting
+        bind_sqlite()
+        _native_setting = setting
+    except (ImportError, OSError):
+        pass
 MAX_STREAMS = int(os.getenv('MAX_ACTIVE_STREAMS', '32'))
 REFRESH = int(os.getenv('HISTORY_REFRESH_SECONDS', '120'))
 DEFAULT_DAYS = int(os.getenv('HISTORY_DAYS', '5'))
@@ -1222,12 +1231,24 @@ async def import_watchlists(market: str | None = None):
     return {'value': workspace, 'summary': summary, 'remote_groups':sum(len(rows) for _,_,rows in imports), 'providers':list(by_source)}
 
 
+def public_setting(key, payload=None, initialize=False):
+    if _native_setting is not None:
+        return _native_setting(DB, key, payload, initialize)
+    with connect_db() as db:
+        if payload is not None:
+            sql = ('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)' if initialize else
+                   'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+            db.execute(sql, (key, payload))
+        row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
+        return row['value'] if row else None
+
+
 @app.get('/api/settings/{key}')
 def get_setting(key: str, drawings_only: bool = False, since: int = -1):
     if key not in ('workspace', 'templates', 'theme') and not re.fullmatch(r'depth-US\.[A-Z][A-Z0-9.]{0,11}', key):
         raise HTTPException(404)
-    with connect_db() as db:
-        if key == 'workspace':
+    if key == 'workspace':
+        with connect_db() as db:
             db.execute('BEGIN')
             if drawings_only and since == drawing_api.drawing_revision(db):
                 return {'drawing_revision': since, 'changed': False}
@@ -1235,13 +1256,11 @@ def get_setting(key: str, drawings_only: bool = False, since: int = -1):
             if drawings_only:
                 return {'drawing_revision': revision, 'changed': since != revision, **({'value': drawing_api.drawing_view(value)} if since != revision else {})}
             return {'value': value, 'drawing_revision': revision}
-        row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
+    stored = public_setting(key)
     if key == 'theme':
-        return JSONResponse({'value': json.loads(row['value']) if row else None},
+        return JSONResponse({'value': json.loads(stored) if stored is not None else None},
                             headers={'Cache-Control': 'no-store'})
-    if row:
-        return {'value': json.loads(row['value'])}
-    return {'value': {'symbols': os.getenv('DEFAULT_SYMBOLS', 'US.SNDK,US.SNXX,US.SNDQ').split(','), 'layout': 1} if key == 'workspace' else {}}
+    return {'value': json.loads(stored) if stored is not None else {}}
 
 
 @app.put('/api/settings/{key}')
@@ -1251,15 +1270,8 @@ def put_setting(key: str, setting: Setting):
     if key == 'theme':
         if setting.value not in ('dark', 'light'):
             raise HTTPException(422, '主题须为 dark 或 light')
-        with connect_db() as db:
-            payload = json.dumps(setting.value)
-            if setting.initialize:
-                db.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)', (key, payload))
-            else:
-                db.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                           (key, payload))
-            row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
-        return {'value': json.loads(row['value'])}
+        stored = public_setting(key, json.dumps(setting.value), setting.initialize)
+        return {'value': json.loads(stored)}
     if key == 'workspace':
         if not isinstance(setting.value, dict):
             raise HTTPException(422, '工作区应为对象')
@@ -1279,8 +1291,7 @@ def put_setting(key: str, setting: Setting):
     payload = json.dumps(setting.value)
     if len(payload) > 100_000:
         raise HTTPException(413, '设置过大')
-    with connect_db() as db:
-        db.execute('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, payload))
+    public_setting(key, payload)
     return {'ok': True}
 
 

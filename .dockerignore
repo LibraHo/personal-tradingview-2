@@ -14,3 +14,4 @@ tests/__pycache__
 native/cache/target/
 native/chart/target/
 native/indicators/target/
+native/browser/target/
