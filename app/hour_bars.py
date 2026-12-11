@@ -1,8 +1,16 @@
 """US session-aligned 2h/4h candles from the OpenD 60-minute feed."""
+import os
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo('America/New_York')
+
+_native_bucket = _native_aggregate = None
+if os.getenv('NAS_MARKET_RUST_SESSIONS', '1') != '0':
+    try:
+        from nasmarket_scan_native import hour_bucket as _native_bucket, aggregate_hours as _native_aggregate
+    except ImportError:
+        pass
 
 
 def is_us_hour(symbol, period):
@@ -10,6 +18,10 @@ def is_us_hour(symbol, period):
 
 
 def hour_bucket(stamp, period, label='start'):
+    if _native_bucket is not None and type(stamp) is int and -(2**63) <= stamp < 2**63 and type(period) is str:
+        value = _native_bucket(stamp, period, label == 'end')
+        if value is not None:
+            return value
     # The native closing print at a session/bucket boundary belongs to the preceding interval.
     if label == 'end':
         stamp -= 1
@@ -32,6 +44,10 @@ def hour_bucket(stamp, period, label='start'):
 
 
 def aggregate_hours(bars, period, label='start'):
+    if _native_aggregate is not None and type(bars) is list and type(period) is str:
+        values = _native_aggregate(bars, period, label == 'end')
+        if values is not None:
+            return values
     result = {}
     # A push corrects the same source bar, rather than adding its volume again.
     unique = {bar['time']: bar for bar in bars}

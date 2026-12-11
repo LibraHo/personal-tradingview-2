@@ -1,5 +1,6 @@
 """Common indicators, explicitly seeded and based only on past/current OHLCV."""
 import math
+from .indicator_math import smooth, native_aroon, native_nine_turn
 from .extra_indicators import average, rolling_sum, extreme
 from .sixpulse import DEFAULTS as SIXPULSE_DEFAULTS, calculate_sixpulse, signal_settings, signal_values
 from .msigm8 import DEFAULTS as MSIGM8_DEFAULTS, calculate_msigm8
@@ -68,6 +69,9 @@ def parameters(name, inputs):
 
 
 def ema(values, n):
+    native = smooth(values, n, 'delta')
+    if native is not None:
+        return native
     result, last = [], None
     for value in values:
         if value is None:
@@ -79,6 +83,9 @@ def ema(values, n):
 
 
 def rma(values, n):
+    native = smooth(values, n, 'rma')
+    if native is not None:
+        return native
     result, last, total, count = [], None, 0, 0
     for value in values:
         if value is None:
@@ -125,6 +132,11 @@ def calculate_advanced(bars, name, inputs):
     if p is None:
         return None
     if name == 'NINE':
+        if native_nine_turn is not None and all('close' in bar for bar in bars):
+            counts = native_nine_turn([bar['close'] for bar in bars])
+            if counts is not None:
+                return {'上涨计数': [n if n and n > 0 else None for n in counts],
+                        '下跌计数': [-n if n and n < 0 else None for n in counts]}
         up, down = [None] * len(bars), [None] * len(bars)
         for i in range(4, len(bars)):
             current, prior = bars[i]['close'], bars[i - 4]['close']
@@ -270,6 +282,10 @@ def calculate_advanced(bars, name, inputs):
             else:
                 main.append(None if sd <= 2.220446049250313e-16*max(1, abs(x), abs(ma[i]))*8 else (x-ma[i]+span/2)/span)
         return dict(main=main)
+    if native_aroon is not None:
+        up, down = native_aroon(h, n, True), native_aroon(l, n, False)
+        if up is not None and down is not None:
+            return dict(up=up, down=down)
     up, down = [], []
     for i in range(len(bars)):
         if i < n:

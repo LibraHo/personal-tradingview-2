@@ -1,30 +1,47 @@
 mod calendar;
+mod chart_grid;
 mod history;
+mod hour_bars;
+mod rule_timeline;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
 
-fn window_average(window: &[Option<f64>], period: f64, compensated: bool) -> Option<f64> {
-    let mut sum: f64 = 0.0;
-    let mut correction: f64 = 0.0;
-    for &value in window {
-        let value = value?;
-        let next = sum + value;
-        // CPython 3.12 uses Neumaier summation for exact float objects.
-        // Match its operation order so a rounding change cannot flip a signal.
-        if compensated {
-            correction += if sum.abs() >= value.abs() {
-                (sum - next) + value
-            } else {
-                (value - next) + sum
-            };
+use nas_market_indicators::{ema, rma, window_average, EmaFormula, SumMode};
+
+fn float_values(values: &Bound<'_, PyList>) -> Option<Vec<Option<f64>>> {
+    values
+        .iter()
+        .map(|value| {
+            if value.is_none() {
+                return Some(None);
+            }
+            let number = value.downcast_exact::<PyFloat>().ok()?.value();
+            number.is_finite().then_some(Some(number))
+        })
+        .collect()
+}
+
+#[pyfunction]
+fn smooth(
+    py: Python<'_>,
+    values: &Bound<'_, PyList>,
+    period: usize,
+    operation: &str,
+) -> Option<Vec<Option<f64>>> {
+    if period == 0 {
+        return None;
+    }
+    let mut series = float_values(values)?;
+    py.allow_threads(move || {
+        match operation {
+            "weighted" => ema(&mut series, period as f64, EmaFormula::Weighted),
+            "delta" => ema(&mut series, period as f64, EmaFormula::Delta),
+            "rma" => rma(&mut series, period),
+            _ => return None,
         }
-        sum = next;
-    }
-    if correction != 0.0 && correction.is_finite() {
-        sum += correction;
-    }
-    Some(sum / period)
+        Some(series)
+    })
 }
 
 #[pyfunction]
@@ -37,26 +54,19 @@ fn sma(
     if period == 0 {
         return None;
     }
-    let mut series = Vec::with_capacity(values.len());
-    for value in values.iter() {
-        if value.is_none() {
-            series.push(None);
-        } else {
-            // Let Python handle integers, custom numeric objects, and non-finite data.
-            let number = value.downcast_exact::<PyFloat>().ok()?.value();
-            if !number.is_finite() {
-                return None;
-            }
-            series.push(Some(number));
-        }
-    }
+    let series = float_values(values)?;
+    let mode = if compensated {
+        SumMode::Compensated
+    } else {
+        SumMode::Plain
+    };
     let result = py.allow_threads(move || {
         let mut output = vec![None; series.len()];
         for (window, slot) in series
             .windows(period)
             .zip(output.iter_mut().skip(period - 1))
         {
-            *slot = window_average(window, period as f64, compensated);
+            *slot = window_average(window, period as f64, mode);
         }
         output
     });
@@ -140,6 +150,22 @@ fn comparison_values(series: &Bound<'_, PyList>) -> Option<Vec<Option<f64>>> {
 }
 
 #[pyfunction]
+fn nine_turn(values: &Bound<'_, PyList>) -> Option<Vec<Option<i8>>> {
+    Some(nas_market_indicators::nine_turn(&comparison_values(
+        values,
+    )?))
+}
+
+#[pyfunction]
+fn aroon(values: &Bound<'_, PyList>, period: usize, high: bool) -> Option<Vec<Option<f64>>> {
+    let prices = comparison_values(values)?;
+    if period == 0 || period > 2000 || prices.contains(&None) {
+        return None;
+    }
+    Some(nas_market_indicators::aroon(&prices, period, high))
+}
+
+#[pyfunction]
 fn compare_series(
     py: Python<'_>,
     left: &Bound<'_, PyList>,
@@ -172,10 +198,17 @@ fn compare_series(
 
 #[pymodule]
 fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(nine_turn, module)?)?;
+    module.add_function(wrap_pyfunction!(aroon, module)?)?;
+    module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
+    module.add_class::<rule_timeline::RuleTimeline>()?;
+    module.add_function(wrap_pyfunction!(hour_bars::hour_bucket, module)?)?;
+    module.add_function(wrap_pyfunction!(hour_bars::aggregate_hours, module)?)?;
     module.add_function(wrap_pyfunction!(calendar::session_fields, module)?)?;
     module.add_function(wrap_pyfunction!(calendar::annotate_bars, module)?)?;
     module.add_function(wrap_pyfunction!(history::bind_sqlite, module)?)?;
     module.add_function(wrap_pyfunction!(history::read_history, module)?)?;
+    module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(sma, module)?)?;
     module.add_function(wrap_pyfunction!(compare_series, module)?)
 }

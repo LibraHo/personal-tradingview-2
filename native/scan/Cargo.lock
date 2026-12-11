@@ -120,12 +120,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nas-market-indicators"
+version = "0.1.0"
+
+[[package]]
 name = "nasmarket-scan-native"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
  "nas-market-history",
+ "nas-market-indicators",
  "pyo3",
 ]
 

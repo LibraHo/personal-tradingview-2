@@ -7,10 +7,11 @@ from .indicators import calculate, check_inputs
 from .stock_watch_signals import STRUCTURE_LINES, structure_lines, DIVERGENCE_LINES, divergence_lines
 from .tdx_indicators import SPEC as TDX_SPEC
 
-_native_compare = None
+_native_compare = _native_timeline = None
 if os.getenv('NAS_MARKET_RUST_COMPARE') == '1':
     try:
         from nasmarket_scan_native import compare_series as _native_compare
+        from nasmarket_scan_native import RuleTimeline as _native_timeline
     except ImportError:
         pass
 
@@ -188,6 +189,35 @@ def temporal_check(states,j,r):
 
 
 
+def build_timeline(rows, ends, starts, states, rule, cross_period):
+    if _native_compare is None or _native_timeline is None:
+        return None
+    confirmed = []
+    if cross_period:
+        # Keep arbitrary-precision clocks and nonstandard numeric objects on the reference path.
+        if any(type(t) is not int or abs(t) >= 2**53 for clock in (ends, starts) for t in clock):
+            return None
+        if any('confirmed' not in row for row in rows):
+            return None
+        confirmed = [bool(row['confirmed']) for row in rows]
+    return _native_timeline(ends if cross_period else [], starts if cross_period else [], confirmed,
+                            states, rule.get('temporal', 'current'), rule.get('offset', 0),
+                            rule.get('window', 1), rule.get('min_count', 1), rule.get('max_count'))
+
+
+def aligned_index(index, rows, ends, starts, cutoff, preview, cross_period):
+    if not cross_period:
+        return index
+    j = bisect.bisect_right(ends, cutoff) - 1
+    while j >= 0 and not rows[j]['confirmed']:
+        j -= 1
+    if preview:
+        candidate = bisect.bisect_right(starts, cutoff) - 1
+        if candidate >= 0 and not rows[candidate]['confirmed']:
+            return candidate
+    return j
+
+
 def evaluate(data, plan, period, history_limit=None, *, strict=False, since=None):
     """Evaluate each decision using only candles available at that instant."""
     validate_plan(plan)
@@ -204,7 +234,11 @@ def evaluate(data, plan, period, history_limit=None, *, strict=False, since=None
         rp = rule.get('period') or period
         rows = data[rp]
         a,b=series(rows,rule['left']),series(rows,rule['right'])
-        sources.append((rule,rule_history(rule),rp,rows,a,b,[b['close_time'] for b in rows],compare_series(a,b,rule['op']),[row.get('open_time', row['time']) for row in rows]))
+        ends = [row['close_time'] for row in rows]
+        starts = [row.get('open_time', row['time']) for row in rows]
+        states = compare_series(a, b, rule['op'])
+        timeline = build_timeline(rows, ends, starts, states, rule, rp != period)
+        sources.append((rule, rule_history(rule), rp, rows, a, b, ends, states, starts, timeline))
     results=[]
     for idx in decisions[-(history_limit or plan.get('lookback',1)):]:
         decision = base[idx]['close_time']
@@ -212,22 +246,18 @@ def evaluate(data, plan, period, history_limit=None, *, strict=False, since=None
         cutoff = min(decision, time.time()) if preview else decision
         checks=[]
         required = strict and (idx>=strict_index or (since is not None and base[idx]['time']>=since))
-        for r,count,rp,rows,a,b,ends,states,starts in sources:
-            j = idx if rp==period else bisect.bisect_right(ends,cutoff)-1
-            if rp!=period:
-                while j>=0 and not rows[j]['confirmed']: j-=1
-                if preview:
-                    # Only the current preview may see an unfinished higher period.
-                    # Historical decisions retain their original close-time boundary.
-                    candidate = bisect.bisect_right(starts, cutoff)-1
-                    if candidate>=0 and not rows[candidate]['confirmed']:
-                        j = candidate
-            j-=r.get('offset',0)
+        for r,count,rp,rows,a,b,ends,states,starts,timeline in sources:
+            cross_period = rp != period
+            ordinary_cutoff = type(cutoff) in (float, int) and abs(cutoff) < 2**53
+            if timeline is not None and (not cross_period or ordinary_cutoff):
+                j, ok, valid, evidence = timeline.check(idx, cross_period, cutoff if cross_period else 0, bool(preview))
+            else:
+                j = aligned_index(idx, rows, ends, starts, cutoff, preview, cross_period) - r.get('offset', 0)
+                ok, valid, evidence = temporal_check(states, j, r)
             if required and j+1<count:
                 raise HistoryShortage(rp,len(rows)+count-j-1,len(rows))
             x,y = (a[j],b[j]) if j>=0 else (None,None)
             px,py = (a[j-1],b[j-1]) if j>0 else (None,None)
-            ok,valid,evidence=temporal_check(states,j,r)
             if required and not valid:
                 if r.get('temporal')=='streak' and states[j] is True and not evidence.get('streak_exact'):
                     raise HistoryShortage(rp,len(rows)+1,len(rows))

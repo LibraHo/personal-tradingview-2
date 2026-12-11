@@ -1,3 +1,5 @@
+import {aroon, ema, rma} from './indicatorMath';
+export {rma};
 import type {Bar} from './indicators';
 import {signalValues} from './sixpulseSignals';
 import {computeSixPulse} from './sixpulse';
@@ -7,8 +9,6 @@ import {computeMSIGM8} from './msigm8';
 import {advancedParams} from './advancedCatalog';
 import {average,sum,extreme} from './extraIndicators';
 type V=(number|null)[];
-function ema(v:V,n:number):V{let last:number|null=null;return v.map(x=>{if(x===null)return null;last=last===null?x:last+(x-last)*2/(n+1);return last})}
-export function rma(v:V,n:number):V{let last:number|null=null,total=0,count=0;return v.map(x=>{if(x===null){last=null;total=0;count=0;return null}if(last===null){total+=x;count++;if(count<n)return null;last=total/n}else last+=(x-last)/n;return last})}
 function wma(v:V,n:number):V{let total=0,weighted=0,valid=0;return v.map((x,i)=>{weighted+=(i<n?i+1:n)*(x??0);if(i>=n)weighted-=total;total+=(x??0)-(i>=n?(v[i-n]??0):0);valid+=Number(x!==null)-(i>=n?Number(v[i-n]!==null):0);return i>=n-1&&valid===n?weighted/(n*(n+1)/2):null})}
 function rsi(c:number[],n:number):V{const g=rma(c.map((x,i)=>i?Math.max(0,x-c[i-1]):null),n),l=rma(c.map((x,i)=>i?Math.max(0,c[i-1]-x):null),n);return c.map((_,i)=>g[i]===null?null:!g[i]&&!l[i]?50:!l[i]?100:100-100/(1+g[i]!/l[i]!))}
 function atr(b:Bar[],n:number){return rma(b.map((x,i)=>i?Math.max(x.high-x.low,Math.abs(x.high-b[i-1].close),Math.abs(x.low-b[i-1].close)):x.high-x.low),n)}
@@ -34,5 +34,5 @@ export function computeAdvanced(b:Bar[],name:string,input:Record<string,unknown>
  if(name==='BOP')return {main:b.map(x=>x.high===x.low?0:(x.close-x.open)/(x.high-x.low))};
  if(name==='ADL'||name==='CHO'){let total=0;const ad=b.map(x=>{total+=x.high===x.low?0:(2*x.close-x.high-x.low)/(x.high-x.low)*(x.volume ?? NaN);return total});if(name==='ADL')return {main:ad};const fast=ema(ad,p.fast),slow=ema(ad,p.slow);return {main:ad.map((_,i)=>fast[i]!-slow[i]!)}}
  if(name==='BBW'||name==='BBP'){const ma=average(c,n);return {main:c.map((x,i)=>{if(ma[i]===null)return null;const sd=Math.sqrt(c.slice(i-n+1,i+1).reduce((s,v)=>s+(v-ma[i]!)**2,0)/n),span=2*p.stddev*sd;if(name==='BBW')return ma[i]?span/ma[i]!*100:null;return sd<=Number.EPSILON*Math.max(1,Math.abs(x),Math.abs(ma[i]!))*8?null:(x-ma[i]!+span/2)/span})}}
- const up:V=[],down:V=[];for(let i=0;i<b.length;i++){if(i<n){up.push(null);down.push(null);continue}let hi=i,lo=i;for(let j=i-1;j>=i-n;j--){if(h[j]>h[hi])hi=j;if(l[j]<l[lo])lo=j}up.push(100*(n-i+hi)/n);down.push(100*(n-i+lo)/n)}return {up,down};
+ return {up:aroon(h,n,true),down:aroon(l,n,false)};
 }

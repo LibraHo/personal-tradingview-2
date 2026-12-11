@@ -8,6 +8,7 @@ name = "nasmarket_scan_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+nas-market-indicators = { path = "../indicators" }
 pyo3 = { version = "=0.25.1", features = ["extension-module"] }
 nas-market-history = { path = "../history", features = ["sqlite-extension"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

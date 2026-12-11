@@ -1,5 +1,6 @@
 from __future__ import annotations
 import math
+from .indicator_math import smooth
 import json
 import os
 import sys
@@ -55,6 +56,9 @@ def _python_sma(values, n):
 
 
 def ema(values, n):
+    native = smooth(values, n, 'weighted')
+    if native is not None:
+        return native
     out = []
     last = None
     alpha = 2 / (n + 1)

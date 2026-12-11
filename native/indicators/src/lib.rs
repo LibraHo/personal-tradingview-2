@@ -1,0 +1,186 @@
+//! Numerical routines shared by the browser chart and the scan service.
+#[derive(Clone, Copy)]
+pub enum EmaFormula {
+    Weighted,
+    Delta,
+}
+
+pub fn ema(series: &mut [Option<f64>], period: f64, formula: EmaFormula) {
+    let denominator = period + 1.0;
+    let alpha = 2.0 / denominator;
+    let mut previous = None;
+    for slot in series {
+        if let Some(value) = *slot {
+            previous = Some(match (previous, formula) {
+                (None, _) => value,
+                (Some(last), EmaFormula::Weighted) => alpha * value + (1.0 - alpha) * last,
+                (Some(last), EmaFormula::Delta) => last + (value - last) * 2.0 / denominator,
+            });
+            *slot = previous;
+        }
+    }
+}
+
+pub fn rma(series: &mut [Option<f64>], period: usize) {
+    let mut total = 0.0;
+    let mut count = 0;
+    let mut previous = None;
+    for slot in series {
+        previous = match (*slot, previous) {
+            (None, _) => {
+                total = 0.0;
+                count = 0;
+                None
+            }
+            (Some(value), Some(last)) => Some(last + (value - last) / period as f64),
+            (Some(value), None) => {
+                total += value;
+                count += 1;
+                (count >= period).then(|| total / period as f64)
+            }
+        };
+        *slot = previous;
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum SumMode {
+    Plain,
+    Compensated,
+    Browser,
+}
+
+pub fn window_average(window: &[Option<f64>], period: f64, mode: SumMode) -> Option<f64> {
+    let mut sum: f64 = 0.0;
+    let mut correction: f64 = 0.0;
+    for &value in window {
+        let mut value = value?;
+        if matches!(mode, SumMode::Browser) && (value.is_nan() || value == 0.0) {
+            value = 0.0; // JS reduce adds (value || 0).
+        }
+        let next = sum + value;
+        if matches!(mode, SumMode::Compensated) {
+            // CPython 3.12 adds the Neumaier correction after the whole window.
+            correction += if sum.abs() >= value.abs() {
+                (sum - next) + value
+            } else {
+                (value - next) + sum
+            };
+        }
+        sum = next;
+    }
+    if correction != 0.0 && correction.is_finite() {
+        sum += correction;
+    }
+    Some(sum / period)
+}
+
+/// Positive counts mark rising closes, negative counts mark falling closes.
+pub fn nine_turn(closes: &[Option<f64>]) -> Vec<Option<i8>> {
+    let mut counts = vec![None; closes.len()];
+    let mut last: i8 = 0;
+    for i in 4..closes.len() {
+        let direction = match (closes[i], closes[i - 4]) {
+            (Some(c), Some(p)) if c.is_finite() && p.is_finite() && c > p => 1,
+            (Some(c), Some(p)) if c.is_finite() && p.is_finite() && c < p => -1,
+            _ => 0,
+        };
+        last = if direction == last.signum() {
+            last % 9 + direction
+        } else {
+            direction
+        };
+        counts[i] = (last != 0).then_some(last);
+    }
+    counts
+}
+
+/// The most recent tied extremum wins. Each index enters and leaves the deque once.
+pub fn aroon(prices: &[Option<f64>], period: usize, high: bool) -> Vec<Option<f64>> {
+    use std::collections::VecDeque;
+    let mut candidates: VecDeque<(usize, f64)> = VecDeque::new();
+    let mut output = vec![None; prices.len()];
+    for (i, &price) in prices.iter().enumerate() {
+        let value = price.unwrap_or(0.0);
+        if candidates.front().is_some_and(|(j, _)| i - j > period) {
+            candidates.pop_front();
+        }
+        let mut extreme = i;
+        if !value.is_nan() {
+            while candidates
+                .back()
+                .is_some_and(|(_, p)| if high { value >= *p } else { value <= *p })
+            {
+                candidates.pop_back();
+            }
+            candidates.push_back((i, value));
+            extreme = candidates[0].0;
+        }
+        if i >= period {
+            output[i] = Some((100 * (period - (i - extreme))) as f64 / period as f64);
+        }
+    }
+    output
+}
+
+#[cfg(target_arch = "wasm32")]
+mod browser {
+    use super::*;
+    use std::cell::RefCell;
+
+    // Separate presence from value so null, signed zero and NaN survive the ABI.
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Point {
+        value: f64,
+        present: f64,
+    }
+    thread_local! {
+        static POINTS: RefCell<Vec<Point>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[no_mangle]
+    pub extern "C" fn reserve_points(count: usize) -> *mut f64 {
+        POINTS.with_borrow_mut(|points| {
+            points.resize(count, Point::default());
+            points.as_mut_ptr().cast()
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn calculate(operation: u32, period: f64) {
+        POINTS.with_borrow_mut(|points| {
+            let mut values: Vec<_> = points
+                .iter()
+                .map(|p| (p.present != 0.0).then_some(p.value))
+                .collect();
+            match operation {
+                0 => ema(&mut values, period, EmaFormula::Delta),
+                1 => rma(&mut values, period as usize),
+                2 => {
+                    // Reverse traversal keeps the original inputs available for each window.
+                    for i in (0..values.len()).rev() {
+                        values[i] = if i as f64 >= period - 1.0 {
+                            let start = (i as f64 - period + 1.0) as usize;
+                            window_average(&values[start..=i], period, SumMode::Browser)
+                        } else {
+                            None
+                        };
+                    }
+                }
+                3 => {
+                    values = nine_turn(&values)
+                        .into_iter()
+                        .map(|n| n.map(f64::from))
+                        .collect()
+                }
+                4 | 5 => values = aroon(&values, period as usize, operation == 4),
+                _ => unreachable!(),
+            }
+            for (p, value) in points.iter_mut().zip(values) {
+                p.value = value.unwrap_or_default();
+                p.present = if value.is_some() { 1.0 } else { 0.0 };
+            }
+        })
+    }
+}

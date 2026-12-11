@@ -1,15 +1,12 @@
+import {nineTurn} from './indicatorMath';
 import type {Bar} from './indicators';
 
 export function nineTurnCounts(bars:Pick<Bar,'close'>[]){
- const up=Array<number|null>(bars.length).fill(null);
- const down=Array<number|null>(bars.length).fill(null);
- for(let i=4;i<bars.length;i++){
-  const current=bars[i].close,prior=bars[i-4].close;
-  if(!Number.isFinite(current)||!Number.isFinite(prior)||current===prior)continue;
-  const side=current>prior?up:down;
-  side[i]=(side[i-1]??0)%9+1;
- }
- return {'上涨计数':up,'下跌计数':down};
+ const counts = nineTurn(bars.map(bar => bar.close));
+ return {
+   '上涨计数': counts.map(n => n !== null && n > 0 ? n : null),
+   '下跌计数': counts.map(n => n !== null && n < 0 ? -n : null),
+ };
 }
 
 // Only completed groups and the still-forming tail receive chart labels.

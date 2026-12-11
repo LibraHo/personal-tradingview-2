@@ -18,7 +18,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY --from=scan-native /wheels/ /tmp/nasmarket-wheels/
 RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl \
-    && python3 -c "from nasmarket_scan_native import read_history, annotate_bars, session_fields, sma, compare_series"
+    && python3 -c "from nasmarket_scan_native import read_history, annotate_bars, session_fields, sma, smooth, aggregate_hours, hour_bucket, chart_grid, nine_turn, aroon, RuleTimeline, compare_series"
 ENV NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1
 COPY app/ ./app/
 COPY --from=web /web/dist ./app/static/

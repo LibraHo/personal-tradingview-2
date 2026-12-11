@@ -1,9 +1,21 @@
 """Exchange-session timestamps for the empty chart grid to the right of the last candle."""
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
+import os
+
+_native_grid = None
+if os.getenv('NAS_MARKET_RUST_SESSIONS', '1') != '0':
+    try:
+        from nasmarket_scan_native import chart_grid as _native_grid
+    except ImportError:
+        pass
 
 
 def chart_grid(days, market, period, mode, label, anchor):
+    if _native_grid is not None and type(days) is dict and type(anchor) is date:
+        times = _native_grid(days, market, period, mode, label, anchor.isoformat())
+        if times is not None:
+            return times
     zone = ZoneInfo('America/New_York' if market == 'US' else 'Asia/Shanghai')
     intraday = period.endswith('m') and not (market == 'CN' and period == '240m')
     times = []
