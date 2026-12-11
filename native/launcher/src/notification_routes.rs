@@ -126,6 +126,7 @@ fn records(db: &Connection) -> rusqlite::Result<Option<Value>> {
 pub enum Action {
     Read,
     Profiles,
+    Save(Option<String>),
     Delete(String),
     Test(String),
 }
@@ -134,6 +135,7 @@ impl Action {
         let suffix = path.strip_prefix("/api/trade/notifications")?;
         match (method, suffix) {
             (&Method::GET, "") => Some(Self::Read),
+            (&Method::POST, "/channels") => Some(Self::Save(None)),
             (&Method::GET, "/profiles") => Some(Self::Profiles),
             _ => {
                 let tail = suffix.strip_prefix("/channels/")?;
@@ -142,6 +144,7 @@ impl Action {
                     return None;
                 }
                 match (method, action) {
+                    (&Method::PUT, "") if !tail.ends_with('/') => Some(Self::Save(Some(id.into()))),
                     (&Method::DELETE, "") if !tail.ends_with('/') => Some(Self::Delete(id.into())),
                     (&Method::POST, "test") => Some(Self::Test(id.into())),
                     _ => None,
@@ -149,7 +152,15 @@ impl Action {
             }
         }
     }
-    pub fn run(self, path: &Path) -> rusqlite::Result<Option<Reply>> {
+    pub fn run(self, path: &Path, bytes: &[u8]) -> rusqlite::Result<Option<Reply>> {
+        let input = if matches!(self, Self::Save(_)) {
+            let Some(input) = crate::notification_edits::parse(bytes) else {
+                return Ok(None);
+            };
+            Some(input)
+        } else {
+            None
+        };
         let mut db =
             Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(std::time::Duration::from_secs(10))?;
@@ -180,6 +191,11 @@ impl Action {
                 fields.push(("records", records));
                 reply(fields)
             }
+            Self::Save(id) => crate::notification_edits::save(
+                &tx,
+                id.as_deref(),
+                input.expect("parsed save request"),
+            )?,
             Self::Delete(id) => {
                 if tx.execute("DELETE FROM notification_channels WHERE id=?", [&id])? == 0 {
                     Some(missing())
@@ -217,7 +233,9 @@ impl Action {
                 }
             }
         };
-        tx.commit()?;
+        if answer.is_some() {
+            tx.commit()?;
+        }
         Ok(answer)
     }
 }
@@ -242,7 +260,7 @@ mod tests {
             workers.push(std::thread::spawn(move || {
                 gate.wait();
                 Action::Test("demo".into())
-                    .run(&file)
+                    .run(&file, &[])
                     .unwrap()
                     .unwrap()
                     .code
@@ -261,7 +279,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             Action::Test("demo".into())
-                .run(&file)
+                .run(&file, &[])
                 .unwrap()
                 .unwrap()
                 .code,
@@ -269,7 +287,7 @@ mod tests {
         );
         assert_eq!(
             Action::Delete("demo".into())
-                .run(&file)
+                .run(&file, &[])
                 .unwrap()
                 .unwrap()
                 .code,
@@ -287,7 +305,7 @@ mod tests {
         );
         assert_eq!(
             Action::Test("demo".into())
-                .run(&file)
+                .run(&file, &[])
                 .unwrap()
                 .unwrap()
                 .code,

@@ -66,9 +66,9 @@ def compare_notifications(client, database, origin, cookie, csrf):
     headers = {'Origin':origin, 'Cookie':cookie, 'X-CSRF-Token':csrf}
     outputs = []
 
-    def request(method, suffix='', override=None):
+    def request(method, suffix='', override=None, data=None):
         client.cookies.clear()
-        res = client.request(method, path+suffix, headers={**headers, **(override or {})})
+        res = client.request(method, path+suffix, headers={**headers, **(override or {})},json=data)
         assert 'fixture-private' not in res.text
         return res
 
@@ -81,6 +81,7 @@ def compare_notifications(client, database, origin, cookie, csrf):
     assert check('GET', '/profiles').status_code == 200
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE IF NOT EXISTS scan_monitors(id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated REAL NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS scan_events(cursor INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT UNIQUE,monitor_id TEXT,symbol TEXT,payload TEXT)")
         db.execute("INSERT INTO scan_monitors VALUES('fixture',?,1)", (json.dumps({'id':'fixture','name':'离线','enabled':False}),))
         for ident in ['z','a']:
             channel = {'name':'示例 '+ident,'id':ident,'monitor_ids':['fixture'],'all_monitors':False,
@@ -119,6 +120,43 @@ def compare_notifications(client, database, origin, cookie, csrf):
         assert db.execute('SELECT status FROM notification_outbox WHERE id=?',(receipt['id'],)).fetchone()==('cancelled',)
         changes = db.execute("SELECT id,status FROM notification_outbox WHERE id LIKE 'r%' ORDER BY id").fetchall()
         outputs.append((path,'persisted',changes))
+    def edit(method,suffix,data,status):
+        res = request(method,suffix,data=data)
+        assert res.status_code==status, (method,status,res.status_code,res.text)
+        return res
+    for data in [{}, {'name':' '}, {'name':'example','unexpected':1}, {'name':'example','format':'xml'},
+                 {'name':'example','body_field':'title'}, {'name':'example','success_field':'bad..field'},
+                 {'name':'example','extra_fields':{str(i):'' for i in range(21)}},
+                 {'name':'example','url':'relative'}, {'name':'example','url':'https://example.invalid','headers':{'Host':'example.invalid'}},
+                 {'name':'example','url':'https://example.invalid','monitor_ids':['missing']}]:
+        res=edit('POST','/channels',data,422)
+        outputs.append(('invalid channel',res.text))
+    data={'name':'  渠道一  ','url':'https://example.invalid/fixture-private',
+          'headers':{'X-Demo':'fixture-private'},'monitor_ids':['fixture','fixture'],
+          'confirmation':'preview','daily_limit':32,'extra_fields':{'z':'汉字','first':'é'}}
+    res=edit('POST','/channels',data,200)
+    ident=res.json()['id']
+    assert re.fullmatch('[0-9a-f]{32}',ident)
+    suffix='/channels/'+ident
+    def state():
+        with sqlite3.connect(database) as db:
+            payload,secret,cursor=db.execute('SELECT payload,secret,cursor FROM notification_channels WHERE id=?',(ident,)).fetchone()
+            # Compare credential bytes only by digest; keep them out of diagnostics.
+            return payload.replace(ident,'(id)'),hashlib.sha256(secret.encode()).hexdigest(),cursor
+    outputs.append(('created',res.text.replace(ident,'(id)'),state()))
+    for data,status in [
+        ({'name':'更名','format':'form','body_field':'message','success_field':'ok.code','success_value':'1'},200),
+        ({'name':'换地址','url':'https://other.invalid'},422),
+        ({'name':'换地址','url':'https://other.invalid','headers':{}},200),
+        ({'name':'清空','monitor_ids':[],'all_monitors':True},200),
+        ({'name':'确认','enabled':'false','confirmation':'all','daily_limit':'10'},200),
+        ({'name':'无效','headers':{'x-demo':'含中文'}},422),
+        ({'name':'无效','enabled':None},422),
+    ]:
+        res=edit('PUT',suffix,data,status)
+        outputs.append(('updated',res.text.replace(ident,'(id)'),state()))
+    res=edit('PUT','/channels/missing',{'name':'未创建'},404)
+    outputs.append(('missing',res.text))
     return outputs
 
 

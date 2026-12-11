@@ -67,6 +67,35 @@ pub(super) fn session_cookie(header: &str) -> Option<&str> {
     (!cookie.starts_with('"')).then_some(cookie)
 }
 
+enum OperatorAction {
+    Notification(crate::notification_routes::Action),
+    Token(crate::operator_tokens::Action),
+}
+impl OperatorAction {
+    fn parse(method: &Method, path: &str) -> Option<Self> {
+        crate::notification_routes::Action::parse(method, path)
+            .map(Self::Notification)
+            .or_else(|| crate::operator_tokens::Action::parse(method, path).map(Self::Token))
+    }
+    fn needs_body(&self) -> bool {
+        matches!(
+            self,
+            Self::Notification(crate::notification_routes::Action::Save(_))
+                | Self::Token(crate::operator_tokens::Action::Create)
+        )
+    }
+    fn run(
+        self,
+        db: &std::path::Path,
+        bytes: &[u8],
+    ) -> rusqlite::Result<Option<crate::http_reply::Reply>> {
+        match self {
+            Self::Notification(action) => action.run(db, bytes),
+            Self::Token(action) => Ok(action.run(db, bytes)),
+        }
+    }
+}
+
 enum Admission {
     Delegate,
     Allowed,
@@ -481,27 +510,13 @@ impl Trade {
         }
         if admitted {
             if let (Some(action), Some(database)) = (
-                crate::notification_routes::Action::parse(req.method(), req.uri().path()),
-                self.database.clone(),
-            ) {
-                match tokio::task::spawn_blocking(move || action.run(&database)).await {
-                    Ok(Ok(Some(reply))) => {
-                        let mut res = response(StatusCode::from_u16(reply.code).unwrap(), "application/json", reply.json);
-                        secure_headers(&mut res);
-                        return res;
-                    }
-                    Ok(Ok(None)) => {}
-                    _ => return internal_error(),
-                }
-            }
-            if let (Some(action), Some(database)) = (
-                crate::operator_tokens::Action::parse(req.method(), req.uri().path()),
+                OperatorAction::parse(req.method(), req.uri().path()),
                 self.database.clone(),
             ) {
                 let mut bytes = bytes::Bytes::new();
-                let create = matches!(action, crate::operator_tokens::Action::Create);
-                if !create || crate::chart_http::small_json(&req) {
-                    if create {
+                let needs_body = action.needs_body();
+                if !needs_body || crate::chart_http::small_json(&req) {
+                    if needs_body {
                         let body = std::mem::replace(req.body_mut(), full(""));
                         let Ok(data) = body.collect().await else {
                             return secure_error(422, "请求字段或格式不正确");
@@ -510,7 +525,7 @@ impl Trade {
                         *req.body_mut() = full(bytes.clone());
                     }
                     match tokio::task::spawn_blocking(move || action.run(&database, &bytes)).await {
-                        Ok(Some(reply)) => {
+                        Ok(Ok(Some(reply))) => {
                             let mut res = response(
                                 StatusCode::from_u16(reply.code).unwrap(),
                                 "application/json",
@@ -519,8 +534,8 @@ impl Trade {
                             secure_headers(&mut res);
                             return res;
                         }
-                        Ok(None) => {}
-                        Err(_) => return internal_error(),
+                        Ok(Ok(None)) => {}
+                        _ => return internal_error(),
                     }
                 }
             }
