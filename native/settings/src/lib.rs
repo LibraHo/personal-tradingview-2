@@ -52,6 +52,30 @@ pub fn save(
     payload: &str,
     initialize: bool,
 ) -> Result<Option<Value>, Error> {
+    // Returning the raw SQLite cell is infallible.
+    Ok(
+        match save_projected(
+            database,
+            key,
+            payload,
+            initialize,
+            Ok::<_, std::convert::Infallible>,
+        )? {
+            Ok(cell) => cell,
+            Err(never) => match never {},
+        },
+    )
+}
+
+/// Project the winning row in the write transaction. A compatibility decoder
+/// can decline an old value before any write is committed.
+pub fn save_projected<T, E>(
+    database: &Path,
+    key: &str,
+    payload: &str,
+    initialize: bool,
+    project: impl FnOnce(Option<Value>) -> Result<T, E>,
+) -> Result<Result<T, E>, Error> {
     let mut db = connect(database)?;
     let tx = db.transaction()?;
     let sql = if initialize {
@@ -61,8 +85,12 @@ pub fn save(
     };
     tx.execute(sql, [key, payload])?;
     // Return the winner within the same transaction, including concurrent initializations.
-    let result = value(&tx, key)?;
-    tx.commit()?;
+    let result = project(value(&tx, key)?);
+    if result.is_ok() {
+        tx.commit()?;
+    } else {
+        tx.rollback()?;
+    }
     Ok(result)
 }
 

@@ -1,5 +1,6 @@
 """Compare the production Rust chart listener with the frozen V1 HTTP app on one SQLite fixture."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -14,6 +15,7 @@ import time
 
 import httpx
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'native/launcher/target/release/nas-market-run'
@@ -49,7 +51,8 @@ def check(reference):
                     if time.monotonic() > deadline:
                         raise TimeoutError('chart readiness')
                     time.sleep(.1)
-                old = TestClient(original.app, raise_server_exceptions=False)
+                old = TestClient(ProxyHeadersMiddleware(original.app, trusted_hosts='127.0.0.1'),
+                                 base_url='http://127.0.0.1:8000', client=('127.0.0.1',50000), raise_server_exceptions=False)
                 comparisons = 0
 
                 def compare(path, headers=trusted):
@@ -97,6 +100,7 @@ def check(reference):
                                   '?since=7&since=&drawings_only=bad','?since=oops&since=7',
                                   '?since=999999999999999999999999','?drawings_only=T&since=0','?unknown=a%2Bb'):
                         compare('/api/settings/'+path+query)
+                comparisons += compare_writes(root, db_path, old, new, original, trusted)
                 old.close()
                 print(f'{comparisons} frozen V1 HTTP responses matched, including {len(numbers)} binary64 values per setting')
             finally:
@@ -104,6 +108,71 @@ def check(reference):
                     child.terminate()
                     if child.wait(timeout=30):
                         raise RuntimeError('chart did not shut down gracefully')
+
+
+def compare_writes(root, database, old, new, original, trusted):
+    # Start V1 and V2 with identical rows. Each implementation owns its own database from here.
+    legacy = root/'v1.sqlite3'
+    with sqlite3.connect(database) as source, sqlite3.connect(legacy) as target:
+        source.backup(target)
+    original.DB = str(legacy)
+    comparisons = 0
+
+    def put(key, raw, extra=None):
+        nonlocal comparisons
+        route = '/api/settings/'+key
+        headers = {**trusted, 'content-type':'application/json', **(extra or {})}
+        a, b = (client.put(route, headers=headers, content=raw) for client in (old,new))
+        assert b.status_code == a.status_code and b.content == a.content, (
+            key, len(raw), a.status_code, b.status_code, a.content[:300], b.content[:300])
+        for name in HEADERS:
+            assert a.headers.get(name) == b.headers.get(name), (key,name)
+        with sqlite3.connect(legacy) as first, sqlite3.connect(database) as second:
+            sql = 'SELECT value,typeof(value) FROM settings WHERE key=?'
+            assert first.execute(sql,(key,)).fetchone() == second.execute(sql,(key,)).fetchone(), (key,len(raw))
+        comparisons += 1
+
+    for value in ('light','dark',None,'blue',{},0,True):
+        for initialize in (True,False,'false'):
+            put('theme', json.dumps({'value':value,'initialize':initialize}).encode())
+    for headers in ({'X-Cloud-Operator':''}, {'Origin':'https://other.test'}, {'Sec-Fetch-Site':'cross-site'},
+                    {'Origin':'http://127.0.0.1:8000'}, {'Origin':'https://other.test','Sec-Fetch-Site':'same-origin'},
+                    {'Origin':'https://127.0.0.1:8000','X-Forwarded-Proto':'https'}):
+        put('theme',b'{"value":"light"}',headers)
+    for body in (b'{}',b'null',b'[]',b'{',b'{"value":"dark","initialize":"?"}', b'{"value":"light","drawing_revision":1.0}',
+                 b'{"value":"light","drawing_revision":{}}',b'{"value":1,"value":"dark"}'):
+        put('theme',body)
+    for ctype in ('application/json; charset=utf-8','text/plain','application/example+json'):
+        put('theme',b'{"value":"dark"}',{'content-type':ctype})
+    # The stored template has V1's ASCII escapes and spacing; HTTP returns compact UTF-8.
+    for value in (None,True,3.125,-0.0,[1e-5,1e-6,1e16,2**140],{'z':'中文😀','a':'\x7f','_sa_tag':0},
+                  ['a'*99996], ['a'*99997],['界'*17000], 'x'*150000):
+        put('templates',json.dumps({'value':value},ensure_ascii=False).encode())
+    depth = dict(enabled=True,cached=False,amount=1e12,qty=-0.0,count=3)
+    for change in ({},{'count':5.0},{'extra':'中文'},{'enabled':1},{'cached':None},{'qty':'1'},
+                   {'amount':-1},{'amount':1e12+1},{'qty':True},{'count':True},{'count':4},{'count':{}}):
+        put('depth-US.BRK.A', json.dumps({'value':{**depth,**change}}).encode())
+    for k in ('other','depth-US.1','workspace'):
+        put(k,b'{"value":true}')
+    # An existing UTF-16 value requires the compatibility decoder on initialize.
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES('theme',?)",(json.dumps('dark').encode('utf-16'),))
+    put('theme',b'{"value":"light","initialize":true}')
+
+    for client, path in ((old,legacy),(new,database)):
+        with sqlite3.connect(path) as db:
+            db.execute("DELETE FROM settings WHERE key='theme'")
+        def initialize(i):
+            res = client.put('/api/settings/theme',headers=trusted,json={'value':['light','dark'][i%2],'initialize':True})
+            assert res.status_code == 200
+            return res.json()['value']
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            winners = set(pool.map(initialize,range(32)))
+        with sqlite3.connect(path) as db:
+            winner = json.loads(db.execute("SELECT value FROM settings WHERE key='theme'").fetchone()[0])
+        assert winners == {winner} and winner in ('dark','light')
+    return comparisons
 
 
 if __name__ == '__main__':

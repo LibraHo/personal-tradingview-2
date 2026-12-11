@@ -2,7 +2,7 @@
 use crate::public_settings;
 use bytes::Bytes;
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full};
-use hyper::body::Incoming;
+use hyper::body::{Body as HttpBody, Incoming};
 use hyper::header::{HeaderName, HeaderValue, CACHE_CONTROL, CONTENT_TYPE, UPGRADE};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
@@ -20,12 +20,14 @@ use tokio::task::JoinSet;
 
 type Body = UnsyncBoxBody<Bytes, hyper::Error>;
 
+fn full(data: impl Into<Bytes>) -> Body {
+    Full::new(data.into())
+        .map_err(|never| match never {})
+        .boxed_unsync()
+}
+
 fn response(status: StatusCode, kind: &'static str, data: impl Into<Bytes>) -> Response<Body> {
-    let mut res = Response::new(
-        Full::new(data.into())
-            .map_err(|never| match never {})
-            .boxed_unsync(),
-    );
+    let mut res = Response::new(full(data));
     *res.status_mut() = status;
     res.headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static(kind));
@@ -93,46 +95,143 @@ impl Chart {
         Some(res)
     }
 
+    fn access(&self, req: &Request<Body>) -> Option<Access> {
+        let trusted = self.trusted_header.is_empty()
+            || req
+                .headers()
+                .get(&self.trusted_header)
+                .is_some_and(|value| !value.as_bytes().is_empty());
+        let header = |name| {
+            req.headers()
+                .get(name)
+                .map(|v| v.to_str())
+                .transpose()
+                .ok()
+                .map(|v| v.unwrap_or(""))
+        };
+        let origin = header("origin")?;
+        let site = header("sec-fetch-site")?;
+        let mut base = String::new();
+        if req.method() == Method::PUT
+            && req.uri().path() == "/api/settings/theme"
+            && !origin.is_empty()
+            && !matches!(site, "same-origin" | "cross-site")
+        {
+            // The ASGI host resolves trusted forwarded schemes. It also handles HTTP/1.0 without Host.
+            if req.headers().contains_key("x-forwarded-proto") {
+                return None;
+            }
+            let host = req.headers().get("host")?.to_str().ok()?;
+            base = format!("http://{host}");
+        }
+        Some(market_gateway::authorize(
+            req.method().as_str(),
+            req.uri().path(),
+            origin,
+            &base,
+            site,
+            trusted,
+        ))
+    }
+
+    async fn write(
+        self: &Arc<Self>,
+        req: Request<Body>,
+        key: String,
+        kind: Key,
+    ) -> Result<Response<Body>, Request<Body>> {
+        let can_read = req
+            .body()
+            .size_hint()
+            .exact()
+            .is_some_and(|size| size <= 131_072);
+        let json = req.headers().get(CONTENT_TYPE).map_or(true, |v| {
+            v.to_str().ok().is_some_and(|v| {
+                v.split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .eq_ignore_ascii_case("application/json")
+            })
+        });
+        if !can_read || !json || kind == Key::Workspace {
+            return Err(req);
+        }
+        let (parts, data) = req.into_parts();
+        let Ok(data) = data.collect().await else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                "application/json",
+                r#"{"detail":"There was an error parsing the body"}"#,
+            ));
+        };
+        let bytes = data.to_bytes();
+        let input = bytes.clone();
+        let chart = self.clone();
+        match tokio::task::spawn_blocking(move || {
+            public_settings::put(&chart.config.database, &key, kind, &input)
+        })
+        .await
+        {
+            Ok(Some(Ok(reply))) => Ok(response(
+                StatusCode::from_u16(reply.code).unwrap(),
+                "application/json",
+                reply.json,
+            )),
+            Ok(None) => Err(Request::from_parts(parts, full(bytes))),
+            _ => Ok(response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "text/plain; charset=utf-8",
+                "Internal Server Error",
+            )),
+        }
+    }
+
     async fn serve(
         self: Arc<Self>,
         req: Request<Incoming>,
         peer: SocketAddr,
         local: SocketAddr,
     ) -> Result<Response<Body>, Infallible> {
+        let mut req = req.map(BodyExt::boxed_unsync);
         let path = req.uri().path();
-        let setting = path.strip_prefix("/api/settings/").and_then(|key| {
-            Some((
-                key.to_owned(),
-                nas_market_settings::key_kind(key)?,
-                public_settings::query(req.uri().query().unwrap_or(""))?,
-            ))
-        });
-        if req.method() == Method::GET
-            && !req.headers().contains_key(UPGRADE)
-            && (setting.is_some() || matches!(path, "/" | "/chart" | "/trade"))
+        let setting = path
+            .strip_prefix("/api/settings/")
+            .and_then(|key| Some((key.to_owned(), nas_market_settings::key_kind(key)?)));
+        let entry = matches!(path, "/" | "/chart" | "/trade");
+        if !req.headers().contains_key(UPGRADE)
+            && (setting.is_some() || entry)
+            && matches!(req.method(), &Method::GET | &Method::PUT)
         {
-            let trusted = self.trusted_header.is_empty()
-                || req
-                    .headers()
-                    .get(&self.trusted_header)
-                    .is_some_and(|v| !v.as_bytes().is_empty());
-            if let Access::Denied(code, detail) =
-                market_gateway::authorize("GET", path, "", "", "", trusted)
-            {
-                return Ok(response(
-                    StatusCode::from_u16(code).unwrap(),
-                    "application/json",
-                    serde_json::json!({"detail":detail}).to_string(),
-                ));
-            }
-            let chart = self.clone();
-            if let Ok(Some(res)) = tokio::task::spawn_blocking(move || match setting {
-                Some((key, kind, query)) => chart.setting(&key, kind, query),
-                None => chart.entry(),
-            })
-            .await
-            {
-                return Ok(res);
+            match self.access(&req) {
+                Some(Access::Denied(code, detail)) => {
+                    return Ok(response(
+                        StatusCode::from_u16(code).unwrap(),
+                        "application/json",
+                        serde_json::json!({"detail":detail}).to_string(),
+                    ))
+                }
+                Some(Access::Allow) if req.method() == Method::GET => {
+                    let query = public_settings::query(req.uri().query().unwrap_or(""));
+                    let chart = self.clone();
+                    if let Ok(Some(res)) = tokio::task::spawn_blocking(move || match setting {
+                        Some((key, kind)) => chart.setting(&key, kind, query?),
+                        None => chart.entry(),
+                    })
+                    .await
+                    {
+                        return Ok(res);
+                    }
+                }
+                Some(Access::Allow) if req.method() == Method::PUT => {
+                    if let Some((key, kind)) = setting {
+                        match self.write(req, key, kind).await {
+                            Ok(res) => return Ok(res),
+                            Err(original) => req = original,
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         Ok(proxy(&self.socket, &self.metadata, req, peer, local)
@@ -150,7 +249,7 @@ impl Chart {
 async fn proxy(
     socket: &Path,
     header: &HeaderName,
-    mut req: Request<Incoming>,
+    mut req: Request<Body>,
     peer: SocketAddr,
     local: SocketAddr,
 ) -> Result<Response<Body>, Box<dyn std::error::Error + Send + Sync>> {
@@ -337,6 +436,74 @@ mod tests {
             if expected == 200 {
                 assert_eq!(body, format!("{{\"value\":{value}}}"));
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_writes_persist_without_an_asgi_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(root.path().join("market.db")).unwrap();
+        db.execute(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY,value TEXT)",
+            [],
+        )
+        .unwrap();
+        let (mut client, _stop, _) = fixture(root.path()).await;
+        for (key, body, status, expected) in [
+            (
+                "theme",
+                r#"{"value":"light","initialize":true}"#,
+                200,
+                r#"{"value":"light"}"#,
+            ),
+            (
+                "theme",
+                r#"{"value":"dark","initialize":true}"#,
+                200,
+                r#"{"value":"light"}"#,
+            ),
+            (
+                "theme",
+                r#"{"value":"blue"}"#,
+                422,
+                r#"{"detail":"主题须为 dark 或 light"}"#,
+            ),
+            (
+                "templates",
+                r#"{"value":{"中":1e-5}}"#,
+                200,
+                r#"{"ok":true}"#,
+            ),
+            (
+                "depth-US.AAPL",
+                r#"{"value":{"count":3,"qty":1,"amount":2,"cached":false,"enabled":true,"extra":0}}"#,
+                200,
+                r#"{"ok":true}"#,
+            ),
+        ] {
+            let req = Request::put(format!("/api/settings/{key}"))
+                .header("x-user", "operator")
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(body)))
+                .unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), status);
+            assert_eq!(res.collect().await.unwrap().to_bytes(), expected);
+        }
+        for (key, expected) in [
+            ("theme", r#""light""#),
+            ("templates", r#"{"\u4e2d": 1e-05}"#),
+            (
+                "depth-US.AAPL",
+                r#"{"enabled": true, "cached": false, "amount": 2, "qty": 1, "count": 3}"#,
+            ),
+        ] {
+            let cell: String = db
+                .query_row("SELECT value FROM settings WHERE key=?", [key], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(cell, expected);
         }
     }
 
