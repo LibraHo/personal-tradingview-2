@@ -57,7 +57,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 
 | 用户能力 | V1 → V2 基线模块 | 关键验收 | 当前实现 |
 |---|---|---|---|
-| 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 | 主图的蜡烛、指标绘制与部分交互已接入 Rust；报价快照走 Rust。多图页面、工作区与搜索仍由原前后端组织。 |
+| 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 | 主图的蜡烛、指标绘制与部分交互已接入 Rust；报价快照走 Rust。自选组、标的编辑、美股和 A 股的主图恢复、旧版分组和窗格读取已接入 Rust/WASM。React 管理多图页面与弹窗，证券目录查询仍走原服务。 |
 | 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 指标说明页已使用独立 Rust/WASM 状态与 DOM 入口，说明正文和搜索在主图内共用。共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、九转、AROON 及 11 个 OHLCV 指标走 Rust。公式编辑器与受限 Python 执行仍在原入口。 |
 | 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 | 命中、吸附、测量与拖动的几何运算已接入 Rust。画线编辑、修订、权限与持久化仍在原入口。 |
 | 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 | 规范 K 线读写、UTC 校验、交易时段、未来时间网格和美股 2/4 小时聚合已接入 Rust。历史补齐与行情源调度仍在 Python。 |
@@ -176,3 +176,9 @@ MACD 的 DIF、信号线和柱线通过一个 Rust 入口逐根更新。扫描�
 打开 `?view=indicator-guide` 时，浏览器直接加载指标说明页。看盘、受保护图表和交易页沿用各自入口。`native/browser/src/guide.rs` 管理精选排序、多词搜索、别名、选中项和说明段落。图表设置与独立页使用同一份 Rust 教程文本；名称、指标参数和上游来源继续来自共享指标目录。浏览器按节点类型写入文本、同步网址哈希和主题、处理键盘和触摸选择。打开教程无需下载看盘 React 主包。桌面目录与窄屏选择器沿用同一搜索结果和当前指标。
 
 `scripts/check_indicator_guide.py --v1 /path/to/v1` 在桌面和手机宽度下对照 62 篇正文、标题、来源链接、检索、未命中后清除、前进后退、深浅主题、网关请求路径，以及主要元素的尺寸和样式。持续集成同时检查冻结正文摘要与实际生产包的入口加载。
+
+### 自选分组与工作区恢复
+
+主图通过 `native/browser/src/watchlist.rs` 处理分组增删改选、加入和移除标的、切换精选及雷达收藏、临时查看标的和跨市场恢复主图。恢复旧工作区时继续支持根级 `symbols` 列表与按市场保存的 `groups`。旧列表中的重复标的按原顺序保留，分组内的重复标的按首次出现保留。窗格按保存顺序恢复前四个市场与周期有效的记录，成交定位和其他窗格属性随记录恢复。
+
+`NAS_MARKET_V1_REFERENCE=/path/to/v1 node web/test-watchlist-parity.mjs` 从同一份输入调用两版主图事件处理器，并核对完整工作区和界面副作用。2,160 个操作覆盖 1、2、4 图、空组与重复 ID、重名校验、删除确认、精选、雷达收藏及美股和 A 股互切。另有 960 个旧工作区恢复用例，覆盖缺失字段、重复和跨市场标的、未知周期、UTF-16 名称截断和多余窗格。

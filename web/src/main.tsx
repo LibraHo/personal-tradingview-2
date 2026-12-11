@@ -1,3 +1,4 @@
+import {watchlistAction,watchSymbol,watchGroupName,restoreWatchlist} from './watchlistModel';
 import {addMainCandles} from './mainCandleSeries';
 import {loadEngine} from './rustCandleChart';
 import MainMarkSettings from './MainMarkSettings';
@@ -949,23 +950,13 @@ const freshMarket = (market:Market):MarketWorkspace => ({
   indicators:baseIndicators.map(x=>({...x})),drawings:{},trends:{},fibos:{},measures:{},drawingsHidden:{},
 });
 const initialV2:WorkspaceV2={activeMarket:'US',markets:{US:freshMarket('US'),CN:freshMarket('CN')}};
-const belongs=(symbol:string,market:Market)=>market==='US'?symbol.startsWith('US.'):/^(SH|SZ)\./.test(symbol);
-
 function restoreMarket(raw:any,market:Market):MarketWorkspace {
   const base=freshMarket(market);
-  const legacySymbols=Array.isArray(raw?.symbols)?raw.symbols.filter((s:unknown)=>typeof s==='string'&&belongs(s,market)):null;
-  const supplied=Array.isArray(raw?.groups)?raw.groups.filter((g:any)=>g&&typeof g.id==='string'&&typeof g.name==='string').map((g:any)=>({
-    id:g.id,name:g.id==='featured'?'精选':g.name.slice(0,24),
-    symbols:Array.isArray(g.symbols)?[...new Set<string>(g.symbols.filter((s:unknown)=>typeof s==='string'&&belongs(s,market)))]:[],
-  })):[];
-  const groups:WatchGroup[]=supplied.length?supplied:[{id:'featured',name:'精选',symbols:legacySymbols||base.groups[0].symbols}];
-  if(!groups.some(g=>g.id==='featured'))groups.unshift({id:'featured',name:'精选',symbols:legacySymbols||[]});
-  const tiles=Array.isArray(raw?.tiles)?raw.tiles.filter((t:any)=>t&&typeof t.symbol==='string'&&belongs(t.symbol,market)&&periods.includes(t.period)).slice(0,4):[];
+  const watchlist=restoreWatchlist(raw,market,base,periods);
   return {
-    ...base,chartAppearance:normalizeCandleAppearance(raw?.chartAppearance,market),groups,selectedGroupId:groups.some(g=>g.id===raw?.selectedGroupId)?raw.selectedGroupId:'featured',
+    ...base,chartAppearance:normalizeCandleAppearance(raw?.chartAppearance,market),...watchlist,
     layout:[1,2,4].includes(raw?.layout)?raw.layout:1,
     mode:market==='CN'?'regular':(['all','extended','regular'].includes(raw?.mode)?raw.mode:base.mode),
-    tiles:tiles.length?tiles:base.tiles,
     indicators:Array.isArray(raw?.indicators)?distinctIndicators(raw.indicators.filter((ind:Indicator)=>tdxAvailable(ind.name,market)).map((ind:Indicator)=>Array.isArray(ind.periods)&&((ind.periods.length===6&&['1m','5m','15m','30m','60m','1d'].every(p=>ind.periods!.includes(p)))||(ind.periods.length===8&&['1m','5m','15m','30m','60m','1d','1w','1mo'].every(p=>ind.periods!.includes(p))))?{...ind,periods:[...periods]}:ind)):base.indicators,
     drawings:normalizeDrawingRecords(raw?.drawings,'horizontal'),
     trends:normalizeDrawingRecords(raw?.trends,'trend'),
@@ -1094,10 +1085,8 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     setStockNames(names=>({...names,[item.symbol]:item.name}));
     setState(previous=>{
       const workspace=previous.markets[target];
-      const existing=workspace.groups.find(group=>group.id==='radar-favorites');
-      const symbols=existing?.symbols||[];
-      const group={id:'radar-favorites',name:'关注板块',symbols:symbols.includes(item.symbol)?symbols.filter(code=>code!==item.symbol):[...symbols,item.symbol]};
-      return {...previous,markets:{...previous.markets,[target]:{...workspace,groups:existing?workspace.groups.map(value=>value.id===group.id?group:value):[...workspace.groups,group]}}};
+      const updated=watchlistAction(workspace,{kind:'radar',target:item.symbol});
+      return {...previous,markets:{...previous.markets,[target]:updated}};
     });
   }
   function scanRadar(name:string,items:RadarItem[]){
@@ -1257,68 +1246,46 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     if(workspaceView==='flow')setWorkspaceView('chart');
     setState(old=>{
       const target=old.markets[next];
-      const group=target.groups.find(g=>g.id===target.selectedGroupId)||target.groups[0];
-      const primary=target.tiles[0];
-      const symbol=group.symbols.includes(primary.symbol)?primary.symbol:group.symbols[0]||freshMarket(next).tiles[0].symbol;
-      const workspace=symbol===primary.symbol?target:{...target,tiles:[{...primary,symbol,fillHistory:undefined},...target.tiles.slice(1)]};
+      const workspace=watchlistAction(target,{kind:'switchMarket',fallback:freshMarket(next).tiles[0].symbol});
       return {...old,activeMarket:next,markets:{...old.markets,[next]:workspace}};
     });
     setActive(0);setNewSymbol('');setSymbolError('');setPreviewSymbol(null);
   };
   const selectGroup=(id:string)=>{
-    updateMarket(w=>{const g=w.groups.find(x=>x.id===id);return g?{...w,selectedGroupId:id,tiles:w.tiles.map((t,i)=>g.symbols.length?{...t,fillHistory:undefined,symbol:g.symbols[i%g.symbols.length]}:t)}:w});
+    updateMarket(w=>watchlistAction(w,{kind:'select',target:id}));
     setActive(0);
   };
-  const normalizeSymbol=(input:string)=>{
-    let s=input.trim().toUpperCase();
-    if(market==='US')s=s.startsWith('US.')?s:`US.${s}`;
-    // Bare CN codes must be resolved by the directory: 000001 is ambiguous.
-    return belongs(s,market)&&(market==='US'?/^US\.[A-Z0-9.]{1,12}$/.test(s):/^(SH|SZ)\.(?:\d{6}|(?:BK|LIST)\d{1,10})$/.test(s))?s:null;
-  };
   const viewSymbol=(candidate=newSymbol,name?:string)=>{
-    const symbol=normalizeSymbol(candidate);if(!symbol){setSymbolError(market==='US'?'请输入 AAPL 或 US.AAPL':'请输入 SH.600519 或 SZ.000001');return}
+    const symbol=watchSymbol(candidate,market);if(!symbol){setSymbolError(market==='US'?'请输入 AAPL 或 US.AAPL':'请输入 SH.600519 或 SZ.000001');return}
     if(name)setStockNames(old=>({...old,[symbol]:name}));
     setPreviewSymbol(symbol);
-    updateMarket(w=>({...w,tiles:w.tiles.map((t,i)=>i===active?{...t,symbol,fillHistory:undefined}:t)}));setNewSymbol('');setSymbolError('');
+    updateMarket(w=>watchlistAction(w,{kind:'viewSymbol',target:symbol,active}));setNewSymbol('');setSymbolError('');
   };
   const addSymbol=(candidate=newSymbol,name?:string)=>{
-    const s=normalizeSymbol(candidate);
+    const s=watchSymbol(candidate,market);
     if(!s){setSymbolError(market==='US'?'请输入 AAPL 或 US.AAPL':'请输入 SH.600519 或 SZ.000001');return}
     if(name)setStockNames(old=>({...old,[s]:name}));
-    updateMarket(w=>({...w,
-      groups:w.groups.map(g=>g.id===w.selectedGroupId?{...g,symbols:[...new Set([...g.symbols,s])]}:g),
-      tiles:w.tiles.map((t,i)=>i===active||!w.groups.find(g=>g.id===w.selectedGroupId)?.symbols.length?{...t,fillHistory:undefined,symbol:s}:t),
-    }));
+    updateMarket(w=>watchlistAction(w,{kind:'addSymbol',target:s,active}));
     setNewSymbol('');setSymbolError('');
   };
-  const removeSymbol=(symbol:string)=>updateMarket(w=>{
-    const group=w.groups.find(g=>g.id===w.selectedGroupId),remaining=(group?.symbols||[]).filter(s=>s!==symbol);
-    return {...w,groups:w.groups.map(g=>g.id===w.selectedGroupId?{...g,symbols:remaining}:g),
-      tiles:w.tiles.map(t=>t.symbol===symbol&&remaining[0]?{...t,fillHistory:undefined,symbol:remaining[0]}:t)};
-  });
-  const toggleFeatured=(symbol:string)=>updateMarket(w=>{
-    const g=w.groups.find(x=>x.id==='featured')!;
-    const remaining=g.symbols.filter(s=>s!==symbol);
-    return {...w,groups:w.groups.map(x=>x.id==='featured'?{...x,symbols:g.symbols.includes(symbol)?remaining:[...g.symbols,symbol]}:x),
-      tiles:w.selectedGroupId==='featured'&&g.symbols.includes(symbol)?w.tiles.map(t=>t.symbol===symbol&&remaining[0]?{...t,fillHistory:undefined,symbol:remaining[0]}:t):w.tiles};
-  });
+  const removeSymbol=(symbol:string)=>updateMarket(w=>watchlistAction(w,{kind:'removeSymbol',target:symbol}));
+  const toggleFeatured=(symbol:string)=>updateMarket(w=>watchlistAction(w,{kind:'toggleFeatured',target:symbol}));
   const addGroup=()=>{
-    const name=newGroupName.trim().slice(0,24);
-    if(!name||ws.groups.some(g=>g.name.toLowerCase()===name.toLowerCase())){setGroupError('请输入不重复的分组名称');return}
+    const name=watchGroupName(newGroupName,ws.groups);
+    if(!name){setGroupError('请输入不重复的分组名称');return}
     const id=`g-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;
-    updateMarket(w=>({...w,groups:[...w.groups,{id,name,symbols:[]}],selectedGroupId:id}));
+    updateMarket(w=>watchlistAction(w,{kind:'addGroup',target:id,name}));
     setActive(0);setNewGroupName('');setGroupError('');
   };
   const renameGroup=()=>{
-    const name=groupDraft.trim().slice(0,24);
-    if(!name||ws.groups.some(g=>g.id!==editingGroup&&g.name.toLowerCase()===name.toLowerCase())){setGroupError('请输入不重复的分组名称');return}
-    updateMarket(w=>({...w,groups:w.groups.map(g=>g.id===editingGroup?{...g,name}:g)}));
+    const name=watchGroupName(groupDraft,ws.groups,editingGroup);
+    if(!name){setGroupError('请输入不重复的分组名称');return}
+    updateMarket(w=>watchlistAction(w,{kind:'renameGroup',target:editingGroup,name}));
     setEditingGroup('');setGroupError('');
   };
   const deleteGroup=(id:string)=>{
     if(id==='featured'||!window.confirm('删除这个分组？分组内的股票不会从其他分组移除。'))return;
-    updateMarket(w=>{const featuredSymbols=w.groups.find(g=>g.id==='featured')?.symbols||[];return {...w,groups:w.groups.filter(g=>g.id!==id),selectedGroupId:w.selectedGroupId===id?'featured':w.selectedGroupId,
-      tiles:w.selectedGroupId===id&&featuredSymbols.length?w.tiles.map((t,i)=>({...t,fillHistory:undefined,symbol:featuredSymbols[i%featuredSymbols.length]})):w.tiles}});
+    updateMarket(w=>watchlistAction(w,{kind:'deleteGroup',target:id}));
     setActive(0);
   };
   const setTile=(patch:Partial<Tile>)=>updateMarket(w=>({...w,tiles:w.tiles.map((t,i)=>i===active?{...t,...(patch.symbol?{fillHistory:undefined}:{}),...patch}:t)}));
