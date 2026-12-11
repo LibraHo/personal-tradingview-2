@@ -1,5 +1,9 @@
 import type {FormatKernel} from './chartFormatters';
 type Engine=FormatKernel & {
+ price_range_merge(a:number,b:number,lower:boolean):number;
+ price_range_empty(low:number,high:number):number;
+ price_range_scale(value:number,low:number,high:number,factor:number):number;
+ price_range_shift(value:number,delta:number):number;
  format_source_ranks(count:number):number;
  format_source_index():number;
  format_axis_style(mode:number,badge:number):number;

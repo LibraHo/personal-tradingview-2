@@ -77,3 +77,27 @@ pub extern "C" fn autoscale_log_digits(difference: f64, browser_log: f64) -> f64
         4.0 + browser_log.abs().ceil()
     }
 }
+
+#[no_mangle]
+pub extern "C" fn price_range_merge(a: f64, b: f64, lower: bool) -> f64 {
+    finite_bound(a, b, lower)
+}
+
+#[no_mangle]
+pub extern "C" fn price_range_empty(low: f64, high: f64) -> bool {
+    low == high || low.is_nan() || high.is_nan()
+}
+
+#[no_mangle]
+pub extern "C" fn price_range_scale(value: f64, low: f64, high: f64, factor: f64) -> f64 {
+    if !factor.is_finite() || high - low == 0. {
+        return value;
+    }
+    let center = (high + low) * 0.5;
+    center + (value - center) * factor
+}
+
+#[no_mangle]
+pub extern "C" fn price_range_shift(value: f64, delta: f64) -> f64 {
+    if delta.is_finite() { value + delta } else { value }
+}

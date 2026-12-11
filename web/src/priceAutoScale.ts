@@ -1,3 +1,4 @@
+import {priceRangeType} from './priceRange';
 import {logPrice} from './priceCoordinates';
 import type {plotGeometry} from './plotGeometry';
 
@@ -18,32 +19,17 @@ const production:typeof development={
 };
 type Host=Record<string,unknown>;
 type Range=Record<string,()=>number>;
-type RangeType=new(low:number,high:number)=>Range;
 type Formula=Record<string,number>;
-const rangeTypes=new WeakMap<object,RangeType>();
+const rangeTypes=new WeakMap<ReturnType<typeof plotGeometry>,ReturnType<typeof priceRangeType>>();
 function call<T>(host:Host,key:string,...args:unknown[]):T {
   return (host[key] as (...args:unknown[])=>T).apply(host,args);
 }
 
 export function installAutoScale(scale:Host,kernel:ReturnType<typeof plotGeometry>,dev:boolean) {
   const f=dev?development:production;
-  const proto=Object.getPrototypeOf(scale);
-  const initial=scale[f.update] as ()=>void;
+  const Type=rangeTypes.get(kernel)??priceRangeType(kernel,dev);
+  rangeTypes.set(kernel,Type);
   scale[f.update]=()=>{
-    // An empty host supplies its own range class on first layout. All axes of
-    // this chart implementation subsequently construct the same public range.
-    let Type=rangeTypes.get(proto);
-    if(!Type){
-      let range=scale[f.stored] as Range|null;
-      if(!range){
-        initial.call(scale);
-        range=scale[f.stored] as Range|null;
-        if(range)rangeTypes.set(proto,range.constructor as RangeType);
-        return;
-      }
-      Type=range.constructor as RangeType;
-      rangeTypes.set(proto,Type);
-    }
     const options=scale[f.options] as {mode:number;autoScale:boolean};
     if(call(scale,f.custom) && !options.autoScale)return;
     const bars=(scale[f.invalid] as Host)[f.bars] as Host|null;

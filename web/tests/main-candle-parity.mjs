@@ -400,6 +400,31 @@ async function checkTimeWindow(module){
  return count;
 }
 
+function checkPriceRangeObjects(types, dev){
+ const f=dev?{raw:'_internal_toRaw',from:'_internal_fromRaw',clone:'_internal_clone',equals:'_internal_equals',
+  length:'_internal_length',empty:'_internal_isEmpty',merge:'_internal_merge',scale:'_internal_scaleAroundCenter',shift:'_internal_shift',
+  min:'_internal_minValue',max:'_internal_maxValue'}:
+  {raw:'sr',from:'er',clone:'Xe',equals:'Ze',length:'tr',empty:'Zi',merge:'Ss',scale:'ir',shift:'nr',min:'Je',max:'Qe'};
+ if(types[0]===types[1])throw Error('chart axes still share the reference range constructor');
+ let cases=0;
+ for(const [low,high] of [[0,-0],[-1,1],[2,2],[40,10],[-Infinity,Infinity],[NaN,17],[NaN,NaN],
+   [Number.MIN_VALUE,4e-320],[1e308,1.7e308]]){
+  for(const amount of [0,-0,1,2,-1,.125,1e-320,Infinity,NaN,null,'2']){
+   const trace=types.map((Type,index)=>{
+    const range=new Type(low,high),clone=range[f.clone](),raw=clone[f.raw](),copy=Type[f.from](raw);
+    const opposite=new types[1-index](high,low),joined=range[f.merge](opposite);
+    const values=[range[f.length](),range[f.empty](),copy[f.equals](range),range[f.equals](null),range[f.merge](null)===range,
+     range[f.equals](opposite),Type[f.from](null)===null,joined[f.min](),joined[f.max]()];
+    clone[f.scale](amount);values.push(clone[f.min](),clone[f.max](),range[f.min](),range[f.max]());
+    clone[f.shift](amount);return values.concat(clone[f.min](),clone[f.max](),clone[f.equals](range));
+   });
+   if(trace[0].some((v,i)=>!Object.is(v,trace[1][i])))throw Error('price range '+[low,high,amount]+' '+trace.join('/'));
+   cases++;
+  }
+ }
+ return cases;
+}
+
 async function checkAutoScale(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
@@ -426,6 +451,7 @@ async function checkAutoScale(charts){
    await new Promise(r=>requestAnimationFrame(r));
    const [a,b]=main.map(s=>{const host=s[f.source][f.scale](),r=host[f.range](),form=host[f.formula];
     return [r?.[f.low](),r?.[f.high](),host[f.above],host[f.below],form[f.digits],form[f.offset],s.priceToCoordinate(base),s.priceToCoordinate(high)]});
+   if(count===0)count+=checkPriceRangeObjects(main.map(s=>s[f.source][f.scale]()[f.range]().constructor),dev);
    if(a.some((x,i)=>!Object.is(x,b[i])))throw Error('price autoscale '+[mode,base,high,visible]+' '+JSON.stringify([a,b]));
    count++;
   }
