@@ -16,6 +16,7 @@ mod job_store;
 mod macd_events;
 mod market_data;
 mod market_flow;
+mod opend_streams;
 mod opening_range;
 mod plan_calendar;
 mod plan_observation;
@@ -332,6 +333,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(capital::vwap_minutes, module)?)?;
     module.add_function(wrap_pyfunction!(capital::vwap_daily, module)?)?;
     module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_streams::opend_kline, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_streams::opend_subscribe, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_streams::opend_release, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_patterns::price_patterns, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_ranges::range_tests, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_levels::level_tests, module)?)?;

@@ -14,6 +14,14 @@ from .opend_chips import ChipPages, request_page
 from .market_data import QuotePermissionError, normalize_bar
 from .stock_search import search_directory
 
+_native_kline = _native_subscribe = _native_release = None
+if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
+    try:
+        from nasmarket_scan_native import (opend_kline as _native_kline, opend_release as _native_release,
+                                           opend_subscribe as _native_subscribe)
+    except ImportError:
+        pass
+
 ET = ZoneInfo('America/New_York')
 CN_TZ = ZoneInfo('Asia/Shanghai')
 HOST = os.getenv('OPEND_HOST','host.docker.internal')
@@ -27,6 +35,8 @@ LONG_PERIODS = {'1d','1w','1mo'}
 def opend_kline(symbol, period):
     # Current OpenD returns two half-day candles for CN K_240M.
     # Four trading hours in CN therefore use the native daily candle.
+    if _native_kline is not None and type(symbol) is str and type(period) is str:
+        return _native_kline(symbol, period)
     if is_us_hour(symbol, period):
         return 'K_60M'
     return 'K_DAY' if symbol.startswith(('SH.', 'SZ.')) and period == '240m' else PERIODS[period]
@@ -329,55 +339,74 @@ class OpenDMarket:
 
     def subscribe(self, key):
         from moomoo import SubType, Session, RET_OK
-        with self.lock:
-            self.check_permission(key[0])
-            if key in self.active:
-                return
-            if len(self.active) >= MAX_STREAMS:
-                raise RuntimeError('实时订阅已达到本服务配置的上限')
-            rank={'regular':0,'extended':1,'all':2}
-            prior=self.live_sessions.get(subscription_key(key))
-            if prior is not None and rank[prior]>=rank[key[2]]:
-                self.active[key]=time.monotonic()
-                self.last_activity=time.monotonic()
-                return
+        def open_channel(kind):
             try:
                 ctx = self.ensure()
                 self.rate_limit()
                 session = Session.NONE if not key[0].startswith('US.') or key[1] in LONG_PERIODS else getattr(Session, MODES[key[2]])
-                ret, error = ctx.subscribe([key[0]], [getattr(SubType, opend_kline(key[0], key[1]))], session=session, subscribe_push=True)
+                ret, error = ctx.subscribe([key[0]], [getattr(SubType, kind)], session=session, subscribe_push=True)
                 if ret != RET_OK:
                     self.raise_quote_error(key[0], error)
-                self.active[key] = time.monotonic()
-                self.live_sessions[subscription_key(key)]=key[2]
-                self.last_activity = time.monotonic()
             except QuotePermissionError:
                 raise
             except Exception as exc:
                 self.reset(exc)
                 raise
 
+        with self.lock:
+            self.check_permission(key[0])
+            if _native_subscribe is not None:
+                stamp = _native_subscribe(self.active, self.live_sessions, key, MAX_STREAMS, time.monotonic, open_channel)
+                if stamp is not None:
+                    self.last_activity = stamp
+                return
+            if key in self.active:
+                return
+            if len(self.active) >= MAX_STREAMS:
+                raise RuntimeError('实时订阅已达到本服务配置的上限')
+            rank = {'regular': 0, 'extended': 1, 'all': 2}
+            channel = subscription_key(key)
+            prior = self.live_sessions.get(channel)
+            reuse = prior is not None and rank[prior] >= rank[key[2]]
+            if not reuse:
+                open_channel(channel[1])
+            self.active[key] = time.monotonic()
+            if not reuse:
+                self.live_sessions[channel] = key[2]
+            self.last_activity = time.monotonic()
+
     def unsubscribe_unused(self):
         if not self.active:
             return
         from moomoo import SubType
+
+        def close_channel(symbol, kind):
+            try:
+                self.rate_limit()
+                ret, error = self.ctx.unsubscribe([symbol], [getattr(SubType, kind)])
+                if ret != 0:
+                    raise RuntimeError(str(error))
+            except Exception as exc:
+                self.reset(exc)
+                return False
+            return True
+
         with self.lock:
+            if _native_release is not None:
+                _native_release(self.active, self.live_sessions, self.listeners, time.monotonic, close_channel,
+                                lambda stamp: setattr(self, 'last_activity', stamp))
+                return
             for key, start in list(self.active.items()):
                 if self.listeners.get(key) or time.monotonic()-start < 65:
                     continue
-                if any(other!=key and subscription_key(other)==subscription_key(key) for other in self.active):
-                    self.active.pop(key,None)
+                channel = subscription_key(key)
+                if any(other != key and subscription_key(other) == channel for other in self.active):
+                    self.active.pop(key, None)
                     continue
-                try:
-                    self.rate_limit()
-                    ret, error = self.ctx.unsubscribe([key[0]], [getattr(SubType, opend_kline(key[0], key[1]))])
-                    if ret != 0:
-                        raise RuntimeError(str(error))
-                except Exception as exc:
-                    self.reset(exc)
+                if not close_channel(*channel):
                     break
                 self.active.pop(key, None)
-                self.live_sessions.pop(subscription_key(key),None)
+                self.live_sessions.pop(channel, None)
                 self.last_activity = time.monotonic()
 
     def close_if_idle(self):
