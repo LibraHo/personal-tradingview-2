@@ -1,5 +1,8 @@
 type Engine={
  memory:WebAssembly.Memory;
+ metrics_create(capacity:number):number;metrics_drop(id:number):void;metrics_reset(id:number):void;
+ metrics_key(length:number):number;metrics_lookup(id:number):number;metrics_insert(id:number):number;
+ metrics_mid(ascent:number,descent:number):number;
  listeners_create():number;
  listeners_add(channel:number,token:number):void;
  listeners_snapshot(channel:number):number;

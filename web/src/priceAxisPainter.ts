@@ -1,3 +1,4 @@
+import {bindTextMeasurements} from './textMeasurements';
 import {installPriceBadges} from './priceBadgePainter';
 import type {plotGeometry} from './plotGeometry';
 
@@ -24,6 +25,7 @@ export function installPriceAxisPainter(axis:Host,kernel:ReturnType<typeof plotG
   installPriceBadges(axis,kernel,dev);
   const f=dev?development:production;
   if(typeof axis[f.border]!=='function'||typeof axis[f.draw]!=='function')throw Error('Unsupported price axis painter');
+  bindTextMeasurements(axis, axis[f.cache] as Host, kernel, dev);
   const renderOptions=()=>(axis[f.renderer] as ()=>Record<string,number>).call(axis);
   const options=(scale:Host)=>(scale[f.options] as ()=>{borderVisible:boolean;ticksVisible:boolean;borderColor:string;textColor?:string}).call(scale);
   function frame(count:number){

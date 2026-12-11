@@ -1006,6 +1006,60 @@ function checkChartListeners(module){
  return count;
 }
 
+function checkTextMeasurements(module) {
+ const elements=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
+ const charts=[createChart(elements[0],{width:300,height:120}),createMarketChart(elements[1],module,{width:300,height:120})];
+ const hosts=charts.map((chart,index)=>{
+  const api=chart.timeScale(),dev='_private__timeAxisWidget' in api;
+  const widget=dev?api._private__timeAxisWidget:api.vM;
+  const opts=dev?widget._private__getRendererOptions():widget.Gw();
+  const cache=[dev?widget._private__widthCache:widget.rm,dev?opts._internal_widthCache:opts.Qi];
+  const reset=dev?'_internal_reset':'Os',measure=dev?'_internal_measureText':'Ii',mid=dev?'_internal_yMidCorrection':'Di';
+  if(index && cache.some(c=>!Object.hasOwn(c,reset))) throw Error('native axis cache not installed');
+  const events=[];
+  let onMeasure, serial=0;
+  const ctx={
+   save(){events.push('save')},set textBaseline(v){events.push(v)},restore(){events.push('restore')},
+   measureText(text){
+    events.push(text);
+    const action=onMeasure;onMeasure=null;
+    if(action)action();
+    serial++;
+    return {width:text==='zero'?0:serial,actualBoundingBoxAscent:text==='missing'?undefined:serial/2,actualBoundingBoxDescent:text==='missing'?NaN:serial/3};
+   }
+  };
+  return {reset(i){cache[i][reset]()},width(i,text,re){return cache[i][measure](ctx,text,re)},
+   mid(i,text,re){return cache[i][mid](ctx,text,re)},events(){return events.splice(0)},next(f){onMeasure=f}};
+ });
+ let count=0;
+ const compare=fn=>{
+  function run(h){try{return [fn(h),h.events()]}catch(e){return [String(e),h.events()]}}
+  const [a,b]=hosts.map(run);
+  if(JSON.stringify(a)!==JSON.stringify(b))throw Error('axis text measurements '+JSON.stringify([a,b]));
+  count++;
+ };
+ try {
+  for(const [i,size] of [5,50].entries()){
+   compare(h=>h.reset(i));
+   for(const text of ['','zero','zero','missing','12.95','18.74','价位😀','\ud800','\ud801','�']) {
+    compare(h=>h.width(i,text));compare(h=>h.mid(i,text));
+   }
+   compare(h=>h.width(i,'2a-2a',/a/g)); compare(h=>h.width(i,'2a-2a',/a/));
+   const key=j=>'padding:'+String.fromCharCode(96+j);
+   for(let j=0;j<size+2;j++)compare(h=>h.width(i,key(j)));
+   for(const j of [0,1,size,size+1])compare(h=>h.mid(i,key(j)));
+   compare(h=>{h.next(()=>{throw Error('measure interrupted')});return h.width(i,'throw')});
+   compare(h=>h.width(i,'throw'));
+   compare(h=>{h.next(()=>h.width(i,'nested'));return h.width(i,'nested')});
+   compare(h=>h.width(i,'nested'));
+   compare(h=>{h.next(()=>h.reset(i));return h.width(i,'reset while measuring')});
+   compare(h=>h.mid(i,'reset while measuring'));
+   compare(h=>h.reset(i)); compare(h=>h.mid(i,'nested'));
+  }
+ } finally {charts.forEach(c=>c.remove());elements.forEach(e=>e.remove())}
+ return count;
+}
+
 function checkTimeLabelCache(module){
  const containers=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const charts=[createChart(containers[0],{width:300,height:120}),createMarketChart(containers[1],module,{width:300,height:120})];
@@ -1115,7 +1169,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
+  let comparisons=checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));

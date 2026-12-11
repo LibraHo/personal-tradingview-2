@@ -1,3 +1,4 @@
+import {bindTextMeasurements} from './textMeasurements';
 import type {IChartApi} from 'lightweight-charts';
 import type {plotGeometry} from './plotGeometry';
 
@@ -37,6 +38,13 @@ export function installTimeAxisPainter(chart:IChartApi,kernel:Kernel,dev:boolean
  const widget=host[f.widget] as Host,scale=host[f.scale] as Host;
  const behavior=widget[f.behavior] as {maxTickMarkWeight(marks:Mark[]):number};
  if(typeof widget[f.draw]!=='function'||typeof scale[f.marks]!=='function')throw Error('Unsupported time axis painter');
+ bindTextMeasurements(widget,widget[f.cache] as Host,kernel,dev);
+ const rendererOptions=widget[f.options] as ()=>Host;
+ widget[f.options]=()=>{
+  const options=rendererOptions.call(widget);
+  bindTextMeasurements(widget,options[f.glyphs] as Host,kernel,dev);
+  return options;
+ };
  const option=(key:string)=>(widget[key] as ()=>string).call(widget);
  widget[f.labels]=(sources:Host[],target:Target)=>{
   const sizes=(widget[f.options] as ()=>Host).call(widget);
