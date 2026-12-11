@@ -12,6 +12,7 @@ mod calendar;
 mod capital;
 mod chart_grid;
 mod depth;
+mod extended_session;
 mod extra;
 mod history;
 mod history_lifecycle;
@@ -30,6 +31,7 @@ mod market_data;
 mod market_flow;
 mod market_routes;
 mod monitor_clock;
+mod monitor_settings;
 mod notifications;
 mod opend_chips;
 mod opend_history;
@@ -406,6 +408,28 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(capital::vwap_minutes, module)?)?;
     module.add_function(wrap_pyfunction!(capital::vwap_daily, module)?)?;
     module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
+    module.add_function(wrap_pyfunction!(extended_session::us_segments, module)?)?;
+    module.add_function(wrap_pyfunction!(extended_session::extended_bars, module)?)?;
+    module.add_function(wrap_pyfunction!(extended_session::session_values, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        extended_session::required_extended_close,
+        module
+    )?)?;
+    module.add("MONITOR_MAX_EXPIRY", monitor_settings::MAX_EXPIRY)?;
+    module.add_function(wrap_pyfunction!(
+        monitor_settings::validate_schedule,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        monitor_settings::validate_windows,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        monitor_settings::normalize_validity,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(monitor_settings::validity_status, module)?)?;
+    module.add_function(wrap_pyfunction!(monitor_settings::stop_monitor, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_windows, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_slot, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_fixed, module)?)?;

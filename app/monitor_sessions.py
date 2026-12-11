@@ -2,7 +2,7 @@
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 import os
-import re
+from nasmarket_scan_native import validate_windows
 from zoneinfo import ZoneInfo
 
 _native_windows = _native_slot = _native_fixed = None
@@ -15,53 +15,11 @@ if os.getenv('NAS_MARKET_RUST_SESSIONS', '1') != '0':
 
 ZONES = {'CN': ZoneInfo('Asia/Shanghai'), 'US': ZoneInfo('America/New_York')}
 DEFAULTS = {'CN': [(570,690),(780,900)], 'US': [(570,960)]}
-CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 
 
 def minute(value):
     hour, mins = map(int,value.split(':'))
     return 60*hour+mins
-
-
-def validate_windows(value):
-    if value is None:
-        return {}
-    if not isinstance(value,dict) or set(value)-ZONES.keys():
-        raise ValueError('监控时段市场须为 CN 或 US')
-    normalized = {}
-    for market in sorted(value):
-        windows = value[market]
-        if not isinstance(windows,list) or not 1<=len(windows)<=8:
-            raise ValueError('每个市场须设置 1–8 段时间')
-        used = {True:[], False:[]}
-        window_zone = None
-        for item in windows:
-            if (not isinstance(item,dict) or set(item)-{'start','end','basis','timezone'} or
-                any(not isinstance(item.get(k),str) or not CLOCK.fullmatch(item[k]) for k in ('start','end'))):
-                raise ValueError('监控时段须填写 HH:MM 格式的开始和结束时间')
-            zone=item.get('timezone',ZONES[market].key)
-            if zone not in (ZONES[market].key,ZONES['CN'].key):
-                raise ValueError('监控时段时区须为交易所时区或北京时间')
-            if window_zone is not None and zone!=window_zone:
-                raise ValueError('同一市场的监控时段须使用同一时区')
-            window_zone=zone
-            review = 'basis' in item
-            if review and (market!='CN' or item['basis']!='close'):
-                raise ValueError('A 股盘后复查须使用收盘行情')
-            a,b = minute(item['start']),minute(item['end'])
-            if a==b or (market=='CN' and a>b):
-                raise ValueError('同一时段的起止时间须不同，A 股时段不能跨日')
-            if review and a<900:
-                raise ValueError('A 股盘后复查的开始时间须在 15:00 或以后')
-            if market=='CN' and not review and not any(max(a,start)<min(b,end) for start,end in DEFAULTS['CN']):
-                raise ValueError('A 股窗口须覆盖上午或下午的交易时间')
-            occupied = [(a,b)] if a<b else [(a,1440),(0,b)]
-            for start,end in occupied:
-                if any(max(start,x)<min(end,y) for x,y in used[review]):
-                    raise ValueError('同一市场的监控时段不能重叠')
-            used[review].extend(occupied)
-        normalized[market] = [dict(w) for w in sorted(windows,key=lambda w:w['start'])]
-    return normalized
 
 
 @dataclass(frozen=True)

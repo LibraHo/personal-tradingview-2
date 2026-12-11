@@ -14,7 +14,8 @@ from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
+from nasmarket_scan_native import validate_schedule
 from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars, due_close, next_change
 from .stock_watch_signals import STRUCTURE_LINES
@@ -50,28 +51,6 @@ PROGRESS_FIELDS = ('phase', 'phase_started_at', 'current_symbol', 'current_perio
 
 class JobConflict(ValueError):
     pass
-
-
-def validate_schedule(schedule):
-    if schedule is None:
-        return None
-    if not isinstance(schedule, dict) or schedule.get('kind') != 'daily':
-        raise ValueError('定时配置 kind 须为 daily')
-    times = schedule.get('times', [])
-    if not isinstance(times, list) or not 1 <= len(times) <= 24:
-        raise ValueError('每天须设置 1–24 个扫描时间')
-    import re
-    if any(not isinstance(value, str) or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', value) for value in times):
-        raise ValueError('扫描时间格式须为 HH:MM')
-    weekdays = schedule.get('weekdays', [0, 1, 2, 3, 4])
-    if not isinstance(weekdays, list) or not weekdays or any(type(day) is not int or not 0 <= day <= 6 for day in weekdays):
-        raise ValueError('weekdays 使用 0（周一）至 6（周日）')
-    timezone = schedule.get('timezone', 'Asia/Shanghai')
-    try:
-        ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, TypeError, ValueError):
-        raise ValueError('定时时区无效')
-    return {'kind': 'daily', 'times': sorted(set(times)), 'weekdays': sorted(set(weekdays)), 'timezone': timezone}
 
 
 def schedule_slot(schedule, now, upcoming=False):

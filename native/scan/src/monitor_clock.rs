@@ -8,7 +8,7 @@ type Segment = (i64, i64, &'static str);
 type Span = (i64, i64, bool);
 type Window = (f64, f64, &'static str, String, f64, Option<f64>);
 
-fn local(now: f64, zone: Tz) -> Option<DateTime<Tz>> {
+pub(super) fn local(now: f64, zone: Tz) -> Option<DateTime<Tz>> {
     if !now.is_finite() {
         return None;
     }
@@ -22,13 +22,13 @@ fn local(now: f64, zone: Tz) -> Option<DateTime<Tz>> {
     (1..=9999).contains(&dt.year()).then_some(dt)
 }
 
-fn stamp(date: NaiveDate, minutes: i64, zone: Tz) -> Option<i64> {
+pub(super) fn stamp(date: NaiveDate, minutes: i64, zone: Tz) -> Option<i64> {
     let wall = date
         .and_hms_opt(0, 0, 0)?
         .checked_add_signed(Duration::try_minutes(minutes)?)?;
     wall_timestamp(zone, wall)
 }
-fn segments(us: bool, kind: &str) -> Vec<Segment> {
+pub(super) fn segments(us: bool, kind: &str) -> Vec<Segment> {
     if !matches!(kind, "WHOLE" | "MORNING" | "AFTERNOON") {
         return vec![];
     }
