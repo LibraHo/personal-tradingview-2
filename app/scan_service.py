@@ -27,7 +27,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot, job_summary
 
 
-from nasmarket_scan_native import ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
+from nasmarket_scan_native import ScanSessionGate, scan_schedule_state, ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
 
 
 def needs_raw_prices(plan):
@@ -1176,38 +1176,24 @@ class ScanService:
         return monitor
 
     async def monitor_session(self, monitor, market, now, fixed=False, valid_at=None):
-        # At 20:00 ET the previous day's last bar and tomorrow's overnight open share a clock minute.
         current = now if valid_at is None else valid_at
-        local = datetime.fromtimestamp(now,ZONES[market])
-        close_boundary = fixed and market=='US' and (local.hour,local.minute)==(20,0)
-        for previous in ((True,False) if close_boundary else (False,)):
-            for kind in ('WHOLE','MORNING','AFTERNOON'):
-                if fixed and not fixed_now(monitor,market,now,kind):
-                    continue
-                possible = active_session(monitor,market,now,kind,fixed,previous)
-                if possible and possible.start <= current < possible.deadline:
-                    break
-            else:
-                continue  # Reject off-clock intervals before consulting the feed.
-            day = possible.trade_day
-            key = (market,self.feed_identity(),day)
-            cached = self.session_calendars.get(key)
-            if not cached or current >= cached[0]:
-                self.session_calendars = {k:v for k,v in self.session_calendars.items() if current<v[0]}
-                symbol = 'US.SPY' if market=='US' else 'SH.600000'
-                try:
-                    days = await asyncio.to_thread(self.calendar.days,symbol)
-                except Exception as exc:
-                    self.session_calendars[key] = (current+60,None,str(exc))
-                    raise
-                cached = self.session_calendars[key] = (current+900,days,None)
-            if cached[1] is None:
-                raise ValueError(cached[2])
-            kind = cached[1].get(day)
-            if fixed and not fixed_now(monitor,market,now,kind):
+        gate = ScanSessionGate(monitor, market, now, bool(fixed), current, active_session, fixed_now)
+        for previous in gate.passes():
+            day = gate.day(previous)
+            if day is None:
                 continue
-            window = active_session(monitor,market,now,kind,fixed,previous)
-            if window and window.start <= current < window.deadline:
+            key = (market, self.feed_identity(), day)
+            cached = gate.cached(self, key)
+            if cached is None:
+                symbol = 'US.SPY' if market == 'US' else 'SH.600000'
+                try:
+                    days = await asyncio.to_thread(self.calendar.days, symbol)
+                except Exception as exc:
+                    gate.remember(self, key, None, str(exc))
+                    raise
+                cached = gate.remember(self, key, days, None)
+            window = gate.resolve(cached, day, previous)
+            if window is not None:
                 return window
         return None
 
@@ -1226,32 +1212,7 @@ class ScanService:
 
     def schedule_state(self, monitor, now, workspace):
         """A read-only projection: rendering a list must never subscribe to a feed."""
-        if not monitor.get('enabled'):
-            return 'paused'
-        state='outside_session'
-        markets=self.monitor_markets(monitor,workspace)
-        if not markets:
-            return 'waiting'
-        for market in markets:
-            clock=datetime.fromtimestamp(now,ZONES[market])
-            boundary=monitor.get('schedule') and market=='US' and (clock.hour,clock.minute)==(20,0)
-            for previous in ((True,False) if boundary else (False,)):
-                def window(kind):
-                    closing=bool(monitor.get('schedule')) and fixed_now(monitor,market,now,kind)
-                    return active_session(monitor,market,now,kind,closing,previous)
-                candidate=next((w for kind in ('WHOLE','MORNING','AFTERNOON') if (w:=window(kind))),None)
-                if not candidate:
-                    continue
-                cached=self.session_calendars.get((market,self.feed_identity(),candidate.trade_day))
-                if not cached or cached[0]<=now or cached[1] is None:
-                    state='calendar_pending'
-                    continue
-                kind=cached[1].get(candidate.trade_day)
-                if kind and window(kind):
-                    return 'waiting'
-                if not kind and state!='calendar_pending':
-                    state='market_closed'
-        return state
+        return scan_schedule_state(self, monitor, now, workspace, active_session, fixed_now)
 
     async def monitor_due(self, monitor, now):
         if validity_status(monitor, now) != 'active':

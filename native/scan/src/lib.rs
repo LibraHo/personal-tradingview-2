@@ -82,6 +82,7 @@ mod scan_operand;
 mod scan_plan;
 mod scan_scheduler;
 mod scan_scope;
+mod scan_session_gate;
 mod scan_signals;
 mod scoped_api;
 mod settings;
@@ -466,6 +467,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
     module.add_function(wrap_pyfunction!(scan_signals::scan_record_signals, module)?)?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
+    module.add_class::<scan_session_gate::ScanSessionGate>()?;
+    module.add_function(wrap_pyfunction!(
+        scan_session_gate::scan_schedule_state,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         scan_scheduler::scan_updated_monitor,
         module
