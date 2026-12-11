@@ -104,6 +104,7 @@ def check(reference):
                 comparisons += compare_writes(root, db_path, old, new, original, trusted)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
                 old.close()
                 print(f'{comparisons} frozen V1 HTTP responses matched, including {len(numbers)} binary64 values per setting')
             finally:
@@ -229,6 +230,34 @@ def compare_scanner(old,new,legacy,database,trusted):
                 assert not db.execute("SELECT 1 FROM scan_plans WHERE id='alpha'").fetchone()
                 assert db.execute("SELECT payload FROM scan_monitors WHERE id='keep-monitor'").fetchone()==('{}',)
                 db.execute("INSERT INTO scan_plans VALUES('alpha',1,'{}',0)")
+    return count
+
+
+def compare_watchlists(old, new, legacy, database, trusted):
+    names = [('disabled','catalog','US.MSFT','微软'),('disabled','names','US.MSFT','微软公司'),
+             ('disabled','catalog','SH.600000','浦发'),('disabled','names','SZ.000001','平安'),
+             ('disabled','history','US.AAPL','wrong capability'),('opend','names','US.MSFT','wrong feed')]
+    for path in (legacy, database):
+        with sqlite3.connect(path) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS scan_symbol_labels(source TEXT, capability TEXT, symbol TEXT, name TEXT, PRIMARY KEY(source,capability,symbol))')
+            db.executemany('INSERT OR REPLACE INTO scan_symbol_labels VALUES(?,?,?,?)', names)
+    group = {'id':'收藏','market':'old','_sa_private':False,'symbols':['US.MSFT','US.SPY'],'huge':2**198}
+    workspaces = ({}, {'groups':[group,group]}, {'markets':{'CN':{'groups':[{'id':'cn','name':'股票'}]},
+                  'US':{'groups':[group]}, 'archived':{'groups':[{'id':'old'}]}}},
+                  {'markets':{'US':{'groups':[{}]}}})
+    count = 0
+    for workspace in workspaces:
+        for path in (legacy,database):
+            with sqlite3.connect(path) as db:
+                db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('workspace',json.dumps(workspace)))
+        for prefix, headers in (('/api/v1',{'Authorization':'Bearer fixture-reader'}),('/api/scanner',trusted)):
+            for query in ('','?market=US','?market=CN','?market=','?market=cn','?market=US&market=CN'):
+                path = prefix+'/watchlists'+query
+                a,b=(client.get(path,headers=headers) for client in (old,new))
+                assert (a.status_code,a.content)==(b.status_code,b.content),(path,a.content,b.content)
+                for name in HEADERS:
+                    assert a.headers.get(name)==b.headers.get(name),(path,name)
+                count += 1
     return count
 
 

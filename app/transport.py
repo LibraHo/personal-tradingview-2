@@ -47,6 +47,21 @@ def socket_peer(app, header):
     return restored
 
 
+def watchlist_sources(routes):
+    # These built-in adapters fix their source ID at construction. Extension
+    # providers can expose a runtime-dependent ID and resolve it per request.
+    modules = {'app.opend_market', 'app.market_data', 'app.tencent_archive',
+               'app.alpaca_data', 'app.market_analytics'}
+    result = {}
+    for market in ('CN', 'US'):
+        sources = []
+        for capability in ('catalog', 'names'):
+            provider = routes.for_market(market, capability).provider
+            sources.append(provider.source_id if type(provider).__module__ in modules else None)
+        result[market] = sources
+    return result
+
+
 async def serve(role, host, port):
     options = {}
     if role == 'trade':
@@ -59,13 +74,13 @@ async def serve(role, host, port):
         app = chart_proxy(app, os.getenv('FORWARDED_ALLOW_IPS', '127.0.0.1'))
         if socket := os.getenv('NAS_MARKET_UPSTREAM_SOCKET'):
             from .entry_urls import https_origin
-            from .main import DB, STATIC
+            from .main import DB, STATIC, market_data
             options['uds'] = Path(socket)
             # Publish canonical startup configuration before binding the private socket.
             header = 'x-nas-market-peer-' + secrets.token_hex(16)
             config = dict(index=str(STATIC.resolve() / 'index.html'), database=str(Path(DB).resolve()),
                           lan_origin=https_origin('TRADING_URL'), public_origin=https_origin('PUBLIC_TRADING_URL'),
-                          peer_header=header)
+                          peer_header=header, watch_sources=watchlist_sources(market_data))
             options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')
             app = socket_peer(app, header.encode('ascii'))
 

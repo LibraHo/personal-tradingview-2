@@ -41,6 +41,8 @@ struct Config {
     lan_origin: String,
     public_origin: String,
     peer_header: String,
+    #[serde(default)]
+    watch_sources: crate::watchlists::Sources,
 }
 
 struct Chart {
@@ -232,6 +234,7 @@ impl Chart {
                             credential.as_deref(),
                             &query,
                             &chart.config.public_origin,
+                            &chart.config.watch_sources,
                         )
                     })
                     .await
@@ -418,6 +421,11 @@ mod tests {
             lan_origin: "https://example.test".into(),
             public_origin: String::new(),
             peer_header: "x-private-fixture".into(),
+            watch_sources: [(
+                "US".into(),
+                [Some("disabled".into()), Some("disabled".into())],
+            )]
+            .into(),
         };
         let state = Chart {
             socket: root.join("chart.sock"),
@@ -458,6 +466,7 @@ mod tests {
         for (path, user, status, cache, content) in [
             ("/chart?q=1", "", 401, "", r#"{"detail":"登录后访问"}"#),
             ("/trade", "operator", 200, "no-store, max-age=0", "<html data-market-entry=\"public\" data-lan-origin=\"https://example.test\" data-public-origin=\"\" lang='zh'>\n</html>"),
+            ("/api/scanner/watchlists?market=US", "operator", 200, "", r#"{"groups":[],"names":{}}"#),
             ("/api/settings/theme", "operator", 200, "no-store", r#"{"value":null}"#),
             ("/api/settings/theme?since=abc", "operator", 502, "", r#"{"detail":"行情服务暂不可用"}"#),
         ] {

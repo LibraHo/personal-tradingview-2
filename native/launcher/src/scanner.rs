@@ -12,6 +12,7 @@ use std::path::Path;
 
 enum Operation {
     Plans,
+    Watchlists,
     Plan(String),
     Delete(String),
     Events,
@@ -36,6 +37,7 @@ impl Route {
             .decode_utf8()
             .ok()?;
         let operation = match (method, suffix.as_ref()) {
+            (&Method::GET, "watchlists") => Operation::Watchlists,
             (&Method::GET, "plans") => Operation::Plans,
             (&Method::GET, "events") => Operation::Events,
             (&Method::GET, "jobs") => Operation::Jobs,
@@ -64,6 +66,7 @@ impl Route {
         credential: Option<&str>,
         query: &str,
         origin: &str,
+        sources: &crate::watchlists::Sources,
     ) -> Option<Result<Reply, rusqlite::Error>> {
         let token = credential
             .and_then(|v| v.split_once(' '))
@@ -125,6 +128,7 @@ impl Route {
                         json: r#"{"ok":true,"note":"既有监控保留创建时的方案版本"}"#.into(),
                     })
                 }
+                Operation::Watchlists => crate::watchlists::read(&tx, query, sources)?,
                 Operation::Events => events(&tx, query, origin)?,
                 Operation::Jobs => crate::scanner_jobs::list(&tx, query)?,
                 Operation::Job(id) => crate::scanner_jobs::get(&tx, id, query, false)?,
