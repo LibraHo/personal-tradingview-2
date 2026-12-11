@@ -83,7 +83,7 @@ impl RuleTimeline {
         })
     }
 
-    fn check<'py>(
+    pub(super) fn check<'py>(
         &self,
         py: Python<'py>,
         index: usize,
@@ -151,6 +151,13 @@ impl RuleTimeline {
 }
 
 impl RuleTimeline {
+    pub(super) fn state(&self, index: isize) -> Option<bool> {
+        self.states
+            .get(usize::try_from(index).ok()?)
+            .copied()
+            .flatten()
+    }
+
     fn in_range(&self, n: usize) -> bool {
         n >= self.minimum && self.maximum.is_none_or(|max| n <= max)
     }

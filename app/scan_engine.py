@@ -7,11 +7,12 @@ from .indicators import calculate, check_inputs
 from .stock_watch_signals import STRUCTURE_LINES, structure_lines, DIVERGENCE_LINES, divergence_lines
 from .tdx_indicators import SPEC as TDX_SPEC
 
-_native_compare = _native_timeline = None
+_native_compare = _native_timeline = _native_scan_rules = None
 if os.getenv('NAS_MARKET_RUST_COMPARE') == '1':
     try:
         from nasmarket_scan_native import compare_series as _native_compare
         from nasmarket_scan_native import RuleTimeline as _native_timeline
+        from nasmarket_scan_native import ScanRules as _native_scan_rules
     except ImportError:
         pass
 
@@ -230,6 +231,8 @@ def evaluate(data, plan, period, history_limit=None, *, strict=False, since=None
     if not decisions: raise ValueError('无已完成 K 线')
     strict_index=decisions[-min(len(decisions),lookback)]
     sources = []
+    compiled = _native_scan_rules(plan.get('join','all')=='all',HistoryShortage) if _native_scan_rules else None
+    cross_period_rules = False
     for rule in plan['rules']:
         rp = rule.get('period') or period
         rows = data[rp]
@@ -238,17 +241,27 @@ def evaluate(data, plan, period, history_limit=None, *, strict=False, since=None
         starts = [row.get('open_time', row['time']) for row in rows]
         states = compare_series(a, b, rule['op'])
         timeline = build_timeline(rows, ends, starts, states, rule, rp != period)
-        sources.append((rule, rule_history(rule), rp, rows, a, b, ends, states, starts, timeline))
+        needed = rule_history(rule)
+        cross_period_rules |= rp != period
+        if timeline is None or type(rule) is not dict:
+            compiled = None
+        elif compiled is not None:
+            compiled.add(rule,needed,rp,rp != period,rows,a,b,timeline)
+        sources.append((rule, needed, rp, rows, a, b, ends, states, starts, timeline))
     results=[]
     for idx in decisions[-(history_limit or plan.get('lookback',1)):]:
         decision = base[idx]['close_time']
         preview = live and not base[idx]['confirmed']
         cutoff = min(decision, time.time()) if preview else decision
-        checks=[]
         required = strict and (idx>=strict_index or (since is not None and base[idx]['time']>=since))
+        ordinary_cutoff = type(cutoff) in (float, int) and abs(cutoff) < 2**53
+        if compiled is not None and (not cross_period_rules or ordinary_cutoff):
+            matched,valid,checks = compiled.check(idx,cutoff if cross_period_rules else 0,bool(preview),bool(required))
+            results.append(dict(match=matched,valid=valid,time=base[idx]['time'],close_time=decision,checks=checks,confirmed=base[idx]['confirmed']))
+            continue
+        checks=[]
         for r,count,rp,rows,a,b,ends,states,starts,timeline in sources:
             cross_period = rp != period
-            ordinary_cutoff = type(cutoff) in (float, int) and abs(cutoff) < 2**53
             if timeline is not None and (not cross_period or ordinary_cutoff):
                 j, ok, valid, evidence = timeline.check(idx, cross_period, cutoff if cross_period else 0, bool(preview))
             else:

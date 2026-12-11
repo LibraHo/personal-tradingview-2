@@ -63,7 +63,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 | 规范 K 线读写、UTC 校验、交易时段、未来时间网格和美股 2/4 小时聚合已接入 Rust。历史补齐与行情源调度仍在 Python。 |
 | 板块、市场雷达、涨跌停、资金流 | radar、market_analytics、market_flow、capital_flow | 路由、排序、来源和权限不足 | 官方资金流字段、成交分类及分钟和日 VWAP 已接入 Rust。日历和行情请求、SQLite 事务、雷达、板块与涨跌停仍由 Python 服务管理。 |
 | 盘口、逐笔、筹码、期权 | depth、opend_chips、option_tools | 时间、盘口方向、空值、行情权限 | 筹码直方图的 WINNER/COST、逐笔标准化与按行权价汇总已接入 Rust。订单流面板通过 Rust/WASM 合并成交、计算分钟足迹与累计成交量差。盘口订阅、行情限流和读取权限仍由 SDK 适配器管理。 |
-| 扫描与历史、计划与监控、推送 | scan_api、scan_service、scan_engine、notifications | 幂等提交、暂停恢复、去重、游标、投递回执 | Rust 用于指标、规则对齐、部分条件、进度事务与任务读取。完整检查点、控制命令与重启队列读取已接入 Rust；执行调度、监控和通知仍在 Python。 |
+| 扫描与历史、计划与监控、推送 | scan_api、scan_service、scan_engine、notifications | 幂等提交、暂停恢复、去重、游标、投递回执 | Rust 用于指标、跨周期规则对齐、比较与时序条件、逐条件证据、组合判定、进度事务与任务读取。完整检查点、控制命令与重启队列读取已接入 Rust；执行调度、监控和通知仍在 Python。 |
 | 交易计划、策略规则、保护、自动跟踪 | plan_tracking、plan_daily、strategy_api、protection | 有效时段、触发边界与重启 | 策略收线筛选、买卖条件及证据由 Rust 判定，指标源共用指标内核。策略配置、监控修订、收线去重与事件存储已接入 Rust。计划的盘中与日终跟踪使用 Rust 生成时段、定位收线、判断止损止盈并汇总。跟踪调度、计划落库与保护单执行仍沿用原服务。 |
 | 账本、成交历史、每日复盘 | ledger、ledger_broker、review、TradeBook、DailyReview | 成交归属、关联、编辑及跨日统计 | 成交日图已接入自有 Rust 图表库。账本、历史、复盘与编辑仍使用原 API 和页面。 |
 | 盘面分析、Agent 与开放接口 | market_analysis、analysis_jobs、api_management、integrations/openclaw | 异步任务状态、令牌作用域、读写契约 | 盘面分析、Agent 任务与外部接口仍由原模块处理。 |
@@ -162,3 +162,11 @@ MACD 的 DIF、信号线和柱线通过一个 Rust 入口逐根更新。扫描�
 `native/chart/src/pane_layout.rs` 分配左右价格轴、时间轴及主副图高度。按设备像素比取整，最后一个窗格吸收差额。通过图表 API 设置某个窗格高度时，按原顺序在其余窗格之间分摊高度变化。鼠标或触摸拖动分隔线时保持相邻两个窗格的总权重，并保留最小高度。浏览器继续测量轴文字、收集 DOM 事件、设置 Canvas 尺寸和触发重绘。隐藏时间轴后，蜡烛、成交量及鼠标交互使用实际绘图区宽度。
 
 开发版与生产版分别在 1×、2× 验证。原有场景外新增 22 组，覆盖第三窗格的增删、设定分数高度、超出上下限、两侧价格轴宽度、时间轴隐藏、鼠标和触屏拖动。逐次核对各窗格高度、权重、绘图区尺寸、整图像素与坐标。
+
+## 扫描决策及逐条件证据
+
+`native/scan/src/scan_decisions.rs` 在一次标的扫描内复用已准备的规则与行情序列。针对每个决策时刻，Rust 对齐各周期的已确认或预览 K 线，分别记录左右操作数、上期值、操作数各自的引用时刻、窗口或连续次数。组合条件只要有一个无效就保留无效状态；严格模式分别报告历史不足和实际指标缺值。沿用原 Python 数值对象生成证据，保留大整数与原有序列化类型。计划校验、调度及预览时钟仍由扫描服务提供。
+
+`tests/test_scan_decision_parity.py` 在冻结 V1 与实际 Rust 入口上对照完整返回值、证据顺序、错误文本和所需历史数量。包含全部 12 种比较、5 种时序、各自偏移、跨周期、实时预览、任一与全部条件、未知起点及超大时间戳。用 `scripts/benchmark_scan_jobs.py --v1 /path/to/v1 --compare-decisions` 在同一 SQLite 快照复测，额外对照保留 Python 证据组装的路径。
+
+云端复测使用同一份 128 个标的、每个标的 512 根 K 线的 SQLite 快照，预热一轮后轮换各实现计时六轮。通过原 API 提交扫描直至任务完成，中位耗时 V1 为 2860.49 ms，V2 为 1373.85 ms，减少 52.0%。V2 保留 Python 证据组装时为 1377.35 ms，3.50 ms 的差值小于轮次间波动。128 个逐标的结果和 2560 次决策的摘要分别为 `54fbec62567db02dfeebb40963449b2db34437110d27571f1a1f098075bc3cdd` 和 `e1c760956fa5a65551d842214fcd94db5f6cf9316016f0e167e534535fe462d5`，16 个命中一致。

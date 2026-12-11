@@ -11,6 +11,7 @@ mod market_flow;
 mod plan_calendar;
 mod plan_observation;
 mod rule_timeline;
+mod scan_decisions;
 mod settings;
 mod strategy;
 mod strategy_store;
@@ -269,6 +270,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(market_flow::ticker_rows, module)?)?;
     module.add_function(wrap_pyfunction!(market_flow::option_volumes, module)?)?;
     module.add_class::<rule_timeline::RuleTimeline>()?;
+    module.add_class::<scan_decisions::ScanRules>()?;
     module.add_function(wrap_pyfunction!(hour_bars::hour_bucket, module)?)?;
     module.add_function(wrap_pyfunction!(hour_bars::aggregate_hours, module)?)?;
     module.add_function(wrap_pyfunction!(calendar::session_fields, module)?)?;
