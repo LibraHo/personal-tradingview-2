@@ -54,3 +54,13 @@ for (const prices of [[], [-0], values, Array.from({length: 512}, (_,i) => 100 +
     assert.deepEqual(macd(prices, fast, slow, period), {macd:dif, signal, hist:dif.map((v,i) => v-(signal[i]||0))});
   }
 }
+const {compute} = await loadTS('indicators');
+for (const prices of [[], [0], [1, 1, -1, 2, 2], values, Array.from({length: 512}, (_,i)=>Math.cos(i/7)*29+i/9)]) {
+  const bars = prices.map(close=>({close, high:close, low:close, open:close, volume:1}));
+  for (const period of [1, 2.5, 14, 2000]) {
+    const gains = priorEma(prices.map((v,i)=>i ? Math.max(0,v-prices[i-1]) : 0), period);
+    const losses = priorEma(prices.map((v,i)=>i ? Math.max(0,prices[i-1]-v) : 0), period);
+    const main = losses.map((loss,i)=>loss ? 100-100/(1+(gains[i]||0)/(loss||1)) : 100);
+    assert.deepEqual(compute(bars, 'RSI', JSON.stringify({period})), {main});
+  }
+}

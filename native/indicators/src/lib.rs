@@ -73,6 +73,35 @@ pub fn macd(
         .collect()
 }
 
+/// None denotes the V1 loss-free branch (an integer 100 in the scan API).
+pub fn rsi(
+    closes: impl Iterator<Item = f64>,
+    period: f64,
+    formula: EmaFormula,
+) -> Vec<Option<f64>> {
+    let mut previous = None;
+    let mut gains = Ema::new(period, formula);
+    let mut losses = Ema::new(period, formula);
+    let browser = matches!(formula, EmaFormula::Delta);
+    let positive = |v: f64| if v.is_nan() { v } else { v.max(0.0) };
+    closes
+        .map(|price| {
+            let (up, down) = match previous.replace(price) {
+                None => (0.0, 0.0),
+                Some(prior) => (positive(price - prior), positive(prior - price)),
+            };
+            let gain = gains.update(up);
+            let loss = losses.update(down);
+            if loss == 0.0 || (browser && loss.is_nan()) {
+                None
+            } else {
+                let gain = if browser && gain.is_nan() { 0.0 } else { gain };
+                Some(100.0 - 100.0 / (1.0 + gain / loss))
+            }
+        })
+        .collect()
+}
+
 pub fn rma(series: &mut [Option<f64>], period: usize) {
     let mut total = 0.0;
     let mut count = 0;
@@ -251,6 +280,16 @@ mod browser {
                         .collect()
                 }
                 4 | 5 => values = aroon(&values, period as usize, operation == 4),
+                6 => {
+                    values = rsi(
+                        values.iter().map(|v| v.unwrap_or(0.0)),
+                        period,
+                        EmaFormula::Delta,
+                    )
+                    .into_iter()
+                    .map(|value| Some(value.unwrap_or(100.0)))
+                    .collect();
+                }
                 _ => unreachable!(),
             }
             for (p, value) in points.iter_mut().zip(values) {

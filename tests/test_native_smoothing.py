@@ -35,3 +35,24 @@ class NativeSmoothingTests(unittest.TestCase):
                 with patch.object(indicator_math, '_native_smooth', wraps=smooth) as native:
                     self.assertEqual(indicators.calculate(bars, name), reference)
                     self.assertTrue(native.called)
+
+    def test_rsi_scanner_entry_preserves_v1_types_and_float_bits(self):
+        import os
+        from pathlib import Path
+        from nasmarket_scan_native import rsi
+        reference = indicators
+        if directory := os.getenv('NAS_MARKET_V1_REFERENCE'):
+            spec = importlib.util.spec_from_file_location('app._v1_rsi', Path(directory)/'app/indicators.py')
+            reference = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(reference)
+        for prices in ([], [1.], [0., -0., 1., 1., -2., 4.], [1e20, 2., -1e20],
+                       [math.sin(i/7)*29+i/9 for i in range(512)], [2**61, 2**61+1, 2**61-1]):
+            bars = [dict(open=v, high=v, low=v, close=v, volume=1.) for v in prices]
+            for period in (1, 2, 14, 2000):
+                with patch.object(indicators, 'native_rsi', None), patch.object(indicator_math, '_native_smooth', None):
+                    expected = reference.calculate(bars, 'RSI', {'period':period})['main']
+                with patch.object(indicators, 'native_rsi', wraps=rsi) as native:
+                    actual = indicators.calculate(bars, 'RSI', {'period':period})['main']
+                    native.assert_called_once()
+                exact = lambda seq: [(type(v), v.hex() if type(v) is float else v) for v in seq]
+                self.assertEqual(exact(actual), exact(expected))

@@ -44,6 +44,8 @@ export const ema = (values: Series, period: number) => calculate(values, period,
 export const rma = (values: Series, period: number) => calculate(values, period, 1);
 export const sma = (values: Series, period: number) => calculate(values, period, 2);
 
+export const rsi = (closes: Series, period: number) => calculate(closes, period, 6);
+
 export const nineTurn = (closes: Series) => calculate(closes, 0, 3);
 export const aroon = (prices: Series, period: number, high: boolean) => calculate(prices, period, high ? 4 : 5);
 

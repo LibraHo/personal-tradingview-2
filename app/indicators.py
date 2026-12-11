@@ -1,6 +1,6 @@
 from __future__ import annotations
 import math
-from .indicator_math import smooth, native_macd
+from .indicator_math import smooth, native_macd, native_rsi
 import json
 import os
 import sys
@@ -117,6 +117,10 @@ def calculate(bars, name, params=None, reset='session'):
         dea = ema(dif, signal)
         return {'macd': dif, 'signal': dea, 'hist': [x - y for x, y in zip(dif, dea)]}
     if name == 'RSI':
+        if native_rsi is not None and n < 2**53:
+            result = native_rsi(close, n)
+            if result is not None:
+                return {'main': result}
         gains = [0] + [max(close[i] - close[i - 1], 0) for i in range(1, len(close))]
         losses = [0] + [max(close[i - 1] - close[i], 0) for i in range(1, len(close))]
         ag, al = ema(gains, n), ema(losses, n)

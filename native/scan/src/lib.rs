@@ -68,6 +68,40 @@ fn macd<'py>(
 }
 
 #[pyfunction]
+fn rsi<'py>(
+    py: Python<'py>,
+    values: &Bound<'py, PyList>,
+    period: f64,
+) -> PyResult<Option<Bound<'py, PyList>>> {
+    let Some(closes) = values
+        .iter()
+        .map(|v| {
+            let price = v.downcast_exact::<PyFloat>().ok()?.value();
+            price.is_finite().then_some(price)
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let result = PyList::empty(py);
+    // V1 seeds the scanner's gains/losses with zero even on an empty series.
+    if closes.is_empty() {
+        result.append(100)?;
+    } else {
+        let points = py.allow_threads(|| {
+            nas_market_indicators::rsi(closes.into_iter(), period, EmaFormula::Weighted)
+        });
+        for value in points {
+            match value {
+                None => result.append(100)?,
+                Some(value) => result.append(value)?,
+            }
+        }
+    }
+    Ok(Some(result))
+}
+
+#[pyfunction]
 fn smooth(
     py: Python<'_>,
     values: &Bound<'_, PyList>,
@@ -308,6 +342,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(macd, module)?)?;
+    module.add_function(wrap_pyfunction!(rsi, module)?)?;
     module.add_function(wrap_pyfunction!(sma, module)?)?;
     module.add_function(wrap_pyfunction!(compare_series, module)?)
 }

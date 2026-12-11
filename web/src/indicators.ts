@@ -1,4 +1,4 @@
-import {ema, macd, sma} from './indicatorMath';
+import {ema, macd, rsi, sma} from './indicatorMath';
 import {capitalLines,isCapitalIndicator} from './capitalFlow';
 import {computeAdvanced} from './advancedIndicators';
 import {advancedCatalog} from './advancedCatalog';
@@ -26,7 +26,7 @@ export function compute(b:Bar[],name:string,params:string):Record<string,(number
   if(name==='BBI'){const a=(p.periods||[3,6,12,24]).map((x:number)=>sma(c,Math.max(1,x))) as (number|null)[][];return {main:c.map((_,i)=>a.every(row=>row[i]!==null)?a.reduce((sum,row)=>sum+(row[i]||0),0)/a.length:null)}}
   if(name==='MACD')return macd(c,Number(p.fast)||12,Number(p.slow)||26,Number(p.signal)||9);
   if(name==='BOLL'){const mid=sma(c,n),scale=Number(p.stddev)||2;return {mid,upper:c.map((_,i)=>i<n-1?null:(mid[i]||0)+scale*Math.sqrt(c.slice(i-n+1,i+1).reduce((a,x)=>a+(x-(mid[i]||0))**2,0)/n)),lower:c.map((_,i)=>i<n-1?null:(mid[i]||0)-scale*Math.sqrt(c.slice(i-n+1,i+1).reduce((a,x)=>a+(x-(mid[i]||0))**2,0)/n))}}
-  if(name==='RSI'){const gain=ema(c.map((x,i)=>i?Math.max(0,x-c[i-1]):0),n),loss=ema(c.map((x,i)=>i?Math.max(0,c[i-1]-x):0),n);return {main:c.map((_,i)=>loss[i]?100-100/(1+(gain[i]||0)/(loss[i]||1)):100)}}
+  if(name==='RSI')return {main:rsi(c,n)};
   if(name==='VWAP'){let pv=0,vol=0,previous='';return {main:b.map(x=>{const key=p.reset==='never'?'all':p.reset==='day'?x.trade_date:x.session_date;if(key!==previous){pv=0;vol=0}previous=key;pv+=(x.high+x.low+x.close)/3*(x.volume ?? NaN);vol+=x.volume ?? NaN;return vol?pv/vol:null})}}
   if(name==='VOLUME')return {volume:v,average:sma(v,n)};
   const tr=b.map((x,i)=>i?Math.max(x.high-x.low,Math.abs(x.high-c[i-1]),Math.abs(x.low-c[i-1])):x.high-x.low),atr=ema(tr,n);
