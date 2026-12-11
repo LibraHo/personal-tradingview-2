@@ -40,7 +40,7 @@ def install(app):
     from .agent_settings import install as install_agent_settings
     from .market_analysis import install as install_market_analysis
     install_agent_settings(app, token_db)
-    install_market_analysis(app, token_db)
+    install_market_analysis(app, token_db, archive_path=lambda: os.getenv('DB_PATH', '/data/market.sqlite3'))
     from .notification_api import install as install_notifications
     install_notifications(app, token_db)
     prefix = '/api/trade/api-management'

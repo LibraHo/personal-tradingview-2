@@ -169,7 +169,7 @@ def watch_draft(body, generate):
         raise HTTPException(422, 'AI 未生成有效的盯盘条件，请补充指标、周期和阈值后重试') from exc
 
 
-def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True):
+def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True, *, archive_path=None, market_db=False):
 
     def config():
         with transaction(connect_db) as db:
@@ -230,7 +230,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         app.post(path, summary='使用当前 AI 助手分析多周期量价数据')(analyze)
     from .analysis_jobs import AnalysisJobs
     jobs = AnalysisJobs()
-    archive = ReportArchive(connect_db)
+    archive = ReportArchive(connect_db, archive_path, market_db)
     archive_key = Header(alias='X-Analysis-Archive', pattern=r'^[a-f0-9]{64}$')
 
     @app.get(path + '/archive', summary='按完成时间查看分析归档')

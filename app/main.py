@@ -1340,7 +1340,8 @@ async def stream(ws: WebSocket):
 drawing_api.install(app, connect_db)
 
 from .market_analysis import install as install_market_analysis
-install_market_analysis(app, connect_db, path='/api/market-analysis', synchronous=False)
+install_market_analysis(app, connect_db, path='/api/market-analysis', synchronous=False,
+                        archive_path=lambda: DB, market_db=True)
 
 from .review import install as install_review
 install_review(app, connect_db)
