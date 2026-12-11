@@ -37,6 +37,9 @@ interface Engine {
   six_votes(size:number):number;
   six_signals(rows:number,size:number,enter:number,leave:number,live:boolean):number;
   calculate_directional(dmi: boolean, period: number, multiplier: number): number;
+  advanced_params(): number;
+  advanced_opens(count: number): number;
+  calculate_advanced(operation: number): number;
   calculate_extra(operation: number, period: number, smoothK: number, smoothD: number): number;
   calculate(operation: number, period: number): void;
 }
@@ -85,6 +88,36 @@ type Ohlcv = {close: number; high: number; low: number; volume: number | null};
 
 export function extraLines(bars: Ohlcv[], operation: number, names: string[], period: number, k: number, d: number) {
   return barLines(bars, names, wasm => wasm.calculate_extra(operation, period, k, d));
+}
+
+const advancedFields = ['period','fast','slow','signal','smoothK','smoothD','rsiPeriod','atrPeriod',
+  'multiplier','stddev','start','increment','maximum'];
+// Order follows advanced::Indicator::ALL in the shared Rust crate.
+const advancedOutputs: [string, string[]][] = [
+  ['EXPMA', []], ['DEMA', ['main']], ['TEMA', ['main']], ['TRIX', ['main','signal']],
+  ['PPO', ['main','signal','hist']], ['HMA', ['main']], ['KC', ['mid','upper','lower']],
+  ['SUPERTREND', ['main','direction']], ['SAR', ['main']], ['KDJ', ['k','d','j']],
+  ['KDJ_CANDLE', ['低位金叉','高位死叉','连续极值']], ['STOCHRSI', ['k','d']], ['MFI', ['main']],
+  ['AO', ['hist']], ['BIAS', ['main']], ['PVT', ['main']], ['BOP', ['main']], ['ADL', ['main']],
+  ['CHO', ['main']], ['BBW', ['main']], ['BBP', ['main']],
+];
+
+export function advancedLines(bars: (Ohlcv & {open: number})[], name: string, params: Record<string, number>) {
+  const operation = advancedOutputs.findIndex(([label]) => label === name);
+  if (operation < 0) return null;
+  const names = name === 'EXPMA' ? ['EMA' + params.fast, 'EMA' + params.slow] : advancedOutputs[operation][1];
+  return barLines(bars, names, wasm => {
+    if (name === 'BOP') {
+      const ptr = wasm.advanced_opens(bars.length);
+      const opens = new Float64Array(wasm.memory.buffer, ptr, bars.length);
+      bars.forEach((bar, i) => { opens[i] = bar.open });
+    }
+    const ptr = wasm.advanced_params();
+    new Float64Array(wasm.memory.buffer, ptr, advancedFields.length).set(advancedFields.map(key => params[key] ?? 1));
+    const result = wasm.calculate_advanced(operation);
+    if (!result) throw new Error('Invalid advanced indicator parameters');
+    return result;
+  });
 }
 
 const sixPeriods=['fast','slow','signal','kdjPeriod','smoothK','smoothD','rsiFast','rsiSlow','lwrPeriod',

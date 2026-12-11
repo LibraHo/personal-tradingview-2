@@ -1,4 +1,5 @@
 //! Numerical routines shared by the browser chart and the scan service.
+pub mod advanced;
 pub mod bollinger;
 pub mod directional;
 pub mod extra;

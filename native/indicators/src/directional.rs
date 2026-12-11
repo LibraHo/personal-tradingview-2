@@ -60,15 +60,15 @@ pub fn calculate(
                 if truthy(atr) {
                     Point::Number(pd)
                 } else {
-                    Point::IntegerZero
+                    Point::Integer(0)
                 },
                 if truthy(atr) {
                     Point::Number(md)
                 } else {
-                    Point::IntegerZero
+                    Point::Integer(0)
                 },
                 if i == 0 && !truthy(total) {
-                    Point::IntegerZero
+                    Point::Integer(0)
                 } else {
                     Point::Number(adx)
                 },

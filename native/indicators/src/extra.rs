@@ -15,7 +15,7 @@ pub struct Bar {
 pub enum Point {
     Gap,
     Number(f64),
-    IntegerZero,
+    Integer(i32),
 }
 
 impl From<Option<f64>> for Point {
@@ -127,7 +127,7 @@ pub fn calculate(
                 .enumerate()
                 .map(|(i, b)| {
                     if i == 0 {
-                        return Point::IntegerZero;
+                        return Point::Integer(0);
                     }
                     let delta = b.close - bars[i - 1].close;
                     let side = if browser && delta.is_nan() {
@@ -217,7 +217,7 @@ pub fn calculate(
                     if browser {
                         let sum: f64 = deviations.flatten().sum();
                         if sum / n as f64 <= tolerance {
-                            Point::IntegerZero
+                            Point::Integer(0)
                         } else {
                             Point::Number((x - mean) / (0.015 * sum / n as f64))
                         }
@@ -226,7 +226,7 @@ pub fn calculate(
                         if deviation > tolerance {
                             Point::Number((x - mean) / (0.015 * deviation))
                         } else {
-                            Point::IntegerZero
+                            Point::Integer(0)
                         }
                     }
                 })

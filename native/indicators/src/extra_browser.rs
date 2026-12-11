@@ -9,6 +9,42 @@ thread_local! {
     static OUTPUT: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    static ADVANCED_PARAMS: RefCell<[f64; 13]> = const { RefCell::new([1.; 13]) };
+    static OPENS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn advanced_params() -> *mut f64 {
+    ADVANCED_PARAMS.with_borrow_mut(|p| p.as_mut_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn advanced_opens(count: usize) -> *mut f64 {
+    OPENS.with_borrow_mut(|v| {
+        v.resize(count, 0.);
+        v.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn calculate_advanced(operation: usize) -> *const f64 {
+    use crate::advanced::{calculate, Indicator, Params};
+    let Some(&(_, indicator)) = Indicator::ALL.get(operation) else {
+        return std::ptr::null();
+    };
+    let Some(params) = ADVANCED_PARAMS.with_borrow(|v| Params::from_fields(*v)) else {
+        return std::ptr::null();
+    };
+    BARS.with_borrow(|bars| {
+        OPENS.with_borrow(|opens| {
+            calculate(bars, opens, indicator, params, SumMode::Browser, |v| v * v)
+                .map(pack)
+                .unwrap_or(std::ptr::null())
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn reserve_bars(count: usize) -> *mut Bar {
     BARS.with_borrow_mut(|bars| {
@@ -52,7 +88,7 @@ pub(super) fn pack(lines: Vec<extra::Line>) -> *const f64 {
                 let pair = match value {
                     Point::Gap => [0.0, 0.0],
                     Point::Number(n) => [n, 1.0],
-                    Point::IntegerZero => [0.0, 1.0],
+                    Point::Integer(n) => [n as f64, 1.0],
                 };
                 out.extend_from_slice(&pair);
             }

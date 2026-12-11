@@ -1,25 +1,9 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
-import ts from 'typescript';
-import {loadTS} from './test-load-ts.mjs';
+import {loadTS, loadFrozenTS} from './test-load-ts.mjs';
 
 const reference = process.env.NAS_MARKET_V1_REFERENCE;
-const modules = new Map();
-function frozenModule(name) {
-  if (modules.has(name)) return modules.get(name);
-  const file = readFileSync(resolve(reference,'web/src',name + '.ts'),'utf8');
-  let js = ts.transpileModule(file,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-  js = js.replace(/import (\w+) from ['"]([^'"]+\.json)['"];?/g, (_,binding,path) =>
-    'const '+binding+'='+readFileSync(resolve(reference,'web/src',path),'utf8')+';');
-  js = js.replace(/from ['"]\.\/([^'"]+)['"]/g, (_, dep) => "from '"+frozenModule(dep)+"'");
-  const url = 'data:text/javascript;base64,'+Buffer.from(js).toString('base64');
-  modules.set(name,url);
-  return url;
-}
-
-const old = reference && await import(frozenModule('tradePlanAnalysis'));
+const old = reference && await loadFrozenTS(reference, 'tradePlanAnalysis');
 const current = await loadTS('tradePlanAnalysis');
 const hash = createHash('sha256');
 let count = 0;

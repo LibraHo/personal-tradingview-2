@@ -100,7 +100,9 @@ Rust 逐页核对返回标的、时间范围和顺序，按需读取下一页。
 
 六脉转色价位在 `native/indicators/src/sixpulse_price.rs` 冻结已收线数据，处理试算价扩展的当前高低点，再在候选价位两侧逐档验证票数变化。主图保留 V1 的市场最小报价单位与同价标签合并，交易计划使用 V1 固定的一分钱步长和等距离取低价规则。浏览器的 270 条试算与网格对照涵盖交错使用的多个图表；后端另测 120 组计划防守线。
 
-`native/indicators` 同时供浏览器 WASM 和 Python 扩展使用。看盘页的基础 SMA、EMA 和高级指标的 EMA、Wilder RMA 已接入。扫描服务在镜像启用的 `NAS_MARKET_RUST_SMA=1` 下将普通浮点序列交给同一 crate，特殊数字对象和整数保留原算术语义。基础扫描 EMA 用加权和，浏览器及高级 EMA 用差值更新，分别保持 V1 的运算顺序。缺值时 EMA 保留上次有效值，RMA 清除种子并重新预热。MACD、KC、TRIX 等通过既有指标入口调用共享例程。其余指标组合、参数和呈现仍待迁移。
+`native/indicators` 同时供浏览器 WASM 和 Python 扩展使用。看盘页的基础 SMA、EMA 和高级指标的 EMA、Wilder RMA 已接入。扫描服务在镜像启用的 `NAS_MARKET_RUST_SMA=1` 下将普通浮点序列交给同一 crate，特殊数字对象和整数保留原算术语义。基础扫描 EMA 用加权和，浏览器及高级 EMA 用差值更新，分别保持 V1 的运算顺序。缺值时 EMA 保留上次有效值，RMA 清除种子并重新预热。MACD 通过既有指标入口调用共享例程。
+
+主图和扫描服务现在通过同一 Rust crate 计算 EXPMA、DEMA、TEMA、TRIX、PPO、HMA、KC、SUPERTREND、SAR、KDJ、KDJ_CANDLE、STOCHRSI、MFI、AO、BIAS、PVT、BOP、ADL、CHO、BBW、BBP 的完整输出。浏览器通过 WASM 读取各条输出线，扫描端沿用原名称、整数标记和空值。BBW、BBP 按宿主版本保留浮点求和顺序。冻结的 V1 在浏览器有 1,134 组逐值对照，Python 3.11、3.12 各有 756 组逐项 JSON 对照，覆盖零价、无波幅、周期边界及成交量变化。
 
 九转计数和 AROON 的完整数值序列已在浏览器与服务端共用 Rust 实现。AROON 用双端队列保留周期内最近一次最高价和最低价，等价价格优先最近一根。九转计数按四根前的收盘价比较，保留反转、相等中断与九次后重新计数。
 

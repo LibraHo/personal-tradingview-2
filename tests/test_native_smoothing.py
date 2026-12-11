@@ -29,7 +29,9 @@ class NativeSmoothingTests(unittest.TestCase):
         bars = [dict(open=v, high=v+1, low=v-1, close=v, volume=10.)
                 for v in [100.0 + math.sin(i) for i in range(90)]]
         for name in ('EMA', 'ATR', 'EXPMA', 'DEMA', 'TEMA', 'TRIX', 'PPO', 'KC', 'SUPERTREND'):
-            with self.subTest(name=name), patch.object(indicators, 'native_directional', None):
+            # Exercise the per-series path when full OHLCV dispatch is unavailable.
+            with (self.subTest(name=name), patch.object(indicators, 'native_directional', None),
+                  patch.object(advanced_indicators, 'native_advanced', None)):
                 with patch.object(indicator_math, '_native_smooth', None):
                     reference = indicators.calculate(bars, name)
                 with patch.object(indicator_math, '_native_smooth', wraps=smooth) as native:

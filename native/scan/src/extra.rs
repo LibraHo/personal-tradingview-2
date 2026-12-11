@@ -4,7 +4,7 @@ use nas_market_indicators::{
 };
 use pyo3::{
     prelude::*,
-    types::{PyDict, PyFloat, PyList},
+    types::{PyDict, PyFloat, PyInt, PyList},
 };
 
 #[pyfunction]
@@ -26,6 +26,7 @@ pub fn extra_indicator<'py>(
     let Some(bars) = read_bars(
         rows,
         matches!(indicator, Indicator::Cmf | Indicator::Vwma | Indicator::Obv),
+        false,
     )?
     else {
         return Ok(None);
@@ -39,7 +40,11 @@ pub fn extra_indicator<'py>(
     pack(py, lines).map(Some)
 }
 
-fn read_bars(rows: &Bound<'_, PyList>, need_volume: bool) -> PyResult<Option<Vec<Bar>>> {
+fn read_bars(
+    rows: &Bound<'_, PyList>,
+    need_volume: bool,
+    allow_integer_volume: bool,
+) -> PyResult<Option<Vec<Bar>>> {
     let mut bars = Vec::with_capacity(rows.len());
     for row in rows {
         let Ok(dict) = row.downcast_exact::<PyDict>() else {
@@ -61,7 +66,15 @@ fn read_bars(rows: &Bound<'_, PyList>, need_volume: bool) -> PyResult<Option<Vec
         let (Some(high), Some(low)) = (float("high")?, float("low")?) else {
             return Ok(None);
         };
-        let volume = match float("volume")? {
+        let mut volume = float("volume")?;
+        if volume.is_none() && need_volume && allow_integer_volume {
+            volume = dict
+                .get_item("volume")?
+                .and_then(|v| v.downcast_exact::<PyInt>().ok()?.extract::<i64>().ok())
+                .filter(|v| v.unsigned_abs() <= (1 << 53))
+                .map(|v| v as f64);
+        }
+        let volume = match volume {
             Some(v) => v,
             None if need_volume => return Ok(None),
             None => 0.0,
@@ -77,6 +90,63 @@ fn read_bars(rows: &Bound<'_, PyList>, need_volume: bool) -> PyResult<Option<Vec
 }
 
 #[pyfunction]
+pub fn advanced_indicator<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyList>,
+    name: &str,
+    fields: [f64; 13],
+    compensated: bool,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    use nas_market_indicators::advanced::{calculate, Indicator, Params};
+    let Some(&(_, indicator)) = Indicator::ALL.iter().find(|(label, _)| *label == name) else {
+        return Ok(None);
+    };
+    let Some(params) = Params::from_fields(fields) else {
+        return Ok(None);
+    };
+    let Some(bars) = read_bars(rows, indicator.volume(), true)? else {
+        return Ok(None);
+    };
+    let mut opens = Vec::new();
+    if indicator == Indicator::Bop {
+        for row in rows {
+            let open = row
+                .downcast_exact::<PyDict>()?
+                .get_item("open")?
+                .and_then(|v| {
+                    v.downcast_exact::<PyFloat>()
+                        .ok()
+                        .map(PyFloatMethods::value)
+                });
+            let Some(value) = open.filter(|v| v.is_finite()) else {
+                return Ok(None);
+            };
+            opens.push(value);
+        }
+    }
+    let mode = if compensated {
+        SumMode::Compensated
+    } else {
+        SumMode::Plain
+    };
+    let Some(lines) = py.allow_threads(|| {
+        calculate(&bars, &opens, indicator, params, mode, |v| {
+            v.powf(std::hint::black_box(2.))
+        })
+    }) else {
+        return Ok(None);
+    };
+    if lines.iter().any(|line| {
+        line.1
+            .iter()
+            .any(|p| matches!(p, Point::Number(x) if !x.is_finite()))
+    }) {
+        return Ok(None);
+    }
+    pack(py, lines).map(Some)
+}
+
+#[pyfunction]
 pub fn directional<'py>(
     py: Python<'py>,
     rows: &Bound<'py, PyList>,
@@ -84,7 +154,7 @@ pub fn directional<'py>(
     period: f64,
     multiplier: f64,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
-    let Some(bars) = read_bars(rows, false)? else {
+    let Some(bars) = read_bars(rows, false, false)? else {
         return Ok(None);
     };
     let lines = py.allow_threads(|| {
@@ -107,7 +177,7 @@ pub(super) fn pack(py: Python<'_>, lines: Vec<extra::Line>) -> PyResult<Bound<'_
             match point {
                 Point::Gap => values.append(py.None())?,
                 Point::Number(v) => values.append(v)?,
-                Point::IntegerZero => values.append(0)?,
+                Point::Integer(n) => values.append(n)?,
             }
         }
         out.set_item(line.0, values)?;

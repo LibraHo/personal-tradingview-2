@@ -1,6 +1,7 @@
 """Common indicators, explicitly seeded and based only on past/current OHLCV."""
 import math
-from .indicator_math import smooth, native_aroon, native_nine_turn
+import sys
+from .indicator_math import native_advanced, smooth, native_aroon, native_nine_turn
 from .extra_indicators import average, rolling_sum, extreme
 from .sixpulse import DEFAULTS as SIXPULSE_DEFAULTS, calculate_sixpulse, signal_settings, signal_values
 from .msigm8 import DEFAULTS as MSIGM8_DEFAULTS, calculate_msigm8
@@ -21,6 +22,8 @@ DEFAULTS = {
 }
 
 DEFAULTS['KDJ_CANDLE'] = DEFAULTS['KDJ']
+_NATIVE_FIELDS = ('period', 'fast', 'slow', 'signal', 'smoothK', 'smoothD', 'rsiPeriod',
+                  'atrPeriod', 'multiplier', 'stddev', 'start', 'increment', 'maximum')
 
 
 def kdj_candle_signals(ks, ds):
@@ -150,6 +153,12 @@ def calculate_advanced(bars, name, inputs):
     if name in ('SIXPULSE', 'SIXPULSE_SIGNAL'):
         values = calculate_sixpulse(bars, p)
         return signal_values(values, inputs) if name == 'SIXPULSE_SIGNAL' else values
+    if native_advanced is not None and type(bars) is list and name != 'AROON':
+        lines = native_advanced(bars, name, [p.get(key, 1) for key in _NATIVE_FIELDS], sys.version_info >= (3, 12))
+        if lines is not None:
+            if name == 'EXPMA':
+                return {f'EMA{p[key]}': lines[key] for key in ('fast', 'slow')}
+            return lines
     c, h, l = ([b[key] for b in bars] for key in ('close', 'high', 'low'))
     n = p.get('period')
     if name == 'EXPMA':

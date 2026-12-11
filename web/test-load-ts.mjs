@@ -1,3 +1,4 @@
+import {resolve} from 'node:path';
 import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 const cache=new Map();
@@ -10,3 +11,19 @@ export function moduleUrl(name){
  const url='data:text/javascript;base64,'+Buffer.from(js).toString('base64');cache.set(name,url);return url;
 }
 export const loadTS=name=>import(moduleUrl(name));
+
+const modules = new Map();
+function frozenModule(reference, name) {
+  const key = resolve(reference, name);
+  if (modules.has(key)) return modules.get(key);
+  const file = readFileSync(resolve(reference,'web/src',name + '.ts'),'utf8');
+  let js = ts.transpileModule(file,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+  js = js.replace(/import (\w+) from ['"]([^'"]+\.json)['"];?/g, (_,binding,path) =>
+    'const '+binding+'='+readFileSync(resolve(reference,'web/src',path),'utf8')+';');
+  js = js.replace(/from ['"]\.\/([^'"]+)['"]/g, (_, dep) => "from '"+frozenModule(reference, dep)+"'");
+  const url = 'data:text/javascript;base64,'+Buffer.from(js).toString('base64');
+  modules.set(key,url);
+  return url;
+}
+
+export const loadFrozenTS = (reference, name) => import(frozenModule(reference, name));
