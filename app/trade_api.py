@@ -8,7 +8,6 @@ import json
 import os
 import secrets
 import time
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -22,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .broker_provider import broker_config
 from .trading import TradeEngine, TradeError
+from .trade_sessions import TradingSessions
 
 ROOT = Path(os.getenv('TRADING_DATA_DIR', '/trade-data'))
 COOKIE = '__Host-nmt-session'
@@ -63,8 +63,7 @@ def create_app(data_dir=None, broker=None):
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='trade-broker')
     gate = asyncio.Semaphore(1)
     auth_lock = asyncio.Lock()
-    sessions = {}
-    attempts = deque()
+    sessions = TradingSessions()
 
     async def rpc(method, *args):
         if 'trading' not in config.capabilities and method not in {'state', 'accounts', 'lock', 'preferences', 'journal'}:
@@ -105,9 +104,7 @@ def create_app(data_dir=None, broker=None):
                     await rpc('tick')
                 except HTTPException:
                     pass
-            expired = [k for k, v in sessions.items() if v['expires'] <= time.time()]
-            for key in expired:
-                sessions.pop(key, None)
+            sessions.expire(time.time())
 
     @asynccontextmanager
     async def lifespan(app):
@@ -160,8 +157,8 @@ def create_app(data_dir=None, broker=None):
         if request.url.path.startswith('/api/') and not public and not drawing_agent and not market_agent:
             token = request.cookies.get(COOKIE, '')
             key = hashlib.sha256(token.encode()).hexdigest()
-            session = sessions.get(key)
-            if not session or session['expires'] <= time.time():
+            session = sessions.valid(key, time.time())
+            if not session:
                 return JSONResponse({'detail': '请先登录交易平台'}, status_code=401)
             request.state.owner = key
             if request.method not in {'GET', 'HEAD'} and not hmac.compare_digest(
@@ -177,20 +174,15 @@ def create_app(data_dir=None, broker=None):
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         key = hashlib.sha256(token.encode()).hexdigest()
         # Only one operator session: re-login invalidates old browser credentials.
-        sessions.clear()
-        sessions[key] = {'csrf': csrf, 'expires': time.time() + 8 * 3600}
+        sessions.replace(key, csrf, time.time())
         response = JSONResponse({'authenticated': True, 'csrf': csrf})
         response.set_cookie(COOKIE, token, max_age=8 * 3600, secure=True, httponly=True,
                             samesite='strict', path='/')
         return response
 
     def throttle():
-        now = time.time()
-        while attempts and now - attempts[0] > 300:
-            attempts.popleft()
-        if len(attempts) >= 10:
+        if not sessions.admit(time.time()):
             raise HTTPException(429, '登录尝试过多，请 5 分钟后再试')
-        attempts.append(now)
 
     @app.get('/health')
     def health():
@@ -199,10 +191,9 @@ def create_app(data_dir=None, broker=None):
     @app.get('/api/trade/auth')
     def auth(request: Request):
         key = hashlib.sha256(request.cookies.get(COOKIE, '').encode()).hexdigest()
-        session = sessions.get(key)
-        valid = session and session['expires'] > time.time()
-        return {'setup_required': not auth_file.exists(), 'authenticated': bool(valid),
-                'csrf': session['csrf'] if valid else None}
+        session = sessions.valid(key, time.time())
+        return {'setup_required': not auth_file.exists(), 'authenticated': bool(session),
+                'csrf': session['csrf'] if session else None}
 
     @app.get('/api/trade/drawing-token')
     def drawing_access(request: Request):
@@ -227,7 +218,6 @@ def create_app(data_dir=None, broker=None):
             with os.fdopen(fd, 'w') as f:
                 json.dump({'salt': salt, 'hash': hashed}, f)
             bootstrap_file.unlink()
-            attempts.clear()
             return login_response()
 
     @app.post('/api/trade/login')
@@ -246,12 +236,11 @@ def create_app(data_dir=None, broker=None):
             # Clear any previous real grant before replacing the login session.
             await rpc('lock')
             app.state.strategies.disarm_all()
-            attempts.clear()
             return login_response()
 
     @app.post('/api/trade/logout')
     async def logout(request: Request):
-        sessions.pop(request.state.owner, None)
+        sessions.revoke(request.state.owner)
         app.state.strategies.disarm_all()
         try:
             await rpc('lock')

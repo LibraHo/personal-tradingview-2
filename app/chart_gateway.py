@@ -130,9 +130,9 @@ def register_chart_gateway(app, sessions, cookie):
     @app.websocket('/api/market/stream')
     async def market_stream(ws: WebSocket):
         key = hashlib.sha256(ws.cookies.get(cookie, '').encode()).hexdigest()
-        session = sessions.get(key)
+        session = sessions.valid(key, time.time())
         if (ws.url.scheme != 'wss' or not matches_browser_origin(ws.headers.get('origin'), ws.headers.get('host', ''))
-                or not session or session['expires'] <= time.time()):
+                or not session):
             await ws.close(code=1008)
             return
         await ws.accept()
@@ -143,7 +143,7 @@ def register_chart_gateway(app, sessions, cookie):
             async with connect(url, open_timeout=10, max_size=2**20) as source:
                 async def downstream():
                     async for message in source:
-                        if key not in sessions or session['expires'] <= time.time():
+                        if not sessions.valid(key, time.time()):
                             return
                         await ws.send_text(message)
                 async def disconnected():

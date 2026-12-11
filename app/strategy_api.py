@@ -114,8 +114,8 @@ def register_strategy_api(app,root,sessions,rpc):
                 store.event(sid,'SIGNAL',('买入' if side=='BUY' else '卖出')+'条件满足',result)
                 arm_value=store.arms.get(sid)
                 if not arm_value:continue
-                owner_session=sessions.get(arm_value['owner'])
-                if not owner_session or owner_session['expires']<=time.time() or arm_value['expires']<=time.time():
+                owner_session=sessions.valid(arm_value['owner'],time.time())
+                if not owner_session or arm_value['expires']<=time.time():
                     store.disarm(sid);continue
                 if arm_value['executions']>=cfg['execution']['max_executions']:
                     store.disarm(sid);continue
