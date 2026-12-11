@@ -10,3 +10,7 @@ crate-type = ["rlib", "cdylib"]
 opt-level = "s"
 panic = "abort"
 strip = true
+
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
