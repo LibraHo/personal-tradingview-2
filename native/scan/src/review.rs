@@ -261,3 +261,130 @@ pub fn ledger_save_plan(
         .map_err(|e| sqlite_error(error, e))??;
     Ok(rule_response(result))
 }
+
+#[pyfunction]
+#[pyo3(signature=(path,market,fields,account,broker,plan,source,request,fingerprint,uuid4,encode,error))]
+pub fn ledger_manual_fill(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    fields: &str,
+    account: &str,
+    broker: Option<&str>,
+    plan: Option<&str>,
+    source: &str,
+    request: &str,
+    fingerprint: &str,
+    uuid4: Py<PyAny>,
+    encode: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    let op = nas_market_storage::ledger_fills::Change::Manual {
+        fields,
+        account,
+        broker,
+        plan,
+        source,
+        request,
+        fingerprint,
+    };
+    fill_change(py, path, market, op, Some(uuid4), encode, error)
+}
+#[pyfunction]
+pub fn ledger_link_fill(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    plan: &str,
+    fill: &str,
+    revision: i64,
+    unlink: bool,
+    encode: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    let op = nas_market_storage::ledger_fills::Change::Link {
+        plan,
+        fill,
+        revision,
+        unlink,
+    };
+    fill_change(py, path, market, op, None, encode, error)
+}
+fn fill_change(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    op: nas_market_storage::ledger_fills::Change<'_>,
+    uuid4: Option<Py<PyAny>>,
+    encode: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    bind_sqlite(py)?;
+    let result = py
+        .allow_threads(|| {
+            nas_market_storage::ledger_fills::change(
+                &path,
+                market,
+                op,
+                || {
+                    Python::with_gil(|py| {
+                        uuid4
+                            .ok_or_else(|| {
+                                pyo3::exceptions::PyRuntimeError::new_err(
+                                    "missing fill identifier generator",
+                                )
+                            })?
+                            .call0(py)?
+                            .getattr(py, "hex")?
+                            .extract::<String>(py)
+                    })
+                },
+                |v| {
+                    Python::with_gil(|py| encode.call1(py, (v.to_string(),))?.extract::<String>(py))
+                },
+            )
+        })
+        .map_err(|e| sqlite_error(error, e))??;
+    Ok(rule_response(result))
+}
+
+#[pyfunction]
+pub fn ledger_group_review(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    fill: &str,
+    body: &str,
+    encode: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    fill_change(
+        py,
+        path,
+        market,
+        nas_market_storage::ledger_fills::Change::Review { fill, body },
+        None,
+        encode,
+        error,
+    )
+}
+#[pyfunction]
+pub fn ledger_reconcile(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    manual: &str,
+    broker: &str,
+    encode: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    fill_change(
+        py,
+        path,
+        market,
+        nas_market_storage::ledger_fills::Change::Reconcile { manual, broker },
+        None,
+        encode,
+        error,
+    )
+}

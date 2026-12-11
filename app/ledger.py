@@ -15,9 +15,11 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 try:
     from nasmarket_scan_native import (ledger_book as _native_book, ledger_detail as _native_detail,
-        ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan)
+        ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan,
+        ledger_manual_fill as _native_manual_fill, ledger_link_fill as _native_link_fill,
+        ledger_group_review as _native_group_review, ledger_reconcile as _native_reconcile)
 except ImportError:
-    _native_book = _native_detail = _native_save_plan = _native_delete_plan = None
+    _native_book = _native_detail = _native_save_plan = _native_delete_plan = _native_manual_fill = _native_link_fill = _native_group_review = _native_reconcile = None
 
 
 def storage_path(db, path):
@@ -74,6 +76,10 @@ def now():
 
 def dump(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def canonical_json(raw):
+    return dump(json.loads(raw))
 
 
 def digest(value):
@@ -490,8 +496,8 @@ def trade_fields(raw):
     return fields
 
 
-def new_fill(db, market, account, fields, source, broker_id, plan_id=None):
-    result = {**fields, 'id': uuid.uuid4().hex, 'market': market, 'account': account,
+def new_fill(db, market, account, fields, source, broker_id, plan_id=None, allocate=None):
+    result = {**fields, 'id': (allocate or uuid.uuid4)().hex, 'market': market, 'account': account,
               'broker_id': broker_id, 'source': source, 'broker_status': 'OK', 'revision': 1,
               'plan_id': plan_id or None, 'plan_snapshot': snapshot_plan(db, market, plan_id, fields['symbol'], fields['at'], fields['side']),
               'review': None}
@@ -499,12 +505,17 @@ def new_fill(db, market, account, fields, source, broker_id, plan_id=None):
     return result
 
 
-def save_manual(db, market, body):
+def manual_fields(market, body):
     body.check(market)
     if market == 'US' and not body.manual_confirm:
         fail('美股成交由券商同步，明确补录时请传 manual_confirm=true')
     fields = trade_fields(body)
     payload = {**fields, 'account': body.account, 'broker_id': body.broker_id, 'plan_id': body.plan_id, 'source': body.source}
+    return fields, payload
+
+
+def save_manual(db, market, body, prepared=None, allocate=None):
+    fields, payload = prepared or manual_fields(market, body)
     old_id = request_record(db, market, 'fill', body.request_id, payload)
     if old_id:
         return fill_data(db, market, old_id)
@@ -518,7 +529,7 @@ def save_manual(db, market, body):
         if market == 'US' and body.broker_id and db.execute('SELECT 1 FROM ledger_cancelled WHERE account=? AND broker_id=?',
                                                              (body.account, body.broker_id)).fetchone():
             fail('此券商成交编号已撤销，请先核对记录', 409)
-        result = new_fill(db, market, body.account, fields, body.source, body.broker_id, body.plan_id)
+        result = new_fill(db, market, body.account, fields, body.source, body.broker_id, body.plan_id, allocate)
     remember(db, market, 'fill', body.request_id, payload, result['id'])
     return result
 
@@ -883,7 +894,7 @@ def install(app, agent, connect_db, read_path=None):
                     request_data = {**fields, 'revision': revision, 'id': ident} if ident else fields
                     fingerprint = digest(request_data) if body.request_id else ''
                     status, result = _native_save_plan(path, market, ident, revision, body.request_id,
-                        fingerprint, dump(fields), uuid.uuid4, now, lambda raw: dump(json.loads(raw)), database_error)
+                        fingerprint, dump(fields), uuid.uuid4, now, canonical_json, database_error)
                 if status == 200:
                     return json.loads(result)
                 if status:
@@ -952,20 +963,48 @@ def install(app, agent, connect_db, read_path=None):
     def remove_plan(market: Market, ident: str):
         return change_plan(market, ident)
 
+    def fill_operation(native, args, fallback):
+        from .native_cache import database_error
+        with connect_db() as db:
+            schema(db)
+            path = read_path(db) if read_path else None
+            if path is not None and native is not None:
+                status, raw = native(path, *args, canonical_json, database_error)
+                if status == 200:
+                    return json.loads(raw)
+                if status:
+                    fail(raw, status)
+            db.execute('BEGIN IMMEDIATE')
+            return fallback(db)
+
+    def change_link(market, ident, fill_id, body, unlink=False):
+        native = _native_link_fill if body.revision < 2**63-1 else None
+        return fill_operation(native, (market, ident, fill_id, body.revision, unlink),
+                              lambda db: link_plan_fill(db, market, ident, fill_id, body, unlink))
+
     @route('plans/{ident}/fills/{fill_id}', 'PUT', '关联已有成交与事前交易计划')
     def attach_fill(market: Market, ident: str, fill_id: str, body: PlanFillLink):
-        with transaction(connect_db, True) as db:
-            return link_plan_fill(db, market, ident, fill_id, body)
+        return change_link(market, ident, fill_id, body)
 
     @route('plans/{ident}/fills/{fill_id}', 'DELETE', '解除成交与交易计划关联')
     def detach_fill(market: Market, ident: str, fill_id: str, body: PlanFillLink):
-        with transaction(connect_db, True) as db:
-            return link_plan_fill(db, market, ident, fill_id, body, True)
+        return change_link(market, ident, fill_id, body, True)
 
     @route('fills', 'POST', '手动添加或导入截图中的成交')
     def create_fill(market: Market, body: Fill):
-        with transaction(connect_db, True) as db:
-            return fill_view(db, save_manual(db, market, body))
+        fields, payload = manual_fields(market, body)
+        ident = None
+
+        def allocate():
+            nonlocal ident
+            if ident is None:
+                ident = uuid.uuid4()
+            return ident
+
+        args = (market, dump(fields), body.account, body.broker_id, body.plan_id, body.source,
+                body.request_id, digest(payload), allocate)
+        return fill_operation(_native_manual_fill, args,
+            lambda db: fill_view(db, save_manual(db, market, body, (fields, payload), allocate)))
 
     @route('fills/{ident}', 'GET', '读取成交、事前计划版本及复盘')
     def get_fill(market: Market, ident: str):
@@ -982,10 +1021,14 @@ def install(app, agent, connect_db, read_path=None):
 
     @route('fills/{ident}/review', 'PUT', '保存逐笔或分组成交复盘')
     def review_fill(market: Market, ident: str, body: TradeReview):
-        with transaction(connect_db, True) as db:
-            return save_review(db, market, ident, body)
+        data = body.model_dump()
+        for optional in ('group_ids', 'plan_id'):
+            if optional not in body.model_fields_set:
+                data.pop(optional)
+        return fill_operation(_native_group_review, (market, ident, dump(data)),
+                              lambda db: save_review(db, market, ident, body))
 
     @route('reconcile', 'POST', '核对手工补录与券商成交并保留原引用')
     def reconcile_fills(market: Market, body: Reconcile):
-        with transaction(connect_db, True) as db:
-            return reconcile(db, market, body)
+        return fill_operation(_native_reconcile, (market, body.manual_id, body.broker_fill_id),
+                              lambda db: reconcile(db, market, body))

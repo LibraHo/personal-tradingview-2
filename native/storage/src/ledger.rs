@@ -35,7 +35,7 @@ fn stamp(raw: &str) -> Option<DateTime<Utc>> {
     (raw == t.to_rfc3339_opts(SecondsFormat::Micros, false)).then_some(t)
 }
 
-fn same_field(a: &Value, b: &Value) -> Option<bool> {
+pub(super) fn same_field(a: &Value, b: &Value) -> Option<bool> {
     if a.is_number() && b.is_number() {
         let (x, y) = (a.as_f64()?, b.as_f64()?);
         if x.abs() >= 9_007_199_254_740_992.0 || y.abs() >= 9_007_199_254_740_992.0 {
@@ -49,7 +49,7 @@ fn same_field(a: &Value, b: &Value) -> Option<bool> {
     }
 }
 
-fn candidate(manual: &Value, imported: &Value) -> Option<bool> {
+pub(super) fn candidate(manual: &Value, imported: &Value) -> Option<bool> {
     let broker = |s: &str| s == "opend" || s.starts_with("broker:");
     if broker(manual.get("source")?.as_str()?) || !broker(imported.get("source")?.as_str()?) {
         return Some(false);
@@ -74,7 +74,7 @@ fn candidate(manual: &Value, imported: &Value) -> Option<bool> {
     Some(delta.abs() < Duration::minutes(1))
 }
 
-fn fill_view(db: &Connection, mut fill: Value) -> Result<Option<Value>> {
+pub(super) fn fill_view(db: &Connection, mut fill: Value) -> Result<Option<Value>> {
     let (Some(market), Some(account), Some(code), Some(id), Some(at)) = (
         fill["market"].as_str(),
         fill["account"].as_str(),
