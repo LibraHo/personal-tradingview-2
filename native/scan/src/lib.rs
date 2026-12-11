@@ -564,6 +564,18 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(login_socket::opend_restart_check, module)?)?;
+    module.add_function(wrap_pyfunction!(login_socket::opend_login_input, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        login_socket::opend_restart_allowed,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(login_socket::opend_restart_begin, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        login_socket::opend_restart_observed,
+        module
+    )?)?;
+    #[cfg(unix)]
+    module.add_function(wrap_pyfunction!(login_socket::opend_login_request, module)?)?;
     #[cfg(unix)]
     module.add_function(wrap_pyfunction!(
         login_socket::opend_login_exchange,

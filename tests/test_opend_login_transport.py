@@ -1,5 +1,5 @@
 """Exercise the gateway against disposable Unix sockets and local activity journals."""
-from contextlib import closing, nullcontext
+from contextlib import closing
 import importlib.util
 import json
 import os
@@ -17,7 +17,7 @@ from app import opend_login_api as gateway
 
 
 def legacy():
-    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE')):
+    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')):
         return gateway
     spec = importlib.util.spec_from_file_location('app._legacy_login', Path(root)/'app/opend_login_api.py')
     module = importlib.util.module_from_spec(spec)
@@ -32,11 +32,45 @@ def observe(fn, *args):
         return exc.status_code, exc.detail, getattr(exc,'not_started',None)
 
 
-@unittest.skipUnless(gateway._native_exchange and gateway._native_restart, 'requires the Rust gateway adapter')
 class OperatorLoginWire(unittest.TestCase):
+    def test_input_matches_frozen_login_model(self):
+        source = legacy()
+        if source is gateway:
+            self.skipTest('requires frozen login model')
+        revision = 'revision_sample_01'
+        template = {'action': 'account', 'revision': revision}
+        def original(raw):
+            try:
+                model = source.LoginInput.model_validate_json(raw)
+                value = model.value.get_secret_value()
+                if len(value.encode()) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+                    raise ValueError()
+                return model.action, model.revision, value
+            except ValueError:
+                raise HTTPException(422, '登录字段或格式不正确，请勿输入换行或控制字符') from None
+        samples = [b'{}', b'null', b'{', b'[]', b'\xff',
+                   b'{"action":null,"action":"account","revision":"revision_sample_01"}',
+                   b'{"action":"account","revision":"revision_sample_01","value":NaN}',
+                   b'{"action":"account","revision":"revision_sample_01","value":"\\ud800"}']
+        fields = {
+            'action': ('account', 'password', 'sms', 'captcha', 'request_sms', 'request_captcha',
+                       'restart', 'status', None, {}, 1),
+            'revision': ('a'*15, 'a'*16, '_-'*32, 'a'*65, 'a'*16+'\n', '云'*16, None),
+            'value': (None, [], True, 0, '', '云'*170, '云'*171, 'x'*512, 'x'*513,
+                      'x\n', 'x\x7f', 'x\x80', '🔑'*128, '🔑'*129),
+            'extra': ('sample',),
+        }
+        samples.append(json.dumps(template).encode())
+        for field, values in fields.items():
+            samples.extend(json.dumps({**template,field:value}).encode() for value in values)
+        for index, sample in enumerate(samples):
+            with self.subTest(index=index):
+                raw = bytearray(sample)
+                self.assertEqual(observe(original, raw), observe(gateway.opend_login_input, raw, HTTPException))
+
     def test_disposable_socket_and_failure_classification(self):
         source = legacy()
-        def run(module, native, path, body, chunks):
+        def run(module, path, body, chunks):
             received = []
             failures = []
             path.unlink(missing_ok=True)
@@ -61,8 +95,7 @@ class OperatorLoginWire(unittest.TestCase):
                 worker = threading.Thread(target=server, args=(listener,), daemon=True)
                 worker.start()
             with patch.dict(os.environ,OPEND_LOGIN_SOCKET=str(path)):
-                with nullcontext() if native else patch.object(gateway,'_native_exchange',None):
-                    result = observe(module.exchange, body)
+                result = observe(module.exchange, body)
             if worker:
                 worker.join(3)
                 self.assertFalse(worker.is_alive())
@@ -86,13 +119,13 @@ class OperatorLoginWire(unittest.TestCase):
             path = Path(directory)/'sidecar'
             for i,(body,chunks) in enumerate(cases):
                 with self.subTest(case=i):
-                    a = run(source,False,path,body,chunks)
-                    b = run(gateway,True,path,body,chunks)
+                    a = run(source,path,body,chunks)
+                    b = run(gateway,path,body,chunks)
                     self.assertEqual(a,b)
-            self.assertEqual(run(gateway,True,path,{'action':'status'},[response])[0],
+            self.assertEqual(run(gateway,path,{'action':'status'},[response])[0],
                              ('ok',{'stage':'模拟','revision':'fixture'}))
-            self.assertEqual(run(gateway,True,path,{'action':'restart'},None)[0][::2], (409,True))
-            self.assertEqual(run(gateway,True,path,{'action':'restart'},[])[0][::2], (503,None))
+            self.assertEqual(run(gateway,path,{'action':'restart'},None)[0][::2], (409,True))
+            self.assertEqual(run(gateway,path,{'action':'restart'},[])[0][::2], (503,None))
 
     def test_read_only_restart_guard_with_older_journals(self):
         source = legacy()
@@ -100,8 +133,7 @@ class OperatorLoginWire(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def compare():
-                with patch.object(gateway,'_native_restart',None):
-                    a = observe(source.ensure_restart_safe, app, root)
+                a = observe(source.ensure_restart_safe, app, root)
                 b = observe(gateway.ensure_restart_safe, app, root)
                 self.assertEqual(a,b)
                 return b

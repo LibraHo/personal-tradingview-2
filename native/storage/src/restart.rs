@@ -8,7 +8,6 @@ pub enum Status {
     Orders,
     Strategies,
     Unknown,
-    LegacyJson,
 }
 
 fn database(path: &Path) -> rusqlite::Result<Connection> {
@@ -17,7 +16,7 @@ fn database(path: &Path) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
-fn inspect(root: &Path) -> rusqlite::Result<Status> {
+fn inspect(root: &Path, legacy: impl Fn(&[u8], bool) -> Option<bool>) -> rusqlite::Result<Status> {
     {
         let db = database(&root.join("trading.sqlite3"))?;
         let sending: bool = db.query_row(
@@ -28,14 +27,22 @@ fn inspect(root: &Path) -> rusqlite::Result<Status> {
         let mut stmt = db.prepare("SELECT data FROM protection")?;
         let mut plans = stmt.query([])?;
         while let Some(row) = plans.next()? {
-            let data = match row.get_ref(0)? {
-                rusqlite::types::ValueRef::Text(s) | rusqlite::types::ValueRef::Blob(s) => s,
+            let (data, text) = match row.get_ref(0)? {
+                rusqlite::types::ValueRef::Text(bytes) => (bytes, true),
+                rusqlite::types::ValueRef::Blob(bytes) => (bytes, false),
                 _ => return Ok(Status::Unknown),
             };
-            let Ok(serde_json::Value::Object(plan)) = serde_json::from_slice(data) else {
-                return Ok(Status::LegacyJson);
+            let waiting = match serde_json::from_slice(data) {
+                Ok(serde_json::Value::Object(plan)) => {
+                    plan.get("state").and_then(|s| s.as_str()) == Some("WAITING")
+                }
+                Ok(_) => return Ok(Status::Unknown),
+                Err(_) => match legacy(data, text) {
+                    Some(waiting) => waiting,
+                    None => return Ok(Status::Unknown),
+                },
             };
-            if plan.get("state").and_then(|s| s.as_str()) == Some("WAITING") {
+            if waiting {
                 return Ok(Status::Orders);
             }
         }
@@ -56,6 +63,6 @@ fn inspect(root: &Path) -> rusqlite::Result<Status> {
     })
 }
 
-pub fn status(root: &Path) -> Status {
-    inspect(root).unwrap_or(Status::Unknown)
+pub fn status(root: &Path, legacy: impl Fn(&[u8], bool) -> Option<bool>) -> Status {
+    inspect(root, legacy).unwrap_or(Status::Unknown)
 }
