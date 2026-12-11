@@ -964,6 +964,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ledger_imports_write_without_an_upstream_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        for (route, payload) in [
+            (
+                "positions",
+                r#"{"account":"fixture","as_of":"2026-10-16T12:00:00Z","complete":true,"rows":[{"kind":"stock","symbol":"US.SPY","code":"US.SPY","qty":4.5}]}"#,
+            ),
+            (
+                "fills",
+                r#"{"request_id":"fill","account":"fixture","kind":"option","symbol":"US.SPY","code":"US.SPY261016C500000","expiry":"2026-10-16","strike":500,"right":"C","at":"2026-10-15T12:00:00Z","qty":1,"price":3.5,"side":"SELL","manual_confirm":true}"#,
+            ),
+        ] {
+            let req = Request::post(format!("/api/review/ledger/{route}?market=US"))
+                .header("x-user", "fixture")
+                .header("host", "desk")
+                .header("origin", "http://desk")
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from_static(payload.as_bytes())))
+                .unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), 200);
+            let _ = res.collect().await.unwrap();
+        }
+        for table in [
+            "ledger_snapshot_receipts",
+            "ledger_positions",
+            "ledger_fills",
+            "ledger_requests",
+        ] {
+            let rows: i64 = db
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(rows, 1);
+        }
+    }
+
+    #[tokio::test]
     async fn ledger_reads_initialize_their_tables_without_a_worker() {
         let dir = tempfile::tempdir().unwrap();
         let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();

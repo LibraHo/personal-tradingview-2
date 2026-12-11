@@ -111,6 +111,7 @@ def check(reference):
                 comparisons += compare_ledger(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_ledger_edits(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_plans(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_imports(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review_edits(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
@@ -626,6 +627,69 @@ def compare_plans(old, new, legacy, database, trusted):
     check('POST', {**basic,'symbol':'SH.600000','details':{'strategy':'limit_up'},'request_id':'limit-up'}, 200, market='CN')
     check('POST', {**body,'symbol':'US.A260101C10'}, 422)
     check('POST', {**body,'details':{'entry':{'items':conditions},'exit':{'items':[conditions[0]]}}}, 422)
+    return count
+
+
+def compare_imports(old, new, legacy, database, trusted):
+    writer = {'Authorization':'Bearer ledger-fixture-write'}
+    account = 'offline-import'
+    stock = {'symbol':'US.SPY','code':'US.SPY','kind':'stock'}
+    option = {**stock,'kind':'option','code':'US.SPY1261016C00500000','expiry':'2026-10-16','strike':500,'right':'C'}
+    domestic = {'symbol':'SH.600000','code':'SH.10000001','kind':'option','expiry':'2026-10-16','strike':3.75,'right':'P'}
+    fill = {'side':'BUY','at':'2026-10-15T09:31:02.000045-04:00','qty':2,'price':1.25,
+            'request_id':'offline-1','source':'screenshot','account':account,'manual_confirm':True}
+    count = 0
+    def check(endpoint, body, status, market='US', agent=False):
+        nonlocal count
+        results = []
+        for client,path in ((old,legacy),(new,database)):
+            base = '/api/v1' if agent else '/api'
+            res = client.post(base+'/review/ledger/'+endpoint, params={'market':market}, json=body, headers=writer if agent else trusted)
+            assert res.status_code == status, (body, status, res.status_code, res.text[:300])
+            data = res.json()
+            with sqlite3.connect(path) as db:
+                if endpoint=='fills' and status==200:
+                    ident = data.pop('id')
+                    assert re.fullmatch('[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}',ident)
+                    raw, = db.execute('SELECT value FROM ledger_fills WHERE id=?',(ident,)).fetchone()
+                    fields = {k:v for k,v in json.loads(raw).items() if k not in ('broker_status','market','revision','id','plan_snapshot','review')}
+                    fields['plan_id'] = body.get('plan_id')
+                    raw = json.dumps(fields, ensure_ascii=False, sort_keys=True, separators=(',',':'))
+                    receipt = db.execute("SELECT fingerprint,record_id FROM ledger_requests WHERE market=? AND kind='fill' AND request_id=?",(market,body['request_id'])).fetchone()
+                    assert receipt == (hashlib.sha256(raw.encode()).hexdigest(),ident)
+                tables = ('ledger_accounts','ledger_positions','ledger_snapshot_receipts')
+                snapshot = [db.execute(f'SELECT * FROM {table} WHERE account=? ORDER BY rowid',(account,)).fetchall() for table in tables]
+            results.append((data,tuple(res.headers.get(k) for k in HEADERS),snapshot))
+        assert results[0] == results[1], (body,results)
+        count += 1
+        return results[0][0]
+    record = {**fill,**option,'broker_id':'receipt-opt'}
+    first = check('fills',record,200)
+    assert first['at']=='2026-10-15T13:31:02.000045+00:00'
+    assert first==check('fills',{**record,'at':first['at']},200,agent=True)
+    check('fills',{**record,'qty':3},409)
+    check('fills',{**record,'request_id':'other'},200)
+    check('fills',{**record,'request_id':'mismatch','qty':3},409)
+    check('fills',{**record,'manual_confirm':False},422)
+    check('fills',{**record,'code':'US.Q261016C00500000'},422)
+    check('fills',{**record,'right':'P'},422)
+    check('fills',{**record,'qty':1.5},422)
+    check('fills',{**record,'strike':None},422)
+    check('fills',{**fill,**stock,'code':'US.QQQ'},422)
+    check('fills',{**fill,**stock,'plan_id':'missing','request_id':'missing-plan'},404)
+    check('fills',{**fill,**stock,'plan_id':'','request_id':'empty-plan'},200)
+    check('fills',{**fill,**domestic,'manual_confirm':False},200,'CN')
+    check('fills',{**fill,**domestic,'code':'BJ.12345678'},422,'CN')
+    positions = {'account':account,'as_of':fill['at'],'complete':False,'rows':[{**stock,'qty':-0.5,'cost':0},{**option,'qty':-2}]}
+    check('positions',positions,200)
+    assert check('positions',{**positions,'rows':positions['rows'][::-1]},200,agent=True)['status']=='already_imported'
+    check('positions',{**positions,'rows':[positions['rows'][0]]*2},422)
+    check('positions',{**positions,'rows':[{**option,'qty':3}]},409)
+    check('positions',{**positions,'as_of':'2026-10-14T18:00:00Z'},409)
+    check('positions',{**positions,'complete':True},200)
+    check('positions',{**positions,'as_of':'2026-10-16T18:00:00Z','rows':[{**stock,'qty':0}],'source':'manual'},200)
+    check('positions',{**positions,'as_of':'2026-10-17T18:00:00Z','complete':True,'rows':[]},200)
+    check('positions',{**positions,'rows':[{**domestic,'qty':2,'cost':-1}]},200,'CN')
     return count
 
 

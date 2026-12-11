@@ -17,6 +17,8 @@ use std::path::Path;
 
 pub enum Edit {
     Plan(Option<String>),
+    ManualFill,
+    Positions,
     DeletePlan(String),
     Link {
         plan: String,
@@ -34,6 +36,8 @@ impl Edit {
             return None;
         }
         match (method, parts.as_slice()) {
+            (&Method::POST, ["fills"]) => Some(Self::ManualFill),
+            (&Method::POST, ["positions"]) => Some(Self::Positions),
             (&Method::POST, ["plans"]) => Some(Self::Plan(None)),
             (&Method::PUT, ["plans", id]) => Some(Self::Plan(Some((*id).into()))),
             (&Method::DELETE, ["plans", id]) => Some(Self::DeletePlan((*id).into())),
@@ -116,13 +120,13 @@ fn review(raw: &Map<String, Value>) -> Option<Value> {
     Some(data)
 }
 // serde_json's map orders keys like json.dumps(sort_keys=True); use the original float notation.
-fn canonical(value: &Value) -> Result<String, ()> {
+pub(super) fn canonical(value: &Value) -> Result<String, ()> {
     let raw = serde_json::value::to_raw_value(value).map_err(|_| ())?;
     let mut out = String::new();
     legacy_json::encode(&raw, &mut out, 0, Encoding::ThemeResponse).ok_or(())?;
     Ok(out)
 }
-fn outcome(result: RuleResult) -> Option<Reply> {
+pub(super) fn outcome(result: RuleResult) -> Option<Reply> {
     match result {
         RuleResult::Legacy => None,
         RuleResult::Invalid(code, msg) => Some(Reply::detail(code, msg)),
@@ -212,6 +216,11 @@ impl Edit {
         let data: Map<String, Value> = serde_json::from_slice(wire).ok()?;
         if let Self::Plan(id) = self {
             return save_plan(path, db, market, id.as_deref(), data);
+        }
+        match self {
+            Self::ManualFill => return crate::ledger_import::manual(path, db, market, data),
+            Self::Positions => return crate::ledger_import::positions(path, db, market, data),
+            _ => (),
         }
         let payload;
         let op = match self {

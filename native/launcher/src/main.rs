@@ -9,6 +9,7 @@ mod drawing_value;
 mod drawing_workspace;
 mod http_reply;
 mod ledger_edits;
+mod ledger_import;
 mod ledger_routes;
 mod legacy_json;
 mod market_forward;
