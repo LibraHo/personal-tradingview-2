@@ -1,9 +1,14 @@
+import {installSeriesListeners} from './chartListeners';
+import type {plotGeometry} from './plotGeometry';
+import {publicSeriesRow} from './seriesHistory';
 import type {IChartApi} from 'lightweight-charts';
 
 type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
-type Kernel={
+type Kernel=ReturnType<typeof plotGeometry> & {
  memory:WebAssembly.Memory;
+ series_color_fields(kind:number):number;
+ series_logical_range(id:number,from:number,to:number):number;
  series_register(id:number,count:number):number;
  series_indices(id:number):number;
  series_buffer(id:number,count:number):number;
@@ -113,6 +118,30 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
    [f.last]:()=>rows.at(-1)??null,[f.size]:()=>rows.length,[f.empty]:()=>rows.length===0,
    [f.firstIndex]:()=>rows[0]?.[f.index]??null,[f.lastIndex]:()=>rows.at(-1)?.[f.index]??null,
    [f.indices]:()=>indices??=Array.from(new Float64Array(kernel.memory.buffer,kernel.series_indices(state.id),registeredCount)),
+  };
+  const publicRow=publicSeriesRow((api.seriesType as ()=>string).call(api),kernel,dev);
+  installSeriesListeners(api,kernel,dev);
+  const original=dev?'_internal_originalTime':'Qr';
+  api.data=()=>rows.map(publicRow);
+  api.dataByIndex=(index:number,direction?:number)=>{
+   const at=position(index,direction);
+   return at===null?null:publicRow(rows[at]);
+  };
+  api.barsInLogicalRange=(range:{from:number;to:number}|null)=>{
+   if(range===null)return null;
+   const {from,to}=range;
+   if(!(from<=to))throw Error('Assertion failed: right should be >= left');
+   refresh();
+   const ptr=kernel.series_logical_range(state.id,from,to);
+   if(!ptr)return null;
+   const [barsBefore,barsAfter,left,right]=new Float64Array(kernel.memory.buffer,ptr,4);
+   return left<0?{barsBefore,barsAfter}:{barsBefore,barsAfter,from:rows[left][original],to:rows[right][original]};
+  };
+  const consumer=api[dev?'_internal__dataUpdatesConsumer':'Gg'] as Record<string,(source:Host,count:number)=>Row[]>;
+  api.pop=(count=1)=>{
+   const removed=consumer[dev?'_internal_popData':'ib'](source,count);
+   if(removed.length)(api[dev?'_private__onDataChanged':'Qg'] as (event:string)=>void).call(api,'update');
+   return removed.map(publicRow);
   };
   return api;
  }

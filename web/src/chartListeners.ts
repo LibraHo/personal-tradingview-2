@@ -1,7 +1,10 @@
 import type {IChartApi} from 'lightweight-charts';
 import type {plotGeometry} from './plotGeometry';
 
-type Kernel=ReturnType<typeof plotGeometry>;
+type Kernel=Pick<ReturnType<typeof plotGeometry>, 'memory'|'listeners_drop'|'listeners_snapshot'|'listeners_create'|
+  'listeners_add'|'listeners_selection'|'listeners_remove'|'listeners_removed'>;
+const collected=typeof FinalizationRegistry==='function'?new FinalizationRegistry<{kernel:Kernel;channel:number}>(
+  ({kernel,channel})=>kernel.listeners_drop(channel)):null;
 type Host=Record<string,any>;
 const development={
   click:'_private__clickedDelegate',double:'_private__dblClickedDelegate',move:'_private__crosshairMovedDelegate',
@@ -20,6 +23,7 @@ function delegate(kernel:Kernel,f:typeof development){
   const records=new Map<number,Entry>();
   let channel=0,sequence=0;
   function reset(){
+    collected?.unregister(handle);
     if(channel)kernel.listeners_drop(channel);
     channel=0;sequence=0;
     records.clear();
@@ -46,9 +50,12 @@ function delegate(kernel:Kernel,f:typeof development){
     for(const id of removed)records.delete(id);
     if(!records.size)reset();
   }
-  return {
+  const handle = {
     [f.subscribe](callback:unknown,linked:unknown,single:unknown){
-      if(!channel)channel=kernel.listeners_create();
+      if(!channel){
+        channel=kernel.listeners_create();
+        collected?.register(handle,{kernel,channel},handle);
+      }
       const id=++sequence;
       records.set(id,{id,receiver:{[f.cb]:callback,[f.linked]:linked,[f.once]:single===true}});
       kernel.listeners_add(channel,id);
@@ -63,6 +70,14 @@ function delegate(kernel:Kernel,f:typeof development){
     [f.has](){return records.size>0},
     [f.destroy]:reset
   };
+  return handle;
+}
+
+export function installSeriesListeners(series:Host,kernel:Kernel,dev:boolean){
+  const f=dev?development:production;
+  const key=dev?'_private__dataChangedDelegate':'Kg';
+  if(series[key]?.[f.has]()!==false)throw Error('Unexpected series subscription at startup');
+  series[key]=delegate(kernel,f);
 }
 
 export function installChartListeners(chart:IChartApi,kernel:Kernel,dev:boolean){

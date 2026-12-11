@@ -143,8 +143,16 @@ function checkSeriesRanges(charts){
   ()=>series.forEach(s=>s.setData([]))
  ];
  try{
+  let logicalRanges=0;
   for(const [step,change] of transitions.entries()){
    change();
+   for(const range of [null,...[[-Infinity,Infinity],[-31,-1],[-.9,0],[-3,14.3],[0,1],[1.1,1.5],[16.5,17],[31,32],
+       [31.2,31.2],[389,399.1],[399.1,410],[810,811],[8,7],[NaN,2]].map(([from,to])=>({from,to}))]){
+    const capture=s=>{try{return s.barsInLogicalRange(range)}catch(e){return [e.name,e.message]}};
+    const [a,b]=series.map(capture);
+    if(JSON.stringify(a)!==JSON.stringify(b))throw Error('series logical bounds '+JSON.stringify({step,range,a,b}));
+    logicalRanges++;
+   }
    for(const at of [-20,-1,0,1,1.25,17,30,31,32,63,181,300,388,389,400,410])
     for(const mode of [-1,0,1]){
      const [a,b]=series.map(s=>s.dataByIndex(at,mode));
@@ -160,7 +168,7 @@ function checkSeriesRanges(charts){
      if(JSON.stringify(a)!==JSON.stringify(b))throw Error('series bounds '+JSON.stringify({step,start,end,plots,a,b}));
     }
   }
-  return transitions.length;
+  return transitions.length+logicalRanges;
  }finally{series.forEach((s,i)=>charts[i].removeSeries(s))}
 }
 
@@ -655,6 +663,20 @@ async function checkBulkSeries(charts){
     if(snapshots[0]!==snapshots[1])throw Error('live series '+(type.type||type)+' '+[day,historical,blank]+' '+snapshots);
     count++;
    }
+   const actions=series.map((s,i)=>{
+    const trace=[];
+    const later=kind=>trace.push('later:'+kind);
+    const first=kind=>{trace.push('first:'+kind);s.unsubscribeDataChanged(first);s.subscribeDataChanged(later)};
+    s.subscribeDataChanged(first);s.subscribeDataChanged(first);
+    const row=s.data()[0],metadata=row?.customValues;
+    if(row){row.extra='isolated';trace.push(!('extra' in s.data()[0]),metadata===s.data()[0].customValues)}
+    for(const count of [0,1,1.5,2]){
+     const popped=s.pop(count);trace.push(popped,events[i].slice());
+    }
+    return trace;
+   });
+   if(JSON.stringify(actions[0])!==JSON.stringify(actions[1]))throw Error('series popup or callbacks '+(type.type||type));
+   count+=5;
    if(type==='custom'){
     for(const fail of [false,true,false]){
      const snapshots=series.map((v,i)=>{

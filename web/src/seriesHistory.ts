@@ -39,6 +39,27 @@ const colorNames=['color','borderColor','wickColor','lineColor','topColor','bott
 const prodColors:Record<string,string>={color:'R',borderColor:'Ht',wickColor:'hh',lineColor:'vt',topColor:'ah',bottomColor:'oh',
  topLineColor:'_h',bottomLineColor:'uh',topFillColor1:'dh',topFillColor2:'fh',bottomFillColor1:'ph',bottomFillColor2:'mh'};
 
+function styles(kind:string,engine:Pick<HistoryEngine,'series_color_fields'>,dev:boolean) {
+ const mask=engine.series_color_fields(types.indexOf(kind));
+ return colorNames.flatMap((name,i)=>(mask&(1<<i))?[[name,dev?'_internal_'+name:prodColors[name]]]:[]);
+}
+
+export function publicSeriesRow(kind:string,engine:Pick<HistoryEngine,'series_color_fields'>,dev:boolean) {
+ const f=dev?devFields:prodFields;
+ const style=styles(kind,engine,dev);
+ return (row:Fields)=>{
+  const time=row[f.original];
+  if(kind==='Custom')return {...row[f.data] as Fields,time};
+  const values=row[f.value] as number[];
+  const data:Fields=kind==='Candlestick'||kind==='Bar'
+   ? {open:values[0],high:values[1],low:values[2],close:values[3],time}
+   : {value:values[3],time};
+  if(row[f.custom]!==undefined)data.customValues=row[f.custom];
+  for(const [name,key] of style)if(row[key]!==undefined)data[name]=row[key];
+  return data;
+ };
+}
+
 export function installSeriesHistory<T>(layer:Fields,engine:HistoryEngine,key:(t:T)=>number,dev:boolean){
  const f=dev?devFields:prodFields;
  const colorField=(name:string)=>dev?'_internal_'+name:prodColors[name];
@@ -52,8 +73,7 @@ export function installSeriesHistory<T>(layer:Fields,engine:HistoryEngine,key:(t
  const lastTime=layer[f.last] as Map<Fields,T>;
  function rowFactory(series:Fields){
    const kind=(series[f.type] as ()=>string).call(series);
-   const mask=engine.series_color_fields(types.indexOf(kind));
-   const style=colorNames.flatMap((name,i)=>(mask&(1<<i))?[[name,colorField(name)]]:[]);
+   const style=styles(kind,engine,dev);
    const values=(series[f.values] as ()=>((r:Fields)=>number[])|undefined).call(series);
    const empty=(series[f.whitespace] as ()=>((r:Fields)=>boolean)|undefined).call(series);
    return (time:T,index:unknown,item:Fields,original:unknown)=>{

@@ -36,6 +36,7 @@ struct Series {
     segments: Vec<u32>,
     blocks: Vec<Bounds>,
     result: [f64; 2],
+    logical_range: [f64; 4],
 }
 
 impl Series {
@@ -173,6 +174,42 @@ pub extern "C" fn series_buffer(id: u32, count: usize) -> *mut f64 {
 #[no_mangle]
 pub extern "C" fn series_find(id: u32, index: f64, direction: i32) -> i32 {
     SERIES.with_borrow(|all| all.get(&id).map_or(-1, |s| s.search(index, direction)))
+}
+
+/// Logical counts include empty timeline slots. Only expose original times
+/// when both bounding rows exist and the request does not fall inside a gap.
+#[no_mangle]
+pub extern "C" fn series_logical_range(id: u32, from: f64, to: f64) -> *const f64 {
+    SERIES.with_borrow_mut(|all| {
+        let Some(s) = all.get_mut(&id) else {
+            return std::ptr::null();
+        };
+        let Some((first, last)) = s.rows.first().zip(s.rows.last()).map(|(a, b)| (a[0], b[0]))
+        else {
+            return std::ptr::null();
+        };
+        let left = s.search(from.floor(), 1);
+        let right = s.search(to.ceil(), -1);
+        let mut before = from - first;
+        let mut after = last - to;
+        let gap = left >= 0 && right >= 0 && left > right;
+        if !gap {
+            if left >= 0 && s.rows[left as usize][0] != first {
+                before = s.rows[left as usize][0] - first
+            }
+            if right >= 0 && s.rows[right as usize][0] != last {
+                after = last - s.rows[right as usize][0]
+            }
+        }
+        let bounds = left >= 0 && right >= 0 && !gap;
+        s.logical_range = [
+            before,
+            after,
+            if bounds { left as f64 } else { -1. },
+            if bounds { right as f64 } else { -1. },
+        ];
+        s.logical_range.as_ptr()
+    })
 }
 
 #[no_mangle]
