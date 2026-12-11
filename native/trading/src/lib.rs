@@ -10,7 +10,7 @@ pub mod scopes;
 pub mod session_store;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use pbkdf2::pbkdf2_hmac;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{self, ErrorKind, Write},
@@ -53,6 +53,10 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
     getrandom::fill(&mut data)
         .map_err(|_| io::Error::other("operator credential entropy unavailable"))?;
     Ok(data)
+}
+
+pub fn sha256_hex(input: &[u8]) -> String {
+    hex::encode(Sha256::digest(input))
 }
 
 pub fn uuid_hex() -> io::Result<String> {

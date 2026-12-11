@@ -933,6 +933,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn detailed_plan_retries_need_no_upstream_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        let mut id = None;
+        for _ in 0..2 {
+            let req = Request::post("/api/review/ledger/plans?market=US")
+                .header("x-user","fixture").header("host","desk").header("origin","http://desk")
+                .header("content-type","application/json").body(Full::new(Bytes::from_static(
+                    br#"{"symbol":"US.SPY","period":"5m","side":"BUY","trigger":"test","request_id":"demo","details":{"entry":{"items":[{"id":"entry","source":"EMA","period":"1d","signal":"above"}]}}}"#
+                ))).unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), 200);
+            let value: serde_json::Value =
+                serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            assert_eq!(
+                value["details"]["entry"]["items"][0]["params"]["period"],
+                20
+            );
+            assert_eq!(value["history"].as_array().unwrap().len(), 1);
+            if let Some(previous) = id.replace(value["id"].clone()) {
+                assert_eq!(previous, value["id"]);
+            }
+        }
+        let rows: i64 = db
+            .query_row("SELECT count(*) FROM ledger_requests", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    #[tokio::test]
     async fn ledger_reads_initialize_their_tables_without_a_worker() {
         let dir = tempfile::tempdir().unwrap();
         let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();

@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 pub enum Edit {
+    Plan(Option<String>),
     DeletePlan(String),
     Link {
         plan: String,
@@ -33,6 +34,8 @@ impl Edit {
             return None;
         }
         match (method, parts.as_slice()) {
+            (&Method::POST, ["plans"]) => Some(Self::Plan(None)),
+            (&Method::PUT, ["plans", id]) => Some(Self::Plan(Some((*id).into()))),
             (&Method::DELETE, ["plans", id]) => Some(Self::DeletePlan((*id).into())),
             (&Method::PUT | &Method::DELETE, ["plans", plan, "fills", fill]) => Some(Self::Link {
                 plan: (*plan).into(),
@@ -126,6 +129,71 @@ fn outcome(result: RuleResult) -> Option<Reply> {
         RuleResult::Saved(data) => Some(json_reply(&data)),
     }
 }
+fn save_plan(
+    path: &Path,
+    db: &mut Connection,
+    market: &str,
+    id: Option<&str>,
+    mut data: Map<String, Value>,
+) -> Option<rusqlite::Result<Option<Reply>>> {
+    let key = data.remove("request_id");
+    let request = match key.as_ref() {
+        None | Some(Value::Null) if id.is_some() => None,
+        Some(key) => Some(text(key, 128)?),
+        None => return None,
+    };
+    let revision = if id.is_some() {
+        let rev = revision(&data)?;
+        data.remove("revision");
+        rev
+    } else {
+        0
+    };
+    let fields = crate::plan_model::fields(&data)?;
+    if !crate::ledger_routes::symbol(fields["symbol"].as_str()?, market) {
+        return Some(Ok(Some(Reply::detail(422, "请填写当前市场的标的代码"))));
+    }
+    if market != "CN" && fields["details"]["strategy"] == "limit_up" {
+        return Some(Ok(Some(Reply::detail(422, "打板计划仅适用于 A 股"))));
+    }
+    let payload = canonical(&fields).ok()?;
+    let fingerprint = match (request, id) {
+        (None, _) => String::new(),
+        (Some(_), None) => nas_market_trading::sha256_hex(payload.as_bytes()),
+        (Some(_), Some(id)) => {
+            let mut record = fields;
+            record["revision"] = json!(revision);
+            record["id"] = json!(id);
+            nas_market_trading::sha256_hex(canonical(&record).ok()?.as_bytes())
+        }
+    };
+    let change = ledger_plans::Change {
+        market,
+        id,
+        revision,
+        request,
+        fields: &payload,
+        fingerprint: &fingerprint,
+    };
+    Some(
+        ledger::ensure_schema(db)
+            .and_then(|_| {
+                ledger_plans::save(
+                    path,
+                    change,
+                    || nas_market_trading::uuid_hex().map_err(|_| ()),
+                    || {
+                        Ok(
+                            chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+                                .to_rfc3339_opts(chrono::SecondsFormat::Micros, false),
+                        )
+                    },
+                    canonical,
+                )
+            })
+            .map(|attempt| attempt.ok().and_then(outcome)),
+    )
+}
 impl Edit {
     pub fn run(
         &self,
@@ -142,6 +210,9 @@ impl Edit {
             );
         }
         let data: Map<String, Value> = serde_json::from_slice(wire).ok()?;
+        if let Self::Plan(id) = self {
+            return save_plan(path, db, market, id.as_deref(), data);
+        }
         let payload;
         let op = match self {
             Self::Reconcile => {

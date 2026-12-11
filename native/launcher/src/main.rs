@@ -14,6 +14,7 @@ mod legacy_json;
 mod market_forward;
 mod market_stream;
 mod operator_tokens;
+mod plan_model;
 mod public_settings;
 mod review_edits;
 mod review_routes;

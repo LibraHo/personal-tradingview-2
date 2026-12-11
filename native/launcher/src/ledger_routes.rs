@@ -45,7 +45,7 @@ impl Route {
         })
     }
 }
-fn symbol(code: &str, market: &str) -> bool {
+pub(super) fn symbol(code: &str, market: &str) -> bool {
     let Some((venue, suffix)) = code.split_once('.') else {
         return false;
     };

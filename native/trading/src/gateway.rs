@@ -1,5 +1,4 @@
 //! HTTP route admission and the single-operator session for the TLS gateway.
-use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use subtle::ConstantTimeEq;
 
@@ -17,7 +16,7 @@ pub struct Sessions {
 }
 
 pub fn owner(cookie: &str) -> String {
-    hex::encode(Sha256::digest(cookie.as_bytes()))
+    crate::sha256_hex(cookie.as_bytes())
 }
 
 /// The browser receives the opaque cookie and CSRF nonce. Only the cookie hash

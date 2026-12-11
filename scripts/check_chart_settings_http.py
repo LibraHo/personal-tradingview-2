@@ -110,6 +110,7 @@ def check(reference):
                 comparisons += compare_review(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_ledger(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_ledger_edits(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_plans(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review_edits(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
@@ -540,6 +541,91 @@ def compare_ledger_edits(old,new,legacy,database,trusted):
     check('POST',api+'reconcile',{'manual_id':'missing','broker_fill_id':broker},writer,status=404)
     check('POST',desk+'reconcile',{'manual_id':manual,'opend_id':broker},trusted)
     check('DELETE',api+'plans/'+plan,None,writer,status=409)
+    return count
+
+
+def compare_plans(old, new, legacy, database, trusted):
+    clients = (old, new)
+    paths = (legacy, database)
+    writer = {'Authorization': 'Bearer ledger-fixture-write'}
+    basic = {'symbol': 'US.SPY', 'period': '5m', 'side': 'BUY', 'trigger': ' 放量突破 '}
+    conditions = []
+    for kind in ('SIXPULSE', 'SMA', 'EMA', 'BBI', 'VWAP', 'BOLL', 'RSI', 'PRICE', 'MACD', 'TREND'):
+        c = {'id': kind.lower(), 'period': '15m', 'source': kind,
+             'signal': {'MACD': 'bullish', 'SIXPULSE': 'reds'}.get(kind, 'above')}
+        if kind == 'TREND':
+            c['params'] = {'time1': 80, 'price1': 1.25, 'time2': 160, 'price2': 2}
+        if kind == 'BOLL':
+            c.update(line='mid', params={'stddev': 1.5})
+        if kind == 'SMA':
+            c.update(params={'period': 2.0}, threshold=7)
+        conditions.append(c)
+    details = {'entry': {'join': 'any', 'items': conditions}, 'exit_note': ' 出场 ',
+               'risk': {'qty': 3, 'defense_reference': {'condition': conditions[1], 'period': '1d', 'label': ' 支撑 '}},
+               'levels': {'platform_low': 1.25, 'platform_high': 4},
+               'references': [{'price': 0.01, 'period': '1m', 'bar_time': 0, 'label': '昨收'}]}
+    count = 0
+    def dumps(data):
+        return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    def check(method, body, status, ids=(None, None), market='US', agent=False):
+        nonlocal count
+        replies, records = [], []
+        for client, path, ident in zip(clients, paths, ids):
+            route = ('/api/v1' if agent else '/api') + '/review/ledger/plans'
+            if ident is not None:
+                route += '/' + ident
+            res = client.request(method, route, params={'market': market}, json=body, headers=writer if agent else trusted)
+            assert res.status_code == status, (route, status, res.status_code, res.text[:600])
+            value = res.json()
+            records.append(value)
+            if status == 200:
+                ident = value['id']
+                assert re.fullmatch('[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}', ident)
+                history = value['history']
+                assert value == {**history[-1], 'history': history}
+                with sqlite3.connect(path) as db:
+                    versions = db.execute('SELECT revision,effective,value FROM ledger_plans WHERE id=? ORDER BY revision', (ident,)).fetchall()
+                    assert len(versions) == len(history)
+                    for (revision, stamp, raw), row in zip(versions, history):
+                        assert (revision, stamp, raw) == (row['revision'], row['updated_at'], dumps(row))
+                        assert row['created_at'] == history[0]['updated_at']
+                        assert re.fullmatch(r'[0-9-]{10}T[0-9:]{8}\.[0-9]{6}\+00:00', stamp)
+                    if body.get('request_id'):
+                        receipt = db.execute('SELECT fingerprint,record_id FROM ledger_requests WHERE market=? AND kind=? AND request_id=?',
+                                             (market, 'plan' if method == 'POST' else 'plan-edit', body['request_id'].strip())).fetchone()
+                        version = history[0 if method == 'POST' else body['revision']]
+                        fields = {k:v for k,v in version.items() if k not in ('id','market','revision','updated_at','created_at')}
+                        if 'details' not in body:
+                            fields.pop('details', None)
+                        if method == 'PUT':
+                            fields.update(revision=body['revision'], id=ident)
+                        assert receipt == (hashlib.sha256(dumps(fields).encode()).hexdigest(), ident)
+                value = [{k:v for k,v in row.items() if k not in ('id','updated_at','created_at')} for row in history]
+            replies.append((value, tuple(res.headers.get(k) for k in HEADERS)))
+        assert replies[0] == replies[1], (method, body, replies)
+        count += 1
+        return records
+    body = {**basic, 'details': details, 'request_id': ' journal-plan '}
+    records = check('POST', body, 200)
+    ids = tuple(row['id'] for row in records)
+    assert check('POST', body, 200, agent=True) == records
+    check('POST', {**body, 'stop': 15}, 409)
+    edit = {**basic, 'trigger': '移动保护', 'revision': 1, 'request_id': 'edit-plan'}
+    updated = check('PUT', edit, 200, ids, agent=True)
+    assert all(row['details']['entry_note'] == edit['trigger'] for row in updated)
+    assert check('PUT', edit, 200, ids) == updated
+    assert check('POST', body, 200) == updated
+    check('PUT', {**edit,'trigger':'修订'}, 409, ids)
+    check('PUT', {**edit,'request_id':None}, 409, ids)
+    check('PUT', {**edit,'revision':2,'request_id':None,'side':'SELL'}, 422, ids)
+    check('PUT', {**edit,'revision':2,'request_id':None,'details':None}, 200, ids)
+    for key, extra in [('absent',{}),('null',{'details':None}),('defaults',{'details':{}}),
+                       ('explicit',{'details':{'tracking_period':None,'strategy':'indicator','structure_mode':'manual','risk':{'defense_reference':None}}})]:
+        check('POST', {**basic, **extra, 'request_id':key}, 200)
+    check('POST', {**basic,'details':{'strategy':'limit_up'},'request_id':'limit-up'}, 422)
+    check('POST', {**basic,'symbol':'SH.600000','details':{'strategy':'limit_up'},'request_id':'limit-up'}, 200, market='CN')
+    check('POST', {**body,'symbol':'US.A260101C10'}, 422)
+    check('POST', {**body,'details':{'entry':{'items':conditions},'exit':{'items':[conditions[0]]}}}, 422)
     return count
 
 
