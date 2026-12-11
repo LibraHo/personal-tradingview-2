@@ -15,3 +15,4 @@ native/cache/target/
 native/chart/target/
 native/indicators/target/
 native/browser/target/
+app/static/

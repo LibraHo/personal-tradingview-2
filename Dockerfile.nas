@@ -1,5 +1,13 @@
 # This NAS already has the moomoo Python SDK in its local OpenD image.
 # The default runs charts; the trade Compose overlay runs charts + TLS trading together.
+FROM node:22-alpine AS web
+WORKDIR /web
+COPY web/package*.json ./
+RUN npm ci
+COPY web/ ./
+COPY app/indicator_inputs.json app/tdx_formulas.json /app/
+RUN npm run build
+
 FROM ghcr.io/pyo3/maturin:v1.9.4 AS scan-native
 RUN --mount=type=bind,source=native/scan,target=/src/native/scan \
     --mount=type=bind,source=native/indicators,target=/src/native/indicators \
@@ -16,8 +24,9 @@ RUN python3 -m pip install --no-cache-dir --index-url https://pypi.tuna.tsinghua
     fastapi==0.115.12 'uvicorn[standard]==0.34.2' tzdata==2026.1
 COPY --from=scan-native /wheels/ /tmp/nasmarket-wheels/
 RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl \
-    && python3 -c "from nasmarket_scan_native import TradeLog, range_tests, level_tests, wick_pivots, swing_chain, stroke_anchors, ReportArchive, AnalysisRegistry, SymbolDirectory, read_history, write_history, annotate_bars, session_fields, sma, smooth, aggregate_hours, hour_bucket, chart_grid, nine_turn, aroon, setting, RuleTimeline, ScanRules, compare_series, normalize_bar, normalize_snapshots, chip_levels, ticker_rows, option_volumes, extra_indicator, macd, job_checkpoint, save_job_progress, save_job_checkpoint, job_control_state, job_command, job_queue_rows, ScanJobSession, strategy_closed, strategy_signal, StrategyDatabase, plan_slots, plan_reference, plan_series, plan_session, plan_outcome, plan_summary, VwapBatch, vwap_minutes, vwap_daily, capital_flow_points"
+    && python3 -c "from nasmarket_scan_native import drawing_workspace, TradingSessions, rsi, directional, bollinger, ledger_book, ledger_detail, review_save_entry, review_save_rule, review_days, review_rules, review_dashboard, review_mentions, opening_times, opening_bar, TradeLog, range_tests, level_tests, wick_pivots, swing_chain, stroke_anchors, ReportArchive, AnalysisRegistry, SymbolDirectory, read_history, write_history, annotate_bars, session_fields, sma, smooth, aggregate_hours, hour_bucket, chart_grid, nine_turn, aroon, setting, RuleTimeline, ScanRules, compare_series, normalize_bar, normalize_snapshots, chip_levels, ticker_rows, option_volumes, extra_indicator, macd, job_checkpoint, save_job_progress, save_job_checkpoint, job_control_state, job_command, job_queue_rows, ScanJobSession, strategy_closed, strategy_signal, StrategyDatabase, plan_slots, plan_reference, plan_series, plan_session, plan_outcome, plan_summary, VwapBatch, vwap_minutes, vwap_daily, capital_flow_points"
 ENV NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1
 COPY app/ ./app/
+COPY --from=web /web/dist ./app/static/
 EXPOSE 8000 8443
 ENTRYPOINT ["python3", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
