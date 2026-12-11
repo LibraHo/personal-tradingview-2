@@ -32,6 +32,8 @@ fn summarize(rows: &[Row]) -> Bounds {
 #[derive(Default)]
 struct Series {
     rows: Vec<Row>,
+    registered: Vec<f64>,
+    segments: Vec<u32>,
     blocks: Vec<Bounds>,
     result: [f64; 2],
 }
@@ -49,6 +51,54 @@ impl Series {
             1 => -1,
             _ => -2,
         }
+    }
+
+    // Plugins may index additional values on their own rows. Return the same
+    // groups used by the reference reducer, including its shared boundary row.
+    // The browser retains the JS values and applies the original comparisons.
+    fn segments(&mut self, start: f64, end: f64) -> *const u32 {
+        let rows = &self.rows;
+        self.segments.clear();
+        self.segments.push(0);
+        let Some((first, last)) = rows.first().zip(rows.last()) else {
+            return self.segments.as_ptr();
+        };
+        let add = |out: &mut Vec<u32>, from: f64, through: f64| {
+            let lo = rows.partition_point(|r| r[0] < from);
+            let hi = rows.partition_point(|r| !(r[0] > through));
+            if lo < hi {
+                out.extend([lo as u32, hi as u32]);
+            }
+        };
+        let s = if start.is_nan() {
+            start
+        } else {
+            start.max(first[0])
+        };
+        let e = if end.is_nan() { end } else { end.min(last[0]) };
+        let low = (s / 30.).ceil() * 30.;
+        let high = if low.is_nan() || e.is_nan() {
+            f64::NAN
+        } else {
+            low.max((e / 30.).floor() * 30.)
+        };
+        let head = if low.is_nan() || e.is_nan() {
+            f64::NAN
+        } else {
+            e.min(low)
+        };
+        add(&mut self.segments, s, head);
+        // Skip empty groups in sparse series. Public time indices are integers.
+        let mut i = rows.partition_point(|r| r[0] < low);
+        while i < rows.len() && low + 1. < high && rows[i][0] < high {
+            let next = ((rows[i][0] / 30.).floor() + 1.) * 30.;
+            let count = rows[i..].partition_point(|r| r[0] < next).max(1);
+            self.segments.extend([i as u32, (i + count) as u32]);
+            i += count;
+        }
+        add(&mut self.segments, high, e);
+        self.segments[0] = (self.segments.len() - 1) as u32;
+        self.segments.as_ptr()
     }
 
     fn extent(&mut self, start: f64, end: f64, mask: u32) -> *const f64 {
@@ -91,6 +141,25 @@ impl Series {
 
 thread_local! {static SERIES:RefCell<HashMap<u32,Series>>=RefCell::new(HashMap::new());}
 
+/// Filled indices belong to the set-data revision. Timeline updates can
+/// renumber the live browser row objects before the next set-data call.
+#[no_mangle]
+pub extern "C" fn series_register(id: u32, count: usize) -> *mut f64 {
+    SERIES.with_borrow_mut(|all| {
+        let values = &mut all.entry(id).or_default().registered;
+        values.resize(count, 0.);
+        values.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn series_indices(id: u32) -> *const f64 {
+    SERIES.with_borrow(|all| {
+        all.get(&id)
+            .map_or(std::ptr::null(), |s| s.registered.as_ptr())
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn series_buffer(id: u32, count: usize) -> *mut f64 {
     SERIES.with_borrow_mut(|all| {
@@ -104,6 +173,11 @@ pub extern "C" fn series_buffer(id: u32, count: usize) -> *mut f64 {
 #[no_mangle]
 pub extern "C" fn series_find(id: u32, index: f64, direction: i32) -> i32 {
     SERIES.with_borrow(|all| all.get(&id).map_or(-1, |s| s.search(index, direction)))
+}
+
+#[no_mangle]
+pub extern "C" fn series_segments(id: u32, start: f64, end: f64) -> *const u32 {
+    SERIES.with_borrow_mut(|all| all.entry(id).or_default().segments(start, end))
 }
 
 #[no_mangle]

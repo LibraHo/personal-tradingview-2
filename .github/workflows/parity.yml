@@ -40,6 +40,7 @@ jobs:
         run: npm ci --no-audit --no-fund && npm run build && diff -qr dist ../app/static
       - name: Build and verify the Rust chart engine
         run: |
+          cargo test --manifest-path native/chart/Cargo.toml --locked
           node web/test-rust-candles.mjs
           rustup target add wasm32-unknown-unknown
           cargo build --manifest-path native/trading/ticket-wasm/Cargo.toml --release --locked --target wasm32-unknown-unknown
@@ -50,6 +51,7 @@ jobs:
           cp native/indicators/target/wasm32-unknown-unknown/release/nas_market_indicators.wasm web/src/wasm/indicators.wasm
           cargo build --manifest-path native/chart/Cargo.toml --release --locked --target wasm32-unknown-unknown
           cp native/chart/target/wasm32-unknown-unknown/release/nas_market_chart.wasm web/src/wasm/candles.wasm
+          cargo test --manifest-path native/chart/Cargo.toml --locked
           node web/test-rust-candles.mjs
       - run: npm run build
         working-directory: web

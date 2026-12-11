@@ -4,7 +4,10 @@ type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
 type Kernel={
  memory:WebAssembly.Memory;
+ series_register(id:number,count:number):number;
+ series_indices(id:number):number;
  series_buffer(id:number,count:number):number;
+ series_segments(id:number,start:number,end:number):number;
  series_extent(id:number,start:number,end:number,mask:number):number;
  series_find(id:number,index:number,direction:number):number;
  series_drop(id:number):void;
@@ -13,11 +16,14 @@ const development={
  add:'_private__addSeriesImpl',send:'_private__sendUpdateToChart',source:'_internal__series',
  bars:'_internal_bars',rows:'_internal_rows',set:'_internal_setData',search:'_private__search',
  extent:'_internal_minMaxOnRangeCached',value:'_internal_value',index:'_internal_index',
- min:'_internal_min',max:'_internal_max',changed:'_internal_series'
+ min:'_internal_min',max:'_internal_max',changed:'_internal_series',data:'_private__data',last:'_internal_last',
+ firstIndex:'_internal_firstIndex',lastIndex:'_internal_lastIndex',size:'_internal_size',empty:'_internal_isEmpty',
+ contains:'_internal_contains',valueAt:'_internal_valueAt',lookup:'_internal_search',indices:'_internal_indices'
 };
 const production:typeof development={
  add:'Mb',send:'gb',source:'ae',bars:'Un',rows:'Bh',set:'ht',search:'Ih',extent:'Eh',
- value:'Wt',index:'$n',min:'Uh',max:'$h',changed:'Y_'
+ value:'Wt',index:'$n',min:'Uh',max:'$h',changed:'Y_',data:'qt',last:'kh',firstIndex:'Rh',lastIndex:'Qn',
+ size:'Th',empty:'Zi',contains:'ze',valueAt:'Mh',lookup:'Hn',indices:'Lh'
 };
 
 export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev:boolean){
@@ -27,13 +33,20 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  let sequence=0;
  function attach(api:Host){
   const source=api[f.source] as Host;
-  const list=(source[f.bars] as ()=>Host).call(source);
+  const previous=(source[f.bars] as ()=>Host).call(source);
+  if(source[f.data]!==previous)throw Error('Unsupported series data host');
   const state={id:++sequence,dirty:true};sources.set(source,state);
-  const set=list[f.set] as (rows:Row[])=>void;
-  const originalExtent=list[f.extent] as (start:number,end:number,plots:number[])=>unknown;
+  let rows:Row[]=[];
+  let indices:number[]|null=null;
+  let registeredCount=0;
+  function replace(next:Row[]){
+   rows=next;state.dirty=true;indices=null;registeredCount=next.length;
+   const ptr=kernel.series_register(state.id,next.length);
+   const snapshot=new Float64Array(kernel.memory.buffer,ptr,next.length);
+   for(let i=0;i<next.length;i++)snapshot[i]=next[i][f.index] as number;
+  }
   function refresh(){
    if(!state.dirty)return;
-   const rows=(list[f.rows] as ()=>Row[]).call(list);
    const p=kernel.series_buffer(state.id,rows.length);
    const data=new Float64Array(kernel.memory.buffer,p,rows.length*5);
    for(let i=0;i<rows.length;i++){
@@ -43,25 +56,63 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
    }
    state.dirty=false;
   }
-  list[f.set]=(rows:Row[])=>{set.call(list,rows);state.dirty=true};
-  list[f.search]=(index:number,mode:number)=>{
+  function position(index:number,mode=0){
    refresh();
    const direction=mode===0||mode===1||mode===-1?mode:2;
    const i=kernel.series_find(state.id,index,direction);
    if(i===-2)throw new TypeError('Unknown search mode');
    return i===-1?null:i;
-  };
-  list[f.extent]=(start:number,end:number,plots:number[])=>{
-   let mask=0;
-   for(const p of plots){
-    if(!Number.isInteger(p)||p<0||p>3)return originalExtent.call(list,start,end,plots);
-    mask|=1<<p;
+  }
+  function lookup(index:number,mode=0){
+   const i=position(index,mode);
+   return i===null?null:{...rows[i],[f.index]:rows[i][f.index]};
+  }
+  function customExtent(start:number,end:number,plots:number[]){
+   const ptr=kernel.series_segments(state.id,start,end);
+   const length=new Uint32Array(kernel.memory.buffer,ptr,1)[0];
+   const spans=new Uint32Array(kernel.memory.buffer,ptr+4,length).slice();
+   type Bounds={low:number;high:number};
+   const merge=(a:Bounds|null,b:Bounds|null):Bounds|null=>{
+    if(!a||!b)return a??b;
+    return {low:Math.min(a.low,b.low),high:Math.max(a.high,b.high)};
+   };
+   let result:Bounds|null=null;
+   for(const plot of plots){
+    let column:Bounds|null=null;
+    for(let i=0;i<spans.length;i+=2){
+     let group:Bounds|null=null;
+     for(let j=spans[i];j<spans[i+1];j++){
+      const value=(rows[j][f.value] as number[])[plot];
+      if(Number.isNaN(value))continue;
+      if(!group){group={low:value,high:value};continue}
+      if(value<group.low)group.low=value;
+      if(value>group.high)group.high=value;
+     }
+     column=merge(column,group);
+    }
+    result=merge(result,column);
    }
+   return result?{[f.min]:result.low,[f.max]:result.high}:null;
+  }
+  function extent(start:number,end:number,plots:number[]){
    refresh();
+   let mask=0;
+   for(const plot of plots){
+    if(!Number.isInteger(plot)||plot<0||plot>3)return customExtent(start,end,plots);
+    mask|=1<<plot;
+   }
    const ptr=kernel.series_extent(state.id,start,end,mask);
    if(!ptr)return null;
    const [min,max]=new Float64Array(kernel.memory.buffer,ptr,2);
    return {[f.min]:min,[f.max]:max};
+  }
+  replace((previous[f.rows] as ()=>Row[]).call(previous));
+  source[f.data]={
+   [f.rows]:()=>rows,[f.set]:replace,[f.search]:position,[f.lookup]:lookup,[f.valueAt]:(index:number)=>lookup(index),
+   [f.contains]:(index:number)=>position(index)!==null,[f.extent]:extent,
+   [f.last]:()=>rows.at(-1)??null,[f.size]:()=>rows.length,[f.empty]:()=>rows.length===0,
+   [f.firstIndex]:()=>rows[0]?.[f.index]??null,[f.lastIndex]:()=>rows.at(-1)?.[f.index]??null,
+   [f.indices]:()=>indices??=Array.from(new Float64Array(kernel.memory.buffer,kernel.series_indices(state.id),registeredCount)),
   };
   return api;
  }

@@ -164,6 +164,47 @@ function checkSeriesRanges(charts){
  }finally{series.forEach((s,i)=>charts[i].removeSeries(s))}
 }
 
+function checkSeriesStorage(charts){
+ const dev='_private__timeScale' in charts[0].timeScale();
+ const f=dev?{source:'_internal__series',bars:'_internal_bars',rows:'_internal_rows',indices:'_internal_indices',
+  value:'_internal_value',index:'_internal_index',set:'_internal_setData',search:'_internal_search',at:'_internal_valueAt',
+  first:'_internal_firstIndex',last:'_internal_lastIndex',tail:'_internal_last',size:'_internal_size',empty:'_internal_isEmpty',
+  contains:'_internal_contains',extent:'_internal_minMaxOnRangeCached',min:'_internal_min',max:'_internal_max'}:
+  {source:'ae',bars:'Un',rows:'Bh',indices:'Lh',value:'Wt',index:'$n',set:'ht',search:'Hn',at:'Mh',first:'Rh',last:'Qn',
+   tail:'kh',size:'Th',empty:'Zi',contains:'ze',extent:'Eh',min:'Uh',max:'$h'};
+ const series=charts.map(c=>c.addSeries(LineSeries));
+ function run(api){
+  const list=api[f.source][f.bars](),trace=[];
+  const encode=value=>value===undefined?'undefined':typeof value==='number'&&Number.isNaN(value)?'NaN':value;
+  for(const keys of [[],[0],[3,5,9,31,32,60,61,97],[2,2,3],[]]){
+   const rows=keys.map((k,id)=>({[f.index]:k,[f.value]:[k,k+1,k-1,k,77-id],id,custom:{label:id}}));
+   list[f.set](rows);
+   const indices=list[f.indices]();
+   trace.push([list[f.rows]()===rows,list[f.size](),list[f.empty](),list[f.tail]()===rows.at(-1),
+    list[f.first](),list[f.last](),indices.slice(),indices===list[f.indices]()]);
+   for(const index of [-1,0,1,2,3,5,30,31,32,48,60,61,97,99,NaN]){
+    const exact=list[f.at](index);
+    trace.push([index,exact?.id,exact!==null&&exact!==rows[exact.id]&&exact.custom===rows[exact.id].custom,
+     list[f.contains](index),...[-1,0,1,8].map(dir=>{try{return list[f.search](index,dir)?.id??null}catch(err){return err.name}})]);
+   }
+   for(const [start,end] of [[0,97],[30,65],[-1,-1],[48,49]])for(const plots of [[4],[12],[2,4],[]]){
+    const result=list[f.extent](start,end,plots);
+    trace.push(result?[encode(result[f.min]),encode(result[f.max])]:null);
+   }
+   // Snapshot membership stays at the last setData revision; boundary/row access is live.
+   if(rows.length)rows[0][f.index]+=1;
+   trace.push([indices.slice(),list[f.indices]()===indices,list[f.first](),list[f.rows]()[0]?.[f.index]]);
+  }
+  return trace;
+ }
+ try{
+  const [reference,current]=series.map(run);
+  for(let i=0;i<reference.length;i++)if(JSON.stringify(reference[i])!==JSON.stringify(current[i]))
+   throw Error('series storage '+i+' '+JSON.stringify([reference[i],current[i]]));
+  return reference.length;
+ }finally{series.forEach((s,i)=>charts[i].removeSeries(s))}
+}
+
 async function checkTimeBounds(charts,series){
  const scales=charts.map(c=>c.timeScale()),dev=Boolean(scales[0]._private__timeScale);
  const f=dev?['_private__timeScale','_internal_startScroll','_internal_scrollTo','_internal_endScroll',
@@ -889,7 +930,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

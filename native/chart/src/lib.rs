@@ -173,7 +173,6 @@ mod browser {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 mod projected;
 
 mod autoscale;
