@@ -90,3 +90,25 @@ pub fn opend_accounts_page<'py>(
     }
     Ok((0, String::new(), Some((cache, visible))))
 }
+
+/// The context refreshes its account list for every positions query. A zero ID
+/// selects the first authorized entry for the requested environment.
+#[pyfunction]
+pub fn opend_account_selection(
+    cache: &Bound<'_, PyList>,
+    account: &Bound<'_, PyAny>,
+    environment: &str,
+) -> PyResult<Option<(u64, String)>> {
+    let first = account.eq(0)?;
+    for row in cache.iter() {
+        if row.get_item("trd_env")?.eq(environment)?
+            && (first || row.get_item("acc_id")?.eq(account)?)
+        {
+            return Ok(Some((
+                row.get_item("acc_id")?.extract()?,
+                row.get_item("trdmarket_auth")?.get_item(0)?.extract()?,
+            )));
+        }
+    }
+    Ok(None)
+}

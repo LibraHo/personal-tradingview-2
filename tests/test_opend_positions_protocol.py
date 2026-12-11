@@ -1,0 +1,128 @@
+"""Replay account authorization followed by the public broker's position query."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from types import ModuleType
+import unittest
+from unittest.mock import Mock, patch
+
+from app import opend_accounts, opend_positions
+from app.broker_provider import BrokerRejected
+from app.opend_broker import OpenDBroker
+
+
+def replay():
+    log = ModuleType('moomoo.common.ft_logger')
+    log.logger, log.FTLog = Mock(), Mock()
+    sys.modules[log.__name__] = log
+    from moomoo import OpenSecTradeContext
+    from moomoo.common import utils
+    from moomoo.common.constant import ProtoId
+    from moomoo.common.pb import Trd_GetAccList_pb2 as accounts, Trd_GetPositionList_pb2 as positions
+
+    reference = OpenDBroker
+    if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+        spec = importlib.util.spec_from_file_location('app._positions_reference', Path(root)/'app/opend_broker.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        reference = module.OpenDBroker
+
+    ids = [2**64 - 3, 2**63 + 1]
+    authorized = accounts.Response(retType=0)
+    for i, acc_id in enumerate(ids):
+        row = authorized.s2c.accList.add(accID=acc_id, trdEnv=i)
+        row.trdMarketAuthList.extend([1, 2])
+    denied = accounts.Response(retType=-3, retMsg='拒绝'*340)
+    full = positions.Response(retType=0)
+    for i, market in enumerate([1, 2, 31, 32, 41, 51, 61, 71, 81, 91, 101, 111, 900]):
+        row = full.s2c.positionList.add(positionID=2**64 - 1 - i, positionSide=i%3-1,
+                  code='BRK.B', name='测试', qty=i+0.25, canSellQty=i-1, price=-0.0,
+                  val=float('inf') if i == 2 else i/3, plVal=float('nan') if i == 1 else -1,
+                  secMarket=market, trdMarket=market, averagePlRatio=0.12345)
+        row.jpAccType, row.strategyType, row.positionType, row.currency = i, i, i%4, i
+        if i%2:
+            row.costPrice = row.averageCostPrice = row.dilutedCostPrice = 1.23
+            row.accID = row.comboID = 2**64-1
+            row.plRatio = float('nan')
+            for field in ['td_plVal','td_trdVal','td_buyVal','td_buyQty','td_sellVal','td_sellQty',
+                          'unrealizedPL','realizedPL','payoutIfWin']:
+                setattr(row, field, i+0.123)
+    full.s2c.positionList.add()
+    error = positions.Response(retType=-91, retMsg='error'*175)
+
+    class Context(OpenSecTradeContext):
+        def __init__(self, native, account_reply, position_reply):
+            self._OpenTradeContextBase__security_firm = 'FUTUINC'
+            self._OpenTradeContextBase__trd_category = 'SECURITY'
+            self._OpenTradeContextBase__trd_mkt = 'US'
+            self._OpenTradeContextBase__need_general_sec_acc = True
+            self._OpenTradeContextBase__last_acc_list = []
+            self.native = native
+            self.replies = {ProtoId.Trd_GetAccList:account_reply, ProtoId.Trd_GetPositionList:position_reply}
+            self.frames = []
+
+        def get_sync_conn_id(self): return 12
+        def get_login_user_id(self): return 24
+        def close(self, *args): pass
+
+        def _get_sync_query_processor(self, pack, unpack):
+            assert (pack in (opend_accounts._pack, opend_positions._pack)) == self.native
+            def query(**kwargs):
+                status, detail, frame, proto, serial = pack(**kwargs)
+                self.frames.append((proto, serial, frame))
+                return (status, detail, None) if status else unpack(self.replies[proto])
+            return query
+
+    def run(native, env, acc, accs, reply):
+        ctx = Context(native, accs, reply)
+        broker = (OpenDBroker if native else reference)()
+        broker.ctx = ctx
+        with patch.object(opend_accounts, 'supported', wraps=opend_accounts.supported) as supported:
+            if not native:
+                supported.side_effect = None
+                supported.return_value = False
+            try:
+                result = ('ok', broker.positions(str(acc), env))
+            except BrokerRejected as error:
+                result = ('error', str(error))
+        return json.dumps([result,ctx._OpenTradeContextBase__last_acc_list],ensure_ascii=False,allow_nan=False), ctx.frames
+
+    comparisons = 0
+    with patch.object(utils, 'get_unique_id32', return_value=55):
+        for wire in [utils.ProtoFMT.Json, utils.ProtoFMT.Protobuf]:
+            for encrypted in [False, True]:
+                with (patch.object(utils.SysConfig, 'get_proto_fmt', return_value=wire),
+                      patch.object(utils.FutuConnMng, 'is_conn_encrypt', return_value=encrypted),
+                      patch.object(utils.FutuConnMng, 'encrypt_conn_data', side_effect=lambda _, b:(0,'',b[::-1]))):
+                    for env, acc, ledger in [('REAL',ids[1],authorized), ('SIMULATE',ids[0],authorized),
+                              ('REAL',0,authorized), ('SIMULATE',ids[1],authorized), ('OTHER',0,authorized),
+                              ('REAL',0,accounts.Response(retType=0)), ('SIMULATE',0,accounts.Response(retType=0)),
+                              ('REAL',ids[1],denied), ('REAL',2**66,authorized), ('REAL',-1,authorized)]:
+                        for reply in [full,positions.Response(retType=0),error]:
+                            args = (env,acc,ledger,reply)
+                            old, new = run(False,*args), run(True,*args)
+                            assert new == old, (env,acc,wire,encrypted,new,old)
+                            comparisons += 1
+    return comparisons
+
+
+class PositionsProtocolTests(unittest.TestCase):
+    def test_missing_and_damaged_page(self):
+        self.assertEqual(opend_positions.opend_positions_page(b''), (-1,'',None))
+        self.assertEqual(opend_positions.opend_positions_page(bytes([8,0])), (0,'',[]))
+        with self.assertRaises(ValueError):
+            opend_positions.opend_positions_page(bytes([8]))
+
+    @unittest.skipUnless(importlib.util.find_spec('moomoo'), 'requires pinned SDK')
+    def test_read_and_account_selection_against_sdk(self):
+        env = {**os.environ, 'PYTHONPATH':os.pathsep.join(sys.path)}
+        proc = subprocess.run([sys.executable,__file__,'replay'], env=env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertIn('120 position replays',proc.stdout)
+
+
+if __name__ == '__main__' and 'replay' in sys.argv:
+    print(replay(), 'position replays')

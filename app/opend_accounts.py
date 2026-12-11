@@ -5,12 +5,12 @@ from .broker_provider import BrokerRejected
 from .opend_wire import pack_quote
 
 
-def supported(ctx):
+def supported(ctx, method='get_acc_list'):
     if getattr(ctx, '_OpenTradeContextBase__trd_mkt', None) != 'US':
         return False
     from moomoo import OpenSecTradeContext
     return (isinstance(ctx, OpenSecTradeContext)
-            and getattr(ctx.get_acc_list, '__func__', None) is OpenSecTradeContext.get_acc_list)
+            and getattr(getattr(ctx, method, None), '__func__', None) is getattr(OpenSecTradeContext, method))
 
 
 def _pack(user_id, conn_id, trd_category, need_general_sec_acc):
@@ -21,7 +21,7 @@ def _pack(user_id, conn_id, trd_category, need_general_sec_acc):
     return pack_quote(body, Request, ProtoId.Trd_GetAccList, conn_id)
 
 
-def accounts(ctx):
+def _refresh(ctx):
     def unpack(response):
         return opend_accounts_page(response.SerializePartialToString(),
                                    ctx._OpenTradeContextBase__security_firm)
@@ -34,4 +34,23 @@ def accounts(ctx):
         raise BrokerRejected(str(detail)[:600])
     cache, rows = result
     ctx._OpenTradeContextBase__last_acc_list = cache
-    return rows
+    return cache, rows
+
+
+def accounts(ctx):
+    return _refresh(ctx)[1]
+
+
+def select(ctx, account, environment):
+    from moomoo.common.constant import get_string_by_securityFirm
+    from nasmarket_scan_native import opend_account_selection
+    cache, _ = _refresh(ctx)
+    match = opend_account_selection(cache, account, environment)
+    if match is not None:
+        return match
+    if account:
+        raise BrokerRejected(f'ERROR. Nonexisting acc_id {account}!'[:600])
+    kind = 'real' if environment == 'REAL' else 'paper'
+    firm = get_string_by_securityFirm(ctx._OpenTradeContextBase__security_firm)
+    raise BrokerRejected((f'No available {kind} accounts with US market authority in {firm}, please check '
+                          f"the input parameters 'security_firm' and 'filter_trdmarket' of {type(ctx).__name__}.")[:600])
