@@ -1,6 +1,6 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useState} from 'react';
 
-import {checkedTicket,ticketBody,ticketCents as cents,optionStopValid} from './tradeTicket';
+import {checkedTicket,ticketBody,ticketCents as cents,optionStopValid,OptionQuery,optionPanelRequests} from './tradeTicket';
 
 type Row=Record<string,any>;
 export const isOptionCode=(code:string)=>/^US\.[A-Z][A-Z0-9.]{0,11}\d{6}[CP]\d{1,10}$/.test(code);
@@ -10,14 +10,21 @@ const ratios=[['1/4','1/4 仓'],['1/3','1/3 仓'],['1/2','半仓'],['1','全仓'
 export default function OptionsPanel({api,underlying,positions,quantities,canTrade,busy,quick,onOrder,onSaveQuantities,onSelectionChange,account,env}:
  {api:(path:string)=>Promise<any>;underlying:string;positions:Row[];quantities:number[];canTrade:boolean;busy:boolean;quick:boolean;
  onOrder:(body:Row)=>void;onSaveQuantities:(values:number[])=>Promise<void>;onSelectionChange:()=>void;account:string;env:string}){
- const [stock,setStock]=useState(underlying),[dates,setDates]=useState<string[]>([]),[expiry,setExpiry]=useState('');
- const [contracts,setContracts]=useState<Row[]>([]),[direction,setDirection]=useState('CALL'),[code,setCode]=useState('');
- const [quote,setQuote]=useState<Row|null>(null),[limit,setLimit]=useState(''),[qty,setQty]=useState(1),[side,setSide]=useState('BUY');
- const [loading,setLoading]=useState(false),[error,setError]=useState(''),[editing,setEditing]=useState(false),[draft,setDraft]=useState('');
- const [catalogLoading,setCatalogLoading]=useState(false);
- const [fraction,setFraction]=useState(''),[sizing,setSizing]=useState<Row|null>(null),[sizingLoading,setSizingLoading]=useState(false),[nearest,setNearest]=useState<Row|null>(null);
- const [stopPrice,setStopPrice]=useState(''),[stopMode,setStopMode]=useState('STOP_LIMIT'),[tolerance,setTolerance]=useState('0.05');
- const sequence=useRef(0),chainSequence=useRef(0),stockSequence=useRef(0),sizeSequence=useRef(0);
+ const [requests]=useState(optionPanelRequests);
+ const [form,setForm]=useState(()=>({
+  dates:[] as string[], expiry:'', contracts:[] as Row[], direction:'CALL', code:'', quote:null as Row|null,
+  limit:'',qty:1,fraction:'',sizing:null as Row|null,nearest:null as Row|null,stopPrice:'',
+  loading:false,catalogLoading:false,sizingLoading:false,error:'',
+ }));
+ const {dates,expiry,contracts,direction,code,quote,limit,qty,fraction,sizing,nearest,stopPrice,
+  loading,catalogLoading,sizingLoading,error}=form;
+ const patch=(values:Partial<typeof form>)=>{if(Object.keys(values).length)setForm(old=>({...old,...values}))};
+ const [stock,setStock]=useState(underlying),[side,setSide]=useState('BUY');
+ const [editing,setEditing]=useState(false),[draft,setDraft]=useState('');
+ const [stopMode,setStopMode]=useState('STOP_LIMIT'),[tolerance,setTolerance]=useState('0.05');
+ const setLimit=(limit:string)=>patch({limit}),setQty=(qty:number)=>patch({qty}),setError=(error:string)=>patch({error});
+ const setFraction=(fraction:string)=>patch({fraction}),setDirection=(direction:string)=>patch({direction});
+ const setStopPrice=(stopPrice:string)=>patch({stopPrice});
  const holdings=positions.filter(p=>isOptionCode(p.code));
  const position=holdings.find(p=>p.code===code),available=Math.floor(Number(position?.can_sell_qty)||0);
  const validQuote=quote?.code===code&&quote?.stock_type==='OPTION',multiplier=validQuote?Number(quote.option_contract_multiplier):0;
@@ -25,44 +32,63 @@ export default function OptionsPanel({api,underlying,positions,quantities,canTra
  const stopRequested=stopPrice.trim()!=='';
  const stopLimit=cents(Number(stopPrice)-Number(tolerance)),stopValid=optionStopValid(Number(stopPrice),Number(tolerance),stopMode==='STOP');
  const invalidate=()=>{onSelectionChange()};
- const clear=()=>{sequence.current++;chainSequence.current++;stockSequence.current++;sizeSequence.current++;setDates([]);setExpiry('');setContracts([]);setCode('');setQuote(null);setLimit('');setStopPrice('');setFraction('');setSizing(null);setNearest(null);setError('');setLoading(false);setCatalogLoading(false);setSizingLoading(false)};
+ const clear=()=>patch(requests.reset());
  useEffect(()=>{setStock(underlying);clear()},[underlying]);
- useEffect(()=>()=>{sequence.current++;chainSequence.current++;stockSequence.current++;sizeSequence.current++},[]);
+ useEffect(()=>()=>{requests.reset(true)},[requests]);
  const ticker=stock.trim().toUpperCase();
  const stockCode=ticker.startsWith('US.')?ticker:'US.'+ticker;
  const selecting=loading||catalogLoading;
+ const begin=(kind:OptionQuery,fields:Row)=>{
+  const effect=requests.begin(kind,fields);patch(effect.patch);return effect.value;
+ };
+ const finish=(kind:OptionQuery,token:number,success:boolean,fields:Row)=>{
+  const effect=requests.finish(kind,token,success,fields);patch(effect.patch);return effect.value;
+ };
+ const failed=(kind:OptionQuery,token:number,error:unknown)=>finish(kind,token,false,{message:String(error instanceof Error?error.message:error)});
  const choose=async(value:string,fill=false)=>{
-  invalidate();const token=++sequence.current;setCode(value);setQuote(null);setLimit('');setStopPrice('');setError('');
-  if(!value){setLoading(false);return}setLoading(true);
-  try{const q=await api('quote?code='+encodeURIComponent(value));if(token===sequence.current){setQuote(q);if(fill){const price=Number(side==='BUY'?q.ask_price:q.bid_price);if(price>0)setLimit(price.toFixed(2))}}}
-  catch(e){if(token===sequence.current)setError(String(e instanceof Error?e.message:e))}
-  finally{if(token===sequence.current)setLoading(false)}
+  invalidate();
+  const kind=OptionQuery.Quote,token=begin(kind,{value});
+  if(!token)return;
+  try{
+   const reply=await api('quote?code='+encodeURIComponent(value));
+   finish(kind,token,true,{reply,fill,side});
+  }catch(e){failed(kind,token,e)}
  };
  const loadDates=async()=>{
-  const token=++stockSequence.current;chainSequence.current++;void choose('');setDates([]);setExpiry('');setContracts([]);setNearest(null);setError('');
-  setCatalogLoading(true);
-  try{const r=await api('options?code='+encodeURIComponent(stockCode));if(token===stockSequence.current){setDates(r.expirations);if(!r.expirations.length)setError(stockCode+' 暂无可选到期日')}}
-  catch(e){if(token===stockSequence.current)setError(String(e instanceof Error?e.message:e))}
-  finally{if(token===stockSequence.current)setCatalogLoading(false)}
+  invalidate();
+  const kind=OptionQuery.Dates,token=begin(kind,{});
+  try{
+   const reply=await api('options?code='+encodeURIComponent(stockCode));
+   finish(kind,token,true,{reply,hasDates:!!reply?.expirations?.length,emptyMessage:stockCode+' 暂无可选到期日'});
+  }catch(e){failed(kind,token,e)}
  };
  const loadChain=async(date:string)=>{
-  const token=++chainSequence.current;setExpiry(date);setContracts([]);setNearest(null);void choose('');if(!date)return;
-  setCatalogLoading(true);
-  try{const r=await api('options?'+new URLSearchParams({code:stockCode,expiry:date}));if(token===chainSequence.current)setContracts(r.contracts)}
-  catch(e){if(token===chainSequence.current)setError(String(e instanceof Error?e.message:e))}
-  finally{if(token===chainSequence.current)setCatalogLoading(false)}
+  invalidate();
+  const kind=OptionQuery.Chain,token=begin(kind,{value:date});
+  if(!token)return;
+  try{
+   const reply=await api('options?'+new URLSearchParams({code:stockCode,expiry:date}));
+   finish(kind,token,true,{reply});
+  }catch(e){failed(kind,token,e)}
  };
  const chooseNearest=async(type:string)=>{
-  const token=++chainSequence.current;invalidate();setDirection(type);setLoading(true);setError('');
-  try{const r=await api('options/nearest?'+new URLSearchParams({code:stockCode,expiry,direction:type}));if(token!==chainSequence.current)return;setNearest(r);await choose(r.contract.code,true)}
-  catch(e){if(token===chainSequence.current){setError(String(e instanceof Error?e.message:e));setLoading(false)}}
+  invalidate();
+  const kind=OptionQuery.Nearest,token=begin(kind,{value:type});
+  try{
+   const reply=await api('options/nearest?'+new URLSearchParams({code:stockCode,expiry,direction:type}));
+   if(finish(kind,token,true,{reply}))await choose(reply.contract.code,true);
+  }catch(e){failed(kind,token,e)}
  };
  useEffect(()=>{
-  const token=++sizeSequence.current;setSizing(null);setSizingLoading(false);
-  if(!fraction||!account||!validQuote||!(Number(limit)>0))return;
-  setSizingLoading(true);let cancelled=false;
-  const timer=setTimeout(async()=>{try{const r=await api('options/size?'+new URLSearchParams({acc_id:account,env,code,side,fraction,price:limit}));if(!cancelled&&token===sizeSequence.current){setSizing(r);setQty(r.qty);setError('')}}catch(e){if(!cancelled&&token===sizeSequence.current){setQty(0);setError(String(e instanceof Error?e.message:e))}}finally{if(!cancelled&&token===sizeSequence.current)setSizingLoading(false)}},250);
-  return()=>{cancelled=true;clearTimeout(timer)};
+  const kind=OptionQuery.Size,token=begin(kind,{fraction,account,validQuote,limit});
+  if(!token)return;
+  const timer=setTimeout(async()=>{
+   try{
+    const reply=await api('options/size?'+new URLSearchParams({acc_id:account,env,code,side,fraction,price:limit}));
+    finish(kind,token,true,{reply});
+   }catch(e){failed(kind,token,e)}
+  },250);
+  return()=>{requests.cancelSize(token);clearTimeout(timer)};
  },[fraction,account,env,code,side,limit,validQuote]);
  const send=(action:string,count:number,close=false)=>{
   const result=checkedTicket('option_ticket',{code,side:action,qty:count,limit,close,stopRequested,stopMode,tolerance,stopPrice,env});

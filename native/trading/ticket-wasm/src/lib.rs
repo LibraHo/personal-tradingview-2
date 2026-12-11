@@ -1,5 +1,7 @@
 //! Build browser preview requests. Only the caller can send the returned object.
 //! The host supplies ECMAScript property access, Number and toFixed intrinsics.
+mod option_panel;
+
 #[link(wasm_import_module = "ticket")]
 extern "C" {
     fn get_number(p: *const u8, n: usize) -> f64;
@@ -10,6 +12,7 @@ extern "C" {
     fn set_number(k: *const u8, n: usize, v: f64);
     fn set_true(k: *const u8, n: usize);
     fn fixed_number(value: f64, digits: u32) -> f64;
+    fn set_fixed(key: *const u8, len: usize, value: f64, digits: u32);
     fn reject(p: *const u8, n: usize);
 }
 
@@ -33,6 +36,9 @@ fn number(k: &str, v: f64) {
 }
 fn flag(k: &str) {
     unsafe { set_true(k.as_ptr(), k.len()) }
+}
+fn fixed_text(key: &str, value: f64, digits: u32) {
+    unsafe { set_fixed(key.as_ptr(), key.len(), value, digits) }
 }
 fn fail(message: &str) {
     unsafe { reject(message.as_ptr(), message.len()) }
@@ -183,6 +189,17 @@ pub extern "C" fn option_stop_valid(price: f64, tolerance: f64, market: bool) ->
 
 #[no_mangle]
 pub extern "C" fn option_ticket() {
+    text("action", "PLACE");
+    copy("code", "code");
+    copy("side", "side");
+    copy("qty", "qty");
+    number("price", num("limit"));
+    text("order_type", "NORMAL");
+    text("session", "RTH");
+    text("time_in_force", "DAY");
+    if yes("close") {
+        flag("close_position");
+    }
     if eq("side", "BUY") && yes("stopRequested") {
         let trigger = num("stopPrice");
         let tolerance = num("tolerance");
@@ -198,21 +215,15 @@ pub extern "C" fn option_ticket() {
         number("protection.tolerance", tolerance);
         number("protection.trigger_price", trigger);
     }
-    limit_order();
-    copy("side", "side");
-    number("qty", num("qty"));
-    number("price", num("limit"));
-    if yes("close") {
-        flag("close_position");
-    }
 }
 
 #[no_mangle]
 pub extern "C" fn option_holding_stop() {
-    limit_order();
+    text("action", "PLACE");
+    copy("code", "code");
     text("side", "SELL");
+    copy("qty", "qty");
     copy("order_type", "stopMode");
-    number("qty", num("qty"));
     let trigger = num("stopPrice");
     number("aux_price", trigger);
     number(
@@ -223,4 +234,6 @@ pub extern "C" fn option_holding_stop() {
             0.0
         },
     );
+    text("session", "RTH");
+    text("time_in_force", "DAY");
 }
