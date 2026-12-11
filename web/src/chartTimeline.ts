@@ -1,8 +1,9 @@
+import {installTimeCoordinates} from './timeCoordinates';
 import type {IChartApi,Time} from 'lightweight-charts';
 import {registerTimeline} from './chartViewport';
 
 type TimePoint<T>={time:T;originalTime:Time};
-type IndexEngine={
+type IndexEngine=Parameters<typeof installTimeCoordinates>[1] & {
  memory:WebAssembly.Memory;
  timeline_resize(size:number):number;
  timeline_find(key:number,nearest:boolean):number;
@@ -18,6 +19,7 @@ export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,key
  const update=host?.[fields.update];
  if(typeof update!=='function'||typeof host[fields.find]!=='function')throw Error('Unsupported chart timeline host');
  const engine=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as IndexEngine;
+ installTimeCoordinates(host,engine,dev);
  let points:TimePoint<T>[]=[];
  host[fields.update]=(next:TimePoint<T>[],changed:number)=>{
   const start=Number.isInteger(changed)&&changed>=0&&changed<=points.length&&changed<=next.length?changed:0;

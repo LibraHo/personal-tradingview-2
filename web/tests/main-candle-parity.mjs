@@ -71,6 +71,10 @@ async function checkTimeline(module,geometry){
    charts.forEach((_,i)=>change(i));
    scales.forEach(s=>s.setVisibleLogicalRange({from:-2,to:10}));
    await new Promise(resolve=>requestAnimationFrame(resolve));
+   for(const index of [-10.5,-4,-1,0,1.25,2,7,9,10,12,1000000000]){
+    const [a,b]=scales.map(scale=>scale.logicalToCoordinate(index));
+    if(!Object.is(a,b))throw Error('timeline coordinate '+name+' '+JSON.stringify({index,a,b}));
+   }
    for(const time of probes)for(const nearest of [undefined,false,true]){
     const a=scales[0].timeToIndex(time,nearest),b=scales[1].timeToIndex(time,nearest);
     if(a!==b)throw Error('timeline '+name+' '+JSON.stringify({time,nearest,a,b}));

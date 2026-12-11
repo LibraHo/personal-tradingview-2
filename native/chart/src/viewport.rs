@@ -6,10 +6,39 @@ pub extern "C" fn bar_x(width: f64, spacing: f64, right: f64, index: f64) -> f64
 }
 
 #[no_mangle]
+pub extern "C" fn float_index_at_x(width: f64, spacing: f64, right: f64, x: f64) -> f64 {
+    let scaled = (right - (width - 1.0 - x) / spacing) * 1_000_000.0;
+    let lower = scaled.floor();
+    let rounded = if scaled - lower >= 0.5 {
+        lower + 1.0
+    } else {
+        lower
+    };
+    rounded.copysign(scaled) / 1_000_000.0
+}
+
+#[no_mangle]
 pub extern "C" fn index_at_x(width: f64, spacing: f64, right: f64, x: f64) -> f64 {
-    let index = right - (width - 1.0 - x) / spacing;
-    // The host rounds its fractional index to six decimals before hit testing.
-    (((index * 1_000_000.0 + 0.5).floor()) / 1_000_000.0).ceil()
+    float_index_at_x(width, spacing, right, x).ceil()
+}
+
+thread_local! { static INDICES: std::cell::RefCell<Vec<f64>> = const {std::cell::RefCell::new(Vec::new())}; }
+
+#[no_mangle]
+pub extern "C" fn index_buffer(count: usize) -> *mut f64 {
+    INDICES.with_borrow_mut(|values| {
+        values.resize(count, 0.0);
+        values.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn project_indices(width: f64, spacing: f64, right: f64) {
+    INDICES.with_borrow_mut(|values| {
+        for index in values {
+            *index = bar_x(width, spacing, right, *index);
+        }
+    })
 }
 
 #[no_mangle]
