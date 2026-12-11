@@ -171,3 +171,61 @@ pub extern "C" fn axis_endpoint(
     let scale = ((height - start + padding) / ((height - current).max(0.0) + padding)).max(0.1);
     center + (endpoint - center) * scale
 }
+
+/// Bar spacing and offsets have separate limits when either edge is pinned.
+#[no_mangle]
+pub extern "C" fn time_spacing_limit(
+    width: f64,
+    count: u32,
+    bound: f64,
+    lower: bool,
+    fixed: bool,
+) -> f64 {
+    if lower {
+        if fixed && count > 0 {
+            width / f64::from(count)
+        } else {
+            bound
+        }
+    } else if bound > 0.0 {
+        bound
+    } else {
+        width * 0.5
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn time_offset_limit(
+    width: f64,
+    spacing: f64,
+    count: u32,
+    base: f64,
+    lower: bool,
+    fixed: bool,
+) -> f64 {
+    let minimum = f64::from(count.min(2));
+    if lower {
+        let estimate = if fixed { width / spacing } else { minimum };
+        0.0 - base - 1.0 + estimate
+    } else if fixed {
+        0.0
+    } else {
+        width / spacing - minimum
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn time_scroll_offset(start: f64, x: f64, spacing: f64, offset: f64) -> f64 {
+    offset + (start - x) / spacing
+}
+
+#[no_mangle]
+pub extern "C" fn time_axis_drag_spacing(width: f64, start: f64, x: f64, original: f64) -> f64 {
+    let anchor = (width - start).clamp(0.0, width);
+    let current = (width - x).clamp(0.0, width);
+    if anchor == 0.0 || current == 0.0 {
+        f64::NAN
+    } else {
+        original * current / anchor
+    }
+}

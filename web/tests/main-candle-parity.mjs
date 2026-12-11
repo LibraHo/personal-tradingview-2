@@ -83,6 +83,43 @@ function checkSeriesRanges(charts){
  }finally{series.forEach((s,i)=>charts[i].removeSeries(s))}
 }
 
+async function checkTimeBounds(charts,series){
+ const scales=charts.map(c=>c.timeScale()),dev=Boolean(scales[0]._private__timeScale);
+ const f=dev?['_private__timeScale','_internal_startScroll','_internal_scrollTo','_internal_endScroll',
+  '_internal_startScale','_internal_scaleTo','_internal_endScale']:
+  ['ia','f_','p_','v_','u_','c_','d_'];
+ const hosts=scales.map(s=>s[f[0]]);
+ const rows=Array.from({length:83},(_,i)=>({time:1700000000+i*60,value:1+i%7}));
+ const verify=(tag)=>{
+  const sample=s=>[s.scrollPosition(),s.options().barSpacing,s.getVisibleLogicalRange(),s.logicalToCoordinate(0),s.coordinateToLogical(71)];
+  if(JSON.stringify(sample(scales[0]))!==JSON.stringify(sample(scales[1])))throw Error('time-axis edge '+tag);
+ };
+ let count=0;
+ for(const size of [0,1,83])for(const [left,right,max] of [[false,false,0],[true,false,11],[false,true,0],[true,true,0]]){
+  series.forEach(s=>s.setData(rows.slice(0,size)));
+  scales.forEach(s=>s.applyOptions({fixLeftEdge:left,fixRightEdge:right,minBarSpacing:.75,maxBarSpacing:max,barSpacing:7.5}));
+  await new Promise(r=>requestAnimationFrame(r));
+  for(const spacing of [.01,3.125,10000]){
+   scales.forEach(s=>s.applyOptions({barSpacing:spacing}));
+   for(const target of [-10000,3.75,10000]){
+    scales.forEach(s=>s.scrollToPosition(target,false));
+    verify('scroll '+[size,left,right,max,spacing,target]);
+   }
+  }
+  for(const [start,move,end] of [[1,2,3],[4,5,6]]){
+   hosts.forEach(s=>s[f[start]](123.75));
+   for(const x of [-121,0,47.125,360,1000]){
+    hosts.forEach(s=>s[f[move]](x));
+    verify('drag '+[size,left,right,start,x]);
+   }
+   hosts.forEach(s=>s[f[end]]());
+  }
+  count++;
+ }
+ scales.forEach(s=>s.applyOptions({fixLeftEdge:false,fixRightEdge:false,minBarSpacing:.5,maxBarSpacing:0}));
+ return count;
+}
+
 async function checkTimeline(module,geometry){
  const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const options={width:512,height:160,layout:{attributionLogo:false}};
@@ -124,7 +161,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+checkSeriesRanges(charts);
+  return steps.length+await checkTimeBounds(charts,main)+checkSeriesRanges(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
