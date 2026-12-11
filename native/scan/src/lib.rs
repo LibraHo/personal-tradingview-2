@@ -23,6 +23,7 @@ mod monitor_clock;
 mod notifications;
 mod opend_chips;
 mod opend_history;
+mod opend_push;
 mod opend_quotes;
 mod opend_streams;
 mod opening_range;
@@ -406,6 +407,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(opend_history::opend_history_page, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_push::opend_kline_update, module)?)?;
     module.add_function(wrap_pyfunction!(order_commit::trade_commit, module)?)?;
     module.add_function(wrap_pyfunction!(order_commit::trade_reconcile, module)?)?;
     module.add_function(wrap_pyfunction!(order_preview::trade_preview, module)?)?;

@@ -1,4 +1,5 @@
 //! Qot_RequestHistoryKL (3103), projected onto the OHLCV fields used by NAS Market.
+use super::kline::WireBar;
 use super::snapshot::{Header, Security};
 use prost::Message;
 
@@ -64,27 +65,6 @@ impl Query {
             header: firm.map(|value| Header { firm: Some(value) }),
         }
     }
-}
-#[derive(Clone, PartialEq, Message)]
-struct WireBar {
-    #[prost(string, tag = "1")]
-    time: String,
-    #[prost(bool, tag = "2")]
-    blank: bool,
-    #[prost(double, optional, tag = "3")]
-    high: Option<f64>,
-    #[prost(double, optional, tag = "4")]
-    open: Option<f64>,
-    #[prost(double, optional, tag = "5")]
-    low: Option<f64>,
-    #[prost(double, optional, tag = "6")]
-    close: Option<f64>,
-    #[prost(int64, optional, tag = "8")]
-    volume: Option<i64>,
-    #[prost(double, optional, tag = "9")]
-    turnover: Option<f64>,
-    #[prost(double, optional, tag = "14")]
-    fractional_volume: Option<f64>,
 }
 #[derive(Clone, PartialEq, Message)]
 struct Results {

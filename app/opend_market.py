@@ -16,10 +16,10 @@ from .opend_chips import ChipPages, request_page
 from .market_data import QuotePermissionError, normalize_bar
 from .stock_search import search_directory
 
-_native_kline = _native_subscribe = _native_release = _native_snapshot_page = _native_snapshot_cache = None
+_native_update = _native_kline = _native_subscribe = _native_release = _native_snapshot_page = _native_snapshot_cache = None
 if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
     try:
-        from nasmarket_scan_native import (opend_kline as _native_kline, opend_release as _native_release,
+        from nasmarket_scan_native import (opend_kline_update as _native_update, opend_kline as _native_kline, opend_release as _native_release,
                                            opend_subscribe as _native_subscribe, opend_snapshot_page as _native_snapshot_page,
                                            opend_snapshot_cache as _native_snapshot_cache)
     except ImportError:
@@ -149,6 +149,9 @@ class OpenDMarket:
         bridge = self
         class Handler(CurKlineHandlerBase):
             def on_recv_rsp(self, rsp_pb):
+                if (_native_update is not None and
+                        getattr(getattr(rsp_pb, 'DESCRIPTOR', None), 'full_name', '') == 'Qot_UpdateKL.Response'):
+                    return bridge._receive_update(rsp_pb)
                 ret, data = super().on_recv_rsp(rsp_pb)
                 if ret == RET_OK:
                     for (symbol, kind), frame in data.groupby(['code', 'k_type']):
@@ -174,6 +177,24 @@ class OpenDMarket:
         self.ctx.set_handler(Handler())
         self.last_error = None
         return self.ctx
+
+    def _receive_update(self, message):
+        from moomoo.common.constant import KLType
+        from moomoo.common.utils import merge_qot_mkt_stock_str
+        from pandas import DataFrame
+
+        status, detail, update = _native_update(message.SerializePartialToString())
+        if status:
+            return status, detail
+        market, code, period = update.metadata
+        valid, kind = KLType.to_string(period)
+        if not valid:
+            return -1, 'kline push error kltype'
+        symbol = merge_qot_mkt_stock_str(market, code)
+        columns = update.columns(symbol, kind)
+        frame = DataFrame(columns) if len(update) else DataFrame(columns=list(columns))
+        update.deliver(symbol, kind, self, opend_history._parse_time)
+        return 0, frame
 
     def reset(self, message):
         self.last_error = str(message)

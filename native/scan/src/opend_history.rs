@@ -57,54 +57,74 @@ impl HistoryPage {
         us: bool,
         parse: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
-        let zone = if us {
-            chrono_tz::America::New_York
-        } else {
-            chrono_tz::Asia::Shanghai
-        };
         let bars = PyList::empty(py);
         for bar in &self.0.rows {
-            // Keep strptime's error diagnostics and accepted alternative spellings
-            // on the exceptional path. The common OpenD timestamp has fixed width.
-            let text = bar.time.as_str();
-            let canonical = text.len() == 19
-                && text.bytes().enumerate().all(|(i, c)| match i {
-                    4 | 7 => c == b'-',
-                    10 => c == b' ',
-                    13 | 16 => c == b':',
-                    _ => c.is_ascii_digit(),
-                });
-            let stamp = if canonical {
-                NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
-                    .ok()
-                    .filter(|d| d.year() > 0 && d.nanosecond() == 0)
-                    .and_then(|d| crate::calendar::wall_timestamp(zone, d))
-            } else {
-                None
-            };
-            let stamp = match stamp {
-                Some(v) => v,
-                None => parse.call1((text, us))?.extract()?,
-            };
-            if !bar.prices.iter().all(|p| p.is_finite()) {
-                return Err(PyValueError::new_err("行情源返回了无效 OHLC 价格"));
-            }
-            if !(1..10_000_000_000i64).contains(&stamp) {
-                return Err(PyValueError::new_err("K 线时间须为 UTC Unix 秒"));
-            }
-            let row = PyDict::new(py);
-            for (field, v) in ["open", "high", "low", "close"].into_iter().zip(bar.prices) {
-                row.set_item(field, v)?;
-            }
-            row.set_item("time", stamp)?;
-            row.set_item("fields", PyDict::new(py))?;
-            for (k, v) in [("volume", bar.volume), ("turnover", bar.turnover)] {
-                row.set_item(k, v.filter(|n| n.is_finite() && *n >= 0.))?;
-            }
+            let row = normalized_bar(
+                py,
+                us,
+                parse,
+                &bar.time,
+                bar.prices,
+                bar.volume,
+                bar.turnover,
+            )?;
             bars.append(row)?;
         }
         Ok(bars)
     }
+}
+
+pub(crate) fn normalized_bar<'py>(
+    py: Python<'py>,
+    us: bool,
+    parse: &Bound<'py, PyAny>,
+    text: &str,
+    prices: [f64; 4],
+    volume: Option<f64>,
+    turnover: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let zone = if us {
+        chrono_tz::America::New_York
+    } else {
+        chrono_tz::Asia::Shanghai
+    };
+    // Keep strptime's error diagnostics and accepted alternative spellings
+    // on the exceptional path. The common OpenD timestamp has fixed width.
+    let canonical = text.len() == 19
+        && text.bytes().enumerate().all(|(i, c)| match i {
+            4 | 7 => c == b'-',
+            10 => c == b' ',
+            13 | 16 => c == b':',
+            _ => c.is_ascii_digit(),
+        });
+    let stamp = if canonical {
+        NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
+            .ok()
+            .filter(|d| d.year() > 0 && d.nanosecond() == 0)
+            .and_then(|d| crate::calendar::wall_timestamp(zone, d))
+    } else {
+        None
+    };
+    let stamp = match stamp {
+        Some(v) => v,
+        None => parse.call1((text, us))?.extract()?,
+    };
+    if !prices.iter().all(|p| p.is_finite()) {
+        return Err(PyValueError::new_err("行情源返回了无效 OHLC 价格"));
+    }
+    if !(1..10_000_000_000i64).contains(&stamp) {
+        return Err(PyValueError::new_err("K 线时间须为 UTC Unix 秒"));
+    }
+    let row = PyDict::new(py);
+    for (field, v) in ["open", "high", "low", "close"].into_iter().zip(prices) {
+        row.set_item(field, v)?;
+    }
+    row.set_item("time", stamp)?;
+    row.set_item("fields", PyDict::new(py))?;
+    for (k, v) in [("volume", volume), ("turnover", turnover)] {
+        row.set_item(k, v.filter(|n| n.is_finite() && *n >= 0.))?;
+    }
+    Ok(row)
 }
 
 #[pyfunction]
