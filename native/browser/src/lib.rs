@@ -158,3 +158,4 @@ mod drawing_access;
 mod limit_board;
 #[cfg(target_arch = "wasm32")]
 mod radar_catalog;
+mod opend_panel;
