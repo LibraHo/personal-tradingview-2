@@ -698,6 +698,12 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(extra::advanced_indicator, module)?)?;
     module.add_function(wrap_pyfunction!(extra::extra_indicator, module)?)?;
     module.add_function(wrap_pyfunction!(extra::directional, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        market_data::historical_chip_fields,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(market_data::finite_number, module)?)?;
+    module.add_function(wrap_pyfunction!(market_data::optional_number, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::normalize_bar, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::normalize_snapshots, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::chip_levels, module)?)?;

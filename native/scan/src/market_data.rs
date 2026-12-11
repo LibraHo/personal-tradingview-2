@@ -2,7 +2,7 @@
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
-    types::{PyDict, PyFloat, PyInt, PyList, PySet, PyString},
+    types::{PyDict, PyFloat, PyInt, PyList, PySet, PyString, PyTuple},
 };
 
 pub(super) fn number(value: &Bound<'_, PyAny>) -> PyResult<f64> {
@@ -67,28 +67,57 @@ pub(super) fn prices<'py>(
     }
 }
 
-#[pyfunction]
+fn pair<'py>(item: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    if let Ok(tuple) = item.downcast_exact::<PyTuple>() {
+        if tuple.len() == 2 {
+            return Ok((tuple.get_item(0)?, tuple.get_item(1)?));
+        }
+    }
+    let mut parts = item.try_iter()?;
+    let mut part = |count| {
+        parts.next().transpose()?.ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "not enough values to unpack (expected 2, got {count})"
+            ))
+        })
+    };
+    let a = part(0)?;
+    let b = part(1)?;
+    if parts.next().transpose()?.is_some() {
+        return Err(PyValueError::new_err(
+            "too many values to unpack (expected 2)",
+        ));
+    }
+    Ok((a, b))
+}
+
+#[pyfunction(signature=(row,key,adjustment,chips=None))]
 pub fn normalize_bar<'py>(
     py: Python<'py>,
-    row: &Bound<'py, PyDict>,
+    row: &Bound<'py, PyAny>,
     key: &Bound<'py, PyAny>,
     adjustment: &Bound<'py, PyAny>,
-    chips: &Bound<'py, PyAny>,
+    chips: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let bar = PyDict::new(py);
-    let values = prices(|i| row.as_any().get_item(PRICE_FIELDS[i]))?;
+    let values = prices(|i| row.get_item(PRICE_FIELDS[i]))?;
     for (field, price) in PRICE_FIELDS.into_iter().zip(values) {
         bar.set_item(field, price)?;
     }
-    let stamp = row.as_any().get_item("time")?;
+    let stamp = row.get_item("time")?;
     if !stamp.is_instance_of::<PyInt>() || !stamp.gt(0)? || !stamp.lt(10_000_000_000_i64)? {
         return Err(PyValueError::new_err("K 线时间须为 UTC Unix 秒"));
     }
     bar.set_item("time", &stamp)?;
     let fields = PyDict::new(py);
-    if let Some(extra) = row.get_item("fields")? {
+    let plain = row.downcast_exact::<PyDict>().ok();
+    let extra = match plain {
+        Some(dict) => dict.get_item("fields")?,
+        None => Some(row.call_method1("get", ("fields", PyDict::new(py)))?),
+    };
+    if let Some(extra) = extra {
         for entry in extra.call_method0("items")?.try_iter()? {
-            let (name, value): (Bound<'_, PyAny>, Bound<'_, PyAny>) = entry?.extract()?;
+            let (name, value) = pair(&entry?)?;
             if !field_name(&name)? {
                 return Err(PyValueError::new_err("扩展行情字段名无效"));
             }
@@ -101,15 +130,30 @@ pub fn normalize_bar<'py>(
             }
         }
     }
-    if let Some(distribution) = row.get_item("chip_distribution")? {
+    let distribution = match plain {
+        Some(dict) => dict.get_item("chip_distribution")?,
+        None if row.contains("chip_distribution")? => Some(row.get_item("chip_distribution")?),
+        None => None,
+    };
+    if let Some(distribution) = distribution {
         for name in ["chip_winner_95", "chip_cost_85"] {
             if fields.contains(name)? {
                 fields.del_item(name)?;
             }
         }
         let close = bar.as_any().get_item("close")?;
-        let derived = chips.call1((distribution, key, adjustment, stamp, close))?;
-        fields.update(derived.downcast::<PyDict>()?.as_mapping())?;
+        match chips {
+            Some(chips) => {
+                fields.call_method1(
+                    "update",
+                    (chips.call1((distribution, key, adjustment, stamp, close))?,),
+                )?;
+            }
+            None => fields.update(
+                historical_chip_fields(py, &distribution, key, adjustment, &stamp, &close)?
+                    .as_mapping(),
+            )?,
+        }
     }
     for (field, bounded) in [("chip_winner_95", true), ("chip_cost_85", false)] {
         if let Some(v) = fields.get_item(field)?.filter(|v| !v.is_none()) {
@@ -120,7 +164,11 @@ pub fn normalize_bar<'py>(
     }
     bar.set_item("fields", fields)?;
     for field in ["volume", "turnover"] {
-        bar.set_item(field, optional(row.get_item(field)?, true)?)?;
+        let value = match plain {
+            Some(dict) => dict.get_item(field)?,
+            None => Some(row.call_method1("get", (field,))?),
+        };
+        bar.set_item(field, optional(value, true)?)?;
     }
     Ok(bar)
 }
@@ -183,7 +231,6 @@ pub fn chip_levels<'py>(
     levels: &Bound<'py, PyList>,
     close: &Bound<'py, PyAny>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
-    use pyo3::types::PyTuple;
     let result = PyDict::new(py);
     let mut prices = Vec::with_capacity(levels.len());
     let mut total = 0u128;
@@ -250,16 +297,110 @@ pub fn chip_levels<'py>(
     Ok(Some(result))
 }
 
-/// Normalize a whole vendor response before saving or publishing any part of it.
+/// Preserve exact integer weights and price ordering for custom provider sequences and
+/// histograms that exceed the fixed-width fast path. Apply the caller's Decimal context.
+fn exact_levels<'py>(
+    py: Python<'py>,
+    levels: &Bound<'py, PyAny>,
+    close: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let out = PyDict::new(py);
+    let prices = PyList::empty(py);
+    let mut total = 0_i32.into_pyobject(py)?.into_any();
+    for item in levels.try_iter()? {
+        let item = item?;
+        if !(item.is_instance_of::<PyList>() || item.is_instance_of::<PyTuple>())
+            || item.len()? != 2
+        {
+            return Ok(out);
+        }
+        let (price, shares) = pair(&item)?;
+        if !(price.is_exact_instance_of::<PyInt>() || price.is_exact_instance_of::<PyFloat>())
+            || !number(&price)?.is_finite()
+            || price.le(0)?
+            || !shares.is_exact_instance_of::<PyInt>()
+            || shares.lt(0)?
+        {
+            return Ok(out);
+        }
+        total = total.add(&shares)?;
+        prices.append((price, shares))?;
+    }
+    if !total.is_truthy()? {
+        return Ok(out);
+    }
+    let decimal = py.import("decimal")?.getattr("Decimal")?;
+    let threshold = decimal
+        .call1((close.str()?,))?
+        .mul(decimal.call1(("0.95",))?)?;
+    let mut profitable = 0_i32.into_pyobject(py)?.into_any();
+    for pair in prices.iter() {
+        if decimal.call1((pair.get_item(0)?.str()?,))?.lt(&threshold)? {
+            profitable = profitable.add(pair.get_item(1)?)?
+        }
+    }
+    prices.call_method0("sort")?;
+    let target = total.mul(85)?;
+    let mut cumulative = 0_i32.into_pyobject(py)?.into_any();
+    for pair in prices.iter() {
+        cumulative = cumulative.add(pair.get_item(1)?)?;
+        if cumulative.mul(100)?.ge(&target)? {
+            out.set_item("chip_winner_95", profitable.div(&total)?)?;
+            out.set_item("chip_cost_85", pair.get_item(0)?)?;
+            break;
+        }
+    }
+    Ok(out)
+}
+
 #[pyfunction]
+pub fn historical_chip_fields<'py>(
+    py: Python<'py>,
+    distribution: &Bound<'py, PyAny>,
+    key: &Bound<'py, PyAny>,
+    adjustment: &Bound<'py, PyAny>,
+    timestamp: &Bound<'py, PyAny>,
+    close: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    if !distribution.is_instance_of::<PyDict>() || key.is_none() {
+        return Ok(PyDict::new(py));
+    }
+    let get = |field| distribution.call_method1("get", (field,));
+    let identity = PyTuple::new(py, [get("symbol")?, get("period")?, get("mode")?])?;
+    if identity.ne(key)? || get("time")?.ne(timestamp)? || get("adjustment")?.ne(adjustment)? {
+        return Ok(PyDict::new(py));
+    }
+    let levels = get("levels")?;
+    if !levels.is_instance_of::<PyList>() || !levels.is_truthy()? {
+        return Ok(PyDict::new(py));
+    }
+    if let Ok(plain) = levels.downcast_exact::<PyList>() {
+        if let Some(out) = chip_levels(py, plain, close)? {
+            return Ok(out);
+        }
+    }
+    exact_levels(py, &levels, close)
+}
+
+#[pyfunction]
+pub fn finite_number(value: &Bound<'_, PyAny>) -> PyResult<Option<f64>> {
+    optional(Some(value.clone()), false)
+}
+#[pyfunction]
+pub fn optional_number(value: &Bound<'_, PyAny>) -> PyResult<Option<f64>> {
+    optional(Some(value.clone()), true)
+}
+
+/// Normalize a whole vendor response before saving or publishing any part of it.
+#[pyfunction(signature=(rows,key,adjustment,feed,normalize=None,chips=None,native=true))]
 pub fn quote_bars<'py>(
     py: Python<'py>,
     rows: &Bound<'py, PyAny>,
     key: &Bound<'py, PyAny>,
     adjustment: &Bound<'py, PyAny>,
     feed: &Bound<'py, PyAny>,
-    normalize: &Bound<'py, PyAny>,
-    chips: &Bound<'py, PyAny>,
+    normalize: Option<&Bound<'py, PyAny>>,
+    chips: Option<&Bound<'py, PyAny>>,
     native: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     let bars = PyList::empty(py);
@@ -270,23 +411,25 @@ pub fn quote_bars<'py>(
         } else {
             feed.getattr("adjustment")?
         };
-        if native {
-            if let Ok(dict) = row.downcast_exact::<PyDict>() {
-                if dict
+        if let Some(adapter) = normalize {
+            // Older callers can supply a custom normalizer for vendor mapping subclasses.
+            if !native
+                || !row.is_exact_instance_of::<PyDict>()
+                || row
+                    .downcast::<PyDict>()?
                     .get_item("fields")?
-                    .is_none_or(|v| v.is_exact_instance_of::<PyDict>())
-                {
-                    bars.append(normalize_bar(py, dict, key, &basis, chips)?)?;
-                    continue;
-                }
+                    .is_some_and(|v| !v.is_exact_instance_of::<PyDict>())
+            {
+                bars.append(adapter.call1((row, key, basis))?)?;
+                continue;
             }
         }
-        bars.append(normalize.call1((row, key, basis))?)?;
+        bars.append(normalize_bar(py, &row, key, &basis, chips)?)?;
     }
     Ok(bars)
 }
 
-#[pyfunction]
+#[pyfunction(signature=(feed,key,days,end,now,normalize=None,chips=None,native=true))]
 pub fn fetch_quote_history<'py>(
     py: Python<'py>,
     feed: &Bound<'py, PyAny>,
@@ -294,8 +437,8 @@ pub fn fetch_quote_history<'py>(
     days: &Bound<'py, PyAny>,
     end: &Bound<'py, PyAny>,
     now: f64,
-    normalize: &Bound<'py, PyAny>,
-    chips: &Bound<'py, PyAny>,
+    normalize: Option<&Bound<'py, PyAny>>,
+    chips: Option<&Bound<'py, PyAny>>,
     native: bool,
 ) -> PyResult<usize> {
     let fetch = feed.call_method1("feature", ("fetch_bars",))?;

@@ -3,7 +3,8 @@ import importlib.util
 import json
 import os
 import unittest
-from decimal import Decimal
+from collections import UserDict
+from decimal import Decimal, localcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -56,6 +57,38 @@ class NativeQuoteReplay(unittest.TestCase):
                             ({'fields': {'a' * 65: 1}}, 'ValueError'), ({'fields': {1: 5}}, 'TypeError'),
                             ({'volume': 10**450}, 'OverflowError')]:
             self.assertEqual(self.compare(market_data, lambda m: m.normalize_bar(dict(base, **change)))[0], exc)
+
+    def test_custom_vendor_rows_levels_and_exact_chip_ranks(self):
+        key = ('US.CUSTOM', '1d', 'regular')
+        class ReversedPair(tuple):
+            def __iter__(self):
+                return reversed(self[:])
+        class PriceLevels(list):
+            def __iter__(self):
+                return iter(self[::-1])
+        class ExtraFields(UserDict):
+            def items(self):
+                return ([key, value] for key, value in self.data.items())
+        huge = 1 << 210
+        levels = PriceLevels([ReversedPair((huge, 94.99999)), (95, huge+1),
+                              [2**54+3, huge*12], [2**54+2, huge*3], [95.0, 2]])
+        distribution = dict(zip(('symbol','period','mode'), key), time=123, adjustment='qfq', levels=levels)
+        row = UserDict(dict(time=123, open='95', high=100, low=94, close=100, fields=ExtraFields(
+            {'custom':5,'unknown':float('nan'),'chip_winner_95':0}),chip_distribution=distribution))
+        for precision in (3, 28):
+            with self.subTest(precision=precision), localcontext() as ctx:
+                ctx.prec=precision
+                self.assertEqual(self.compare(market_data, lambda m:m.normalize_bar(row,key,'qfq'))[0], 'ok')
+        for value in (1, {'levels':[]}, {**distribution,'time':0}, {**distribution,'levels':((100,20),)}):
+            self.assertEqual(self.compare(market_data, lambda m:m.historical_chip_fields(value,key,'qfq',123,100)),
+                             ('ok','{}'))
+        class BadPair(tuple):
+            def __iter__(self):
+                return iter((2, 3, 4))
+        bad={**distribution,'levels':[BadPair((1,2))]}
+        self.assertEqual(self.compare(market_data,lambda m:m.historical_chip_fields(bad,key,'qfq',123,100))[0], 'ValueError')
+        for value in (None, False, '0', -0.0, Decimal('1.125'), Decimal('-1.25'), 'NaN', 1 << 2048):
+            self.compare(market_data, lambda m:[m.finite_number(value),m.optional_number(value)])
 
     def test_snapshots_and_failed_history(self):
         provider = SimpleNamespace(source_id='replay', adjustments=('none',))

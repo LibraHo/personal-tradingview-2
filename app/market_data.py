@@ -1,27 +1,19 @@
 """Canonical market-data contract. Adapters translate vendor symbols, times and units."""
 import json
-import math
-import os
 import re
 import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date
-from decimal import Decimal
 from importlib import import_module
 from typing import Protocol
 from nasmarket_scan_native import (market_of, market_route_table, market_batches, market_batch_quotes,
                                    market_identities, market_providers, market_metadata, subscribe_provider, release_provider,
                                    routed_active, routed_connected, routed_subscribe, quote_bars, fetch_quote_history)
 
-_native_bar = _native_snapshots = _native_chips = None
-if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
-    try:
-        from nasmarket_scan_native import (normalize_bar as _native_bar, normalize_snapshots as _native_snapshots,
-                                           chip_levels as _native_chips)
-    except ImportError:
-        pass
+from nasmarket_scan_native import (normalize_bar as _native_bar, normalize_snapshots as _native_snapshots,
+                                   chip_levels as _native_chips, historical_chip_fields, finite_number, optional_number)
 
 
 ADJUSTMENTS = {'none': '不复权', 'qfq': '前复权', 'hfq': '后复权'}
@@ -51,82 +43,8 @@ class MarketDataProvider(Protocol):
         ...
 
 
-def finite_number(value):
-    if value is None:
-        return None
-    try:
-        value = float(value)
-    except (TypeError, ValueError):
-        return None
-    return value if math.isfinite(value) else None
-
-
-def optional_number(value):
-    number = finite_number(value)
-    return number if number is not None and number >= 0 else None
-
-
-def historical_chip_fields(distribution, key, adjustment, timestamp, close):
-    """Convert a matched, discrete price/share histogram into per-bar formula inputs."""
-    if not isinstance(distribution, dict) or key is None:
-        return {}
-    if ((distribution.get('symbol'), distribution.get('period'), distribution.get('mode')) != key
-            or distribution.get('time') != timestamp or distribution.get('adjustment') != adjustment):
-        return {}
-    levels = distribution.get('levels')
-    if not isinstance(levels, list) or not levels:
-        return {}
-    if _native_chips is not None and type(levels) is list:
-        result = _native_chips(levels, close)
-        if result is not None:
-            return result
-    prices = []
-    for point in levels:
-        if not isinstance(point, (tuple, list)) or len(point) != 2:
-            return {}
-        price, shares = point
-        if (type(price) not in (float, int) or not math.isfinite(price) or price <= 0
-                or type(shares) is not int or shares < 0):
-            return {}
-        prices.append((price, shares))
-    total = sum(shares for _, shares in prices)
-    if total == 0:
-        return {}
-    threshold = Decimal(str(close)) * Decimal('0.95')
-    profitable = sum(shares for price, shares in prices if Decimal(str(price)) < threshold)
-    cumulative = 0
-    for price, shares in sorted(prices):
-        cumulative += shares
-        if cumulative * 100 >= 85 * total:
-            return {'chip_winner_95': profitable / total, 'chip_cost_85': price}
-
-
 def normalize_bar(row, key=None, adjustment=None):
-    if _native_bar is not None and type(row) is dict and ('fields' not in row or type(row['fields']) is dict):
-        return _native_bar(row, key, adjustment, historical_chip_fields)
-    bar = {field: float(row[field]) for field in ('open', 'high', 'low', 'close')}
-    if not all(math.isfinite(x) for x in bar.values()):
-        raise ValueError('行情源返回了无效 OHLC 价格')
-    stamp = row['time']
-    if not isinstance(stamp, int) or not 0 < stamp < 10000000000:
-        raise ValueError('K 线时间须为 UTC Unix 秒')
-    fields = {}
-    for name, value in row.get('fields', {}).items():
-        if not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', name):
-            raise ValueError('扩展行情字段名无效')
-        fields[name] = value if type(value) in (float, int) and math.isfinite(value) else None
-    if 'chip_distribution' in row:
-        for field in ('chip_winner_95', 'chip_cost_85'):
-            fields.pop(field, None)
-        fields.update(historical_chip_fields(row['chip_distribution'], key, adjustment, stamp, bar['close']))
-    winner = fields.get('chip_winner_95')
-    cost = fields.get('chip_cost_85')
-    if winner is not None and not 0 <= winner <= 1:
-        fields['chip_winner_95'] = None
-    if cost is not None and cost <= 0:
-        fields['chip_cost_85'] = None
-    return dict(bar, time=stamp, fields=fields, volume=optional_number(row.get('volume')),
-                turnover=optional_number(row.get('turnover')))
+    return _native_bar(row, key, adjustment)
 
 
 class MarketData:
@@ -180,31 +98,17 @@ class MarketData:
                 'historical_chips': getattr(self.provider, 'historical_chips', False) is True}
 
     def history(self, key, days, end_date=None):
-        return fetch_quote_history(self, key, days, end_date, time.time(), normalize_bar,
-                                   historical_chip_fields, _native_bar is not None)
+        return fetch_quote_history(self, key, days, end_date, time.time())
 
     def opening_five(self, symbol, day):
         key = (symbol, '5m', 'regular')
         rows = self.feature('fetch_bars')(key, 0, date.fromisoformat(day), self.adjustment)
-        return quote_bars(rows, key, None, self, normalize_bar, historical_chip_fields, _native_bar is not None)
+        return quote_bars(rows, key, None, self)
 
     def snapshots(self, symbols):
         rows, stale = self.feature('snapshots')(symbols)
         requested = set(symbols)
-        if _native_snapshots is not None:
-            return _native_snapshots(rows, requested, self.provider.source_id), stale
-        result = []
-        for row in rows:
-            symbol = row.get('symbol')
-            if symbol not in requested:
-                raise ValueError('行情快照返回的证券代码与请求不符')
-            quote = {'symbol': symbol, 'name': str(row.get('name') or ''),
-                     'update_time': str(row.get('update_time') or '')}
-            for field in ('price', 'change_percent', 'pre_price', 'pre_change_percent',
-                          'after_price', 'after_change_percent', 'overnight_price', 'overnight_change_percent'):
-                quote[field] = finite_number(row.get(field))
-            result.append({**quote, 'provider':self.provider.source_id})
-        return result, stale
+        return _native_snapshots(rows, requested, self.provider.source_id), stale
 
 
 def load_provider(setting, opend):
@@ -276,7 +180,7 @@ class ProviderStreams:
 
     def _emitter(self, key, basis):
         def emit(rows):
-            bars = quote_bars(rows, key, basis, None, normalize_bar, historical_chip_fields, _native_bar is not None)
+            bars = quote_bars(rows, key, basis, None)
             return self.publish(key, bars)
         return emit
 
