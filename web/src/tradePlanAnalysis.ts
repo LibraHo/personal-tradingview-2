@@ -1,4 +1,5 @@
 import { compute, type Bar, type Indicator } from './indicators';
+import { indicatorEngine } from './indicatorMath';
 import { advancedParams } from './advancedCatalog';
 import { prepareSixPulsePrice, sixPulsePriceLevels } from './sixpulseLevels';
 import { sixPulseRows } from './sixpulse';
@@ -201,6 +202,59 @@ function latestValue(values: Record<string, (number | null)[]>, line: string): n
   return value != null && Number.isFinite(value) ? value : null;
 }
 
+function loadPlanBars(bars: Bar[], reset?: unknown) {
+  const engine = indicatorEngine();
+  const ptr = engine.plan_bars(bars.length);
+  const input = new Float64Array(engine.memory.buffer, ptr, bars.length * 6);
+  let previous: string | undefined = '';
+  bars.forEach((bar, i) => {
+    const offset = i * 6;
+    const key = reset === 'never' ? 'all' : reset === 'day' ? bar.trade_date : bar.session_date;
+    input[offset] = bar.time;
+    input[offset + 1] = bar.close;
+    input[offset + 2] = bar.high;
+    input[offset + 3] = bar.low;
+    input[offset + 4] = bar.volume ?? NaN;
+    input[offset + 5] = Number(key !== previous);
+    previous = key;
+  });
+  return engine;
+}
+
+// Keep the chart's JSON parameter and line-name contract at the browser boundary.
+function estimateFormula(condition: PlanCondition): {kind: number; periods: number[]; scale?: number; reset?: unknown} | null {
+  if (condition.source === 'PRICE') return {kind: 0, periods: []};
+  const params = JSON.parse(JSON.stringify(condition.params));
+  if (!params || typeof params !== 'object' || Array.isArray(params)) throw Error('指标参数 JSON 无效');
+  const period = Math.max(1, Number(params.period) || 14);
+  switch (condition.source) {
+    case 'SMA':
+    case 'EMA': {
+      const kind = condition.source === 'SMA' ? 1 : 2;
+      const prefix = kind === 1 ? 'MA' : 'EMA';
+      if (params.periods === undefined && params.period === undefined) params.periods = [5,10,20];
+      if (params.periods === undefined) return condition.line === 'main' ? {kind, periods:[period]} : null;
+      if (!Array.isArray(params.periods) || !params.periods.length || params.periods.length > 12 ||
+          params.periods.some((p: number) => !Number.isInteger(p) || p < 1 || p > 2000))
+        throw Error('均线周期须为 1–2000 的整数，最多 12 条');
+      const selected = params.periods.find((p: number) => prefix + p === condition.line);
+      return selected === undefined ? null : {kind, periods:[selected]};
+    }
+    case 'BBI': {
+      const periods = (params.periods || [3,6,12,24]).map((p: number) => Math.max(1,p));
+      return condition.line === 'main' ? {kind:3, periods} : null;
+    }
+    case 'BOLL': {
+      const kind = {mid:4, upper:5, lower:6, main:0}[condition.line];
+      return kind ? {kind, periods:[period], scale:Number(params.stddev) || 2} : null;
+    }
+    case 'MACD': return {kind:7, periods:[Number(params.fast)||12, Number(params.slow)||26, Number(params.signal)||9]};
+    case 'RSI': return condition.line === 'main' ? {kind:8, periods:[period]} : null;
+    case 'VWAP': return condition.line === 'main' ? {kind:9, periods:[], reset:params.reset} : null;
+    default: return null;
+  }
+}
+
 export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tick = 0.01): PlanEstimate {
   const last = bars.at(-1);
   const empty = { price: null, value: null, met: null, bar_time: last?.time ?? 0, note: '历史数据不足' };
@@ -208,24 +262,12 @@ export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tic
   if (condition.source === 'TREND') {
     const p = condition.params;
     if (!validTrendAnchors(p)) return {...empty, note:'请选择趋势线'};
-    const previous = bars.at(-2);
-    if (!previous || p.time1 < bars[0].time || p.time2 > previous.time)
-      return {...empty, note:'需要覆盖两个锚点及之后的 K 线'};
-    // The chart spaces candles evenly, including across weekends and session breaks.
-    const position = (time:number) => {
-      const i = bars.findIndex(bar => bar.time >= time);
-      if (bars[i].time === time) return i;
-      return i - 1 + (time - bars[i-1].time) / (bars[i].time - bars[i-1].time);
-    };
-    const start = position(p.time1), end = position(p.time2);
-    const slope = (p.price2 - p.price1) / (end - start);
-    const lineAt = (index:number) => p.price2 + (index - end) * slope;
-    const prevLine = lineAt(bars.length - 2), line = lineAt(bars.length - 1);
-    if (!(prevLine > 0 && line > 0 && Number.isFinite(line))) return {...empty, note:'趋势线超出有效价格范围'};
-    const met = condition.signal === 'above'
-      ? previous.close <= prevLine && last.close > line
-      : previous.close >= prevLine && last.close < line;
-    return {price:line, value:last.close, met, bar_time:last.time, note:'按相邻两根 K 线各自的线位判断穿越'};
+    const engine = loadPlanBars(bars);
+    const ptr = engine.plan_trend(p.time1, p.price1, p.time2, p.price2, condition.signal === 'above');
+    const [status, price, met] = new Float64Array(engine.memory.buffer, ptr, 3);
+    if (status === 0) return {...empty, note:'需要覆盖两个锚点及之后的 K 线'};
+    if (status === 1) return {...empty, note:'趋势线超出有效价格范围'};
+    return {price, value:last.close, met:Boolean(met), bar_time:last.time, note:'按相邻两根 K 线各自的线位判断穿越'};
   }
   if (condition.source === 'SIXPULSE') {
     const params = advancedParams('SIXPULSE', condition.params)!;
@@ -244,82 +286,19 @@ export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tic
       note: '当前 K 线转色试算',
     };
   }
-  const values =
-    condition.source === 'PRICE' ? {} : compute(bars, condition.source, JSON.stringify(condition.params));
-  const measure = (price: number): number | null => {
-    if (condition.source === 'PRICE') return price - condition.threshold;
-    const trial =
-      price === last.close
-        ? values
-        : compute(
-            [
-              ...bars.slice(0, -1),
-              { ...last, close: price, high: Math.max(last.high, price), low: Math.min(last.low, price) },
-            ],
-            condition.source,
-            JSON.stringify(condition.params),
-          );
-    const value = latestValue(trial, condition.source === 'MACD' ? 'macd' : condition.line);
-    if (value === null) return null;
-    if (condition.source === 'MACD') {
-      const signal = latestValue(trial, 'signal');
-      return signal === null ? null : value - signal;
-    }
-    return condition.source === 'RSI' ? value - condition.threshold : price - value;
-  };
-  const current = measure(last.close);
-  if (current === null) return empty;
+  const formula = estimateFormula(condition);
+  if (!formula) return empty;
+  const engine = loadPlanBars(bars, formula.reset);
+  const params = engine.plan_periods(formula.periods.length);
+  new Float64Array(engine.memory.buffer, params, formula.periods.length).set(formula.periods);
   const above = condition.signal === 'above' || condition.signal === 'bullish';
-  const matches = (value: number) => (above ? value >= 0 : value <= 0);
-  let low = tick,
-    high = Math.max(last.close * 2, last.high * 2, tick * 2);
-  let left = measure(low),
-    right = measure(high);
-  if (left === null || right === null) return empty;
-  for (let i = 0; i < 8 && Math.sign(left) === Math.sign(right); i++) {
-    high *= 2;
-    right = measure(high);
-    if (right === null) break;
-  }
-  let price: number | null = null;
-  if (right !== null && left !== right && Math.sign(left) !== Math.sign(right)) {
-    for (let i = 0; i < 64 && high - low > tick / 1000; i++) {
-      const middle = (low + high) / 2,
-        value = measure(middle);
-      if (value === null) break;
-      if (Math.sign(value) === Math.sign(left)) {
-        low = middle;
-        left = value;
-      } else high = middle;
-    }
-    const index = Math.floor((low + high) / 2 / tick);
-    const candidates = [index - 1, index, index + 1, index + 2]
-      .filter((i) => i > 0)
-      .map((i) => Number((i * tick).toPrecision(14)));
-    price =
-      candidates.find((candidate) => {
-        const value = measure(candidate);
-        return (
-          value !== null &&
-          matches(value) &&
-          [-tick, tick].some((offset) => {
-            const adjacent = Number((candidate + offset).toPrecision(14)),
-              other = adjacent > 0 ? measure(adjacent) : null;
-            return other !== null && !matches(other);
-          })
-        );
-      }) ?? null;
-  }
-  const value =
-    condition.source === 'PRICE'
-      ? last.close
-      : latestValue(values, condition.source === 'MACD' ? 'macd' : condition.line);
+  const ptr = engine.plan_estimate(formula.kind, formula.scale ?? 0, tick, condition.threshold, above);
+  if (!ptr) return empty;
+  const [price, value, met] = new Float64Array(engine.memory.buffer, ptr, 3);
   return {
-    price,
-    value,
-    met: matches(current),
-    bar_time: last.time,
-    note: price === null ? '当前参数下无独立触发价' : '当前 K 线触发试算',
+    price: Number.isNaN(price) ? null : price,
+    value, met: Boolean(met), bar_time: last.time,
+    note: Number.isNaN(price) ? '当前参数下无独立触发价' : '当前 K 线触发试算',
   };
 }
 
@@ -341,35 +320,14 @@ export const structureLabels = {
 };
 
 export function structureReferences(bars: Bar[], period: PlanPeriod): PlanReference[] {
-  // Exclude the last (possibly forming) candle. Each pivot needs two later candles.
-  const history = bars.slice(-61, -1);
-  const result: PlanReference[] = [];
-  for (const field of ['high', 'low'] as const) {
-    for (let i = history.length - 3; i >= 2; i--) {
-      const bar = history[i];
-      const neighbors = [history[i-2], history[i-1], history[i+1], history[i+2]];
-      if (neighbors.every(other => field === 'high' ? other.high < bar.high : other.low > bar.low)) {
-        result.push({ label: field === 'high' ? structureLabels.previous_high : structureLabels.previous_low,
-          price: planPrice(bar[field]), period, bar_time: bar.time });
-        break;
-      }
-    }
-  }
-  // Most recent 12-bar shelf with at least two separate visits to each edge.
-  for (let end = history.length; end >= 12; end--) {
-    const window = history.slice(end - 12, end);
-    const upper = Math.max(...window.map(b => b.high));
-    const lower = Math.min(...window.map(b => b.low));
-    const width = upper - lower;
-    if (lower <= 0 || width <= 0 || width / lower > 0.08) continue;
-    const visits = (touches: boolean[]) => touches.filter((hit, i) => hit && !touches[i-1]).length;
-    if (visits(window.map(b => b.high >= upper - width * 0.2)) < 2 ||
-        visits(window.map(b => b.low <= lower + width * 0.2)) < 2) continue;
-    for (const [label, price] of [[structureLabels.platform_high, upper], [structureLabels.platform_low, lower]] as const)
-      result.push({label, price: planPrice(price), period, bar_time: window[11].time});
-    break;
-  }
-  return result;
+  const recent = bars.slice(-61);
+  const engine = loadPlanBars(recent);
+  const ptr = engine.plan_structure();
+  const values = new Float64Array(engine.memory.buffer, ptr, 8);
+  return Object.values(structureLabels).flatMap((label, i) => {
+    const index = values[i * 2 + 1];
+    return Number.isNaN(index) ? [] : [{label, price: planPrice(values[i * 2]), period, bar_time: recent[index].time}];
+  });
 }
 
 export function planReferencePrices(
@@ -428,12 +386,10 @@ export function planRiskValues(
   qty: number | null,
   budget: number | null,
 ) {
-  const perShare = entry !== null && defense !== null && entry > defense ? entry - defense : null;
-  const loss = perShare !== null && qty !== null ? perShare * qty : null;
-  return {
-    perShare,
-    loss,
-    percent: perShare !== null && entry !== null ? (100 * perShare) / entry : null,
-    overBudget: loss !== null && budget !== null && loss > budget,
-  };
+  const engine = indicatorEngine();
+  const present = Number(entry !== null) | Number(defense !== null) << 1 |
+    Number(qty !== null) << 2 | Number(budget !== null) << 3;
+  const ptr = engine.plan_risk(entry ?? 0, defense ?? 0, qty ?? 0, budget ?? 0, present);
+  const [valid, share, hasLoss, loss, percent, overBudget] = new Float64Array(engine.memory.buffer, ptr, 6);
+  return {perShare: valid ? share : null, loss: hasLoss ? loss : null, percent: valid ? percent : null, overBudget: Boolean(overBudget)};
 }

@@ -8,6 +8,8 @@ pub mod formula;
 #[cfg(target_arch = "wasm32")]
 mod formula_browser;
 pub mod macd_events;
+#[cfg(target_arch = "wasm32")]
+mod plan_analysis;
 pub mod sixpulse;
 pub mod sixpulse_price;
 
@@ -17,6 +19,7 @@ pub enum EmaFormula {
     Delta,
 }
 
+#[derive(Clone)]
 struct Ema {
     last: Option<f64>,
     denominator: f64,

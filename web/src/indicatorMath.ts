@@ -13,6 +13,12 @@ interface Engine {
   formula_run(): number;
   formula_error_len(): number;
   formula_error_ptr(): number;
+  plan_bars(count: number): number;
+  plan_periods(count: number): number;
+  plan_estimate(kind: number, scale: number, tick: number, threshold: number, above: boolean): number;
+  plan_trend(time1: number, price1: number, time2: number, price2: number, above: boolean): number;
+  plan_structure(): number;
+  plan_risk(entry: number, defense: number, qty: number, budget: number, present: number): number;
   reserve_points(count: number): number;
   calculate_bollinger(period: number, multiplier: number): number;
   calculate_macd(fast: number, slow: number, signal: number): number;
@@ -39,7 +45,9 @@ let engine: Engine | undefined;
 
 export function indicatorEngine(): Engine {
   if (!engine) {
-    engine = new WebAssembly.Instance(compileInlineWasm(wasm)).exports as unknown as Engine;
+    engine = new WebAssembly.Instance(compileInlineWasm(wasm), {
+      plan: {precision14: (price: number) => Number(price.toPrecision(14))},
+    }).exports as unknown as Engine;
   }
   return engine;
 }
