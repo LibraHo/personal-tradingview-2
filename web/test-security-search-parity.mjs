@@ -8,7 +8,7 @@ import {loadTS} from './test-load-ts.mjs';
 const reference=process.env.NAS_MARKET_V1_REFERENCE;
 const {securitySearch}=await loadTS('securitySearchModel');
 const model=securitySearch();
-function bind(path,searchModel){
+function bind(path){
  const source=readFileSync(path,'utf8');
  function section(a,b){
   const first=source.indexOf(a),last=source.indexOf(b,first);
@@ -17,28 +17,37 @@ function bind(path,searchModel){
  }
  const fromTS=(args,body)=>Function(...args,ts.transpileModule(body,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText);
  const keyword=section('    const keyword=','    if(!open');
- const match=section(searchModel?'    setResults(searchModel.local':'    const pool=new Map','    const controller=');
- const local=fromTS(['market','query','knownNames','rows','searchModel'],`
+ const match=section('    const pool=new Map','    const controller=');
+ const local=fromTS(['market','query','knownNames','rows'],`
   const cn=market==='CN', candidates={current:rows};
   let result;const setResults=r=>{result=r};
   ${keyword}
   if(keyword){${match}}
   return {keyword,result};
  `);
- const submit=fromTS(['market','query','results','selected','loading','moved','add','searchModel'],`
+ const submit=fromTS(['market','query','results','selected','loading','moved','add'],`
   const cn=market==='CN',example=cn?'SH.000001':'US.AAPL',navigated={current:moved},effects=[];
   const onAdd=(...args)=>effects.push(['add',args]),onView=(...args)=>effects.push(['view',args]);
   const setOpen=v=>effects.push(['open',v]),setMessage=v=>effects.push(['message',v]);
   ${section('  function submit(','  return <div')}
   submit(add);return effects;
  `);
- return {local:(...args)=>{
-  const model=searchModel&&securitySearch();
-  if(model)model.received('fixture',[...args[3].values()],0,false,false);
-  return local(...args,model);
- },submit:(...args)=>submit(...args,searchModel)};
+ return {local,submit};
 }
-const live=bind(new URL('./src/StockSearch.tsx',import.meta.url),model);
+const live={
+ local(market,query,names,candidates){
+  const box=securitySearch();box.received('fixture',[...candidates.values()],0,false,false);
+  const keyword=box.keyword(query);
+  return {keyword,result:keyword?box.local(market,names):undefined};
+ },
+ submit(market,query,rows,selected,loading,moved,add){
+  const row=!loading||moved?rows[selected]:undefined;
+  const choice=model.submit(query,market,row,moved);
+  if(!choice)return [];
+  if(choice===1||choice===2)return [[add?'add':'view',choice===1?[row.symbol,row.name]:[]],['open',false]];
+  return [['open',true],['message',loading?'正在搜索…':'请从结果中选择，或输入完整代码，如 '+(market==='CN'?'SH.000001':'US.AAPL')+'。']];
+ }
+};
 const old=reference&&bind(resolve(reference,'web/src/StockSearch.tsx'));
 const queries=['','  ','B',' a Ap l ','US.B','US.BRK.B','sz.000001','000001','SH.BK123','SH.0000000',
  '半体','半 导 体','AAPL','BRK.B','苹果','apple','012345678901','0123456789012','ß','Σ','ΟΣ','\ud800','\ufefffoo\u00a0','\u0085','etf'];
@@ -101,3 +110,16 @@ for(let i=0;i<180;i++){
  }
 }
 console.log('Directory result caching, retry delays, candidate retention and instance isolation matched');
+
+
+// Only the active request may replace a selection after the user edits the box or starts IME.
+const box=securitySearch();
+box.input(true);
+const outdated=box.begin(true,false);
+box.move(true,4);box.move(true,4);
+box.compose(true);assert.equal(box.begin(true,false),0);assert.equal(box.receive(outdated,1,true),false);
+box.compose(false);const current=box.begin(true,false);
+assert.equal(box.receive(current,2,true),true);
+assert.deepEqual(box.state(),{open:true,composing:false,loading:false,navigated:true,selected:1});
+box.open(false);box.begin(true,false);assert.equal(box.receive(current,8,true),false);
+box.input(false);assert.equal(box.state().selected,0);assert.equal(box.state().navigated,false);

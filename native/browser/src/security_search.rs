@@ -232,3 +232,96 @@ pub extern "C" fn search_retry_delay(refreshing: bool, rows: usize) -> u32 {
         0
     }
 }
+
+// Each mounted combobox has its own WASM instance, including the active request generation.
+#[derive(Default)]
+struct SearchView {
+    open: bool,
+    composing: bool,
+    loading: bool,
+    navigated: bool,
+    selected: usize,
+    generation: u32,
+}
+
+thread_local! { static VIEW: RefCell<SearchView> = RefCell::default(); }
+
+#[no_mangle]
+pub extern "C" fn search_view_flags() -> u32 {
+    VIEW.with_borrow(|s| {
+        u32::from(s.open)
+            | u32::from(s.composing) << 1
+            | u32::from(s.loading) << 2
+            | u32::from(s.navigated) << 3
+    })
+}
+#[no_mangle]
+pub extern "C" fn search_view_selected() -> usize {
+    VIEW.with_borrow(|s| s.selected)
+}
+
+#[no_mangle]
+pub extern "C" fn search_view_open(open: bool) {
+    VIEW.with_borrow_mut(|s| s.open = open);
+}
+
+#[no_mangle]
+pub extern "C" fn search_view_compose(active: bool) {
+    VIEW.with_borrow_mut(|s| s.composing = active);
+}
+
+#[no_mangle]
+pub extern "C" fn search_view_input(nonempty: bool) {
+    VIEW.with_borrow_mut(|s| {
+        s.selected = 0;
+        s.navigated = false;
+        s.loading = nonempty;
+        s.open = true;
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn search_view_move(down: bool, count: usize) {
+    VIEW.with_borrow_mut(|s| {
+        s.open = true;
+        s.navigated = true;
+        s.selected = if down {
+            s.selected.saturating_add(1)
+        } else {
+            s.selected.saturating_sub(1)
+        }
+        .min(count.saturating_sub(1));
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn search_view_hover(index: usize) {
+    VIEW.with_borrow_mut(|s| s.selected = index);
+}
+
+#[no_mangle]
+pub extern "C" fn search_view_begin(nonempty: bool, cached: bool) -> u32 {
+    VIEW.with_borrow_mut(|s| {
+        s.generation = s.generation.wrapping_add(1).max(1);
+        s.loading = s.open && !s.composing && nonempty && !cached;
+        if s.loading {
+            s.generation
+        } else {
+            0
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn search_view_receive(ticket: u32, count: usize, success: bool) -> bool {
+    VIEW.with_borrow_mut(|s| {
+        if s.generation != ticket {
+            return false;
+        }
+        s.loading = false;
+        if success {
+            s.selected = s.selected.min(count.saturating_sub(1));
+        }
+        true
+    })
+}

@@ -4,6 +4,15 @@ type Row={symbol:string;name:string};
 type Market='US'|'CN';
 type SearchEngine={
  memory:WebAssembly.Memory;
+ search_view_flags():number;
+ search_view_selected():number;
+ search_view_open(open:boolean):void;
+ search_view_compose(active:boolean):void;
+ search_view_input(nonempty:boolean):void;
+ search_view_move(down:boolean,count:number):void;
+ search_view_hover(index:number):void;
+ search_view_begin(nonempty:boolean,cached:boolean):number;
+ search_view_receive(ticket:number,count:number,success:boolean):boolean;
  search_input(len:number):number;
  search_cache_lookup(now:number):number;
  search_cache_save(now:number,rows:number,stale:boolean):number;
@@ -77,5 +86,11 @@ export function securitySearch<T extends Row = Row>(){
   input(query,symbol,row?.name??'');
   return engine.search_submit(query.length,symbol.length,market==='US',!!row,navigated);
  }
- return {keyword,local,submit,lookup,received};
+ function state(){
+  const flags=engine.search_view_flags();
+  return {open:!!(flags&1),composing:!!(flags&2),loading:!!(flags&4),navigated:!!(flags&8),selected:engine.search_view_selected()};
+ }
+ return {keyword,local,submit,lookup,received,state,open:engine.search_view_open,compose:engine.search_view_compose,
+  input:engine.search_view_input,move:engine.search_view_move,hover:engine.search_view_hover,
+  begin:engine.search_view_begin,receive:(ticket:number,count:number,ok:boolean)=>!!engine.search_view_receive(ticket,count,ok)};
 }

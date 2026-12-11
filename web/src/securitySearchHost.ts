@@ -1,0 +1,144 @@
+import {securitySearch} from './securitySearchModel';
+
+type Result={symbol:string;name:string;kind?:'stock'|'index'|'etf'|'us_equity'};
+export type SearchProps={
+ market:'US'|'CN';knownNames:Record<string,string>;query:string;onQuery:(value:string)=>void;
+ onView:(symbol?:string,name?:string)=>void;onAdd:(symbol?:string,name?:string)=>void;
+};
+
+export function mountSecuritySearch(root:HTMLDivElement,id:string,initial:SearchProps){
+ const model=securitySearch<Result>();
+ let props=initial,query=initial.query,results:Result[]=[],message='',disposed=false;
+ let controller:AbortController|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+ const add=document.createElement('div'),input=document.createElement('input');
+ const view=document.createElement('button'),join=document.createElement('button');
+ add.className='add-symbol';
+ input.setAttribute('role','combobox');input.setAttribute('aria-label','证券名称或代码');
+ input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls',id);input.maxLength=32;
+ view.title='只查看行情，不加入自选';view.textContent='查看';
+ join.title='加入当前分组';join.setAttribute('aria-label',join.title);join.textContent='＋';
+ add.append(input,view,join);root.replaceChildren(add);
+ const list=document.createElement('div');list.id=id;list.className='stock-search-results';
+ list.setAttribute('role','listbox');list.setAttribute('aria-label','证券搜索结果');
+ const status=document.createElement('p');status.setAttribute('role','status');
+ let displayed:Result[]|undefined,options:HTMLButtonElement[]=[];
+ let previousSelected=-1;
+ const example=()=>props.market==='CN'?'SH.000001':'US.AAPL';
+
+ function render(){
+  if(disposed)return;
+  const {open,selected,loading}=model.state(),expanded=open&&!!query.trim();
+  input.placeholder=props.market==='CN'?'股票、指数或 ETF 名称 / 代码':'美股名称或代码，如 AAPL';
+  if(input.value!==query)input.value=query;
+  input.setAttribute('aria-expanded',String(expanded));
+  if(expanded&&results[selected])input.setAttribute('aria-activedescendant',id+'-'+selected);
+  else input.removeAttribute('aria-activedescendant');
+  if(!expanded){list.remove();previousSelected=-1;return}
+  if(!list.isConnected)root.append(list);
+  const changed=displayed!==results;
+  if(changed){
+   // Reuse focused options across refreshes whose order or labels changed.
+   const existing=new Map(options.map(button=>[button.dataset.symbol,button]));
+   options=results.map((row,i)=>{
+    let button=existing.get(row.symbol);
+    if(button)existing.delete(row.symbol);
+    else{
+     button=document.createElement('button');button.setAttribute('role','option');
+     button.append(document.createElement('strong'),document.createElement('span'));
+     button.onmousedown=e=>e.preventDefault();
+    }
+    button.id=id+'-'+i;button.dataset.symbol=row.symbol;
+    button.children[0].textContent=row.name;
+    button.children[1].textContent=row.symbol+' · '+(row.kind==='etf'?'ETF':row.kind==='index'?'指数':row.kind?'股票':'本地记录');
+    button.onmouseenter=()=>{model.hover(i);render()};
+    button.onclick=()=>{props.onView(row.symbol,row.name);setOpen(false)};
+    return button;
+   });
+   for(const button of existing.values())button.remove();
+   options.forEach((button,i)=>{if(list.children[i]!==button)list.insertBefore(button,list.children[i]??null)});
+   displayed=results;
+  }
+  if(changed||selected!==previousSelected){
+   options.forEach((button,i)=>{button.className=selected===i?'highlighted':'';button.setAttribute('aria-selected',String(i===selected))});
+   options[selected]?.scrollIntoView({block:'nearest',inline:'nearest'});
+   previousSelected=selected;
+  }
+  const text=loading?(results.length?'':'正在搜索…'):(message||(!results.length?'未找到匹配证券，可输入完整代码，如 '+example()+'。':''));
+  if(text){status.textContent=text;if(status.parentNode!==list)list.append(status)}else status.remove();
+ }
+
+ function cancel(){controller?.abort();controller=undefined;clearTimeout(timer)}
+ function refresh(){
+  cancel();
+  const {open,composing}=model.state(),keyword=model.keyword(query);
+  const key=props.market+'/'+keyword,enabled=open&&!composing&&!!keyword;
+  const hit=enabled?model.lookup(key,Date.now()):undefined;
+  const ticket=model.begin(!!keyword,!!hit);
+  if(!enabled){render();return}
+  message='';
+  if(hit){results=hit;render();return}
+  results=model.local(props.market,props.knownNames);render();
+  const request=new AbortController();controller=request;
+  const params=new URLSearchParams({market:props.market,q:keyword});
+  async function search(){
+   try{
+    const response=await fetch('/api/symbols/search?'+params,{signal:request.signal});
+    if(!response.ok)throw Error();
+    const data=await response.json(),rows:Result[]=Array.isArray(data.results)?data.results:[];
+    if(request.signal.aborted||!model.receive(ticket,rows.length,true))return;
+    const delay=model.received(key,rows,Date.now(),!!data.stale,!!data.refreshing);
+    results=rows;message=data.message||'';
+    if(delay)timer=setTimeout(search,delay);
+   }catch{
+    if(request.signal.aborted||!model.receive(ticket,0,false))return;
+    message='名称搜索暂不可用，可直接输入完整代码。';
+   }
+   render();
+  }
+  timer=setTimeout(search,50);
+ }
+ function setOpen(open:boolean){
+  if(disposed)return;
+  if(model.state().open===open){render();return}
+  model.open(open);refresh();
+ }
+ function submit(add=false){
+  const {selected,loading,navigated}=model.state();
+  const row=!loading||navigated?results[selected]:undefined;
+  const choice=model.submit(query,props.market,row,navigated);
+  const action=add?props.onAdd:props.onView;
+  if(!choice)return;
+  if(choice===1&&row)action(row.symbol,row.name);
+  else if(choice===2)action();
+  else{
+   setOpen(true);
+   message=loading?'正在搜索…':'请从结果中选择，或输入完整代码，如 '+example()+'。';render();return;
+  }
+  setOpen(false);
+ }
+ input.oninput=()=>{
+  query=input.value;results=[];message='';model.input(!!query.trim());props.onQuery(query);refresh();
+ };
+ input.onfocus=()=>setOpen(true);
+ input.addEventListener('compositionstart',()=>{model.compose(true);refresh()});
+ input.addEventListener('compositionend',()=>{model.compose(false);refresh()});
+ input.onkeydown=e=>{
+  if(e.isComposing||model.state().composing)return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+   e.preventDefault();const wasOpen=model.state().open;model.move(e.key==='ArrowDown',results.length);
+   if(wasOpen)render();else refresh();
+  }else if(e.key==='Escape')setOpen(false);
+  else if(e.key==='Enter'){e.preventDefault();submit()}
+ };
+ view.onclick=()=>submit();join.onclick=()=>submit(true);
+ const blur=(e:FocusEvent)=>{if(!root.contains(e.relatedTarget as Node|null))setOpen(false)};
+ root.addEventListener('focusout',blur);
+ render();
+ return {
+  update(next:SearchProps){
+   const changed=next.query!==query||next.market!==props.market||next.knownNames!==props.knownNames;
+   props=next;query=next.query;if(changed)refresh();else render();
+  },
+  dispose(){disposed=true;cancel();root.removeEventListener('focusout',blur);root.replaceChildren()}
+ };
+}

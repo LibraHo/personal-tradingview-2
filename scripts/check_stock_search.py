@@ -49,6 +49,22 @@ REPLAY = r"""(async()=>{
  input('refresh');await until(()=>replies.length===1);
  replies.shift()(200,{results:[],refreshing:true,stale:true,message:'准备更新'});await until(()=>status()==='准备更新');sample();
  await until(()=>replies.length===1);replies.shift()(200,{results:rows.slice(0,1),stale:true});await until(()=>options().length===1);sample();
+ box.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+ input('拼音');await frame();key('Enter');key('ArrowDown');
+ await new Promise(r=>setTimeout(r,90));sample();
+ if(replies.length)throw Error('queried during composition');
+ box.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'拼音'}));
+ await until(()=>replies.length===1);replies.shift()(200,{results:rows});await until(()=>options().length===2);sample();
+ options()[1].dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+ options()[1].dispatchEvent(new MouseEvent('mouseenter'));
+ await until(()=>options()[1].getAttribute('aria-selected')==='true');sample();
+ root.querySelector('.add-symbol button').focus();await frame();sample();
+ const elsewhere=document.createElement('button');document.body.append(elsewhere);elsewhere.focus();
+ root.querySelector('.add-symbol button').dispatchEvent(new FocusEvent('focusout',{bubbles:true,relatedTarget:elsewhere}));
+ await until(()=>box.getAttribute('aria-expanded')==='false');sample();elsewhere.remove();
+ box.focus();box.dispatchEvent(new FocusEvent('focus'));box.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));
+ await until(()=>options().length===2);options()[0].click();
+ await until(()=>box.getAttribute('aria-expanded')==='false');sample();
  return {states,lookups};
 })()"""
 
@@ -63,7 +79,7 @@ def main():
             with serve(dist, mock=MOCK) as origin:
                 return inspect_page(origin+route, width, 'dark', REPLAY)
         result = replay(args.dist)
-        assert len(result['lookups']) == 5, result
+        assert len(result['lookups']) == 6, result
         assert not any(s['injected'] for s in result['states'])
         if args.v1:
             assert result == replay(args.v1/'app/static'), result
