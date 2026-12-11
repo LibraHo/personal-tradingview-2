@@ -2,6 +2,7 @@
 use std::env;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
+mod api_inventory;
 mod chart_http;
 mod http_reply;
 mod legacy_json;

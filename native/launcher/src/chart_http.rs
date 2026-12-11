@@ -63,6 +63,7 @@ struct Config {
     lan_origin: String,
     public_origin: String,
     peer_header: String,
+    schema: Option<String>,
     #[serde(default)]
     js_mime: String,
     #[serde(default)]
@@ -247,11 +248,15 @@ impl Chart {
         let setting = path
             .strip_prefix("/api/settings/")
             .and_then(|key| Some((key.to_owned(), nas_market_settings::key_kind(key)?)));
+        let schema = path == "/openapi.json"
+            && matches!(*req.method(), Method::GET | Method::HEAD)
+            && self.config.schema.is_some();
         let entry = matches!(path, "/" | "/chart" | "/trade");
         let scanner = scanner::Route::parse(req.method(), path)
             .filter(|route| !route.needs_body() || small_json(&req));
         if !req.headers().contains_key(UPGRADE)
-            && (scanner.is_some()
+            && (schema
+                || scanner.is_some()
                 || (setting.is_some() || entry)
                     && matches!(req.method(), &Method::GET | &Method::PUT))
         {
@@ -262,6 +267,13 @@ impl Chart {
                         "application/json",
                         serde_json::json!({"detail":detail}).to_string(),
                     ))
+                }
+                (Some(Access::Allow), None) if schema => {
+                    return Ok(response(
+                        StatusCode::OK,
+                        "application/json",
+                        self.config.schema.as_ref().unwrap().clone(),
+                    ));
                 }
                 (Some(Access::Allow), Some(route)) => {
                     let chart = self.clone();
@@ -527,6 +539,7 @@ mod tests {
             lan_origin: "https://example.test".into(),
             public_origin: String::new(),
             peer_header: "x-private-fixture".into(),
+            schema: Some(r#"{"info":"fixture"}"#.into()),
             js_mime: "text/javascript".into(),
             watch_sources: [(
                 "US".into(),
@@ -579,6 +592,8 @@ mod tests {
         .unwrap();
         let (mut client, _stop, _) = fixture(root.path()).await;
         for (path, user, status, cache, content) in [
+            ("/openapi.json", "", 401, "", r#"{"detail":"登录后访问"}"#),
+            ("/openapi.json", "operator", 200, "", r#"{"info":"fixture"}"#),
             ("/assets/fixture.js", "", 401, "", r#"{"detail":"登录后访问"}"#),
             ("/assets/fixture.js", "operator", 200, "", "test"),
             ("/chart?q=1", "", 401, "", r#"{"detail":"登录后访问"}"#),

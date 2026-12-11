@@ -104,12 +104,17 @@ async def serve(role, host, port):
                            ssl_protocol_min=SSLProtocols.tls12)
     else:
         from .main import app
+    if socket:
+        from starlette.responses import JSONResponse
+        # Capture the routes installed for this provider configuration before wrapping ASGI.
+        schema = JSONResponse(app.openapi()).body.decode('utf-8')
+    if not secure:
         app = chart_proxy(app, os.getenv('FORWARDED_ALLOW_IPS', '127.0.0.1'))
     if socket:
         options['uds'] = Path(socket)
         header = 'x-nas-market-peer-' + secrets.token_hex(16)
         from .entry_urls import https_origin
-        config = {'peer_header':header,'public_origin':https_origin('PUBLIC_TRADING_URL')}
+        config = {'peer_header':header,'public_origin':https_origin('PUBLIC_TRADING_URL'), 'schema':schema}
         import mimetypes
         config['js_mime'] = mimetypes.guess_type('asset.js')[0]
         if secure:

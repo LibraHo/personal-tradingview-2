@@ -115,6 +115,7 @@ pub struct Trade {
     js_mime: String,
     market_loopback: bool,
     database: Option<PathBuf>,
+    schema: Option<bytes::Bytes>,
     upstream_user_agent: HeaderValue,
     sessions: SharedSessions,
     auth_gate: tokio::sync::Mutex<()>,
@@ -134,6 +135,7 @@ impl Trade {
             #[serde(default)]
             market_loopback: bool,
             database: Option<PathBuf>,
+            schema: Option<String>,
             upstream_user_agent: Option<String>,
         }
         let config: Config = serde_json::from_slice(&fs::read(socket.with_extension("json"))?)?;
@@ -150,6 +152,7 @@ impl Trade {
             index: config.index,
             js_mime: config.js_mime,
             market_loopback: config.market_loopback,
+            schema: config.schema.map(bytes::Bytes::from),
             database: config.database.filter(|p| {
                 p.to_str()
                     .is_some_and(|s| !s.starts_with("file:") && !s.contains(['?', '#']))
@@ -428,6 +431,22 @@ impl Trade {
             }
         }
         let mut req = req.map(BodyExt::boxed_unsync);
+        if admitted
+            && self.market_loopback
+            && req.method() == Method::GET
+            && req.uri().path() == "/api/trade/api-management/inventory"
+        {
+            if let Some(local) = self.schema.clone() {
+                let remote = crate::market_forward::schema(&self.upstream_user_agent).await;
+                return tokio::task::spawn_blocking(move || {
+                    crate::api_inventory::response(&local, remote)
+                })
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(internal_error);
+            }
+        }
         if admitted && self.market_loopback && req.body().size_hint().exact().is_some() {
             if let Some(route) = crate::market_forward::Route::parse(req.method(), req.uri().path())
             {

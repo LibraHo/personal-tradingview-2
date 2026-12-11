@@ -60,7 +60,7 @@ impl Route {
         }
         let reply = exchange(
             target,
-            &self.policy,
+            Some(&self.policy),
             agent,
             parts.method,
             &path,
@@ -89,7 +89,7 @@ use hyper::body::Body as HttpBody;
 
 async fn exchange(
     target: SocketAddr,
-    policy: &Forward,
+    policy: Option<&Forward>,
     agent: &HeaderValue,
     method: Method,
     path: &str,
@@ -105,22 +105,24 @@ async fn exchange(
         .header(HOST, target.to_string())
         .header(ACCEPT_ENCODING, "identity")
         .header(CONNECTION, "close")
-        .header(USER_AGENT, agent.clone())
-        .header(CONTENT_TYPE, "application/json");
-    if policy.authorization {
-        outgoing = outgoing.header(
-            AUTHORIZATION,
-            headers
-                .get(AUTHORIZATION)
-                .cloned()
-                .unwrap_or_else(|| HeaderValue::from_static("")),
-        );
-    }
-    if let Some(value) = headers
-        .get(policy.optional_header)
-        .filter(|v| !v.is_empty())
-    {
-        outgoing = outgoing.header(policy.optional_header, value);
+        .header(USER_AGENT, agent.clone());
+    if let Some(policy) = policy {
+        outgoing = outgoing.header(CONTENT_TYPE, "application/json");
+        if policy.authorization {
+            outgoing = outgoing.header(
+                AUTHORIZATION,
+                headers
+                    .get(AUTHORIZATION)
+                    .cloned()
+                    .unwrap_or_else(|| HeaderValue::from_static("")),
+            );
+        }
+        if let Some(value) = headers
+            .get(policy.optional_header)
+            .filter(|v| !v.is_empty())
+        {
+            outgoing = outgoing.header(policy.optional_header, value);
+        }
     }
     let body = if method == Method::GET {
         Bytes::new()
@@ -145,6 +147,33 @@ async fn exchange(
         }
     }
     Ok((status, bytes.freeze()))
+}
+
+pub async fn schema(agent: &HeaderValue) -> Result<Bytes, &'static str> {
+    let target = SocketAddr::from(([127, 0, 0, 1], 8000));
+    let (status, data) = exchange(
+        target,
+        None,
+        agent,
+        Method::GET,
+        "/openapi.json",
+        HeaderMap::new(),
+        Bytes::new(),
+        Duration::from_secs(10),
+    )
+    .await
+    .map_err(|err| {
+        if err.kind() == io::ErrorKind::TimedOut {
+            "TimeoutError"
+        } else {
+            "URLError"
+        }
+    })?;
+    if status.is_success() {
+        Ok(data)
+    } else {
+        Err("HTTPError")
+    }
 }
 
 #[cfg(test)]

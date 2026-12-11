@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
@@ -166,6 +167,31 @@ def check_market_gateway(http, chart, trade, cookie, csrf):
     print(f'{count+1} HTTPS market gateway responses matched')
 
 
+def check_inventory(http, chart, trade, cookie, env):
+    # Render the original handlers independently in the installed Python version.
+    program = """
+from app.main import app as market
+from app.trade_api import app as secure
+from nasmarket_scan_native import scoped_inventory
+from fastapi.encoders import jsonable_encoder
+from starlette.responses import JSONResponse
+import sys
+sys.stdout.buffer.write(JSONResponse(jsonable_encoder(scoped_inventory(secure, market.openapi))).body)
+"""
+    output = subprocess.check_output([sys.executable,'-c',program], env=env, timeout=45)
+    with http.open(Request(trade+'/api/trade/api-management/inventory',headers={'Cookie':cookie}),timeout=15) as reply:
+        actual = reply.read()
+        assert reply.headers['cache-control']=='no-store'
+    assert actual == output, 'operator API inventory differs in content, order or encoding'
+    inventory = json.loads(actual)
+    with http.open(chart+'/openapi.json',timeout=10) as schema:
+        assert json.load(schema)==inventory['schemas']['market']
+    with http.open(Request(chart+'/openapi.json',method='HEAD'),timeout=10) as schema:
+        assert schema.status==200 and not schema.read()
+    assert inventory['errors']==[] and len(inventory['websockets'])==2
+    print(f"{len(inventory['items'])} installed API operations matched the original inventory")
+
+
 def check(launcher, kind, *, force_protocol=True):
     with tempfile.TemporaryDirectory() as storage:
         root = Path(storage)
@@ -268,6 +294,7 @@ def check(launcher, kind, *, force_protocol=True):
                 assert status(cookie)=={'setup_required':False,'authenticated':True,'csrf':session['csrf']}
                 if kind == 'pkcs8':
                     check_market_gateway(http,chart,trade,cookie,session['csrf'])
+                    check_inventory(http,chart,trade,cookie,{**env,'TRADING_DATA_DIR':str(root/'schema-reference')})
                 asyncio.run(compare_streams(tls,cookie))
                 login = Request(trade+'/api/trade/login',data=json.dumps({'password':'offline-test-password'}).encode(),
                                 headers={'Origin':trade,'Content-Type':'application/json'})
