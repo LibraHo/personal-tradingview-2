@@ -9,25 +9,54 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 
+try:
+    from nasmarket_scan_native import AnalysisRegistry
+except ImportError:
+    # Source-only development environments can run without the packaged native extension.
+    class AnalysisRegistry:
+        def __init__(self):
+            self.records = {}
+
+        def reserve(self, key, now):
+            self.records = {k: v for k, v in self.records.items() if v[0] > now}
+            if sum(value is None for _, value in self.records.values()) >= 2:
+                return False
+            if len(self.records) >= 64:
+                oldest = next(k for k, (_, value) in self.records.items() if value is not None)
+                del self.records[oldest]
+            self.records[key] = (float('inf'), None)
+            return True
+
+        def discard(self, key):
+            self.records.pop(key, None)
+
+        def finish(self, key, now, result):
+            self.records[key] = (now + 600, result)
+
+        def read(self, key, now):
+            record = self.records.get(key)
+            if record and record[0] > now:
+                return {'state': 'running'} if record[1] is None else dict(record[1])
+            return None
+
+
 class AnalysisJobs:
     def __init__(self):
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='chart-analysis')
         self.lock = Lock()
-        self.records = {}
+        self.registry = AnalysisRegistry()
 
     def submit(self, analyze, body, on_done=None):
         with self.lock:
-            now = monotonic()
-            self.records = {key: job for key, job in self.records.items() if job['expires'] > now}
-            if sum(job['state'] == 'running' for job in self.records.values()) >= 2:
-                raise HTTPException(429, '已有两个分析正在进行，请稍后再试')
-            if len(self.records) >= 64:
-                oldest = next(key for key, job in self.records.items() if job['state'] != 'running')
-                del self.records[oldest]
             key = secrets.token_urlsafe(24)
-            self.records[key] = {'state':'running', 'expires':float('inf')}
-            self.executor.submit(self._run, key, analyze, body, on_done)
-        return {'id':key}
+            if not self.registry.reserve(key, monotonic()):
+                raise HTTPException(429, '已有两个分析正在进行，请稍后再试')
+            try:
+                self.executor.submit(self._run, key, analyze, body, on_done)
+            except Exception:
+                self.registry.discard(key)
+                raise
+        return {'id': key}
 
     def _run(self, key, analyze, body, on_done):
         try:
@@ -39,12 +68,11 @@ class AnalysisJobs:
             logging.getLogger(__name__).exception('Market analysis failed')
             result = {'state':'failed', 'message':'分析服务暂时不可用，请重试'}
         with self.lock:
-            self.records[key] = {**result, 'expires':monotonic()+600}
+            self.registry.finish(key, monotonic(), result)
 
     def result(self, key):
         with self.lock:
-            job = self.records.get(key)
-            if not job or job['expires'] <= monotonic():
-                raise HTTPException(404, '本次分析已过期，请重新分析')
-            data = {k:v for k,v in job.items() if k!='expires'}
+            data = self.registry.read(key, monotonic())
+        if data is None:
+            raise HTTPException(404, '本次分析已过期，请重新分析')
         return JSONResponse(data, headers={'Cache-Control':'no-store'})

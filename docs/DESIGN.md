@@ -66,7 +66,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 扫描与历史、计划与监控、推送 | scan_api、scan_service、scan_engine、notifications | 幂等提交、暂停恢复、去重、游标、投递回执 | Rust 用于指标、跨周期规则对齐、比较与时序条件、逐条件证据、组合判定、进度事务与任务读取。完整检查点、控制命令与重启队列读取已接入 Rust；执行调度、监控和通知仍在 Python。 |
 | 交易计划、策略规则、保护、自动跟踪 | plan_tracking、plan_daily、strategy_api、protection | 有效时段、触发边界与重启 | 策略收线筛选、买卖条件及证据由 Rust 判定，指标源共用指标内核。策略配置、监控修订、收线去重与事件存储已接入 Rust。计划的盘中与日终跟踪使用 Rust 生成时段、定位收线、判断止损止盈并汇总。跟踪调度、计划落库与保护单执行仍沿用原服务。 |
 | 账本、成交历史、每日复盘 | ledger、ledger_broker、review、TradeBook、DailyReview | 成交归属、关联、编辑及跨日统计 | 成交日图已接入自有 Rust 图表库。账本、历史、复盘与编辑仍使用原 API 和页面。 |
-| 盘面分析、Agent 与开放接口 | market_analysis、analysis_jobs、api_management、integrations/openclaw | 异步任务状态、令牌作用域、读写契约 | 盘面分析、Agent 任务与外部接口仍由原模块处理。 |
+| 盘面分析、Agent 与开放接口 | market_analysis、analysis_jobs、api_management、integrations/openclaw | 异步任务状态、令牌作用域、读写契约 | 盘面分析的任务准入、轮询状态、容量和过期淘汰走 Rust。行情采样、Agent 调用、分析归档与外部接口仍由原服务处理。 |
 | OpenD 登录与连接管理 | opend_login_api、opend_connection、integrations/opend_login | 登录生命周期、重试、恢复订阅 | 连接、登录与续订仍由 Python 适配器和原独立 OpenD 提供。 |
 | HTTPS 交易台、账户、预览、下单与撤改 | trade_api、trading、opend_broker、chart_gateway | 身份与来源校验、幂等、未知订单人工核对 | 交易台的盘口选价走 Rust/WASM。TLS、账户会话、预览、下单与撤改仍在原交易服务；云端使用模拟券商回归。 |
 
@@ -196,3 +196,9 @@ OpenD 本地目录在 SQLite 版本变化或 30 秒缓存到期时构建 Rust `S
 `native/chart/src/timeline.rs` 为每个图表维护独立的有序时间戳。浏览器将所有序列汇集后的时间点从首个变化处增量传入，包括副图独有的时间和只有时间的空槽。精确查询在缺口返回空值；启用近似查询时取缺口右侧首个时间点，越过末项时取末项。图表指针使用该索引读取数字时间戳，交易日对象和日期字符串保留原始表示。宿主仍负责合并各序列的时间点及分发时间轴更新。
 
 新增 11 个开发与生产浏览器场景，覆盖空图、叠加序列、补历史、实时追加、空槽更新、历史修正、移除序列、清空和两类交易日输入。逐项对照 V1 的精确与近似索引及指针坐标。连同原图表回归共 355 个场景，各在 1×、2× 像素比的开发和生产构建执行。
+
+### 盘面分析任务与结果轮询
+
+`native/scan/src/analysis_jobs.rs` 按应用实例保存分析任务和结果。每实例允许两项运行中任务，同时保留最多 64 条记录。新请求先清理过期结果，达到容量时按提交顺序移除最早的已结束任务。运行中的任务不因等待超时而消失，已结束结果自完成起保留 600 秒。执行器无法接收请求时释放预留的名额。HTTP 适配器仍负责生成随机任务 ID、调用 Agent 和归档、记录内部异常、返回原状态码与缓存头。
+
+`tests/test_analysis_job_registry.py` 用同一时钟和任务顺序与 V1 核对运行中、失败、归档结果、满额和过期响应。另以八个同时到达的请求验证两项准入，并检查执行器拒绝及归档异常的结果。
