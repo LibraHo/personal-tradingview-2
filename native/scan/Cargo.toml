@@ -8,6 +8,7 @@ name = "nasmarket_scan_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+nas-market-trading = { path = "../trading" }
 nas-market-opend = { path = "../opend" }
 nas-market-storage = { path = "../storage" }
 nas-market-settings = { path = "../settings" }

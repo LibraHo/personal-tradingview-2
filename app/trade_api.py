@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import json
 import os
 import secrets
 import time
@@ -22,13 +21,10 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from .broker_provider import broker_config
 from .trading import TradeEngine, TradeError
 from .trade_sessions import TradingSessions
+from .operator_credentials import OperatorCredentials
 
 ROOT = Path(os.getenv('TRADING_DATA_DIR', '/trade-data'))
 COOKIE = '__Host-nmt-session'
-
-
-def digest_password(password, salt):
-    return hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), 600000).hex()
 
 
 class Credentials(BaseModel):
@@ -51,12 +47,7 @@ class Commit(BaseModel):
 def create_app(data_dir=None, broker=None):
     root = Path(data_dir or ROOT)
     root.mkdir(parents=True, exist_ok=True)
-    auth_file = root / 'auth.json'
-    bootstrap_file = root / 'setup-code.txt'
-    if not auth_file.exists() and not bootstrap_file.exists():
-        fd = os.open(str(bootstrap_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'w') as f:
-            f.write(secrets.token_urlsafe(32))
+    credentials = OperatorCredentials(root)
     config = broker_config(broker)
     broker_root = config.trading_directory(root)
     engine = TradeEngine(broker_root / 'trading.sqlite3', config=config)
@@ -192,7 +183,7 @@ def create_app(data_dir=None, broker=None):
     def auth(request: Request):
         key = hashlib.sha256(request.cookies.get(COOKIE, '').encode()).hexdigest()
         session = sessions.valid(key, time.time())
-        return {'setup_required': not auth_file.exists(), 'authenticated': bool(session),
+        return {'setup_required': credentials.setup_required(), 'authenticated': bool(session),
                 'csrf': session['csrf'] if session else None}
 
     @app.get('/api/trade/drawing-token')
@@ -204,35 +195,19 @@ def create_app(data_dir=None, broker=None):
     async def setup(body: Credentials):
         async with auth_lock:
             throttle()
-            if auth_file.exists():
-                raise HTTPException(409, '平台已初始化，请使用平台密码登录')
             code = body.setup_code.get_secret_value() if body.setup_code else ''
-            if not bootstrap_file.exists() or not hmac.compare_digest(code, bootstrap_file.read_text().strip()):
-                raise HTTPException(403, '初始化码不正确')
-            password = body.password.get_secret_value()
-            if len(password) < 12 or len(password) > 256:
-                raise HTTPException(400, '平台密码须为 12 至 256 个字符；请与交易密码分开设置')
-            salt = secrets.token_hex(16)
-            hashed = await asyncio.to_thread(digest_password, password, salt)
-            fd = os.open(str(auth_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, 'w') as f:
-                json.dump({'salt': salt, 'hash': hashed}, f)
-            bootstrap_file.unlink()
+            status, detail = await asyncio.to_thread(credentials.setup, code, body.password.get_secret_value())
+            if status != 200:
+                raise HTTPException(status, detail)
             return login_response()
 
     @app.post('/api/trade/login')
     async def login(body: Credentials):
         async with auth_lock:
             throttle()
-            if not auth_file.exists():
-                raise HTTPException(409, '请先初始化交易平台')
-            cfg = json.loads(auth_file.read_text())
-            password = body.password.get_secret_value()
-            if len(password) > 256:
-                raise HTTPException(400, '平台密码不正确')
-            hashed = await asyncio.to_thread(digest_password, password, cfg['salt'])
-            if not hmac.compare_digest(hashed, cfg['hash']):
-                raise HTTPException(403, '平台密码不正确')
+            status, detail = await asyncio.to_thread(credentials.verify, body.password.get_secret_value())
+            if status != 200:
+                raise HTTPException(status, detail)
             # Clear any previous real grant before replacing the login session.
             await rpc('lock')
             app.state.strategies.disarm_all()
