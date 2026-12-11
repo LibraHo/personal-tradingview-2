@@ -368,7 +368,7 @@ pub(crate) async fn proxy(
 
 enum ListenerApp {
     Market(Arc<Chart>),
-    Trade(crate::trade_http::Trade),
+    Trade(Arc<crate::trade_http::Trade>),
 }
 
 async fn connection(
@@ -423,7 +423,7 @@ async fn listen(trading: bool) -> io::Result<u8> {
     let (app, tls, port) = if trading {
         let tls = crate::trade_http::tls()?;
         (
-            ListenerApp::Trade(crate::trade_http::Trade::load(socket)?),
+            ListenerApp::Trade(Arc::new(crate::trade_http::Trade::load(socket)?)),
             Some(tls),
             8443,
         )

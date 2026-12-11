@@ -1,8 +1,8 @@
 //! Python gateway bindings for the Rust operator session and HTTP policy.
-use nas_market_trading::gateway::{self, Access, Request, Sessions};
+use nas_market_trading::gateway::{self, Access, Request};
 use pyo3::{prelude::*, types::PyDict};
 
-use nas_market_trading::market_gateway;
+use nas_market_trading::{market_gateway, session_store::SessionStore};
 
 #[pyfunction]
 pub fn market_access(
@@ -52,19 +52,23 @@ pub fn trading_owner(cookie: &str) -> String {
 
 #[derive(Default)]
 #[pyclass]
-pub struct TradingSessions(Sessions);
+pub struct TradingSessions(SessionStore);
 
 #[pymethods]
 impl TradingSessions {
     #[new]
-    fn new() -> Self {
-        Self::default()
+    #[pyo3(signature=(directory=None))]
+    fn new(directory: Option<std::path::PathBuf>) -> std::io::Result<Self> {
+        directory.map_or_else(
+            || Ok(Self::default()),
+            |p| SessionStore::create(&p).map(Self),
+        )
     }
-    fn admit(&mut self, now: f64) -> bool {
-        self.0.admit(now)
+    fn admit(&mut self, now: f64) -> std::io::Result<bool> {
+        self.0.update(|s| s.admit(now))
     }
-    fn replace(&mut self, owner: String, csrf: String, now: f64) {
-        self.0.replace(owner, csrf, now)
+    fn replace(&mut self, owner: String, csrf: String, now: f64) -> std::io::Result<()> {
+        self.0.update(|s| s.replace(owner, csrf, now))
     }
     fn valid<'py>(
         &self,
@@ -72,7 +76,7 @@ impl TradingSessions {
         owner: &str,
         now: f64,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
-        let Some(session) = self.0.valid(owner, now) else {
+        let Some(session) = self.0.read(|s| s.valid(owner, now).cloned())? else {
             return Ok(None);
         };
         let result = PyDict::new(py);
@@ -80,11 +84,11 @@ impl TradingSessions {
         result.set_item("expires", session.expires)?;
         Ok(Some(result))
     }
-    fn revoke(&mut self, owner: &str) {
-        self.0.revoke(owner)
+    fn revoke(&mut self, owner: &str) -> std::io::Result<()> {
+        self.0.update(|s| s.revoke(owner))
     }
-    fn expire(&mut self, now: f64) {
-        self.0.expire(now)
+    fn expire(&mut self, now: f64) -> std::io::Result<()> {
+        self.0.update(|s| s.expire(now))
     }
 
     #[pyo3(signature=(route,length,source,credentials,now))]
@@ -95,7 +99,7 @@ impl TradingSessions {
         source: (String, String, String, bool),
         credentials: (String, String),
         now: f64,
-    ) -> (u16, String, Option<String>, bool) {
+    ) -> std::io::Result<(u16, String, Option<String>, bool)> {
         let request = Request {
             scheme: &route.0,
             method: &route.1,
@@ -108,12 +112,12 @@ impl TradingSessions {
             cookie: &credentials.0,
             csrf: &credentials.1,
         };
-        match self.0.authorize(request, now) {
+        Ok(match self.0.read(|s| s.authorize(request, now))? {
             Access::Public => (200, String::new(), None, false),
             Access::DrawingToken => (200, String::new(), None, true),
             Access::Session(key) => (200, String::new(), Some(key), false),
             Access::Denied(status, message) => (status, message.to_owned(), None, false),
-        }
+        })
     }
 }
 

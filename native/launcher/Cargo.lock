@@ -426,6 +426,7 @@ dependencies = [
  "hex",
  "pbkdf2",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "socket2",

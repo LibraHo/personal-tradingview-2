@@ -7,6 +7,7 @@ pub mod login_socket;
 pub mod market_gateway;
 pub mod order;
 pub mod scopes;
+pub mod session_store;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use pbkdf2::pbkdf2_hmac;
 use sha2::Sha256;
@@ -101,7 +102,11 @@ impl Credentials {
     }
 
     pub fn setup_required(&self) -> io::Result<bool> {
-        Ok(!self.root.join("auth.json").try_exists()?)
+        Self::setup_required_at(&self.root)
+    }
+
+    pub fn setup_required_at(root: &Path) -> io::Result<bool> {
+        Ok(!root.join("auth.json").try_exists()?)
     }
 
     pub fn setup(&self, code: &str, password: &str) -> io::Result<Decision> {

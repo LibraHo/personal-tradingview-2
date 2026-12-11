@@ -133,8 +133,30 @@ def check(launcher, kind, *, force_protocol=True):
                                   headers={'Origin':trade,'Content-Type':'application/json'})
                 with http.open(request,timeout=5) as response:
                     cookie = response.headers['Set-Cookie'].split(';',1)[0]
-                    assert json.load(response)['authenticated']
+                    session = json.load(response)
+                    assert session['authenticated']
+                def status(cookie):
+                    req = Request(trade+'/api/trade/auth',headers={'Cookie':cookie})
+                    with http.open(req, timeout=3) as res:
+                        return json.load(res)
+                assert status(cookie)=={'setup_required':False,'authenticated':True,'csrf':session['csrf']}
                 asyncio.run(compare_streams(tls,cookie))
+                login = Request(trade+'/api/trade/login',data=json.dumps({'password':'offline-test-password'}).encode(),
+                                headers={'Origin':trade,'Content-Type':'application/json'})
+                with http.open(login,timeout=5) as response:
+                    newer = response.headers['Set-Cookie'].split(';',1)[0]
+                    second = json.load(response)
+                assert status(cookie)=={'setup_required':False,'authenticated':False,'csrf':None}
+                assert status(newer)['csrf']==second['csrf']
+                for csrf,expected in ((session['csrf'],403),(second['csrf'],200)):
+                    logout = Request(trade+'/api/trade/logout',data=b'{}',headers={
+                        'Cookie':newer,'Origin':trade,'X-CSRF-Token':csrf,'Content-Type':'application/json'})
+                    try:
+                        with http.open(logout,timeout=5) as result:
+                            assert result.status==expected
+                    except HTTPError as e:
+                        assert e.code==expected
+                assert status(newer)=={'setup_required':False,'authenticated':False,'csrf':None}
             finally:
                 if child.poll() is None:
                     child.terminate()

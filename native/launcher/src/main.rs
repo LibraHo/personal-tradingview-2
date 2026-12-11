@@ -130,6 +130,9 @@ fn launch(trading: bool) -> io::Result<u8> {
         let socket = directory.path().join(name);
         let mut worker = service(secure);
         worker.env("NAS_MARKET_UPSTREAM_SOCKET", &socket);
+        if secure {
+            worker.env("NAS_MARKET_TRADE_SESSION_DIR", directory.path());
+        }
         let mut listener = Command::new(env::current_exe()?);
         listener
             .arg(mode)

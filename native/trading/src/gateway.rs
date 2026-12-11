@@ -3,13 +3,14 @@ use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use subtle::ConstantTimeEq;
 
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     pub owner: String,
     pub csrf: String,
     pub expires: f64,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Sessions {
     current: Option<Session>,
     attempts: VecDeque<f64>,

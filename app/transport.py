@@ -80,12 +80,15 @@ async def serve(role, host, port):
     if socket:
         options['uds'] = Path(socket)
         header = 'x-nas-market-peer-' + secrets.token_hex(16)
-        config = {'peer_header':header}
-        if not secure:
-            from .entry_urls import https_origin
+        from .entry_urls import https_origin
+        config = {'peer_header':header,'public_origin':https_origin('PUBLIC_TRADING_URL')}
+        if secure:
+            from .trade_api import ROOT
+            config['credential_root'] = str(ROOT.resolve())
+        else:
             from .main import DB, STATIC, market_data
             config.update(index=str(STATIC.resolve() / 'index.html'),database=str(Path(DB).resolve()),
-                          lan_origin=https_origin('TRADING_URL'),public_origin=https_origin('PUBLIC_TRADING_URL'),
+                          lan_origin=https_origin('TRADING_URL'),
                           watch_sources=watchlist_sources(market_data))
         options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')
         app = socket_peer(app, header.encode('ascii'), secure)

@@ -35,6 +35,7 @@ jobs:
           cargo build --manifest-path native/cache/Cargo.toml --release --locked
           cargo build --manifest-path native/launcher/Cargo.toml --release --locked
           cargo test --manifest-path native/launcher/Cargo.toml --locked
+          cargo test --manifest-path native/trading/Cargo.toml --locked
       - name: Verify the bundled frontend for source installations
         working-directory: web
         run: npm ci --no-audit --no-fund && npm run build && diff -qr dist ../app/static

@@ -42,7 +42,7 @@ class Commit(BaseModel):
     operation_id: str = Field(pattern=r'^[a-f0-9-]{32,36}$')
 
 
-def create_app(data_dir=None, broker=None):
+def create_app(data_dir=None, broker=None, session_directory=None):
     root = Path(data_dir or ROOT)
     root.mkdir(parents=True, exist_ok=True)
     credentials = OperatorCredentials(root)
@@ -52,7 +52,7 @@ def create_app(data_dir=None, broker=None):
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='trade-broker')
     gate = asyncio.Semaphore(1)
     auth_lock = asyncio.Lock()
-    sessions = TradingSessions()
+    sessions = TradingSessions(session_directory)
 
     async def rpc(method, *args):
         if 'trading' not in config.capabilities and method not in {'state', 'accounts', 'lock', 'preferences', 'journal'}:
@@ -313,4 +313,4 @@ def create_app(data_dir=None, broker=None):
     return app
 
 
-app = create_app()
+app = create_app(session_directory=os.getenv('NAS_MARKET_TRADE_SESSION_DIR'))
