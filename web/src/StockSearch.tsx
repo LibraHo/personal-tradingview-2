@@ -8,14 +8,12 @@ type Props = {
 };
 
 export default function StockSearch({market,knownNames,query,onQuery,onView,onAdd}:Props) {
-  const [searchModel]=useState(securitySearch);
+  const [searchModel]=useState(securitySearch<Result>);
   const [results,setResults]=useState<Result[]>([]);
   const [open,setOpen]=useState(false), [loading,setLoading]=useState(false);
   const [message,setMessage]=useState(''), [selected,setSelected]=useState(0);
   const [composing,setComposing]=useState(false);
   const navigated=useRef(false);
-  const cache=useRef(new Map<string,{results:Result[];expires:number}>());
-  const candidates=useRef(new Map<string,Result>());
   const id=useId(), cn=market==='CN', expanded=open&&Boolean(query.trim());
   const example=cn?'SH.000001':'US.AAPL';
 
@@ -23,10 +21,10 @@ export default function StockSearch({market,knownNames,query,onQuery,onView,onAd
     const keyword=searchModel.keyword(query);
     if(!open||!keyword||composing){setLoading(false);return}
     const key=market+'/'+keyword;
-    const hit=cache.current.get(key);
+    const hit=searchModel.lookup(key,Date.now());
     setMessage('');
-    if(hit&&hit.expires>Date.now()){setResults(hit.results);setLoading(false);return}
-    setResults(searchModel.local(market,knownNames,candidates.current));
+    if(hit){setResults(hit);setLoading(false);return}
+    setResults(searchModel.local(market,knownNames));
     const controller=new AbortController();
     let timer:ReturnType<typeof setTimeout>;
     setLoading(true);
@@ -38,18 +36,11 @@ export default function StockSearch({market,knownNames,query,onQuery,onView,onAd
         const data=await response.json();
         if(controller.signal.aborted)return;
         const rows:Result[]=Array.isArray(data.results)?data.results:[];
-        for(const row of rows){
-          candidates.current.set(row.symbol,row);
-          if(candidates.current.size>512)candidates.current.delete(candidates.current.keys().next().value!);
-        }
+        const delay=searchModel.received(key,rows,Date.now(),Boolean(data.stale),Boolean(data.refreshing));
         setResults(rows);
         setSelected(i=>Math.max(0,Math.min(i,rows.length-1)));
         setMessage(data.message||'');
-        if(data.refreshing&&!rows.length)timer=setTimeout(search,2500);
-        if(rows.length||!data.stale){
-          if(cache.current.size>=64)cache.current.delete(cache.current.keys().next().value!);
-          cache.current.set(key,{results:rows,expires:Date.now()+(data.stale?3000:60000)});
-        }
+        if(delay)timer=setTimeout(search,delay);
       } catch {
         if(!controller.signal.aborted)setMessage('名称搜索暂不可用，可直接输入完整代码。');
       } finally {

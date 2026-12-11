@@ -32,7 +32,11 @@ function bind(path,searchModel){
   ${section('  function submit(','  return <div')}
   submit(add);return effects;
  `);
- return {local:(...args)=>local(...args,searchModel),submit:(...args)=>submit(...args,searchModel)};
+ return {local:(...args)=>{
+  const model=searchModel&&securitySearch();
+  if(model)model.received('fixture',[...args[3].values()],0,false,false);
+  return local(...args,model);
+ },submit:(...args)=>submit(...args,searchModel)};
 }
 const live=bind(new URL('./src/StockSearch.tsx',import.meta.url),model);
 const old=reference&&bind(resolve(reference,'web/src/StockSearch.tsx'));
@@ -61,3 +65,39 @@ for(const market of ['US','CN'])for(const query of queries){
 const digest=hash.digest('hex');
 console.log(lookups+' local directory lookups, '+submissions+' submit decisions '+digest);
 assert.equal(digest,"3e8e7aa6d2b0af4b7ed83573996d1ceaa9cebbd99aa6e8b6689c597c266b7e50");
+
+// V1 bounded Maps retain insertion order on replacement. Check both expiry boundaries,
+// empty refreshes, candidate evictions, repeated responses and independent search boxes.
+const lifecycle=securitySearch(),isolated=securitySearch();
+const cache=new Map(), candidates=new Map();
+function deliver(key,rows,now,stale,refreshing){
+ for(const row of rows){
+  candidates.set(row.symbol,row);
+  if(candidates.size>512)candidates.delete(candidates.keys().next().value);
+ }
+ if(rows.length||!stale){
+  if(cache.size>=64)cache.delete(cache.keys().next().value);
+  cache.set(key,{rows,expires:now+(stale?3000:60000)});
+ }
+ assert.equal(lifecycle.received(key,rows,now,stale,refreshing),refreshing&&!rows.length?2500:0);
+}
+function verify(now){
+ for(let i=0;i<77;i++){
+  const key='US/'+i,entry=cache.get(key);
+  assert.deepEqual(lifecycle.lookup(key,now),entry&&entry.expires>now?entry.rows:undefined);
+  assert.equal(isolated.lookup(key,now),undefined);
+ }
+}
+for(let i=0;i<180;i++){
+ const key='US/'+(i%77), rows=i%7===0?[]:Array.from({length:8},(_,j)=>({
+  symbol:'US.'+((i*8+j)%603),name:'Stock '+i+' display',kind:j%2?'stock':'etf'}));
+ deliver(key,rows,i*10,i%3===0,i%2===0);
+ for(const dt of [0,2999,3000,59999,60000])verify(i*10+dt);
+ for(const n of [i*8%603,(i+110)%603]){
+  lifecycle.keyword('US.'+n);
+  const ranked=[...candidates.values()].filter(r=>r.symbol.includes('US.'+n));
+  ranked.sort((a,b)=>Number(b.symbol==='US.'+n)-Number(a.symbol==='US.'+n)||a.symbol.localeCompare(b.symbol));
+  assert.deepEqual(lifecycle.local('US',{}),ranked.slice(0,12));
+ }
+}
+console.log('Directory result caching, retry delays, candidate retention and instance isolation matched');

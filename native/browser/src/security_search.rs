@@ -124,3 +124,111 @@ pub extern "C" fn search_submit(
         }
     })
 }
+
+// Keep row objects in the host by slot. WASM owns insertion order, eviction, and expiry.
+// Map.set preserves the order of an existing key, including when a quote refreshes.
+#[derive(Default)]
+struct DirectoryMemory {
+    cache: Slots,
+    candidates: Slots,
+    order: Vec<u32>,
+}
+
+#[derive(Default)]
+struct Slots {
+    entries: std::collections::HashMap<Vec<u16>, (u32, f64)>,
+    order: std::collections::VecDeque<Vec<u16>>,
+    free: Vec<u32>,
+    next: u32,
+}
+
+impl Slots {
+    fn evict_first(&mut self) {
+        if let Some(key) = self.order.pop_front() {
+            let (slot, _) = self.entries.remove(&key).unwrap();
+            self.free.push(slot);
+        }
+    }
+
+    fn store(
+        &mut self,
+        key: &[u16],
+        capacity: usize,
+        expires: f64,
+        evict_before_update: bool,
+    ) -> u32 {
+        if evict_before_update && self.order.len() == capacity {
+            self.evict_first();
+        }
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.1 = expires;
+            return entry.0;
+        }
+        if self.order.len() == capacity {
+            self.evict_first();
+        }
+        let slot = self.free.pop().unwrap_or_else(|| {
+            let slot = self.next;
+            self.next += 1;
+            slot
+        });
+        self.order.push_back(key.to_owned());
+        self.entries.insert(key.to_owned(), (slot, expires));
+        slot
+    }
+}
+
+thread_local! {static DIRECTORY: RefCell<DirectoryMemory> = RefCell::default();}
+
+#[no_mangle]
+pub extern "C" fn search_cache_lookup(now: f64) -> i32 {
+    STATE.with_borrow(|s| {
+        DIRECTORY.with_borrow(|d| {
+            d.cache
+                .entries
+                .get(&s.input)
+                .filter(|(_, expiry)| *expiry > now)
+                .map_or(-1, |(i, _)| *i as i32)
+        })
+    })
+}
+#[no_mangle]
+pub extern "C" fn search_cache_save(now: f64, rows: usize, stale: bool) -> i32 {
+    if stale && rows == 0 {
+        return -1;
+    }
+    STATE.with_borrow(|s| {
+        DIRECTORY.with_borrow_mut(|d| {
+            d.cache
+                .store(&s.input, 64, now + if stale { 3000. } else { 60000. }, true)
+                as i32
+        })
+    })
+}
+#[no_mangle]
+pub extern "C" fn search_candidate_save() -> u32 {
+    STATE.with_borrow(|s| {
+        DIRECTORY.with_borrow_mut(|d| d.candidates.store(&s.input, 512, 0., false))
+    })
+}
+#[no_mangle]
+pub extern "C" fn search_candidate_order() -> *const u32 {
+    DIRECTORY.with_borrow_mut(|d| {
+        d.order.clear();
+        d.order
+            .extend(d.candidates.order.iter().map(|k| d.candidates.entries[k].0));
+        d.order.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn search_candidate_count() -> usize {
+    DIRECTORY.with_borrow(|d| d.candidates.order.len())
+}
+#[no_mangle]
+pub extern "C" fn search_retry_delay(refreshing: bool, rows: usize) -> u32 {
+    if refreshing && rows == 0 {
+        2500
+    } else {
+        0
+    }
+}
