@@ -22,3 +22,46 @@ const dailyVwap={cycle:'intraday',points:[],daily_points:[
 assert.deepEqual(projectCapital([bar(t,'date')],dailyVwap,'1d','CLASSIFIED_VWAP',{lines:['全部']}).全部,[200]);
 assert.deepEqual(projectCapital([bar(t,'date')],dailyVwap,'1w','CLASSIFIED_VWAP',{lines:['全部']}).全部,[175]);
 console.log('capital flow projection and defaults passed');
+
+// Cross the month and week boundaries, with unsorted, repeated timestamps and missing fields.
+const {createHash}=await import('node:crypto');
+const {readFileSync}=await import('node:fs');
+const {resolve}=await import('node:path');
+const ts=(await import('typescript')).default;
+const reference=process.env.NAS_MARKET_V1_REFERENCE;
+let old;
+if(reference){
+ const src=readFileSync(resolve(reference,'web/src/capitalFlow.ts'),'utf8');
+ const js=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+ old=(await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'))).projectCapital;
+}
+const all=['整体','主力','特大单','大单','中单','小单','全部'];
+const points=[],candles=[];
+for(let day=0;day<13;day++){
+ const midnight=Date.UTC(2026,10,26+day)/1000,date=new Date(midnight*1000).toISOString().slice(0,10);
+ for(let m=0;m<35;m++){
+  const time=midnight+(570+m)*60,k=day*35+m;
+  const values=Object.fromEntries(all.map((l,i)=>[l,(k+i)%13===0?null:(k+i)%5===0?0:(k-i)*.0625]));
+  const weights=Object.fromEntries(all.filter((_,i)=>(k+i)%7!==0).map((l,i)=>[l,{amount:k+i+.25,volume:(k+i)%9}]));
+  points.push({time,trade_date:date,values,weights});
+  if(m%11===0)points.push({time,trade_date:date,values:{主力:2,全部:1}});
+  candles.push({time,trade_date:date,session:m%8===0?'pre':'regular'});
+ }
+}
+const data={points:points.slice().reverse(),daily_points:points.filter((_,i)=>i%5===0).reverse(),cycle:'intraday'};
+const hash=createHash('sha256');let count=0;
+for(const period of ['1m','5m','60m','240m','1d','1w','1mo']){
+ for(const firstLabel of ['start','end','date']){
+  const bars=candles.map((c,i)=>({...c,bar_label:i%9===1?'end':firstLabel}));
+  for(const name of ['CLASSIFIED_VWAP','CAPITAL_FLOW']){
+   for(const params of [{},{display:'delta'},{lines:[]},{lines:['小单','主力','小单'],display:'delta'}]){
+    const result=projectCapital(bars,data,period,name,params);
+    if(old)assert.deepEqual(result,old(bars,data,period,name,params),[period,name,firstLabel,JSON.stringify(params)].join('/'));
+    hash.update(JSON.stringify(result));count++;
+   }
+  }
+ }
+}
+const digest=hash.digest('hex');
+console.log(count,'fund flow and VWAP candle projections',digest);
+assert.equal(digest,'e0e61f455a2bf3de9027d3fc2dd1ff4722acc185e25290dc4abf646e7899461d');

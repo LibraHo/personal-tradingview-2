@@ -1,3 +1,4 @@
+import {browserInstance} from './browserModel';
 import type {Bar} from './indicators';
 
 export type CapitalPoint={time:number;trade_date:string;values:Record<string,number|null>;weights?:Record<string,{amount:number;volume:number}>};
@@ -26,43 +27,61 @@ function dateKey(date:string,period:string){
  }
  return date;
 }
+type CapitalEngine = {
+ memory: WebAssembly.Memory;
+ capital_buffer(length:number):number;
+ capital_project(bars:number,labels:number,seconds:number,long:boolean,vwap:boolean,delta:boolean,shift:boolean):number;
+};
+let engine:CapitalEngine;
+
 export function projectCapital(bars:Candle[],source:CapitalData,period:string,name:string,p:Record<string,any>):Record<string,(number|null)[]>{
- const labels=Array.isArray(p.lines)?p.lines:capitalLines(name);
- const result:Record<string,(number|null)[]>=Object.fromEntries(labels.map((label:string)=>[label,bars.map(()=>null)]));
- const long=['1d','1w','1mo'].includes(period)||bars[0]?.bar_label==='date';
- const points=(name==='CLASSIFIED_VWAP'&&long?(source.daily_points??[]):source.points).map(point=>name==='CLASSIFIED_VWAP'&&!long&&bars[0]?.bar_label==='end'?{...point,time:point.time+60}:point).sort((a,b)=>a.time-b.time);
- const seconds=(Number.parseInt(period)||1)*60;
- bars.forEach((bar,i)=>{
-  if(long){
-   if(name==='CLASSIFIED_VWAP'){
-    const found=points.filter(point=>dateKey(point.trade_date,period)===dateKey(bar.trade_date,period));
-    for(const label of labels){const weights=found.map(point=>point.weights?.[label]).filter((v):v is {amount:number;volume:number}=>!!v);const volume=weights.reduce((s,v)=>s+v.volume,0);result[label][i]=volume?weights.reduce((s,v)=>s+v.amount,0)/volume:null}
-    return;
-   }
-   const first=points[0]?.trade_date;
-   if(first&&['1w','1mo'].includes(period)&&dateKey(first,period)===dateKey(bar.trade_date,period)){
-    const start=period==='1mo'?first.slice(0,7)+'-01':dateKey(first,period);
-    if(first>start)return; // Never label a truncated source window as a full week/month.
-   }
-   const found=points.filter(point=>dateKey(point.trade_date,period)===dateKey(bar.trade_date,period));
-   for(const label of labels){const values=found.map(point=>point.values[label]);result[label][i]=values.length&&values.every(v=>v!==null&&v!==undefined)?values.reduce<number>((a,v)=>a+v!,0):null}
-   return;
-  }
-  if(bar.session!=='regular')return;
-  const endLabel=bar.bar_label==='end';
-  const start=endLabel?bar.time-seconds:bar.time,end=endLabel?bar.time:bar.time+seconds;
-  const day=points.filter(point=>point.trade_date===bar.trade_date);
-  const found=day.filter(point=>endLabel?point.time>start&&point.time<=end:point.time>=start&&point.time<end);
-  const last=found.at(-1);
-  if(!last)return;
+ const labels:string[]=[...new Set<string>(Array.isArray(p.lines)?p.lines:capitalLines(name))];
+ const result:Record<string,(number|null)[]>=Object.fromEntries(labels.map(label=>[label,Array(bars.length).fill(null)]));
+ if(!bars.length||!labels.length)return result;
+ const long=['1d','1w','1mo'].includes(period)||bars[0].bar_label==='date';
+ const vwap=name==='CLASSIFIED_VWAP';
+ const points=vwap&&long?(source.daily_points??[]):source.points;
+ if(!points.length)return result;
+
+ // Intern exact date keys once. Date parsing for weekly keys uses the browser's UTC calendar.
+ const keys=new Map<string,number>(),dates=new Map<string,{key:number;truncated:boolean}>();
+ function group(day:string){
+  let entry=dates.get(day);
+  if(entry)return entry;
+  const key=long?dateKey(day,period):day;
+  if(!keys.has(key))keys.set(key,keys.size);
+  const start=period==='1mo'?key+'-01':key;
+  entry={key:keys.get(key)!,truncated:long&&(period==='1w'||period==='1mo')&&day>start};
+  dates.set(day,entry);return entry;
+ }
+ engine??=browserInstance() as unknown as CapitalEngine;
+ const width=3+4*labels.length,length=3*bars.length+width*points.length;
+ const address=engine.capital_buffer(length);
+ const input=new Float64Array(engine.memory.buffer,address,length);
+ let offset=0;
+ for(const bar of bars){
+  input[offset++]=bar.time;input[offset++]=group(bar.trade_date).key;
+  input[offset++]=bar.session!=='regular'?0:bar.bar_label==='end'?2:1;
+ }
+ for(const point of points){
+  const day=group(point.trade_date);
+  input[offset++]=point.time;input[offset++]=day.key;input[offset++]=Number(day.truncated);
   for(const label of labels){
-   let value=last.values[label]??null;
-   if(name==='CAPITAL_FLOW'&&p.display==='delta'&&value!==null){
-    const before=day.filter(point=>endLabel?point.time<=start:point.time<start).at(-1);
-    value=before?(before.values[label]==null?null:value-before.values[label]!):value;
-   }
-   result[label][i]=value;
+   const value=point.values[label],weight=point.weights?.[label];
+   input[offset++]=Number(value!=null);input[offset++]=value??0;
+   input[offset++]=weight?weight.amount:0;input[offset++]=weight?weight.volume:0;
   }
- });
+ }
+ const seconds=(Number.parseInt(period)||1)*60;
+ const ptr=engine.capital_project(bars.length,labels.length,seconds,long,vwap,name==='CAPITAL_FLOW'&&p.display==='delta',
+  vwap&&!long&&bars[0].bar_label==='end');
+ const output=new Float64Array(engine.memory.buffer,ptr,2*bars.length*labels.length);
+ offset=0;
+ for(let i=0;i<bars.length;i++){
+  for(const label of labels){
+   if(output[offset])result[label][i]=output[offset+1];
+   offset+=2;
+  }
+ }
  return result;
 }
