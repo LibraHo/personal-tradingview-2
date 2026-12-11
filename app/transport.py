@@ -64,16 +64,20 @@ def watchlist_sources(routes):
     return result
 
 
-async def login_reset_socket(path, prepare):
+async def login_reset_socket(path, prepare, finish_logout):
     from fastapi import HTTPException
 
     async def reset(reader, writer):
         try:
-            if await reader.readexactly(1) != b'L':
-                return
+            action = await reader.readexactly(1)
             try:
-                await prepare()
-                reply = (200,'')
+                if action == b'L':
+                    await prepare()
+                    reply = (200, '')
+                elif action == b'O':
+                    reply = (200, await finish_logout())
+                else:
+                    return
             except HTTPException as exc:
                 reply = (exc.status_code,exc.detail)
             except Exception:
@@ -93,7 +97,7 @@ async def serve(role, host, port):
     secure = role == 'trade'
     if secure:
         from .trade_api import app
-        app_prepare = app.state.prepare_login
+        app_prepare, app_logout = app.state.prepare_login, app.state.finish_logout
         if not socket:
             options.update(ssl_cert=Path(os.getenv('TRADING_TLS_CERT','/tls/cert.pem')),
                            ssl_key=Path(os.getenv('TRADING_TLS_KEY','/tls/key.pem')),
@@ -124,7 +128,7 @@ async def serve(role, host, port):
         loop.add_signal_handler(sig, server.stop)
     if secure and socket:
         # This socket has no public TCP route. The directory is unique to the supervised pair.
-        async with await login_reset_socket(Path(socket).with_name('login-reset.sock'), app_prepare):
+        async with await login_reset_socket(Path(socket).with_name('login-reset.sock'), app_prepare, app_logout):
             await server.serve()
     else:
         await server.serve()

@@ -384,6 +384,7 @@ dependencies = [
  "bytes",
  "form_urlencoded",
  "http-body-util",
+ "httpdate",
  "hyper",
  "hyper-util",
  "indexmap",

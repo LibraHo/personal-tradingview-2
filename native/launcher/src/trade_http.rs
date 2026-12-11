@@ -59,6 +59,7 @@ fn secure_headers(res: &mut Response<Body>) {
 enum Admission {
     Delegate,
     Allowed,
+    Logout(String),
     Reply(Response<Body>),
 }
 
@@ -185,6 +186,11 @@ impl Trade {
                 serde_json::json!({"detail":detail}).to_string(),
             )));
         }
+        if method == Method::POST && path == "/api/trade/logout" {
+            if let Access::Session(owner) = access {
+                return Ok(Admission::Logout(owner));
+            }
+        }
         if method != Method::GET {
             return Ok(Admission::Allowed);
         }
@@ -247,14 +253,7 @@ impl Trade {
         if !setup {
             // Broker locking and strategy disarming stay with their owning process.
             // Never create a replacement session until both have succeeded.
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            let mut worker =
-                tokio::net::UnixStream::connect(self.socket.with_file_name("login-reset.sock"))
-                    .await?;
-            worker.write_all(b"L").await?;
-            let mut reply = Vec::new();
-            worker.take(8192).read_to_end(&mut reply).await?;
-            let (status, message): (u16, String) = serde_json::from_slice(&reply)?;
+            let (status, message) = self.reset_worker(b'L').await?;
             if status != 200 {
                 return Ok(login_error(status, &message));
             }
@@ -284,6 +283,55 @@ impl Trade {
         Ok(res)
     }
 
+    async fn reset_worker(&self, action: u8) -> io::Result<(u16, String)> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut worker =
+            tokio::net::UnixStream::connect(self.socket.with_file_name("login-reset.sock")).await?;
+        worker.write_u8(action).await?;
+        let mut reply = Vec::new();
+        worker.take(8192).read_to_end(&mut reply).await?;
+        Ok(serde_json::from_slice(&reply)?)
+    }
+
+    async fn operator_logout(self: &Arc<Self>, owner: String) -> io::Result<Response<Body>> {
+        let _guard = self.auth_gate.lock().await;
+        let trade = Arc::clone(self);
+        let revoked = tokio::task::spawn_blocking(move || {
+            trade.sessions.update(|s| {
+                if s.valid(&owner, now()).is_none() {
+                    return false;
+                }
+                s.revoke(&owner);
+                true
+            })
+        })
+        .await??;
+        if !revoked {
+            return Ok(response(
+                StatusCode::UNAUTHORIZED,
+                "application/json",
+                serde_json::json!({"detail":"请先登录交易平台"}).to_string(),
+            ));
+        }
+        let (status, message) = self.reset_worker(b'O').await?;
+        if status != 200 {
+            return Ok(login_error(status, &message));
+        }
+        let mut res = response(
+            StatusCode::OK,
+            "application/json",
+            serde_json::json!({"message": message}).to_string(),
+        );
+        let expires = httpdate::fmt_http_date(std::time::SystemTime::now());
+        let cookie = format!("__Host-nmt-session=\"\"; expires={expires}; HttpOnly; Max-Age=0; Path=/; SameSite=strict; Secure");
+        res.headers_mut().insert(
+            hyper::header::SET_COOKIE,
+            HeaderValue::from_str(&cookie).map_err(io::Error::other)?,
+        );
+        secure_headers(&mut res);
+        Ok(res)
+    }
+
     pub async fn serve(
         self: &Arc<Self>,
         req: Request<Incoming>,
@@ -299,6 +347,17 @@ impl Trade {
             match tokio::task::spawn_blocking(move || trade.admit(&method, &path, &headers)).await {
                 Ok(Ok(Admission::Reply(res))) => return res,
                 Ok(Ok(Admission::Allowed)) => admitted = true,
+                Ok(Ok(Admission::Logout(owner))) => {
+                    let trade = Arc::clone(self);
+                    return tokio::spawn(async move {
+                        trade
+                            .operator_logout(owner)
+                            .await
+                            .unwrap_or_else(|_| internal_error())
+                    })
+                    .await
+                    .unwrap_or_else(|_| internal_error());
+                }
                 Ok(Ok(Admission::Delegate)) => {}
                 _ => return internal_error(),
             }
@@ -445,6 +504,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn logout_revokes_before_the_broker_can_report_a_lock_failure() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = tempfile::tempdir().unwrap();
+        let mut state =
+            nas_market_trading::session_store::SessionStore::create(root.path()).unwrap();
+        let socket = root.path().join("trade.sock");
+        let config = serde_json::json!({"peer_header":"x-test-peer","public_origin":"","credential_root":root.path()});
+        fs::write(
+            socket.with_extension("json"),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        let trade = Arc::new(Trade::load(socket).unwrap());
+        let owner = gateway::owner("fixture");
+        state
+            .update(|s| s.replace(owner.clone(), "fixture-csrf".into(), now()))
+            .unwrap();
+        let worker = tokio::net::UnixListener::bind(root.path().join("login-reset.sock")).unwrap();
+        let logout = tokio::spawn({
+            let trade = trade.clone();
+            let owner = owner.clone();
+            async move { trade.operator_logout(owner).await.unwrap() }
+        });
+        let (mut stream, _) = worker.accept().await.unwrap();
+        assert_eq!(stream.read_u8().await.unwrap(), b'O');
+        assert!(trade
+            .sessions
+            .read(|s| s.valid(&owner, now()).is_none())
+            .unwrap());
+        let note = "已退出平台；券商锁定尚未确认，请在券商端检查";
+        stream
+            .write_all(&serde_json::to_vec(&(200, note)).unwrap())
+            .await
+            .unwrap();
+        drop(stream);
+        let reply = logout.await.unwrap();
+        assert!(reply.headers()[hyper::header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0"));
+        let data: serde_json::Value =
+            serde_json::from_slice(&reply.collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(data["message"], note);
+        assert_eq!(trade.operator_logout(owner).await.unwrap().status(), 401);
+    }
+
+    #[tokio::test]
     async fn account_admission_and_auth_status_share_the_worker_session() {
         let root = tempfile::tempdir().unwrap();
         let mut state =
@@ -463,7 +569,7 @@ mod tests {
         {
             Admission::Reply(res) => Some(res),
             Admission::Allowed => None,
-            Admission::Delegate => panic!("unexpected schema fallback"),
+            Admission::Logout(_) | Admission::Delegate => panic!("unexpected schema fallback"),
         };
         let mut headers = HeaderMap::new();
         let auth = reply(&Method::GET, "/api/trade/auth", &headers).unwrap();

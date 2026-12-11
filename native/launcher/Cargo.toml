@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 libc = "0.2"
 bytes = "1"
+httpdate = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

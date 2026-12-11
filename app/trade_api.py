@@ -203,16 +203,20 @@ def create_app(data_dir=None, broker=None, session_directory=None):
             await prepare_login()
             return login_response()
 
-    @app.post('/api/trade/logout')
-    async def logout(request: Request):
-        sessions.revoke(request.state.owner)
+    async def finish_logout():
         app.state.strategies.disarm_all()
         try:
             await rpc('lock')
-            note = '已退出并锁定交易'
+            return '已退出并锁定交易'
         except HTTPException:
-            note = '已退出平台；券商锁定尚未确认，请在券商端检查'
-        response = JSONResponse({'message': note})
+            return '已退出平台；券商锁定尚未确认，请在券商端检查'
+
+    app.state.finish_logout = finish_logout
+
+    @app.post('/api/trade/logout')
+    async def logout(request: Request):
+        sessions.revoke(request.state.owner)
+        response = JSONResponse({'message': await finish_logout()})
         response.delete_cookie(COOKIE, path='/', secure=True, httponly=True, samesite='strict')
         return response
 
