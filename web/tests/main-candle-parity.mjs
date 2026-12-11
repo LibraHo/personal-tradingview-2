@@ -154,6 +154,74 @@ async function checkAutoScale(charts){
  return count;
 }
 
+async function checkPaneMomentum(charts){
+ const dev=Boolean(charts[0].timeScale()._private__timeScale);
+ const f=dev?{widget:'_private__chartWidget',panes:'_private__paneWidgets',model:'_private__model',
+  move:'_private__pressedMouseTouchMoveEvent',end:'_private__endScroll',touch:'_internal_isTouch',
+  animate:'_internal_setTimeScaleAnimation',position:'_internal_getPosition',finished:'_internal_finished',
+  track:'_private__startTrackPoint',long:'_private__longTap'}:
+  {widget:'hv',panes:'nM',model:'sn',move:'cw',end:'dw',touch:'Jp',animate:'ps',position:'Gc',finished:'Kc',track:'Km',long:'Ym'};
+ const all=charts.map(c=>[c.addSeries(LineSeries,{},0),c.addSeries(LineSeries,{},1)]);
+ const data=Array.from({length:160},(_,i)=>({time:1704067200+i*60,value:20+i%11}));
+ all.flat().forEach(s=>s.setData(data));
+ await new Promise(requestAnimationFrame);
+ let cases=0,animated=0;
+ try{
+  for(const pane of [0,1])for(const touch of [false,true])for(const kind of [
+   'forward','reverse','repeat time','repeat position','late','capped','slow','vertical','no inertia','disabled','tracking','long press'
+  ]){
+   const moves=kind==='reverse'?[110,102,80,55,87,94]:
+    kind==='vertical'?[110,110,110,110,110,110]:kind==='slow'?[110,109,108,107,106,105]:
+    kind==='repeat position'?[110,102,82,82,82,82]:[110,102,80,54,35,12];
+   const times=kind==='repeat time'?[0,4,12,12,20,25]:kind==='capped'?[0,1,2,3,4,5]:[0,8,18,28,38,48];
+   const release=times.at(-1)+(kind==='late'?51:2);
+   for(const chart of charts){
+    chart.applyOptions({handleScroll:{pressedMouseMove:kind!=='disabled',horzTouchDrag:kind!=='disabled',vertTouchDrag:kind!=='disabled'},
+      kineticScroll:{touch:kind!=='no inertia',mouse:kind!=='no inertia'}});
+    chart.timeScale().setVisibleLogicalRange({from:40,to:95});
+   }
+   await new Promise(requestAnimationFrame);
+   const logs=charts.map((chart,i)=>{
+    const scale=chart.timeScale(),series=all[i][pane];
+    const widget=chart[f.widget][f.panes][pane],model=widget[f.model](),orig=model[f.animate];
+    const track=widget[f.track],long=widget[f.long];
+    widget[f.track]=kind==='tracking'?{x:8,y:9}:null;
+    widget[f.long]=kind==='long press';
+    const prev=Object.getOwnPropertyDescriptor(performance,'now');
+    let time=0,ani;
+    Object.defineProperty(performance,'now',{value:()=>time,configurable:true});
+    model[f.animate]=(a)=>{ani=a};
+    try{
+     const log=[];
+     for(let k=0;k<moves.length;k++){
+      time=times[k];
+      widget[f.move]({clientX:moves[k],clientY:60-k*3,localX:moves[k],localY:60-k*3,[f.touch]:touch});
+      log.push(scale.scrollPosition(),series.priceToCoordinate(22));
+     }
+     time=release;
+     widget[f.end]({});
+     log.push(Boolean(ani));
+     if(ani){
+      if(i===0)animated++;
+      for(const t of [-1,0,1,18,50,100,400,1000,1500,3000,8000]){
+       log.push(ani[f.position](release+t),ani[f.finished](release+t));
+      }
+     }
+     return log;
+    }finally{
+     widget[f.track]=track;widget[f.long]=long;model[f.animate]=orig;
+     if(prev)Object.defineProperty(performance,'now',prev);else delete performance.now;
+    }
+   });
+   if(logs[0].length!==logs[1].length||logs[0].some((n,i)=>!Object.is(n,logs[1][i])))
+    throw Error('pane momentum '+[pane,touch,kind]+' '+JSON.stringify(logs));
+   cases++;
+  }
+  if(animated<12)throw Error('kinetic animation never started in enough fixtures '+animated);
+ }finally{charts.forEach((c,i)=>all[i].forEach(s=>c.removeSeries(s)))}
+ return cases;
+}
+
 async function checkPriceGestures(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
@@ -319,7 +387,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
+  return steps.length+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

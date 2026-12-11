@@ -208,5 +208,6 @@ mod time_ticks;
 mod axis_labels;
 
 mod pane_layout;
+mod pane_scroll;
 
 mod series;

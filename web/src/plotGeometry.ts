@@ -10,6 +10,13 @@ type Engine={
  axis_absolute(logical:number,base:number,mode:number):number;
  pane_drag_unit(total:number,height:number):number;
  pane_drag_top(top:number,total:number,unit:number,delta:number):number;
+ pane_scroll_enabled(touch:boolean,mouse:boolean,horizontal:boolean,vertical:boolean):boolean;
+ pane_scroll_move(stage:number,blocked:boolean,originX:number,originY:number,x:number,y:number,inertia:boolean):number;
+ kinetic_samples():number;
+ kinetic_add(spacing:number,position:number,time:number):void;
+ kinetic_release(spacing:number,time:number):boolean;
+ kinetic_position(start:number,speed:number,decay:number,log:number):number;
+ kinetic_finished(time:number,start:number,duration:number):boolean;
  pane_layout_buffer(length:number):number;
  pane_layout(width:number,height:number,separators:number,totalStretch:number,ratio:number):void;
  pane_request_height(target:number,height:number):void;

@@ -1,3 +1,4 @@
+import {paneScrollBinder} from './paneScroll';
 import type {IChartApi} from 'lightweight-charts';
 import type {plotGeometry} from './plotGeometry';
 
@@ -56,8 +57,11 @@ export function installPaneLayout(chart:IChartApi,kernel:ReturnType<typeof plotG
   installed.add(events);
  }
 
+ const bindScroll=paneScrollBinder(kernel,dev);
+ (host[f.widgets] as Host[]).forEach(bindScroll);
  host[f.adjust]=()=>{
   const widgets:Host[]=host[f.widgets], panes:Host[]=model[f.panes](), options=host[f.options];
+  widgets.forEach(bindScroll);
   for(const separator of host[f.separators])bindSeparator(separator);
   const left=host[f.leftVisible](), right=host[f.rightVisible](), time=host[f.time];
   let leftWidth=0,rightWidth=0,totalStretch=0;
