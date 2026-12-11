@@ -169,7 +169,8 @@ def run_job(directory, mode, reader, verify):
             if market.scan_calendar._native_annotate is None or market.scan_calendar.native_session_fields is None:
                 raise RuntimeError('missing Rust session routines')
             stack.enter_context(patch.object(market.scan_calendar, '_annotate_python', side_effect=AssertionError('unexpected calendar fallback')))
-            stack.enter_context(patch.object(market, '_python_session_fields', side_effect=AssertionError('unexpected timezone fallback')))
+            if hasattr(market, '_python_session_fields'):
+                stack.enter_context(patch.object(market, '_python_session_fields', side_effect=AssertionError('unexpected timezone fallback')))
         if mode == 'reader':
             stack.enter_context(reader_process(reader))
             stack.enter_context(patch.object(market.native_cache, 'PORT', os.environ['NAS_MARKET_CACHE_PORT']))

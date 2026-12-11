@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from .market_data import (CAPABILITIES, MarketRoutes, DisabledFeed, RoutedStreams, QuotePermissionError, market_of)
 from .broker_provider import broker_config
 from .indicators import calculate, check_inputs
-from nasmarket_scan_native import indicator_worker, market_access, public_entry_html, chart_key, ChartStream, stream_bars, stream_publish, stream_notify
+from nasmarket_scan_native import indicator_worker, market_access, public_entry_html, chart_key, market_session_fields, ChartStream, stream_bars, stream_publish, stream_notify
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
 from . import drawing_api, native_cache, scan_calendar
@@ -128,32 +128,7 @@ def session_fields(ts, symbol='US.AAPL'):
     return _session_fields(ts, symbol.startswith('US.'))
 
 
-@lru_cache(maxsize=4096)
-def _session_fields(ts, us):
-    if scan_calendar.native_session_fields is not None and type(ts) is int and -(2**63) <= ts < 2**63:
-        result = scan_calendar.native_session_fields(ts, us)
-        if result is not None:
-            return result
-    return _python_session_fields(ts, us)
-
-
-def _python_session_fields(ts, us):
-    dt = datetime.fromtimestamp(ts, ET if us else CN_TZ)
-    day = dt.date()
-    calendar_date = day.isoformat()
-    if not us:
-        return 'regular', calendar_date, calendar_date
-    minute = dt.hour * 60 + dt.minute
-    if minute < 240 or minute >= 1200:
-        session = 'overnight'
-    elif minute < 570:
-        session = 'pre'
-    elif minute < 960:
-        session = 'regular'
-    else:
-        session = 'post'
-    trade_date = (day + timedelta(days=1)).isoformat() if minute >= 1200 else calendar_date
-    return session, calendar_date, trade_date
+_session_fields = lru_cache(maxsize=4096)(market_session_fields)
 
 
 def _bar_context(symbol, period, scope, *, batch=False):

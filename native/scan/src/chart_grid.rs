@@ -19,6 +19,31 @@ fn group(day: NaiveDate, period: &str) -> (i32, u32) {
     }
 }
 
+fn spans(cn: bool, morning: bool, afternoon: bool, all: bool, extended: bool) -> Vec<(i64, i64)> {
+    let mut spans = Vec::with_capacity(4);
+    if cn {
+        if !afternoon {
+            spans.push((570, 690))
+        }
+        if !morning {
+            spans.push((780, 900))
+        }
+    } else {
+        let close = if morning { 780 } else { 960 };
+        if all {
+            spans.push((-240, 240))
+        }
+        if all || extended {
+            spans.push((240, 570))
+        }
+        spans.push((570, close));
+        if all || extended {
+            spans.push((close, 1200))
+        }
+    }
+    spans
+}
+
 #[pyfunction]
 pub fn chart_grid(
     days: &Bound<'_, PyDict>,
@@ -80,26 +105,14 @@ pub fn chart_grid(
             }
             Some(())
         };
-        if market == "CN" {
-            if kind != "AFTERNOON" {
-                add_span(570, 690)?;
-            }
-            if kind != "MORNING" {
-                add_span(780, 900)?;
-            }
-        } else {
-            let close = if kind == "MORNING" { 780 } else { 960 };
-            if mode == "all" {
-                add_span(-240, 240)?;
-            }
-            let extended = matches!(mode, "extended" | "all");
-            if extended {
-                add_span(240, 570)?;
-            }
-            add_span(570, close)?;
-            if extended {
-                add_span(close, 1200)?;
-            }
+        for (opening, closing) in spans(
+            market == "CN",
+            kind == "MORNING",
+            kind == "AFTERNOON",
+            mode == "all",
+            mode == "extended",
+        ) {
+            add_span(opening, closing)?;
         }
         // Finish the final session even when it takes the grid past the slot limit.
         if times.len() >= 2400 {
@@ -107,4 +120,136 @@ pub fn chart_grid(
         }
     }
     Some(times)
+}
+
+fn date_group<'py>(
+    day: &Bound<'py, PyAny>,
+    period: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = day.py();
+    if period.eq("1w")? {
+        return day
+            .call_method0("isocalendar")?
+            .get_item(py.import("builtins")?.call_method1("slice", (2,))?);
+    }
+    if period.eq("1mo")? {
+        return Ok((day.getattr("year")?, day.getattr("month")?)
+            .into_pyobject(py)?
+            .into_any());
+    }
+    Ok(day.clone())
+}
+#[pyfunction]
+pub fn market_chart_grid<'py>(
+    py: Python<'py>,
+    days: &Bound<'py, PyAny>,
+    market: &Bound<'py, PyAny>,
+    period: &Bound<'py, PyAny>,
+    mode: &Bound<'py, PyAny>,
+    label: &Bound<'py, PyAny>,
+    anchor: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyList>> {
+    let date = py.import("datetime")?;
+    let date_type = date.getattr("date")?;
+    let string = |v: &Bound<'_, PyAny>| {
+        v.downcast_exact::<pyo3::types::PyString>()
+            .ok()?
+            .extract::<String>()
+            .ok()
+    };
+    if let (Ok(calendar), Some(m), Some(p), Some(mode), Some(label)) = (
+        days.downcast_exact::<PyDict>(),
+        string(market),
+        string(period),
+        string(mode),
+        string(label),
+    ) {
+        if anchor.get_type().is(&date_type) {
+            if let Some(slots) = chart_grid(
+                calendar,
+                &m,
+                &p,
+                &mode,
+                &label,
+                &anchor.call_method0("isoformat")?.extract::<String>()?,
+            ) {
+                return pyo3::types::PyList::new(py, slots);
+            }
+        }
+    }
+    let built = py.import("builtins")?;
+    let zone = py.import("zoneinfo")?.call_method1(
+        "ZoneInfo",
+        (if market.eq("US")? {
+            "America/New_York"
+        } else {
+            "Asia/Shanghai"
+        },),
+    )?;
+    let intraday = period.call_method1("endswith", ("m",))?.is_truthy()?
+        && !(market.eq("CN")? && period.eq("240m")?);
+    let times = pyo3::types::PyList::empty(py);
+    let mut last = py.None().into_bound(py);
+    let midnight = date.getattr("time")?.getattr("min")?;
+    for entry in built
+        .call_method1("sorted", (days.call_method0("items")?,))?
+        .try_iter()?
+    {
+        let pair = entry?;
+        let day = date_type.call_method1("fromisoformat", (pair.get_item(0)?,))?;
+        let kind = pair.get_item(1)?;
+        if day.lt(anchor)? || !(kind.eq("WHOLE")? || kind.eq("MORNING")? || kind.eq("AFTERNOON")?) {
+            continue;
+        }
+        let combine = || {
+            date.getattr("datetime")?
+                .call_method1("combine", (&day, &midnight, &zone))
+        };
+        if !intraday {
+            let group = date_group(&day, period)?;
+            if group.ne(date_group(anchor, period)?)? && group.ne(&last)? {
+                times
+                    .append(built.call_method1("int", (combine()?.call_method0("timestamp")?,))?)?;
+            }
+            last = group;
+            continue;
+        }
+        let start = combine()?;
+        let cn = market.eq("CN")?;
+        let sessions = spans(
+            cn,
+            kind.eq("MORNING")?,
+            kind.eq("AFTERNOON")?,
+            !cn && mode.eq("all")?,
+            !cn && mode.eq("extended")?,
+        );
+        let slice = built.call_method1("slice", (py.None(), -1))?;
+        let width = built
+            .call_method1("int", (period.get_item(slice)?,))?
+            .mul(60)?;
+        for (opening, closing) in sessions {
+            let stamp = |minute: i64| -> PyResult<Bound<'py, PyAny>> {
+                let offset = date.call_method1("timedelta", (0, minute * 60))?;
+                built.call_method1("int", (start.add(offset)?.call_method0("timestamp")?,))
+            };
+            let start = stamp(opening)?;
+            let stop = stamp(closing)?;
+            for t in built
+                .call_method1("range", (start, &stop, &width))?
+                .try_iter()?
+            {
+                let t = t?;
+                if label.eq("end")? {
+                    let end = t.add(&width)?;
+                    times.append(if end.gt(&stop)? { &stop } else { &end })?;
+                } else {
+                    times.append(t)?
+                }
+            }
+        }
+        if times.len() >= 2400 {
+            break;
+        }
+    }
+    Ok(times)
 }

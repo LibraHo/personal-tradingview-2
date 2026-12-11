@@ -190,6 +190,60 @@ pub fn session_fields(stamp: i64, us: bool) -> Option<(&'static str, String, Str
     Some((session, day.to_string(), trade_day.to_string()))
 }
 
+fn session_name(us: bool, minute: u32) -> (&'static str, bool) {
+    if !us {
+        return ("regular", false);
+    }
+    match minute {
+        0..240 => ("overnight", false),
+        240..570 => ("pre", false),
+        570..960 => ("regular", false),
+        960..1200 => ("post", false),
+        _ => ("overnight", true),
+    }
+}
+
+#[pyfunction]
+pub fn market_session_fields(
+    py: Python<'_>,
+    stamp: &Bound<'_, PyAny>,
+    us: bool,
+) -> PyResult<(&'static str, String, String)> {
+    if let Some(result) = stamp
+        .downcast_exact::<PyInt>()
+        .ok()
+        .and_then(|s| s.extract::<i64>().ok())
+        .and_then(|t| session_fields(t, us))
+    {
+        return Ok(result);
+    }
+    let dates = py.import("datetime")?;
+    let tz = py.import("zoneinfo")?.call_method1(
+        "ZoneInfo",
+        (if us {
+            "America/New_York"
+        } else {
+            "Asia/Shanghai"
+        },),
+    )?;
+    let dt = dates
+        .getattr("datetime")?
+        .call_method1("fromtimestamp", (stamp, tz))?;
+    let day = dt.call_method0("date")?;
+    let minute =
+        dt.getattr("hour")?.extract::<u32>()? * 60 + dt.getattr("minute")?.extract::<u32>()?;
+    let (name, tomorrow) = session_name(us, minute);
+    let local = day.call_method0("isoformat")?.extract::<String>()?;
+    let trade = if tomorrow {
+        day.add(dates.call_method1("timedelta", (1,))?)?
+            .call_method0("isoformat")?
+            .extract()?
+    } else {
+        local.clone()
+    };
+    Ok((name, local, trade))
+}
+
 pub(crate) fn session_parts(stamp: i64, us: bool) -> Option<(&'static str, NaiveDate, NaiveDate)> {
     let dt = market_zone(us).timestamp_opt(stamp, 0).single()?;
     let day = dt.date_naive();
@@ -197,17 +251,8 @@ pub(crate) fn session_parts(stamp: i64, us: bool) -> Option<(&'static str, Naive
         return None;
     }
     let minute = dt.hour() * 60 + dt.minute();
-    let (name, trade_day) = if !us {
-        ("regular", day)
-    } else {
-        match minute {
-            0..240 => ("overnight", day),
-            240..570 => ("pre", day),
-            570..960 => ("regular", day),
-            960..1200 => ("post", day),
-            _ => ("overnight", day.succ_opt()?),
-        }
-    };
+    let (name, tomorrow) = session_name(us, minute);
+    let trade_day = if tomorrow { day.succ_opt()? } else { day };
     if trade_day.year() > 9999 {
         return None;
     }

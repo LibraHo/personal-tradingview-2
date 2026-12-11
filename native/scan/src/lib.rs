@@ -396,6 +396,7 @@ fn compare_series(
 fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(nine_turn, module)?)?;
     module.add_function(wrap_pyfunction!(aroon, module)?)?;
+    module.add_function(wrap_pyfunction!(chart_grid::market_chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
     module.add_function(wrap_pyfunction!(scan_signals::scan_record_signals, module)?)?;
@@ -747,8 +748,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(market_flow::option_volumes, module)?)?;
     module.add_class::<rule_timeline::RuleTimeline>()?;
     module.add_class::<scan_decisions::ScanRules>()?;
+    module.add_function(wrap_pyfunction!(hour_bars::market_hour_bucket, module)?)?;
+    module.add_function(wrap_pyfunction!(hour_bars::market_hour_bars, module)?)?;
     module.add_function(wrap_pyfunction!(hour_bars::hour_bucket, module)?)?;
     module.add_function(wrap_pyfunction!(hour_bars::aggregate_hours, module)?)?;
+    module.add_function(wrap_pyfunction!(calendar::market_session_fields, module)?)?;
     module.add_function(wrap_pyfunction!(calendar::session_fields, module)?)?;
     module.add_function(wrap_pyfunction!(calendar::annotate_bars, module)?)?;
     module.add_function(wrap_pyfunction!(history::bind_sqlite, module)?)?;

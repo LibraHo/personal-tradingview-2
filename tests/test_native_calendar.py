@@ -22,7 +22,13 @@ class NativeCalendarTests(unittest.TestCase):
                 midnight = datetime.fromisoformat(date).replace(tzinfo=tz)
                 stamps = [int(midnight.timestamp())+minute*60 for minute in [0,90,120,180,215,240,569,570,600,690,720,780,900,960,1199,1200,1439]]
                 for stamp in stamps:
-                    self.assertEqual(session_fields(stamp,us), main._python_session_fields(stamp,us))
+                    local=datetime.fromtimestamp(stamp,tz)
+                    minute=local.hour*60+local.minute
+                    name='regular' if not us else ('overnight' if minute<240 or minute>=1200 else 'pre' if minute<570 else 'regular' if minute<960 else 'post')
+                    trading=local.date()+timedelta(days=int(us and minute>=1200))
+                    expected=(name,str(local.date()),str(trading))
+                    self.assertEqual(session_fields(stamp,us),expected)
+                    self.assertEqual(main.session_fields(stamp+0.125,symbol),expected)
                 for kind in ['WHOLE','MORNING','AFTERNOON','CLOSED']:
                     days = {date:kind}
                     for period in ['1m','5m','60m','120m','240m','1d','1w','1mo']:
