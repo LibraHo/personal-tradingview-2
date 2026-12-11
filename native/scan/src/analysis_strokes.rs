@@ -127,7 +127,7 @@ fn anchors(rows: &[(f64, f64)]) -> (usize, Vec<(usize, usize)>) {
     (candles.len(), result)
 }
 
-fn price(value: &Bound<'_, PyAny>, int_limit: f64) -> Option<f64> {
+pub(super) fn price(value: &Bound<'_, PyAny>, int_limit: f64) -> Option<f64> {
     let integer = value.is_exact_instance_of::<PyInt>();
     if !integer && !value.is_exact_instance_of::<PyFloat>() {
         return None;

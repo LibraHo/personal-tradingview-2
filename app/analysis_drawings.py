@@ -10,9 +10,9 @@ from .chart_patterns import chart_patterns
 
 try:
     from nasmarket_scan_native import (stroke_anchors as _native_strokes, swing_chain as _native_swing,
-                                       wick_pivots as _native_pivots)
+                                       wick_pivots as _native_pivots, level_tests as _native_levels)
 except ImportError:
-    _native_strokes = _native_swing = _native_pivots = None
+    _native_strokes = _native_swing = _native_pivots = _native_levels = None
 
 
 FOCUS = {'levels': '最新价附近、经价格反应验证的支撑位与压力位', 'range': '震荡区间和成交密集带', 'strokes': '按交替分型连接的参考笔',
@@ -52,7 +52,7 @@ def pivots(bars):
     return result
 
 
-def level_candidates(bars, reference):
+def _python_level_tests(bars, reference):
     if len(bars) < 5 or reference <= 0:
         return []
     ranges = [max(row[2], prev[4]) - min(row[3], prev[4]) for prev, row in zip(bars, bars[1:])]
@@ -61,7 +61,7 @@ def level_candidates(bars, reference):
         return []
     band = volatility * .25
     candidates = []
-    for side, column, direction, label in [('support',3,1,'附近支撑'), ('resistance',2,-1,'附近压力')]:
+    for column, direction in [(3,1), (2,-1)]:
         # Orient both cases so that a favorable reaction has a positive sign.
         touches = []
         for i in range(2,len(bars)-2):
@@ -88,7 +88,19 @@ def level_candidates(bars, reference):
             ranked.append((distance / (1 + .35*min(len(tests)-1,3)), -i, i, level, reaction, len(tests)))
         if ranked:
             _,_,i,level,reaction,count = min(ranked)
-            candidates.append({'id':side,'label':label,
+            candidates.append((i, column, count, reaction))
+    return candidates
+
+
+def level_candidates(bars, reference):
+    hits = _native_levels(bars, reference) if _native_levels is not None else None
+    if hits is None:
+        hits = _python_level_tests(bars, reference)
+    candidates = []
+    for i, column, count, reaction in hits:
+        level = bars[i][column]
+        side, label = ('support','附近支撑') if column == 3 else ('resistance','附近压力')
+        candidates.append({'id':side,'label':label,
                 'evidence':f'参考价 {reference:g}，相距 {abs(reference-level)/reference:.2%}。附近有 {count} 次独立测试，'
                            f'该次测试后两根内收盘反应幅度为 {reaction:g}。',
                 'lines':[geometry('horizontal', point(bars[i],column))]})

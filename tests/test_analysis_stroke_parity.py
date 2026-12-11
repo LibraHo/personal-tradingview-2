@@ -36,6 +36,25 @@ def fixtures():
 
 
 class AnalysisStrokeParityTests(unittest.TestCase):
+    def test_support_and_resistance_sides_evidence_and_ids(self):
+        ref = None
+        if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+            spec = spec_from_file_location('app._reference_levels',Path(root)/'app/analysis_drawings.py')
+            ref = module_from_spec(spec)
+            spec.loader.exec_module(ref)
+        seen = set()
+        for bars in fixtures():
+            for value in (0, 0.00001, 99.0, 102, bars[-1][4] if bars else 1):
+                if ref:
+                    expected = ref.level_candidates(bars,value)
+                else:
+                    with patch.object(drawings,'_native_levels',None):
+                        expected = drawings.level_candidates(bars,value)
+                actual = drawings.level_candidates(bars,value)
+                self.assertEqual(json.dumps(actual,sort_keys=True),json.dumps(expected,sort_keys=True))
+                seen.update(hit['id'] for hit in actual)
+        self.assertEqual(seen, {'support','resistance'})
+
     def test_all_geometry_ids_wick_times_and_truncated_chain(self):
         ref = None
         if root := os.getenv('NAS_MARKET_V1_REFERENCE'):

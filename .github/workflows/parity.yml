@@ -6,6 +6,11 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
+      - name: Match Git object format to the triggering commit
+        run: |
+          if [[ ${#GITHUB_SHA} -eq 64 ]]; then
+            echo 'GIT_DEFAULT_HASH=sha256' >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -34,6 +39,7 @@ jobs:
       - run: |
           CHROME_NO_SANDBOX=1 python scripts/check_main_candles.py
           python scripts/check_indicator_guide.py --dist web/dist
+          python scripts/check_symbol_directory.py
           python scripts/check_v1_routes.py
           python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
           # Cross-check V2 backends on each push. Published V1 is compared separately.
@@ -46,4 +52,5 @@ jobs:
           done
       - run: |
           docker build -t nas-market-v2 .
+          docker run --rm --network none nas-market-v2 python -c "from app import analysis_drawings as d, analysis_archive as a, analysis_jobs as j, stock_search as s; from nasmarket_scan_native import AnalysisRegistry; assert isinstance(j.AnalysisJobs().registry, AnalysisRegistry) and all((s.SymbolDirectory, a._native_archive, d._native_levels, d._native_pivots, d._native_swing, d._native_strokes))"
           docker run --rm --network none nas-market-v2 python -c "from app import main, scan_calendar, indicators, indicator_math, hour_bars, scan_engine, market_data, market_flow, extra_indicators, strategy_rules, strategy_store, plan_daily, capital_flow; assert all((capital_flow._native_flow, capital_flow._native_batch, capital_flow._native_minutes, capital_flow._native_daily, plan_daily._native_outcome, plan_daily._native_summary, plan_daily._native_series, plan_daily._native_slots, plan_daily._native_session, plan_daily._native_reference, strategy_store._native_store, strategy_rules._native_closed, strategy_rules._native_signal, main.native_cache.read_local, main.native_cache.write_local, main.native_cache.read_job, main.native_cache.save_job_progress, main.native_cache.job_session, main.native_cache.save_job_checkpoint, main.native_cache.job_control_state, main.native_cache.job_command, main.native_cache.job_queue_rows, main._native_setting, scan_calendar._native_annotate, scan_calendar.native_session_fields, indicators._native_sma, indicator_math._native_smooth, hour_bars._native_aggregate, scan_engine._native_compare, scan_engine._native_timeline, scan_engine._native_scan_rules, market_data._native_bar, market_data._native_snapshots, market_data._native_chips, market_flow._native_options, market_flow._native_ticks, extra_indicators._native_extra, indicators.native_macd))"
