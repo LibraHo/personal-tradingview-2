@@ -10,9 +10,9 @@ pub struct Security {
     pub code: String,
 }
 #[derive(Clone, PartialEq, Message)]
-struct Header {
+pub(crate) struct Header {
     #[prost(int32, optional, tag = "1")]
-    firm: Option<i32>,
+    pub(crate) firm: Option<i32>,
 }
 #[derive(Clone, PartialEq, Message)]
 struct Query {

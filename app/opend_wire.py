@@ -1,4 +1,4 @@
-"""Packet adapter for the two read-only Rust quote messages on the SDK connection."""
+"""Packet adapter for read-only Rust quote messages on the SDK connection."""
 import os
 
 _native_frame = _native_snapshot_request = None

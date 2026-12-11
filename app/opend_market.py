@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from .depth import DepthFeed
 from .hour_bars import aggregate_hours, hour_bucket, is_us_hour
 from .market_flow import option_profile, quote_result
+from . import opend_history
 from .opend_wire import pack_snapshot
 from .opend_connection import connect_quote_context
 from .opend_chips import ChipPages, request_page
@@ -196,13 +197,17 @@ class OpenDMarket:
                 start = end - timedelta(days=days)
                 kwargs = dict(code=key[0], start=str(start), end=str(end), ktype=getattr(KLType, opend_kline(key[0], key[1])),
                               autype=getattr(AuType, adjustment.upper()), max_count=1000, session=Session.NONE if key[1] in LONG_PERIODS or not key[0].startswith('US.') else getattr(Session, MODES[key[2]]))
+                native_history = opend_history.supported(ctx)
                 all_bars, page = [], None
                 while True:
                     self.rate_limit()
-                    ret, data, page = ctx.request_history_kline(**kwargs, page_req_key=page)
+                    if native_history:
+                        ret, data, page = opend_history.read(ctx, **kwargs, page_req_key=page)
+                    else:
+                        ret, data, page = ctx.request_history_kline(**kwargs, page_req_key=page)
                     if ret != RET_OK:
                         self.raise_quote_error(key[0], data)
-                    all_bars.extend(frame_to_bars(data, key[0]))
+                    all_bars.extend(data if native_history else frame_to_bars(data, key[0]))
                     if page is None:
                         break
                 if is_us_hour(key[0], key[1]):
