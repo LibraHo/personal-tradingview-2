@@ -1,10 +1,49 @@
 """Submit one order command on the existing authenticated trade connection."""
-from nasmarket_scan_native import (opend_modify_page, opend_modify_request, opend_place_page,
+from nasmarket_scan_native import (opend_lock_accepted, opend_lock_request, opend_modify_page, opend_modify_request, opend_place_page,
                                    opend_place_request, opend_placed_order)
 
 from . import opend_accounts, opend_portfolio
 from .broker_provider import BrokerRejected, BrokerUncertain
 from .opend_wire import pack_quote
+
+
+def _pack_lock(*, conn_id, body):
+    from moomoo.common.constant import ProtoId
+    from moomoo.common.pb.Trd_UnlockTrade_pb2 import Request
+    return pack_quote(body, Request, ProtoId.Trd_UnlockTrade, conn_id)
+
+
+def set_lock(ctx, password, unlock):
+    if unlock:
+        if ctx._check_trd_env('REAL')[0]:
+            return True
+        if password is None:
+            return False
+    if not ctx._OpenTradeContextBase__last_acc_list and opend_accounts.supported(ctx):
+        try:
+            opend_accounts.accounts(ctx)
+        except BrokerRejected:
+            return False
+        # The SDK accepts the first real account after a single refresh, including an empty reply.
+        if not ctx._get_default_acc_id('REAL'):
+            return False
+    elif ctx._check_acc_id('REAL', 0)[0]:
+        return False
+
+    def acknowledge(reply):
+        return (0 if opend_lock_accepted(reply.SerializePartialToString()) else -1), '', None
+
+    send = ctx._get_sync_query_processor(_pack_lock, acknowledge)
+    from moomoo.common.constant import SecurityFirm
+    firm = SecurityFirm.to_number(ctx._OpenTradeContextBase__security_firm)[1]
+    body = opend_lock_request(unlock, str(password) if unlock else '', firm)
+    status, _, _ = send(conn_id=ctx.get_sync_conn_id(), body=body)
+    if status:
+        return False
+    ctx._ctx_unlock = (password, None) if unlock else None
+    if unlock:
+        ctx._OpenTradeContextBase__check_acc_sub_push()
+    return True
 
 
 def _pack_modify(*, conn_id, account, market, environment, cancel, order, trail):

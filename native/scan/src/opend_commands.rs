@@ -182,3 +182,21 @@ pub fn opend_placed_order<'py>(
     }
     PyList::new(py, [out])
 }
+
+#[pyfunction]
+pub fn opend_lock_request<'py>(
+    py: Python<'py>,
+    unlock: bool,
+    password: &str,
+    firm: i32,
+) -> Bound<'py, PyBytes> {
+    PyBytes::new(
+        py,
+        &nas_market_opend::trade_lock::request(unlock, password, firm),
+    )
+}
+
+#[pyfunction]
+pub fn opend_lock_accepted(data: &[u8]) -> PyResult<bool> {
+    nas_market_opend::trade_lock::accepted(data).map_err(|e| PyValueError::new_err(e.to_string()))
+}

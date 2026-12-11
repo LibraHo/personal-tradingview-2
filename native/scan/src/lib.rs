@@ -472,6 +472,14 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_signals::scan_record_signals, module)?)?;
     module.add_function(wrap_pyfunction!(scan_restart::scan_init, module)?)?;
     module.add_function(wrap_pyfunction!(scan_restart::scan_restart, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_commands::opend_lock_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_commands::opend_lock_accepted,
+        module
+    )?)?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
     module.add_class::<scan_session_gate::ScanSessionGate>()?;
     module.add_function(wrap_pyfunction!(

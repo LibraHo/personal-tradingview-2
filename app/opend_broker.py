@@ -130,8 +130,12 @@ class OpenDBroker:
         return rows[0]
 
     def unlock(self, password=None, lock=False):
-        ret, _ = self.ensure().unlock_trade(password=password, is_unlock=not lock)
-        if ret != 0:
+        ctx = self.ensure()
+        if opend_accounts.supported(ctx, 'unlock_trade'):
+            accepted = opend_commands.set_lock(ctx, password, not lock)
+        else:
+            accepted = ctx.unlock_trade(password=password, is_unlock=not lock)[0] == 0
+        if not accepted:
             # Never reflect SDK errors from credential-bearing requests.
             raise TradeError('交易解锁/锁定失败，请检查密码、账号状态及券商令牌限制')
 

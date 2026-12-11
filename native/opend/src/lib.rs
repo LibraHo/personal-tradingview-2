@@ -35,3 +35,5 @@ pub fn quote_frame(
     frame.extend_from_slice(transmitted);
     Some(frame)
 }
+
+pub mod trade_lock;

@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from app import opend_accounts, opend_commands, opend_portfolio
-from app.broker_provider import BrokerUncertain
+from app.broker_provider import BrokerUncertain, TradeError
 from app.opend_broker import OpenDBroker
 
 
@@ -22,6 +22,7 @@ def replay():
     from moomoo.common import utils
     from moomoo.common.constant import ProtoId
     from moomoo.common.pb import Trd_GetAccList_pb2 as accounts, Trd_ModifyOrder_pb2 as modify, Trd_PlaceOrder_pb2 as place, Trd_GetOrderList_pb2 as orders
+    from moomoo.common.pb import Trd_UnlockTrade_pb2 as locking
     from moomoo.trade import trade_query
 
     reference=OpenDBroker
@@ -58,13 +59,17 @@ def replay():
             self._OpenTradeContextBase__trd_mkt='US'
             self._OpenTradeContextBase__need_general_sec_acc=True
             self._OpenTradeContextBase__last_acc_list=[]
+            self._OpenTradeContextBase__is_acc_sub_push=False
+            self._ctx_unlock=None
+            self.subscriptions=[]
 
+        def _async_sub_acc_push(self,ids): self.subscriptions.append(list(ids))
         def get_sync_conn_id(self): return 2**60+73
         def get_login_user_id(self): return 24
         def close(self,*args): pass
 
         def _get_sync_query_processor(self,pack,unpack):
-            assert (pack in (opend_accounts._pack,opend_commands._pack_modify,opend_commands._pack_place,opend_portfolio._pack_orders)) == self.native
+            assert (pack in (opend_accounts._pack,opend_commands._pack_lock,opend_commands._pack_modify,opend_commands._pack_place,opend_portfolio._pack_orders)) == self.native
             def exchange(**kwargs):
                 status,msg,frame,proto,serial=pack(**kwargs)
                 self.frames.append((proto,serial,frame))
@@ -95,12 +100,39 @@ def replay():
         return result,ctx.frames,serial(),ctx._OpenTradeContextBase__last_acc_list
 
     count=0
+    def lock_sequence(native,page,response,steps,warm):
+        ctx=Context(native,{ProtoId.Trd_GetAccList:page,ProtoId.Trd_UnlockTrade:response})
+        if warm:
+            ctx._OpenTradeContextBase__last_acc_list=[{'trd_env':'REAL','acc_id':account,'security_firm':'FUTUINC'}]
+        broker=(OpenDBroker if native else reference)()
+        broker.ctx=ctx
+        observations=[]
+        with patch.object(utils,'get_unique_id32',side_effect=itertools.count(61).__next__):
+            for lock,password in steps:
+                before=len(ctx.frames)
+                try:
+                    result=broker.unlock(password,lock)
+                except TradeError as error:
+                    result=str(error)
+                    assert 'diagnostic' not in result
+                observations.append((result,ctx._ctx_unlock,list(ctx.subscriptions)))
+                sends=sum(proto==ProtoId.Trd_UnlockTrade for proto,_,_ in ctx.frames[before:])
+                assert sends<=1
+        return observations,ctx.frames,ctx._OpenTradeContextBase__last_acc_list
+
     base={'order_id':'000'+str(2**64+1),'acc_id':str(account-1),'env':'REAL','qty':0.75,'price':101.125}
     for fmt in [utils.ProtoFMT.Json,utils.ProtoFMT.Protobuf]:
         for encrypted in [False,True]:
             with (patch.object(utils.SysConfig,'get_proto_fmt',return_value=fmt),
                   patch.object(utils.FutuConnMng,'is_conn_encrypt',return_value=encrypted),
                   patch.object(utils.FutuConnMng,'encrypt_conn_data',side_effect=lambda _,b:(0,'',b[::-1]))):
+                for ledger in (authorized,accounts.Response(retType=0),accounts.Response(retType=-1,retMsg='account diagnostic')):
+                    for ack in (locking.Response(retType=0,retMsg='private diagnostic'),locking.Response(retType=-1,retMsg='private diagnostic'),None):
+                        for warm in (False,True):
+                            steps=[(False,None),(True,None),(False,'离线示例'),(False,''),(True,'ignored')]
+                            a,b=(lock_sequence(native,ledger,ack,steps,warm) for native in (False,True))
+                            assert a==b,(fmt,encrypted,warm,'trade-lock replay mismatch')
+                            count+=len(steps)
                 for account_page,reply in [(authorized,confirmed),(authorized,modify.Response(retType=0)),
                         (authorized,failed),(authorized,None),(accounts.Response(retType=-1,retMsg='账户不可用'),confirmed)]:
                     replies={ProtoId.Trd_GetAccList:account_page,ProtoId.Trd_ModifyOrder:reply}
@@ -138,7 +170,7 @@ class CommandProtocolTests(unittest.TestCase):
         proc=subprocess.run([sys.executable,__file__,'replay'],capture_output=True,text=True,
                             env={**os.environ,'PYTHONPATH':os.pathsep.join(sys.path)})
         self.assertEqual(proc.returncode,0,proc.stderr)
-        self.assertIn('668 command replays',proc.stdout)
+        self.assertIn('1028 command replays',proc.stdout)
 
 
 if __name__=='__main__' and 'replay' in sys.argv:
