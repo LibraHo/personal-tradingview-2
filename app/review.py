@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
-from nasmarket_scan_native import scoped_require
+from nasmarket_scan_native import review_schema, scoped_require
 from .scan_api import bearer, token_scopes
 from . import ledger, ledger_broker
 from .native_cache import database_error
@@ -24,8 +24,7 @@ except ImportError:
 
 
 Market = Literal['CN', 'US']
-DEFAULT_RULES = ['下单前写好交易计划', '控制单笔风险与总仓位', '按计划止损，不随意扩大止损',
-                 '不追涨杀跌，不情绪化下单', '只做符合策略的机会', '不因亏损而加倍下注']
+REVIEW_SCHEMA, DEFAULT_RULES = review_schema()
 SYMBOL_PATTERNS = {'CN': r'(?:SH|SZ)\.[0-9]{6}', 'US': r'US\.[A-Z0-9.]{1,12}'}
 MENTION_PATTERNS = {market: re.compile(r'\[\[(' + pattern + r')(?:\|([^\[\]|\r\n]{1,80}))?\]\]', re.I | re.ASCII)
                     for market, pattern in SYMBOL_PATTERNS.items()}
@@ -148,23 +147,7 @@ def init_schema(db):
         # The default rules for both markets are seeded in one transaction.
         if db.execute("SELECT 1 FROM review_rules WHERE id='us-default-0'").fetchone():
             return
-    db.executescript('''
-        CREATE TABLE IF NOT EXISTS review_rules(
-            id TEXT PRIMARY KEY, market TEXT NOT NULL, title TEXT NOT NULL,
-            active INTEGER NOT NULL, revision INTEGER NOT NULL, created REAL NOT NULL);
-        CREATE INDEX IF NOT EXISTS review_rules_market ON review_rules(market, created);
-        CREATE TABLE IF NOT EXISTS review_days(
-            market TEXT NOT NULL, day TEXT NOT NULL, value TEXT NOT NULL,
-            PRIMARY KEY(market, day));
-        CREATE TABLE IF NOT EXISTS review_weeks(
-            market TEXT NOT NULL, week TEXT NOT NULL, value TEXT NOT NULL,
-            PRIMARY KEY(market, week));
-        CREATE TABLE IF NOT EXISTS review_ledger_refs(
-            market TEXT NOT NULL, journal_kind TEXT NOT NULL, day TEXT NOT NULL,
-            kind TEXT NOT NULL, record_id TEXT NOT NULL,
-            PRIMARY KEY(market,journal_kind,day,kind,record_id));
-        CREATE INDEX IF NOT EXISTS review_ledger_target ON review_ledger_refs(market,kind,record_id);
-    ''')
+    db.executescript(REVIEW_SCHEMA)
     for market in ('CN', 'US'):
         for i, title in enumerate(DEFAULT_RULES):
             db.execute('INSERT OR IGNORE INTO review_rules VALUES(?,?,?,?,?,?)',

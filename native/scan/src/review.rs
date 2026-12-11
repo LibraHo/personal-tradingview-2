@@ -458,3 +458,8 @@ pub fn ledger_archive(
         .map_err(|e| sqlite_error(error, e))??;
     Ok(rule_response(result))
 }
+
+#[pyfunction]
+pub fn review_schema() -> (&'static str, Vec<&'static str>) {
+    (review::SCHEMA, review::DEFAULT_RULES.to_vec())
+}

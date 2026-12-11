@@ -107,6 +107,7 @@ def check(reference):
                 comparisons += compare_workspaces(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_drawings(old,new,Path(original.DB),db_path)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_review(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_tokens(old,new,Path(original.DB),db_path)
@@ -383,6 +384,57 @@ def compare_scanner(old,new,legacy,database,trusted):
                 assert not db.execute("SELECT 1 FROM scan_plans WHERE id='alpha'").fetchone()
                 assert db.execute("SELECT payload FROM scan_monitors WHERE id='keep-monitor'").fetchone()==('{}',)
                 db.execute("INSERT INTO scan_plans VALUES('alpha',1,'{}',0)")
+    return count
+
+
+def compare_review(old,new,legacy,database,trusted):
+    prefix='/api/v1/review/'
+    auth={'Authorization':'Bearer review-fixture-reader'}
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            db.execute('INSERT OR REPLACE INTO scan_tokens VALUES(?,?,?,?,0,0)',('review-test',
+                       hashlib.sha256(b'review-fixture-reader').hexdigest(),'fixture','["review:read"]'))
+    count=0
+    def compare(path,headers):
+        nonlocal count
+        a,b=(c.get(path,headers=headers) for c in (old,new))
+        assert (a.status_code,a.json())==(b.status_code,b.json()),(path,a.status_code,b.status_code,a.text[:180],b.text[:180])
+        for name in (*HEADERS,'www-authenticate'):
+            assert a.headers.get(name)==b.headers.get(name),(path,name)
+        count+=1
+        return a
+    for headers in ({},trusted,{'Authorization':'Bearer fixture-reader'},auth):
+        for method in ('dashboard?market=US&day=2024-02-29','rules?market=US','days?market=CN',
+                       'weeks/2024-02-01?market=US','days/2024-02-30?market=US'):
+            compare(prefix+method,headers)
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            assert db.execute('SELECT count(*) FROM review_rules').fetchone()[0]==12
+            db.execute("UPDATE review_rules SET active=0 WHERE id='us-default-1'")
+            for market in ('US','CN'):
+                symbol='US.SPY' if market=='US' else 'SH.600000'
+                for i,day in enumerate(['2024-02-22','2024-02-27','2024-02-29','2024-03-01','2024-03-05']):
+                    entry={'market':market,'day':day,'revision':i+1,'traded':bool(i%2),'symbols':[{'symbol':symbol,'name':'股票'}],
+                           'violations':[{'id':market.lower()+'-default-1','title':'历史标题'}] if i%2 else [],
+                           'reason':f'成交 [[{symbol}]]','context':f'[[{symbol}|首选]]','lesson':'检查','plan':'','legacy':2**94}
+                    db.execute('INSERT OR REPLACE INTO review_days VALUES(?,?,?)',(market,day,json.dumps(entry)))
+                for week in ('2024-02-19','2024-02-26'):
+                    data={'week':week,'market':market,'focus_rule_id':'us-default-1','revision':1,'summary':'一周','action':'记录'}
+                    db.execute('INSERT OR REPLACE INTO review_weeks VALUES(?,?,?)',(market,week,json.dumps(data)))
+    for market in ('CN','US'):
+        for day in ('2000-01-01','2024-02-29','2024-03-01','2099-12-31','2024-02-30','1999-12-31','20240229'):
+            path=f'dashboard?market={market}&day={day}'
+            compare('/api/review/'+path,trusted)
+            compare('/api/review/'+path,{})
+            compare(prefix+path,auth)
+            compare(prefix+f'weeks/{day}?market={market}',auth)
+            compare(prefix+f'days/{day}?market={market}',auth)
+        for path in ('rules','rules?active=off','rules?active=t','rules?active=bad','days','days?limit=1','days?limit=2&before=2024-03-01',
+                     'days?start=2024-02-27&end=2024-02-29','days?start=2024-03-01&end=2024-02-20',
+                     'days?limit=0','days?limit=1.0','days?before=bad'):
+            compare(prefix+path+('&' if '?' in path else '?')+'market='+market,auth)
+    for path in ('days','days?market=xx','dashboard?day=bad','rules?market=','weeks/2024-02-29'):
+        compare(prefix+path,auth)
     return count
 
 

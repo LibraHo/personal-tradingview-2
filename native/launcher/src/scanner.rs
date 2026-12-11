@@ -11,6 +11,7 @@ use serde_json::value::RawValue;
 use std::path::Path;
 
 enum Operation {
+    Review(crate::review_routes::Route),
     Plans,
     Watchlists,
     ScopePreview,
@@ -32,6 +33,23 @@ pub struct Route {
 
 impl Route {
     pub fn parse(method: &Method, path: &str) -> Option<Self> {
+        if method == Method::GET {
+            let review = path
+                .strip_prefix("/api/v1/review/")
+                .map(|s| (true, s))
+                .or_else(|| path.strip_prefix("/api/review/").map(|s| (false, s)));
+            if let Some((agent, suffix)) = review {
+                let suffix = percent_encoding::percent_decode_str(suffix)
+                    .decode_utf8()
+                    .ok()?;
+                return Some(Self {
+                    operation: Operation::Review(crate::review_routes::Route::parse(
+                        &suffix, agent,
+                    )?),
+                    scope: agent.then_some("review:read"),
+                });
+            }
+        }
         let (api, suffix) = if let Some(p) = path.strip_prefix("/api/v1/") {
             (true, p)
         } else {
@@ -123,6 +141,10 @@ impl Route {
                 }
             }
             let reply = match &self.operation {
+                Operation::Review(route) => {
+                    tx.commit()?;
+                    return route.read(path, &mut db, query);
+                }
                 Operation::ScopePreview => crate::watchlists::preview(
                     &tx,
                     object.as_ref().expect("preview body decoded"),

@@ -7,6 +7,44 @@ use std::{
     time::Duration,
 };
 
+pub const SCHEMA: &str = include_str!("review_schema.sql");
+pub const DEFAULT_RULES: [&str; 6] = [
+    "下单前写好交易计划",
+    "控制单笔风险与总仓位",
+    "按计划止损，不随意扩大止损",
+    "不追涨杀跌，不情绪化下单",
+    "只做符合策略的机会",
+    "不因亏损而加倍下注",
+];
+pub fn ensure_schema(db: &mut Connection) -> Result<()> {
+    let indexed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='review_ledger_target')",[],|r|r.get(0))?;
+    if indexed
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM review_rules WHERE id='us-default-0')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Ok(());
+    }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute_batch(SCHEMA)?;
+    for market in ["CN", "US"] {
+        for (i, title) in DEFAULT_RULES.iter().enumerate() {
+            tx.execute(
+                "INSERT OR IGNORE INTO review_rules VALUES(?,?,?,1,1,?)",
+                rusqlite::params![
+                    format!("{}-default-{i}", market.to_ascii_lowercase()),
+                    market,
+                    title,
+                    i
+                ],
+            )?;
+        }
+    }
+    tx.commit()
+}
+
 pub struct Window<'a> {
     pub day: &'a str,
     pub start: &'a str,

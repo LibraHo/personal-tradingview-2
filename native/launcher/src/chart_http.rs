@@ -834,6 +834,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn review_dashboard_and_scoped_reads_work_without_a_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        db.execute_batch("CREATE TABLE scan_tokens(id TEXT PRIMARY KEY, digest TEXT, scopes TEXT, revoked INTEGER)").unwrap();
+        db.execute(
+            "INSERT INTO scan_tokens VALUES ('reader',?,'[\"review:read\"]',0)",
+            [nas_market_trading::gateway::owner("fixture")],
+        )
+        .unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        for (path, header, value, code) in [
+            (
+                "/api/v1/review/rules?market=US",
+                "authorization",
+                "Bearer unknown",
+                401,
+            ),
+            (
+                "/api/v1/review/rules?market=US",
+                "authorization",
+                "Bearer fixture",
+                200,
+            ),
+            (
+                "/api/review/dashboard?market=CN&day=2024-02-29",
+                "x-user",
+                "operator",
+                200,
+            ),
+            (
+                "/api/v1/review/days/2024-02-29?market=US",
+                "authorization",
+                "Bearer fixture",
+                404,
+            ),
+        ] {
+            let req = Request::get(path)
+                .header(header, value)
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), code);
+            let body: serde_json::Value =
+                serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            if path.contains("dashboard") {
+                assert_eq!(body["week_start"], "2024-02-26")
+            }
+            if code == 200 && path.contains("rules") {
+                assert_eq!(body["items"].as_array().unwrap().len(), 6)
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn scoped_credential_lifecycle_with_no_upstream() {
         let dir = tempfile::tempdir().unwrap();
         let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
