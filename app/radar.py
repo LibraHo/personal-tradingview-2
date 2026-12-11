@@ -1,16 +1,12 @@
 """Read-only market radar using the existing OpenD connection and SQLite cache."""
 import asyncio
 import json
-import math
 import re
 from datetime import date, datetime, timedelta
 import time
 from zoneinfo import ZoneInfo
 
-try:
-    from nasmarket_scan_native import radar_rows as _native_rows, radar_breadth as _native_breadth
-except ImportError:
-    _native_rows = _native_breadth = None
+from nasmarket_scan_native import radar_breadth as distribution_summary, radar_cache, radar_rows
 
 BOARD = re.compile(r'^(?:SH|SZ|US)\.(?:BK|LIST)[0-9]{1,10}$')
 SYMBOL = re.compile(r'^(?:US\.[A-Z0-9.]{1,12}|(?:SH|SZ)\.(?:[0-9]{6}|(?:BK|LIST)[0-9]{1,10}))$')
@@ -21,63 +17,6 @@ US_SECTORS = (
 )
 
 
-def finite(value):
-    try:
-        result = float(value)
-        return result if math.isfinite(result) else None
-    except (TypeError, ValueError):
-        return None
-
-
-def distribution_summary(data):
-    """Keep limit buckets separate: the upstream may also include them in ranges."""
-    if _native_breadth is not None:
-        return _native_breadth(data)
-    bins = []
-    up = down = flat = 0
-    limits = {'limit_up': None, 'limit_down': None}
-    for row in data.get('range_list', []):
-        count = finite(row.get('stock_count'))
-        if count is None or count < 0:
-            continue
-        kind = str(row.get('type', ''))
-        left, right = finite(row.get('left_border')), finite(row.get('right_border'))
-        count = int(count)
-        if kind in ('RISE_LIMIT', 'FALL_LIMIT'):
-            limits['limit_up' if kind == 'RISE_LIMIT' else 'limit_down'] = count
-            continue
-        if kind == 'POSITIVE_INFINITY':
-            label = f'>{left:g}%' if left is not None else '大幅上涨'
-            up += count
-        elif kind == 'NEGATIVE_INFINITY':
-            label = f'<{right:g}%' if right is not None else '大幅下跌'
-            down += count
-        elif kind == 'NORMAL_RANGE' and left is not None and right is not None:
-            label = '平盘' if left == right == 0 else f'{left:g}% ～ {right:g}%'
-            if left == right == 0:
-                flat += count
-            elif left >= 0 and right > 0:
-                up += count
-            elif left < 0 and right <= 0:
-                down += count
-            else:
-                # An interval crossing zero cannot be assigned to either side.
-                bins.append({'label': label, 'count': count, 'side': 'unknown'})
-                continue
-        else:
-            continue
-        side = 'flat' if left == right == 0 and kind == 'NORMAL_RANGE' else 'up' if kind == 'POSITIVE_INFINITY' or (kind == 'NORMAL_RANGE' and left >= 0) else 'down'
-        bins.append({'label': label, 'count': count, 'side': side})
-    if not bins:
-        raise ValueError('数据源未返回可用的涨跌分布')
-    total = sum(row['count'] for row in bins)
-    classified = up + down + flat
-    return {'bins': bins, 'up': up, 'down': down, 'flat': flat, 'total': total,
-            'up_ratio': round(up / classified * 100, 2) if classified else None,
-            'net_advances': up - down, **limits,
-            'scope': str(data.get('plate') or ''), 'unclassified': total - classified}
-
-
 class Radar:
     def __init__(self, bridge, connect_db):
         self.bridge = bridge
@@ -85,23 +24,17 @@ class Radar:
         self.last_call = 0.0
 
     def cached(self, key, ttl, fetch, *, lock=None):
-        # Serialize cache refreshes on the shared quote connection.
-        with (self.bridge.lock if lock is None else lock):
+        def read():
             with self.connect_db() as db:
                 db.execute('CREATE TABLE IF NOT EXISTS radar_cache (key TEXT PRIMARY KEY, updated REAL NOT NULL, payload TEXT NOT NULL)')
-                row = db.execute('SELECT updated,payload FROM radar_cache WHERE key=?', (key,)).fetchone()
-            if row and time.time() - row[0] < ttl:
-                return {**json.loads(row[1]), 'updated': row[0], 'stale': False}
-            try:
-                result = fetch()
-                updated = time.time()
-                with self.connect_db() as db:
-                    db.execute('INSERT OR REPLACE INTO radar_cache VALUES(?,?,?)', (key, updated, json.dumps(result, allow_nan=False)))
-                return {**result, 'updated': updated, 'stale': False}
-            except Exception as exc:
-                if row:
-                    return {**json.loads(row[1]), 'updated': row[0], 'stale': True, 'error': str(exc)}
-                raise
+                return db.execute('SELECT updated,payload FROM radar_cache WHERE key=?', (key,)).fetchone()
+
+        def write(updated, payload):
+            with self.connect_db() as db:
+                db.execute('INSERT OR REPLACE INTO radar_cache VALUES(?,?,?)', (key, updated, json.dumps(payload, allow_nan=False)))
+
+        with (self.bridge.lock if lock is None else lock):
+            return radar_cache(ttl, read, fetch, write, time.time)
 
     def call(self, method, **kwargs):
         from moomoo import RET_OK
@@ -139,11 +72,7 @@ class Radar:
             plate = {'industry': Plate.INDUSTRY, 'concept': Plate.CONCEPT, 'other': Plate.OTHER}[kind]
             frame, = self.call('get_plate_list', market=self.market(market), plate_class=plate)
             records = frame.to_dict('records')
-            if _native_rows is not None:
-                return {'rows': _native_rows('catalog', kind, records), 'source': 'OpenD 板块目录'}
-            rows = {str(r['code']): {'symbol': str(r['code']), 'name': str(r['plate_name']), 'kind': kind, 'instrument': '板块指数'}
-                    for r in records if BOARD.fullmatch(str(r.get('code', '')))}
-            return {'rows': list(rows.values()), 'source': 'OpenD 板块目录'}
+            return {'rows': radar_rows('catalog', kind, records), 'source': 'OpenD 板块目录'}
         return self.cached(f'catalog:{market}:{kind}', 21600, fetch)
 
     def members(self, symbol):
@@ -152,11 +81,7 @@ class Radar:
         def fetch():
             frame, = self.call('get_plate_stock', plate_code=symbol)
             records = frame.to_dict('records')
-            if _native_rows is not None:
-                return {'rows': _native_rows('members', '', records), 'source': 'OpenD 板块成分'}
-            rows = {str(r['code']): {'symbol': str(r['code']), 'name': str(r.get('stock_name') or '')}
-                    for r in records if SYMBOL.fullmatch(str(r.get('code', '')))}
-            return {'rows': list(rows.values()), 'source': 'OpenD 板块成分'}
+            return {'rows': radar_rows('members', '', records), 'source': 'OpenD 板块成分'}
         return self.cached('members:' + symbol, 21600, fetch)
 
     def heatmap(self, market, kind, page):
@@ -168,18 +93,7 @@ class Radar:
             frame, next_page, total = self.call('get_heat_map_data', market=self.market(market),
                                               plate_type=plate_type, count=100, page=page or None)
             records = frame.to_dict('records')
-            if _native_rows is not None:
-                rows = _native_rows('heatmap', kind, records)
-            else:
-                rows = []
-                for r in records:
-                    symbol = str(r.get('plate', ''))
-                    if not BOARD.fullmatch(symbol):
-                        continue
-                    rows.append({'symbol': symbol, 'name': str(r.get('plate_name') or symbol),
-                                 'change': finite(r.get('change_rate')), 'turnover': finite(r.get('turnover')),
-                                 'up': finite(r.get('rise_count')), 'down': finite(r.get('fall_count')),
-                                 'flat': finite(r.get('equal_count')), 'leader': str(r.get('leader_stock') or '')})
+            rows = radar_rows('heatmap',kind,records)
             return {'rows': rows, 'next_page': str(next_page or ''), 'total': int(total), 'source': 'OpenD 板块热力图'}
         return self.cached(f'heatmap:{market}:{kind}:{page}', 60, fetch)
 

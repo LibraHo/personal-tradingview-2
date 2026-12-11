@@ -210,3 +210,61 @@ pub fn radar_breadth<'py>(
     }
     Ok(result)
 }
+
+/// Keep old SQLite JSON encodings readable and preserve the previous quote on a
+/// provider, encoder or database failure. The caller holds the shared quote lock.
+#[pyfunction]
+pub fn radar_cache<'py>(
+    py: Python<'py>,
+    ttl: &Bound<'py, PyAny>,
+    read: &Bound<'py, PyAny>,
+    fetch: &Bound<'py, PyAny>,
+    write: &Bound<'py, PyAny>,
+    clock: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use pyo3::exceptions::PyException;
+    let json = py.import("json")?;
+    let row = read.call0()?;
+    let cached = |error: Option<&PyErr>| -> PyResult<Bound<'py, PyDict>> {
+        let payload = json.call_method1("loads", (row.get_item(1)?,))?;
+        let out = PyDict::new(py);
+        mapping_extend(&out, &payload)?;
+        out.set_item("updated", row.get_item(0)?)?;
+        out.set_item("stale", error.is_some())?;
+        if let Some(error) = error {
+            out.set_item("error", error.value(py).str()?)?;
+        }
+        Ok(out)
+    };
+    let has_row = row.is_truthy()?;
+    if has_row && clock.call0()?.sub(row.get_item(0)?)?.lt(ttl)? {
+        return cached(None);
+    }
+    let refresh = || -> PyResult<Bound<'py, PyDict>> {
+        let payload = fetch.call0()?;
+        let updated = clock.call0()?;
+        write.call1((&updated, &payload))?;
+        let out = PyDict::new(py);
+        // Map unpacking in V1 rejects non-mapping values after committing the JSON.
+        mapping_extend(&out, &payload)?;
+        out.set_item("updated", updated)?;
+        out.set_item("stale", false)?;
+        Ok(out)
+    };
+    match refresh() {
+        Err(err) if has_row && err.is_instance_of::<PyException>(py) => cached(Some(&err)),
+        other => other,
+    }
+}
+
+fn mapping_extend<'py>(out: &Bound<'py, PyDict>, payload: &Bound<'py, PyAny>) -> PyResult<()> {
+    if !payload.hasattr("keys")? {
+        return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+            "'{}' object is not a mapping",
+            payload.get_type().name()?
+        )));
+    }
+    // Use dict.update to retain arbitrary mapping keys and their original insertion order.
+    out.call_method1("update", (payload,))?;
+    Ok(())
+}

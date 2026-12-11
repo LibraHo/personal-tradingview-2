@@ -14,8 +14,9 @@ from app import market_analytics, radar
 
 
 def modules():
-    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE')):
-        return radar, market_analytics
+    root = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+    if not root:
+        raise unittest.SkipTest('requires the frozen V1 radar and analytics sources')
     package=ModuleType('_v1_board_reference')
     package.__path__=[str(Path(root)/'app')]
     sys.modules[package.__name__]=package
@@ -29,13 +30,11 @@ def outcome(fn,*args):
         return type(exc).__name__,str(exc)
 
 
-@unittest.skipUnless(radar._native_breadth and radar._native_rows and market_analytics._native_ladder,'requires Rust market radar')
 class RadarParity(unittest.TestCase):
     def test_exchange_breadth(self):
         prior,_=modules()
         def compare(data):
-            with patch.object(radar,'_native_breadth',None):
-                expected=outcome(prior.distribution_summary,data)
+            expected=outcome(prior.distribution_summary,data)
             self.assertEqual(outcome(radar.distribution_summary,data),expected)
         rows=[]
         for kind in ['RISE_LIMIT','FALL_LIMIT','NORMAL_RANGE','POSITIVE_INFINITY','NEGATIVE_INFINITY',None,'其他']:
@@ -75,8 +74,7 @@ class RadarParity(unittest.TestCase):
             out.extend(outcome(service.members,c) for c in codes)
             return out,calls
         with patch.dict(sys.modules,{'moomoo':sdk}):
-            with patch.object(radar,'_native_rows',None):
-                expected=scrape(prior)
+            expected=scrape(prior)
             self.assertEqual(scrape(radar),expected)
 
     def test_daily_limit_cohorts(self):
@@ -92,13 +90,11 @@ class RadarParity(unittest.TestCase):
             if index%3==2:
                 streaks.extend([True,1.,'1',2**68])
             args=(rows(index%39,streaks),rows(index%33,streaks),rows(index%29,streaks))
-            with patch.object(market_analytics,'_native_ladder',None):
-                expected=outcome(prior.ladder,*args)
+            expected=outcome(prior.ladder,*args)
             self.assertEqual(outcome(market_analytics.ladder,*args),expected,index)
 
     def test_us_breadth_daily_history_and_failures(self):
         _,prior=modules()
-        self.assertTrue(market_analytics._native_sample and market_analytics._native_totals)
         symbols=['US.TEST'+str(i) for i in range(14)]
         sizes=[0,1,49,50,51,52,251,252,253,254,377]
         async def replay(mod,n,empty):
@@ -124,13 +120,11 @@ class RadarParity(unittest.TestCase):
             return data,state,reads
         for n in range(len(sizes)):
             for empty in [True,False]:
-                with patch.multiple(market_analytics,_native_sample=None,_native_totals=None):
-                    expected=asyncio.run(replay(prior,n,empty))
+                expected=asyncio.run(replay(prior,n,empty))
                 self.assertEqual(asyncio.run(replay(market_analytics,n,empty)),expected,(n,empty))
 
     def test_eastmoney_pages_and_coverage(self):
         _,prior=modules()
-        self.assertTrue(market_analytics._native_pool)
         def row(i):
             return dict(c=f'{i:06}',m=i%2,n=f'样本 {i}',amount=123.75 if i%3 else 0,
                         fund=i*7,ltsz=234.55 if i%5 else None,p=None if i%7 else 3200,
@@ -163,6 +157,119 @@ class RadarParity(unittest.TestCase):
                 return result,requests,delays
         for endpoint in ('getTopicZTPool','getTopicZBPool','getTopicQSPool','getTopicDTPool'):
             for i,pages in enumerate(cases):
-                with patch.object(market_analytics,'_native_pool',None):
-                    expected=replay(prior,pages,endpoint)
+                expected=replay(prior,pages,endpoint)
                 self.assertEqual(replay(market_analytics,pages,endpoint),expected,(endpoint,i))
+
+
+class CohortFeedbackParity(unittest.TestCase):
+    def test_board_and_statistics_use_their_own_shanghai_cutoffs(self):
+        from datetime import datetime
+        _, prior = modules()
+        days = dict.fromkeys(['2026-12-12', '2026-12-01', '2026-12-11', '2026-12-08',
+                              '2026-12-10', '2026-12-09', '2026-12-02', '2026-12-03'])
+        def replay(mod, hour, minute, day, calendar):
+            service = SimpleNamespace(calendar=SimpleNamespace(days=lambda _: calendar))
+            calls = []
+            def cached(key, ttl, fetch, lock):
+                calls.append((key, ttl))
+                return fetch()
+            def read(kind, requested):
+                calls.append((kind, requested))
+                symbols = ['A', 'A', 'B'] if kind == 'up' else ['B', 'C', 'C', 'D']
+                return {'rows': [{'symbol': s} for s in symbols]}
+            service.radar = SimpleNamespace(cached=cached)
+            analytics = mod.Analytics(service)
+            analytics.read_pool = read
+            with patch.object(mod, 'datetime') as clock:
+                clock.now.return_value = datetime(2026, 12, 11, hour, minute)
+                return outcome(analytics.limit_board, day), calls
+        for hour, minute in [(8, 59), (9, 0), (9, 24), (9, 25), (16, 0)]:
+            for day in [None, '', '2026-12-11', '2026-12-10', '2026-12-01']:
+                for calendar in [days, {}, ['2026-12-10', '2026-12-10']]:
+                    args = hour, minute, day, calendar
+                    self.assertEqual(replay(market_analytics, *args), replay(prior, *args), args)
+
+    def test_two_day_feedback_keeps_batch_boundaries_and_last_quote(self):
+        from datetime import datetime
+        _, prior = modules()
+        def replay(mod, size, mode, hour):
+            dates = ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']
+            today = dates[-1] if hour >= 9 else dates[-2]
+            calls = []
+            def read(kind, day):
+                if kind == 'strong' and mode == 'missing':
+                    raise RuntimeError('昨日强势池缺失')
+                stocks = [{'symbol': f'SH.{i % 103}', 'streak': 1+i%3} for i in range(size)]
+                return {'rows': stocks, 'trade_date': day}
+            def snapshots(symbols):
+                calls.append(tuple(symbols))
+                if mode=='error' and len(calls)==2:
+                    raise OSError('上游临时错误')
+                rows=[]
+                for code in reversed(symbols):
+                    index=int(code.split('.')[1])
+                    if index % 11 == 0:
+                        continue
+                    change=[1e16, 0.1, -1e16, -0.0, 0, 1, 23.25, None][index%8]
+                    rows.append(dict(symbol=code,change_percent=change,update_time=today+' 15:00'))
+                    if index%13==0:
+                        rows.append(dict(symbol=code,change_percent=2,update_time='2000-01-01'))
+                return rows, mode=='stale' and len(calls)%2==1
+            service=SimpleNamespace(calendar=SimpleNamespace(days=lambda _:dates),
+                                    radar=SimpleNamespace(cached=lambda key,ttl,fetch:fetch()))
+            analytics=mod.Analytics(service)
+            analytics.read_pool=read
+            analytics.snapshot_feed=SimpleNamespace(snapshots=snapshots,provider=SimpleNamespace(source_id='测试'))
+            state={'done':0}
+            with patch.object(mod,'datetime') as clock:
+                clock.now.return_value=datetime(2026,12,11,hour,0)
+                result=asyncio.run(analytics.cn(state))
+            # Serializing also detects integer/float changes and ordering differences.
+            return json.dumps(result,ensure_ascii=False), calls, state
+        for size in [0, 1, 99, 100, 101, 211]:
+            for mode in ['normal', 'stale', 'error', 'missing']:
+                for hour in [8, 9]:
+                    args = size, mode, hour
+                    self.assertEqual(replay(market_analytics,*args),replay(prior,*args),args)
+
+    def test_sqlite_radar_cache_refresh_and_failure_precedence(self):
+        from contextlib import contextmanager
+        import sqlite3
+        import threading
+        old, _ = modules()
+        def replay(mod, seed, now, mode):
+            db=sqlite3.connect(':memory:')
+            sql='CREATE TABLE radar_cache (key TEXT PRIMARY KEY, updated REAL NOT NULL, payload TEXT NOT NULL)'
+            db.execute(sql)
+            if seed is not None:
+                db.execute('INSERT INTO radar_cache VALUES(?,?,?)',('board',100,seed))
+                db.commit()
+            calls=[]
+            @contextmanager
+            def connect():
+                calls.append('connect')
+                if mode=='write_failure' and calls.count('connect')>1:
+                    raise sqlite3.OperationalError('模拟写入失败')
+                with db:
+                    yield db
+            def fetch():
+                calls.append('fetch')
+                if mode=='upstream':
+                    raise ValueError('上游暂缺')
+                if mode=='invalid' or mode=='write_failure':
+                    return {'price':float('nan')}
+                if mode=='list':
+                    return [1,2]
+                return {'rows':['测试'], 'stale':True, 'updated':87}
+            client=mod.Radar(SimpleNamespace(lock=threading.Lock()),connect)
+            try:
+                with patch.object(mod.time,'time',return_value=now):
+                    result=outcome(client.cached,'board',60,fetch)
+                return result,db.execute('SELECT * FROM radar_cache').fetchall(),calls
+            finally:
+                db.close()
+        for seed in [None,'{"name":"old","updated":30}','{"city":"上海"}'.encode('utf-16'),'[1,2]','broken']:
+            for now in [99,159.999,160,230]:
+                for mode in ['ok','upstream','invalid','list','write_failure']:
+                    args=seed,now,mode
+                    self.assertEqual(replay(radar,*args),replay(old,*args),args)

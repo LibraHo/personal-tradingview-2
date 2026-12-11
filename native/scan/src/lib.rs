@@ -20,6 +20,7 @@ mod history_write;
 mod hour_bars;
 mod indicator_worker;
 mod job_store;
+mod limit_feedback;
 mod limit_ladder;
 mod limit_pool;
 mod login_socket;
@@ -477,8 +478,13 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(market_breadth::breadth_totals, module)?)?;
     module.add_function(wrap_pyfunction!(limit_pool::limit_pool, module)?)?;
     module.add_function(wrap_pyfunction!(limit_ladder::limit_ladder, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_ladder::cohort_ladder, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_feedback::limit_dates, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_feedback::board_pools, module)?)?;
+    module.add_class::<limit_feedback::CohortFeedback>()?;
     module.add_function(wrap_pyfunction!(radar::radar_rows, module)?)?;
     module.add_function(wrap_pyfunction!(radar::radar_breadth, module)?)?;
+    module.add_function(wrap_pyfunction!(radar::radar_cache, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_history::opend_history_request,
         module
