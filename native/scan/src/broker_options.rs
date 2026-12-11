@@ -288,3 +288,58 @@ pub fn option_size<'py>(
         .set_item("as_of", py.import("time")?.call_method0("time")?)?;
     Ok(sizing.result)
 }
+
+/// Broker option-chain results keep the original timestamp, 32-key cache eviction
+/// and public field order. The host supplies the quote connection and its transport.
+#[pyfunction]
+pub fn opend_option_book<'py>(
+    broker: &Bound<'py, PyAny>,
+    ctx: &Bound<'py, PyAny>,
+    symbol: &Bound<'py, PyAny>,
+    expiry: &Bound<'py, PyAny>,
+    fetch: &Bound<'py, PyAny>,
+    clock: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use pyo3::types::PyList;
+    let py = broker.py();
+    let result = PyDict::new(py);
+    let contracts = PyList::empty(py);
+    if !expiry.is_truthy()? {
+        result.set_item("expirations", fetch.call1((broker, ctx, symbol, expiry))?)?;
+    } else {
+        let cache = broker
+            .getattr("option_metadata")?
+            .downcast_into::<PyDict>()?;
+        let key = (symbol, expiry).into_pyobject(py)?;
+        let (stamp, mut rows) = match cache.get_item(&key)? {
+            Some(entry) => (entry.get_item(0)?, entry.get_item(1)?),
+            None => (0i32.into_pyobject(py)?.into_any(), py.None().into_bound(py)),
+        };
+        if clock.call0()?.sub(stamp)?.gt(300)? {
+            rows = fetch.call1((broker, ctx, symbol, expiry))?;
+            if cache.len() >= 32 {
+                cache.clear()
+            }
+            cache.set_item(key, (clock.call0()?, &rows))?;
+        }
+        result.set_item("expirations", PyList::new(py, [expiry])?)?;
+        for row in rows.try_iter()? {
+            let row = row?;
+            let public = PyDict::new(py);
+            for k in [
+                "code",
+                "name",
+                "option_type",
+                "strike_price",
+                "strike_time",
+                "lot_size",
+                "option_standard_type",
+            ] {
+                public.set_item(k, row.call_method1("get", (k,))?)?;
+            }
+            contracts.append(public)?;
+        }
+    }
+    result.set_item("contracts", contracts)?;
+    Ok(result)
+}

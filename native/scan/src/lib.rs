@@ -50,6 +50,7 @@ mod opend_commands;
 mod opend_fills;
 mod opend_funds;
 mod opend_history;
+mod opend_options;
 mod opend_order_flow;
 mod opend_orders;
 mod opend_positions;
@@ -480,6 +481,13 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         opend_commands::opend_lock_accepted,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_options::opend_options_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_options::opend_expirations, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_options::opend_contracts, module)?)?;
+    module.add_function(wrap_pyfunction!(broker_options::opend_option_book, module)?)?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
     module.add_class::<scan_session_gate::ScanSessionGate>()?;
     module.add_function(wrap_pyfunction!(

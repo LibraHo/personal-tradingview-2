@@ -22,7 +22,7 @@ pub fn opend_flow_request<'py>(
 
 type Reply<'py> = (i32, String, Bound<'py, PyAny>);
 
-fn label<'py>(
+pub(super) fn label<'py>(
     py: Python<'py>,
     labels: &Bound<'py, PyDict>,
     id: Option<i32>,

@@ -5,13 +5,13 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import opend_accounts, opend_commands, opend_order_flow, opend_portfolio
+from . import opend_accounts, opend_commands, opend_options, opend_order_flow, opend_portfolio
 from .broker_provider import ArchiveError, BrokerRejected, BrokerUncertain, TradeError, STOCK_SYMBOL, OPTION_SYMBOL, SYMBOL
 from .ledger import OPTION, SYMBOL as LEDGER_SYMBOL
 
 from nasmarket_scan_native import (archive_fill as fill, archive_finite as finite,
                                    archive_instrument as instrument, archive_position as position,
-                                   broker_records as records)
+                                   broker_records as records, opend_option_book)
 
 ET = ZoneInfo('America/New_York')
 _US_STOCK = re.compile(LEDGER_SYMBOL['US'])
@@ -152,21 +152,12 @@ class OpenDBroker:
         if not STOCK_SYMBOL.fullmatch(symbol) or OPTION_SYMBOL.fullmatch(symbol):
             raise TradeError('请输入美股正股或 ETF 代码')
         ctx = self.ensure_quote()
-        if not expiry:
-            rows = self.unpack(ctx.get_option_expiration_date(symbol))
-            return {'expirations': sorted({r['strike_time'] for r in rows}), 'contracts': []}
-        try:
-            datetime.strptime(expiry, '%Y-%m-%d')
-        except ValueError:
-            raise TradeError('到期日格式应为 YYYY-MM-DD')
-        stamp, rows = self.option_metadata.get((symbol, expiry), (0, None))
-        if time.time()-stamp > 300:
-            rows = self.unpack(ctx.get_option_chain(symbol, start=expiry, end=expiry))
-            if len(self.option_metadata) >= 32:
-                self.option_metadata.clear()
-            self.option_metadata[(symbol, expiry)] = (time.time(), rows)
-        keys = ('code', 'name', 'option_type', 'strike_price', 'strike_time', 'lot_size', 'option_standard_type')
-        return {'expirations': [expiry], 'contracts': [{k:r.get(k) for k in keys} for r in rows]}
+        if expiry:
+            try:
+                datetime.strptime(expiry, '%Y-%m-%d')
+            except ValueError:
+                raise TradeError('到期日格式应为 YYYY-MM-DD')
+        return opend_option_book(self, ctx, symbol, expiry, opend_options.fetch, time.time)
 
     def quote(self, symbol):
         if not SYMBOL.fullmatch(symbol):
