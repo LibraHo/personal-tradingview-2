@@ -4,6 +4,8 @@ mod analysis_levels;
 mod analysis_patterns;
 mod analysis_ranges;
 mod analysis_strokes;
+mod broker_access;
+mod broker_options;
 mod calendar;
 mod capital;
 mod chart_grid;
@@ -425,6 +427,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(order_preview::trade_preview, module)?)?;
     module.add_function(wrap_pyfunction!(order_preview::trade_capacity, module)?)?;
     module.add_class::<trading_credentials::OperatorCredentials>()?;
+    module.add_class::<broker_access::BrokerAccess>()?;
+    module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
+    module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;
     module.add_class::<trade_sessions::TradingSessions>()?;
     module.add_function(wrap_pyfunction!(trade_sessions::trading_owner, module)?)?;
     module.add_function(wrap_pyfunction!(opening_range::opening_times, module)?)?;

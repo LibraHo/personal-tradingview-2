@@ -6,7 +6,6 @@ import os
 import secrets
 import sqlite3
 import time
-from collections import deque
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +16,7 @@ from .protection import ProtectionMixin, stop_config, stop_prices
 
 
 from nasmarket_scan_native import (
+    BrokerAccess,
     TradeLog as _native_trade_log,
     trade_capacity as _native_capacity,
     trade_commit as _native_commit,
@@ -50,7 +50,7 @@ def _option_expired(value):
         raise TradeError('无法确认期权到期日')
 
 
-class TradeEngine(ProtectionMixin, OptionToolsMixin):
+class TradeEngine(ProtectionMixin, OptionToolsMixin, BrokerAccess):
     """All methods run on one dedicated thread; SQLite is also a crash journal."""
     def __init__(self, path, broker=None, *, config=None):
         self.config = config or broker_config(broker)
@@ -59,8 +59,6 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.grant = None
         self.previews = {}
-        self.rates = deque()
-        self.unlock_attempts = deque()
         self.max_notional = float(os.getenv('TRADING_MAX_ORDER_USD', '10000'))
         self.max_shares = int(os.getenv('TRADING_MAX_SHARES', '1000'))
         self.last_activity = time.time()
@@ -101,97 +99,6 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
                 yield conn
         finally:
             conn.close()
-
-    def accounts(self):
-        self.last_activity = time.time()
-        stamp, rows = self.account_cache
-        if time.time() - stamp > 15:
-            rows = self.broker.accounts()
-            if any(not isinstance(row.get('acc_id'), str) or not row['acc_id'].strip()
-                   or row.get('trd_env') not in {'REAL', 'SIMULATE'} for row in rows):
-                raise TradeError('券商账户缺少精确的账户编号或交易环境')
-            self.account_cache = (time.time(), rows)
-        return rows
-
-    def account(self, acc, env):
-        if env not in {'REAL', 'SIMULATE'}:
-            raise TradeError('请选择有效的交易环境')
-        match = next((r for r in self.accounts() if str(r['acc_id']) == str(acc)
-                      and r['trd_env'] == env), None)
-        if not match:
-            raise TradeError('账号与交易环境不匹配，或账号没有美股权限')
-        return match
-
-    def unlock(self, owner, acc, password):
-        self.account(acc, 'REAL')
-        now = time.time()
-        while self.unlock_attempts and now - self.unlock_attempts[0] > 60:
-            self.unlock_attempts.popleft()
-        if len(self.unlock_attempts) >= 3:
-            raise TradeError('解锁尝试过多，请一分钟后再试')
-        self.unlock_attempts.append(now)
-        self.broker.unlock(password)
-        self.grant = {'owner': owner, 'acc_id': str(acc), 'expires': time.time() + 900,
-                      'generation': self.broker.generation}
-        return {'expires': self.grant['expires']}
-
-    def lock(self):
-        self.pause_protections('交易已锁定，后续成交不会自动挂止损；请核对未成交买单并手动处理或解锁后恢复')
-        had_grant = self.grant is not None
-        self.grant = None
-        self.previews.clear()
-        if had_grant:
-            self.broker.unlock(lock=True)
-        return {'locked': True}
-
-    def authorize(self, owner, acc, env):
-        self.account(acc, env)
-        if env == 'REAL':
-            g = self.grant
-            if not g or g['owner'] != owner or g['acc_id'] != str(acc) or g['expires'] <= time.time() \
-                    or g['generation'] != self.broker.generation:
-                raise TradeError('实盘已锁定，请先在本页面解锁此账号')
-
-    def tick(self):
-        if self.grant and self.grant['expires'] <= time.time():
-            self.lock()
-        self.previews = {k: v for k, v in self.previews.items() if v['expires'] > time.time()}
-        self.protection_tick()
-        if not self.grant and time.time() - self.last_activity > 120:
-            self.broker.close()
-            self.account_cache = (0, [])
-
-    def state(self, owner):
-        self.last_activity = time.time()
-        g = self.grant
-        return {'broker_provider': self.config.source_id, 'real_enabled': 'trading' in self.config.capabilities, 'unlock': {k:v for k,v in g.items() if k != 'owner'} if g and g['owner'] == owner else None,
-                'max_notional': self.max_notional, 'max_shares': self.max_shares,
-                'server_time': time.time()}
-
-    def snapshot(self, acc, env):
-        self.account(acc, env)
-        return {'positions': self.broker.positions(acc, env), 'orders': self.broker.orders(acc, env),
-                'funds': self.broker.funds(acc, env), 'as_of': time.time(),
-                'protections': [{k:v for k,v in p.items() if k != 'owner'} for p in self.protections(acc, env)]}
-
-    def quote(self, code):
-        self.last_activity = time.time()
-        stamp, q = self.quote_cache.get(code, (0, None))
-        if time.time() - stamp > 3:
-            q = self.broker.quote(code)
-            self.quote_cache[code] = (time.time(), q)
-        return q
-
-    def option_chain(self, code, expiry=''):
-        self.last_activity = time.time()
-        key = (code, expiry)
-        stamp, result = self.option_chain_cache.get(key, (0, None))
-        if time.time()-stamp > 300:
-            result = self.broker.option_chain(code, expiry)
-            if len(self.option_chain_cache) >= 32:
-                self.option_chain_cache.clear()
-            self.option_chain_cache[key] = (time.time(), result)
-        return result
 
     def normalize(self, data):
         return _native_normalize(self, data)
@@ -247,16 +154,6 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
             rows = db.execute("SELECT id FROM operations ORDER BY (state IN ('UNKNOWN','SENDING')) DESC, created DESC LIMIT 100").fetchall()
         return [r for x in rows if (r := self.operation(x['id']))['payload']['acc_id'] == str(acc)
                 and r['payload']['env'] == env]
-
-    def rate(self):
-        now = time.monotonic()
-        while self.rates and now - self.rates[0] >= 30:
-            self.rates.popleft()
-        if len(self.rates) >= 12:
-            raise TradeError('操作过于频繁，请稍后再试；已为券商限频预留余量')
-        if self.rates and now - self.rates[-1] < .05:
-            time.sleep(.05)
-        self.rates.append(time.monotonic())
 
     def _previous_operation(self, op_id, owner):
         previous = self.operation(op_id)
