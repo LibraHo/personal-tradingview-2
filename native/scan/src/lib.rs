@@ -43,8 +43,11 @@ mod market_data;
 mod market_flow;
 mod market_routes;
 mod monitor_clock;
+mod monitor_create;
+mod monitor_edits;
 mod monitor_notice;
 mod monitor_settings;
+mod monitor_views;
 mod notification_bindings;
 mod notifications;
 mod opend_accounts;
@@ -681,6 +684,25 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         notifications::notification_collect,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        monitor_views::notification_monitor_routes,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        monitor_create::scan_monitor_create,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        monitor_create::scan_monitor_record,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(monitor_edits::scan_monitor_edit, module)?)?;
+    module.add_function(wrap_pyfunction!(monitor_edits::scan_monitor_flags, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        monitor_edits::scan_monitor_delete,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(monitor_views::scan_monitor_views, module)?)?;
     module.add_function(wrap_pyfunction!(
         notification_bindings::notification_legacy_route,
         module

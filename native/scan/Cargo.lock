@@ -447,6 +447,7 @@ dependencies = [
  "nas-market-storage",
  "nas-market-trading",
  "pyo3",
+ "sha1",
  "ureq",
 ]
 

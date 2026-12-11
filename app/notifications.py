@@ -4,7 +4,7 @@ from .entry_urls import event_chart_url
 from nasmarket_scan_native import (
     monitor_start_message, notification_message, operator_webhook_url,
     notification_legacy_route as legacy_route, notification_subscribed as subscribed,
-    notification_channel_configs as channel_configs, notification_queue_signal, notification_set_routes,
+    notification_monitor_routes, notification_channel_configs as channel_configs, notification_queue_signal, notification_set_routes,
 )
 import json
 import logging
@@ -168,33 +168,7 @@ class Notifications:
     def monitor_routes(self, ident=None):
         """Only expose selectable profile IDs and readiness on monitoring pages."""
         with self.db() as db:
-            # Remove the TEXT affinity of m.id so SQLite can seek the JSON expression indexes.
-            sql = """SELECT m.payload,r.bindings,
-                (SELECT h.payload FROM scan_job_history h WHERE json_extract(h.payload,'$.monitor_id')=+m.id
-                 AND h.status IN ('queued','running','pausing','paused','cancelling') ORDER BY h.created DESC,h.id DESC LIMIT 1),
-                (SELECT h.payload FROM scan_job_history h WHERE json_extract(h.payload,'$.monitor_id')=+m.id
-                 AND h.status IN ('completed','partial','failed','cancelled','interrupted')
-                 ORDER BY json_extract(h.payload,'$.finished') DESC,h.id DESC LIMIT 1)
-                FROM scan_monitors m
-                LEFT JOIN monitor_push_routes r ON r.monitor_id=m.id"""
-            params = [ident] if ident is not None else []
-            if params:
-                sql += ' WHERE m.id=?'
-            rows = db.execute(sql+' ORDER BY m.updated DESC',params).fetchall()
-            channels = channel_configs(db)
-        result = []
-        for payload, raw, active, previous in rows:
-            monitor = json.loads(payload)
-            for field, summary in (('active_job',active),('last_completed_job',previous)):
-                item=json.loads(summary) if summary else {}
-                monitor[field]={k:item.get(k) for k in ('id','status','done','total','matched_count','failure_count','finished')} if item else None
-            bindings = json.loads(raw) if raw is not None else None
-            chosen = [c for c in channels if (c['id'] in bindings if bindings is not None else legacy_route(c,monitor['id']))]
-            monitor['push_channel_ids'] = [c['id'] for c in chosen]
-            monitor['push_channels'] = sum(c['enabled'] and (bindings is not None or monitor['plan'].get('live',True)
-                                           or c['confirmation']!='preview') for c in chosen)
-            result.append(monitor)
-        return result
+            return notification_monitor_routes(db, ident)
 
     def save(self, body, ident=None):
         name = str(body.get('name', '')).strip()

@@ -13,7 +13,10 @@ from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from datetime import datetime
-from nasmarket_scan_native import ScanCacheCoverage, validate_schedule
+from nasmarket_scan_native import (
+    ScanCacheCoverage, validate_schedule, scan_monitor_flags, scan_monitor_edit,
+    scan_monitor_delete, scan_monitor_create, scan_monitor_record,
+)
 from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars, scan_history_limits
 from .stock_watch_signals import STRUCTURE_LINES
@@ -902,87 +905,15 @@ class ScanService:
 
     @staticmethod
     def monitor_record(p, body):
-        interval=body.get('interval_seconds',120)
-        schedule=validate_schedule(body.get('schedule'))
-        if type(interval) is not int or not 30<=interval<=86400: raise ValueError('扫描间隔须为 30–86400 秒')
-        if body.get('event_mode','on_enter') not in ('on_enter','each_bar'):raise ValueError('事件模式无效')
-        m={'event_mode':body.get('event_mode','on_enter'),'id':uid(),'plan_id':p['id'],'plan_version':p['version'],'plan':p,'name':body.get('name',p.get('name','监控')),
-            'interval_seconds':interval,'follow_watchlists':body.get('follow_watchlists',True),'backfill':body.get('backfill',False),
-            'session_windows':validate_windows(body.get('session_windows')),
-            'schedule':schedule,'trading_only':body.get('trading_only',True),'enabled':body.get('enabled',True),'activated_at':time.time(),'next_run':0}
-        # Frozen scopes are captured by the first background task, so configuration stays fast.
-        m['validity'] = normalize_validity(body.get('validity'), m['activated_at'])
-        return m
+        return scan_monitor_record(p, body, uid, time.time)
 
     async def create_monitor(self, body):
-        request=body.get('request_id')
-        if request:
-            ident=uuid.uuid5(uuid.NAMESPACE_URL,'nas-market/group-monitor/'+request).hex
-            parameters={key:value for key,value in body.items() if key!='request_id'}
-            if normalize_validity(parameters.get('validity')) == {'mode':'always'}:
-                parameters.pop('validity',None)
-            if parameters.get('push_channel_ids') is not None:
-                parameters['push_channel_ids']=sorted(set(parameters['push_channel_ids']))
-            digest=hashlib.sha256(json.dumps(parameters,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            if request:
-                if self.monitor_deleted(db,ident):
-                    raise JobConflict('此请求创建的监控已删除，请重新新增监控')
-                row=db.execute('SELECT payload FROM scan_monitors WHERE id=?',(ident,)).fetchone()
-                if row:
-                    existing=json.loads(row[0])
-                    if existing.get('request_digest')!=digest:
-                        raise JobConflict('此请求已用于另一组监控配置')
-                    return existing
-            row=db.execute('SELECT payload FROM scan_plans WHERE id=?',(body['plan_id'],)).fetchone()
-            if not row:
-                raise KeyError(body['plan_id'])
-            monitor=self.monitor_record(json.loads(row[0]),body)
-            monitor['updated']=time.time()
-            if request:
-                monitor.update(id=ident,request_digest=digest)
-            if body.get('push_channel_ids') is not None:
-                monitor['start_notice_channels'] = set_monitor_routes(db, monitor['id'], body['push_channel_ids'], new_monitor=monitor)
-            db.execute('INSERT INTO scan_monitors VALUES(?,?,?)',(monitor['id'],dump(monitor),monitor['updated']))
-        return monitor
+            return scan_monitor_create(db, body, False, uid, time.time, dump, set_monitor_routes, validate_plan, JobConflict)
 
     def create_stock_watch(self, body):
-        symbol = body['symbol']
-        if not SYMBOL.fullmatch(symbol):
-            raise ValueError('标的代码无效')
-        market = 'US' if symbol.startswith('US.') else 'CN'
-        scope = {'kind':'symbols', 'symbols':[symbol], 'market':market, 'selection':'watch'}
-        plan = validate_plan({**body['plan'], 'scope':scope})
-        fingerprint = [plan,body['event_mode'],body['interval_seconds']]
-        if body.get('push_channel_ids') is not None:
-            fingerprint.append(sorted(set(body['push_channel_ids'])))
-        if body.get('session_windows') or body.get('schedule'):
-            fingerprint.append({'session_windows':validate_windows(body.get('session_windows')),'schedule':validate_schedule(body.get('schedule'))})
-        validity = normalize_validity(body.get('validity'))
-        if validity['mode'] != 'always':
-            fingerprint.append(validity)
-        digest = hashlib.sha256(dump(fingerprint).encode()).hexdigest()
-        ident = uuid.uuid5(uuid.NAMESPACE_URL, 'nas-market/stock-watch/'+body['request_id']).hex
         with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            if self.monitor_deleted(db,ident):
-                raise JobConflict('此请求创建的盯盘任务已删除，请重新新增监控')
-            row = db.execute('SELECT payload FROM scan_monitors WHERE id=?', (ident,)).fetchone()
-            if row:
-                monitor = json.loads(row[0])
-                if monitor.get('request_digest') != digest:
-                    raise JobConflict('此请求已用于另一组盯盘条件')
-                return monitor
-            now = time.time()
-            plan.update(id=uid(), version=1, updated=now)
-            monitor = self.monitor_record(plan, {**body, 'follow_watchlists':False, 'name':symbol+' · '+plan['name']})
-            monitor.update(id=ident, request_digest=digest, updated=now)
-            if body.get('push_channel_ids') is not None:
-                monitor['start_notice_channels'] = set_monitor_routes(db, ident, body['push_channel_ids'], new_monitor=monitor)
-            db.execute('INSERT INTO scan_plans VALUES(?,?,?,?)', (plan['id'],1,dump(plan),now))
-            db.execute('INSERT INTO scan_monitors VALUES(?,?,?)', (ident,dump(monitor),now))
-        return monitor
+            return scan_monitor_create(db, body, True, uid, time.time, dump, set_monitor_routes, validate_plan, JobConflict)
 
     @staticmethod
     def monitor_deleted(db, ident):
@@ -990,42 +921,13 @@ class ScanService:
 
     def set_monitor_flags(self,ident,**changes):
         with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT payload FROM scan_monitors WHERE id=?', (ident,)).fetchone()
-            if not row:
-                return False
-            now = time.time()
-            if validity_status(json.loads(row[0]), now) != 'active':
-                if changes.get('enabled'):
-                    raise JobConflict('此监控已失效，请先修改有效期')
-                stop_monitor(changes)
-            cursor=db.execute('UPDATE scan_monitors SET payload=json_patch(payload,?),updated=? WHERE id=?',
-                              (dump({**changes,'updated':now}),now,ident))
-            return cursor.rowcount==1
+            return scan_monitor_flags(db, ident, changes, time.time, dump, JobConflict)
 
     async def delete_monitor(self, ident):
         now = time.time()
         with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            if not db.execute('DELETE FROM scan_monitors WHERE id=?',(ident,)).rowcount:
-                if self.monitor_deleted(db,ident):
-                    return {'deleted':True,'id':ident}
-                raise KeyError(ident)
-            # Keep the identity retired so late writes and stock-watch retries cannot recreate it.
-            db.execute('INSERT INTO scan_deleted_monitors VALUES(?)',(ident,))
-            set_monitor_routes(db,ident,[])
-            db.execute('DELETE FROM scan_checkpoints WHERE monitor_id=?',(ident,))
-            jobs=db.execute("""SELECT id FROM scan_job_history WHERE json_extract(payload,'$.monitor_id')=?
-                AND status IN ('queued','running','pausing','paused','cancelling')""",(ident,)).fetchall()
-            for (job_id,) in jobs:
-                job=self.read_job(db,job_id)
-                job.update(status='cancelled',phase='cancelled',finished=now,updated=now,recoverable=False,
-                           error='监控任务已删除',current_symbol=None,current_period=None)
-                job.setdefault('controls',[]).append({'action':'cancel','time':now,'reason':'monitor_deleted'})
-                db.execute('UPDATE scan_jobs SET payload=?,updated=? WHERE id=?',(dump(job),now,job_id))
-                db.execute('DELETE FROM scan_job_pending_results WHERE job_id=?',(job_id,))
-                self.store_job_summary(db,job)
-        tasks=[self.runners[job_id] for (job_id,) in jobs if job_id in self.runners]
+            jobs = scan_monitor_delete(db, self, ident, now, dump, set_monitor_routes)
+        tasks = [self.runners[job_id] for job_id in jobs if job_id in self.runners]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -1034,55 +936,7 @@ class ScanService:
 
     def update_monitor(self, ident, body, changed):
         with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT payload FROM scan_monitors WHERE id=?',(ident,)).fetchone()
-            if not row:
-                raise KeyError(ident)
-            monitor = json.loads(row[0])
-            now = time.time()
-            was_terminal = validity_status(monitor, now) != 'active'
-            if was_terminal:
-                stop_monitor(monitor)
-            if 'validity' in changed:
-                new_validity = normalize_validity(body.get('validity'))
-                if new_validity != normalize_validity(monitor.get('validity')):
-                    normalize_validity(new_validity, now)
-                    monitor.update(validity=new_validity, validity_revision=uid())
-                    if was_terminal:
-                        monitor['activated_at'] = now
-                        db.execute('DELETE FROM scan_checkpoints WHERE monitor_id=?', (ident,))
-                    monitor.pop('triggered_event_id', None)
-                    monitor.pop('triggered_at', None)
-                body['validity'] = new_validity
-            if 'enabled' in changed and body['enabled'] and validity_status(monitor, now) != 'active':
-                raise JobConflict('此监控已失效，请先修改有效期')
-            if 'push_channel_ids' in changed:
-                set_monitor_routes(db, ident, body['push_channel_ids'])
-            if 'plan_id' in changed:
-                row = db.execute('SELECT payload FROM scan_plans WHERE id=?',(body['plan_id'],)).fetchone()
-                if not row:
-                    raise KeyError(body['plan_id'])
-                plan = json.loads(row[0])
-                monitor.update(plan=plan,plan_version=plan['version'],activated_at=time.time())
-                db.execute('DELETE FROM scan_checkpoints WHERE monitor_id=?', (ident,))
-            if 'plan_id' in changed or ('follow_watchlists' in changed and
-                                        monitor.get('follow_watchlists',True)!=body['follow_watchlists']):
-                monitor.pop('targets',None)
-                monitor.pop('frozen_boards',None)
-                monitor.pop('scope_snapshot',None)
-            if 'session_windows' in changed:
-                body['session_windows']=validate_windows(body.get('session_windows'))
-            if 'schedule' in changed:
-                body['schedule'] = validate_schedule(body.get('schedule'))
-            if any(key in changed and monitor.get(key)!=body.get(key) for key in ('enabled','schedule','session_windows')):
-                monitor['interval_changed_at'] = now
-            if changed & {'session_windows','schedule', 'interval_seconds', 'plan_id', 'trading_only'}:
-                monitor['next_run'] = 0
-                monitor.pop('schedule_retry_after',None)
-                monitor.pop('last_schedule_slot',None)
-            monitor.update({key:body[key] for key in changed if key!='push_channel_ids'},updated=time.time())
-            db.execute('UPDATE scan_monitors SET payload=?,updated=? WHERE id=?',(dump(monitor),monitor['updated'],ident))
-        return monitor
+            return scan_monitor_edit(db, ident, body, changed, time.time, uid, dump, set_monitor_routes, JobConflict)
 
     async def monitor_session(self, monitor, market, now, fixed=False, valid_at=None):
         current = now if valid_at is None else valid_at

@@ -63,6 +63,37 @@ def state(obj):
 
 
 class MonitorChannelBindings(unittest.TestCase):
+    def test_monitor_job_and_delivery_summaries_match_the_persisted_history(self):
+        def replay(path, module, native):
+            obj = service(path, module, native)
+            with obj.db() as db:
+                db.execute('ALTER TABLE scan_monitors ADD COLUMN updated REAL DEFAULT 0')
+                db.execute('CREATE TABLE scan_job_history(id TEXT PRIMARY KEY,payload TEXT,status TEXT,created REAL)')
+                for i,ident in enumerate(('m','second','empty')):
+                    payload = {'id':ident,'name':'自选 '+ident,'plan':{'live':i==1},'enabled':True}
+                    db.execute('INSERT OR REPLACE INTO scan_monitors VALUES(?,?,?)',(ident,json.dumps(payload),i))
+                for ident,enabled,all_monitors,confirmation in [('a',True,True,'all'),('b',True,False,'preview'),('c',False,True,'all')]:
+                    channel=dict(id=ident, enabled=enabled, all_monitors=all_monitors, monitor_ids=['m'],confirmation=confirmation)
+                    db.execute('INSERT INTO notification_channels(id,payload,secret,cursor) VALUES(?,?,?,0)',
+                               (ident,json.dumps(channel),'{"url":"fixture-only"}'))
+                db.execute('INSERT INTO monitor_push_routes VALUES(?,?)',('second','{"b":{"after":3},"c":{"after":5}}'))
+                db.execute('INSERT INTO monitor_push_routes VALUES(?,?)',('empty','{}'))
+                for i,status in enumerate(('running','paused','queued','partial','interrupted','completed','other')):
+                    job={'monitor_id':'m','id':str(i),'status':status,'done':i,'finished':7 if i in (3,4) else None}
+                    db.execute('INSERT INTO scan_job_history VALUES(?,?,?,?)',(str(i),json.dumps(job),status,10 if i<2 else 0))
+            return [obj.monitor_routes(),*[obj.monitor_routes(ident) for ident in ('m','second','empty','absent')]]
+
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            expected=replay(root/'old',reference(),False)
+            result=replay(root/'new',notifications,True)
+            self.assertEqual(result,expected)
+            self.assertEqual([(m['id'],m['push_channels']) for m in result[0]],[('empty',0),('second',1),('m',1)])
+            first=result[1][0]
+            self.assertEqual((first['active_job']['id'], first['last_completed_job']['id']),('1','4'))
+            self.assertEqual(first['push_channel_ids'],['a','b','c'])
+            self.assertNotIn('fixture-only',str(result))
+
     def test_write_and_signal_share_the_callers_transaction(self):
         def replay(path, module, native):
             obj = service(path, module, native)

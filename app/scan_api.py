@@ -6,11 +6,11 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
-from nasmarket_scan_native import (allowed_scopes, scoped_require, scoped_token_read as token_scopes,
+from nasmarket_scan_native import (scan_monitor_views, allowed_scopes, scoped_require, scoped_token_read as token_scopes,
                                    scoped_token_issue, scoped_token_list, scoped_token_revoke)
 from .entry_urls import event_chart_url
 from .scan_service import JobConflict, dump
-from .monitor_validity import MAX_EXPIRY, normalize_validity, validity_status, stop_monitor
+from .monitor_validity import MAX_EXPIRY
 
 
 class Operand(BaseModel):
@@ -262,21 +262,8 @@ def install(app, service):
     notification_service = Notifications(service.db)
 
     def monitor_rows(ident=None):
-        rows=notification_service.monitor_routes(ident)
-        workspace={}
-        if any(r.get('enabled') and not r['plan'].get('scope',{}).get('market') and
-               r['plan'].get('scope',{}).get('kind') not in ('symbols','members') for r in rows):
-            with service.db() as db:
-                saved=db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
-            workspace=json.loads(saved[0]) if saved else {}
-        now=time.time()
-        for row in rows:
-            row['validity'] = normalize_validity(row.get('validity'))
-            row['validity_status'] = validity_status(row, now)
-            if row['validity_status'] != 'active':
-                stop_monitor(row)
-            row['schedule_state']=service.schedule_state(row,now,workspace)
-        return rows
+        with service.db() as db:
+            return scan_monitor_views(db, ident, time.time, service.schedule_state)
 
     @both('/push-profiles',['GET'])
     def push_profiles():
