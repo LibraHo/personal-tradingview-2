@@ -1,5 +1,4 @@
 """OpenD SDK adapter for trading and read-only account archives."""
-import math
 import os
 import re
 import time
@@ -9,63 +8,17 @@ from zoneinfo import ZoneInfo
 from .broker_provider import ArchiveError, BrokerRejected, BrokerUncertain, TradeError, STOCK_SYMBOL, OPTION_SYMBOL, SYMBOL
 from .ledger import OPTION, SYMBOL as LEDGER_SYMBOL
 
+from nasmarket_scan_native import (archive_fill as fill, archive_finite as finite,
+                                   archive_instrument as instrument, archive_position as position,
+                                   broker_records as records)
+
 ET = ZoneInfo('America/New_York')
+_US_STOCK = re.compile(LEDGER_SYMBOL['US'])
 
 
-def instrument(row):
-    code = row.get('code') or ''
-    match = OPTION.fullmatch(code)
-    if match:
-        root, expiry, right, strike = match.groups()
-        try:
-            day = date.fromisoformat('20' + expiry[:2] + '-' + expiry[2:4] + '-' + expiry[4:])
-        except ValueError as exc:
-            raise ArchiveError('期权合约到期日无法识别') from exc
-        owner = row.get('stock_owner') or root
-        if not re.fullmatch(LEDGER_SYMBOL['US'], owner) or int(strike) == 0:
-            raise ArchiveError('期权标的或行权价无法识别')
-        return dict(kind='option', symbol=owner, code=code, expiry=day.isoformat(),
-                    strike=int(strike) / 1000, right=right)
-    if not re.fullmatch(LEDGER_SYMBOL['US'], code):
-        raise ArchiveError('券商返回了无法识别的美股证券代码')
-    return dict(kind='stock', symbol=code, code=code)
-
-
-def finite(value, label):
+def _archive_time(value):
     try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        number = math.nan
-    if isinstance(value, bool) or not math.isfinite(number):
-        raise ArchiveError('券商返回的' + label + '无效')
-    return number
-
-
-def position(row):
-    result = instrument(row)
-    qty = finite(row.get('qty'), '持仓数量')
-    result['qty'] = -abs(qty) if row.get('position_side') == 'SHORT' else qty
-    if row.get('average_cost') is not None:
-        result['cost'] = finite(row['average_cost'], '持仓成本')
-    elif row.get('cost_price_valid'):
-        result['cost'] = finite(row.get('cost_price'), '持仓成本')
-    return result
-
-
-def fill(row):
-    ident = row.get('deal_id')
-    if isinstance(ident, bool) or not isinstance(ident, (int, str)) or not str(ident).strip():
-        raise ArchiveError('券商成交编号缺失或精度不明确')
-    status = row.get('status')
-    result = dict(broker_id=str(ident), broker_status=status)
-    if status == 'CANCELLED':
-        return result
-    if status not in {'OK', 'CHANGED'}:
-        raise ArchiveError('出现无法归档的券商成交状态')
-    if row.get('trd_side') not in {'BUY', 'BUY_BACK', 'SELL', 'SELL_SHORT'}:
-        raise ArchiveError('券商成交方向无法识别')
-    try:
-        raw_time = str(row.get('create_time'))
+        raw_time = str(value)
         # OpenD returns variable precision; Python 3.10 accepts only 3 or 6 fractional digits.
         raw_time = re.sub(r'(?<=\d:\d\d)\.(\d+)(?=Z|[+-]|$)',
                           lambda m: '.' + m[1][:6].ljust(6, '0'), raw_time)
@@ -74,30 +27,7 @@ def fill(row):
         raise ArchiveError('券商成交时间无效') from exc
     if at.tzinfo is None:
         at = at.replace(tzinfo=ET)
-    return {**result, **instrument(row), 'at': at.isoformat(), 'side': row['trd_side'],
-            'price': finite(row.get('price'), '成交价格'), 'qty': finite(row.get('qty'), '成交数量')}
-
-
-def records(frame):
-    """Preserve large broker IDs as strings (JavaScript numbers are not safe)."""
-    rows = frame.to_dict('records')
-    result = []
-    for row in rows:
-        out = {}
-        for key, value in row.items():
-            if key in {'acc_id', 'order_id', 'position_id'}:
-                out[key] = str(value)
-            elif hasattr(value, 'item'):
-                value = value.item()
-                out[key] = None if isinstance(value, float) and not math.isfinite(value) else value
-            elif isinstance(value, float) and not math.isfinite(value):
-                out[key] = None
-            elif isinstance(value, (str, int, float, bool, list)) or value is None:
-                out[key] = value
-            else:
-                out[key] = str(value)
-        result.append(out)
-    return result
+    return at.isoformat()
 
 
 class OpenDBroker:

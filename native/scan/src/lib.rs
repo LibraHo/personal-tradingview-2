@@ -7,6 +7,7 @@ mod analysis_patterns;
 mod analysis_ranges;
 mod analysis_strokes;
 mod broker_access;
+mod broker_archive;
 mod broker_options;
 mod calendar;
 mod capital;
@@ -576,6 +577,14 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scoped_api::api_scope, module)?)?;
     module.add_function(wrap_pyfunction!(scoped_api::issue_scoped_token, module)?)?;
     module.add_function(wrap_pyfunction!(scoped_api::api_inventory, module)?)?;
+    module.add_function(wrap_pyfunction!(broker_archive::broker_records, module)?)?;
+    module.add_function(wrap_pyfunction!(broker_archive::archive_fill, module)?)?;
+    module.add_function(wrap_pyfunction!(broker_archive::archive_position, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        broker_archive::archive_instrument,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(broker_archive::archive_finite, module)?)?;
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;
