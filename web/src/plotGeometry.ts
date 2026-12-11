@@ -83,9 +83,15 @@ type Engine={
  pane_line_positions(count:number):number;
  pane_line_stroke(grid:boolean,scale:number,width:number,previousWidth:number,length:number,style:number):number;
  pane_line_count():number;
- tick_candidates(count:number):number;
- choose_ticks(distance:number,uniform:boolean):number;
- tick_count():number;
+ tick_registry_create(uniform:boolean):number;
+ tick_registry_destroy(id:number):void;
+ tick_registry_uniform(id:number,uniform:boolean):void;
+ tick_registry_weights(id:number,count:number):number;
+ tick_registry_update(id:number,first:number):void;
+ tick_registry_cached(id:number,spacing:number,width:number,check:boolean,revision:number):boolean;
+ tick_registry_present(id:number):number;
+ tick_registry_build(id:number,spacing:number,width:number,check:boolean,revision:number):number;
+ tick_registry_count(id:number):number;
  time_tick_x(coord:number,ratio:number):number;
  time_tick_width(ratio:number):number;
  time_tick_height(length:number,ratio:number):number;

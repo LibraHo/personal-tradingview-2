@@ -41,33 +41,54 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
  return chart;
 }
 
-type Tick={index:number;weight:number};
-// Use the built-in registry and invalidation events during migration. 5.2.1
-// has a public hook for weights but keeps spacing-based selection internal.
+type Point={time:unknown;originalTime:unknown;timeWeight:number};
+type Tick={index:number;time:unknown;originalTime:unknown;weight:number};
+
 function installTickSelection(chart:IChartApi,module:WebAssembly.Module){
- const api=chart.timeScale();
- const fields='_private__timeScale' in api?
-  {scale:'_private__timeScale',ticks:'_private__tickMarks',groups:'_private__marksByWeight',uniform:'_private__uniformDistribution',build:'_private__buildMarksImpl'}:
-  {scale:'ia',ticks:'Ku',groups:'Vu',uniform:'Bu',build:'Wu'};
+ const api=chart.timeScale(), dev='_private__timeScale' in api;
+ const fields=dev?
+  {scale:'_private__timeScale',ticks:'_private__tickMarks',uniform:'_private__uniformDistribution',
+   configure:'_internal_setUniformDistribution',update:'_internal_setTimeScalePoints',build:'_internal_build'}:
+  {scale:'ia',ticks:'Ku',uniform:'Bu',configure:'Eu',update:'Au',build:'zu'};
  const host=api as unknown as Record<string,Record<string,Record<string,unknown>>>;
- const ticks=host[fields.scale]?.[fields.ticks];
- if(version()!=='5.2.1'||typeof ticks?.[fields.build]!=='function')throw Error('Unsupported time tick host '+version());
+ const scale=host[fields.scale], previous=scale?.[fields.ticks];
+ if(version()!=='5.2.1'||typeof previous?.[fields.build]!=='function')throw Error('Unsupported time tick host '+version());
  const kernel=plotGeometry(module);
- const dev='_private__timeScale' in api;
  installPaneLayout(chart,kernel,dev);
  installTimeAxisPainter(chart,kernel,dev);
  installPriceLabelLayout(chart,kernel,dev);
- ticks[fields.build]=(distance:number,check:boolean,withData:Map<number,unknown>)=>{
-  const groups=ticks[fields.groups] as Map<number,Tick[]>;
-  let count=0;
-  for(const rows of groups.values())count+=rows.length;
-  const records:Tick[]=new Array(count);
-  const buffer=kernel.tick_candidates(count),candidates=new Uint8Array(kernel.memory.buffer,buffer,count);
-  for(const rows of groups.values())for(const mark of rows){
-   records[mark.index]=mark;
-   candidates[mark.index]=mark.weight|(check&&!withData.has(mark.index)?128:0);
+ const id=kernel.tick_registry_create(Boolean(previous[fields.uniform]));
+ // Retain the original time objects for localization and plugin callbacks.
+ const records:Tick[]=[];
+ let selected:Tick[]=[];
+ scale[fields.ticks]={
+  [fields.configure](uniform:boolean){kernel.tick_registry_uniform(id,uniform)},
+  [fields.update](points:Point[],first:number){
+   const pointer=kernel.tick_registry_weights(id,points.length);
+   const weights=new Uint8Array(kernel.memory.buffer,pointer,points.length);
+   records.length=points.length;
+   for(let i=first;i<points.length;i++){
+    const {time,originalTime,timeWeight}=points[i];
+    weights[i]=timeWeight;
+    records[i]={index:i,time,weight:timeWeight,originalTime};
+   }
+   kernel.tick_registry_update(id,first);
+  },
+  [fields.build](spacing:number,width:number,check:boolean,withData:Map<number,unknown>,revision:number){
+   if(kernel.tick_registry_cached(id,spacing,width,check,revision))return selected;
+   if(check){
+    const pointer=kernel.tick_registry_present(id);
+    const present=new Uint8Array(kernel.memory.buffer,pointer,records.length);
+    for(const index of withData.keys())present[index]=1;
+   }
+   const pointer=kernel.tick_registry_build(id,spacing,width,check,revision);
+   selected=Array.from(new Uint32Array(kernel.memory.buffer,pointer,kernel.tick_registry_count(id)),i=>records[i]);
+   return selected;
   }
-  const pointer=kernel.choose_ticks(distance,Boolean(ticks[fields.uniform]));
-  return Array.from(new Uint32Array(kernel.memory.buffer,pointer,kernel.tick_count()),index=>records[index]);
+ };
+ const remove=chart.remove.bind(chart);
+ let released=false;
+ chart.remove=()=>{
+  try{remove()}finally{if(!released){released=true;kernel.tick_registry_destroy(id)}}
  };
 }

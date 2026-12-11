@@ -116,23 +116,27 @@ pub extern "C" fn emphasized_weight(max: u8) -> u8 {
 #[derive(Default)]
 struct Candidates {
     weights: Vec<u8>,
+    present: Vec<u8>,
     selected: Vec<u32>,
     next: Vec<u32>,
     groups: Vec<Vec<u32>>,
 }
 impl Candidates {
-    fn choose(&mut self, spacing: f64, uniform: bool) {
-        self.selected.clear();
+    fn update(&mut self, first: usize) {
         for group in &mut self.groups {
-            group.clear();
+            group.truncate(group.partition_point(|&i| (i as usize) < first));
         }
-        for (index, &code) in self.weights.iter().enumerate() {
-            let weight = usize::from(code & 127);
+        for (index, &code) in self.weights.iter().enumerate().skip(first) {
+            let weight = usize::from(code);
             if self.groups.len() <= weight {
                 self.groups.resize_with(weight + 1, Vec::new);
             }
             self.groups[weight].push(index as u32);
         }
+    }
+
+    fn choose(&mut self, spacing: f64, uniform: bool, check_data: bool) {
+        self.selected.clear();
         for group in self.groups.iter().rev().filter(|g| !g.is_empty()) {
             self.next.clear();
             let mut cursor = 0;
@@ -151,7 +155,7 @@ impl Candidates {
                 let at = f64::from(index);
                 if right - at >= spacing
                     && at - left >= spacing
-                    && self.weights[index as usize] & 128 == 0
+                    && (!check_data || self.present[index as usize] != 0)
                 {
                     self.next.push(index);
                     left = at;
@@ -165,24 +169,107 @@ impl Candidates {
     }
 }
 
-thread_local! {static CANDIDATES:RefCell<Candidates>=RefCell::default();}
+#[derive(Clone, Copy, PartialEq)]
+struct Build {
+    distance: f64,
+    check_data: bool,
+    data_revision: f64,
+}
+#[derive(Default)]
+struct Registry {
+    marks: Candidates,
+    uniform: bool,
+    cached: Option<Build>,
+}
+thread_local! {static REGISTRIES: RefCell<Vec<Option<Registry>>> = const {RefCell::new(Vec::new())};}
+
+fn registry<T>(id: usize, action: impl FnOnce(&mut Registry) -> T) -> T {
+    REGISTRIES.with_borrow_mut(|all| action(all[id].as_mut().unwrap()))
+}
 #[no_mangle]
-pub extern "C" fn tick_candidates(count: usize) -> *mut u8 {
-    CANDIDATES.with_borrow_mut(|s| {
-        s.weights.resize(count, 0);
-        s.weights.as_mut_ptr()
+pub extern "C" fn tick_registry_create(uniform: bool) -> usize {
+    REGISTRIES.with_borrow_mut(|all| {
+        let value = Some(Registry {
+            uniform,
+            ..Registry::default()
+        });
+        if let Some(id) = all.iter().position(Option::is_none) {
+            all[id] = value;
+            id
+        } else {
+            all.push(value);
+            all.len() - 1
+        }
     })
 }
 #[no_mangle]
-pub extern "C" fn choose_ticks(spacing: f64, uniform: bool) -> *const u32 {
-    CANDIDATES.with_borrow_mut(|s| {
-        s.choose(spacing, uniform);
-        s.selected.as_ptr()
+pub extern "C" fn tick_registry_destroy(id: usize) {
+    REGISTRIES.with_borrow_mut(|all| all[id] = None);
+}
+#[no_mangle]
+pub extern "C" fn tick_registry_uniform(id: usize, uniform: bool) {
+    registry(id, |r| {
+        r.uniform = uniform;
+        r.cached = None;
+    });
+}
+#[no_mangle]
+pub extern "C" fn tick_registry_weights(id: usize, count: usize) -> *mut u8 {
+    registry(id, |r| {
+        r.cached = None;
+        r.marks.weights.resize(count, 0);
+        r.marks.weights.as_mut_ptr()
     })
 }
 #[no_mangle]
-pub extern "C" fn tick_count() -> usize {
-    CANDIDATES.with_borrow(|s| s.selected.len())
+pub extern "C" fn tick_registry_update(id: usize, first: usize) {
+    registry(id, |r| r.marks.update(first));
+}
+#[no_mangle]
+pub extern "C" fn tick_registry_cached(
+    id: usize,
+    spacing: f64,
+    width: f64,
+    check_data: bool,
+    data_revision: f64,
+) -> bool {
+    let build = Build {
+        distance: (width / spacing).ceil(),
+        check_data,
+        data_revision,
+    };
+    registry(id, |r| r.cached == Some(build))
+}
+#[no_mangle]
+pub extern "C" fn tick_registry_present(id: usize) -> *mut u8 {
+    registry(id, |r| {
+        r.marks.present.resize(r.marks.weights.len(), 0);
+        r.marks.present.fill(0);
+        r.marks.present.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn tick_registry_build(
+    id: usize,
+    spacing: f64,
+    width: f64,
+    check_data: bool,
+    data_revision: f64,
+) -> *const u32 {
+    let build = Build {
+        distance: (width / spacing).ceil(),
+        check_data,
+        data_revision,
+    };
+    registry(id, |r| {
+        r.marks.choose(build.distance, r.uniform, check_data);
+        r.cached = Some(build);
+        r.marks.selected.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn tick_registry_count(id: usize) -> usize {
+    registry(id, |r| r.marks.selected.len())
 }
 
 #[cfg(test)]
@@ -198,14 +285,16 @@ mod tests {
     #[test]
     fn uniform_density_and_whitespace() {
         let mut s = Candidates {
-            weights: vec![70, 20, 20 | 128, 60, 20, 20, 50],
+            weights: vec![70, 20, 20, 60, 20, 20, 50],
+            present: vec![1, 1, 0, 1, 1, 1, 1],
             ..Default::default()
         };
-        s.choose(3.0, false);
+        s.update(0);
+        s.choose(3.0, false, true);
         assert_eq!(s.selected, [0, 3, 6]);
-        s.choose(1.0, false);
+        s.choose(1.0, false, true);
         assert_eq!(s.selected, [0, 1, 3, 4, 5, 6]);
-        s.choose(1.0, true);
+        s.choose(1.0, true, true);
         assert_eq!(s.selected, [0, 3, 6]);
     }
 }

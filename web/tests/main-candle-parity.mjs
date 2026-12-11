@@ -958,6 +958,51 @@ async function checkTimeline(module,geometry){
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
+function checkTickRegistries(module) {
+ const containers = [0,1].map(()=>document.body.appendChild(document.createElement('div')));
+ const options = {width:300,height:180,timeScale:{uniformDistribution:true}};
+ const charts = [createChart(containers[0], options), createMarketChart(containers[1],module,options)];
+ const hosts = charts.map(chart=>{
+  const api=chart.timeScale(),dev='_private__timeScale' in api;
+  const ticks=dev?api._private__timeScale._private__tickMarks:api.ia.Ku;
+  return {set:(p,i)=>dev?ticks._internal_setTimeScalePoints(p,i):ticks.Au(p,i),
+   uniform:v=>dev?ticks._internal_setUniformDistribution(v):ticks.Eu(v),
+   build:(...args)=>dev?ticks._internal_build(...args):ticks.zu(...args)};
+ });
+ let count=0, points=[], previous=[null,null], retained=[new Map(),new Map()];
+ try {
+  for (const [first,length] of [[0,0],[0,1],[1,40],[1,62],[19,24],[24,51],[12,12],[0,75],[0,0]]) {
+   points=points.slice(0,first);
+   for(let i=first;i<length;i++)points.push({time:{n:i},originalTime:{original:i},
+    timeWeight:[10,20,30,50,60,70,0][(i*19+length)%7]});
+   hosts.forEach(h=>h.set(points,first));
+   const now=hosts.map(h=>h.build(1,1,false,new Map(),0));
+   for(let h=0;h<2;h++){
+    if(now[h].length!==length)throw Error('time mark registry lost rows');
+    for(const mark of now[h]){
+     if(mark.time!==points[mark.index].time||mark.originalTime!==points[mark.index].originalTime)throw Error('time mark object identity');
+     if(mark.index<first && retained[h].get(mark.index)!==mark)throw Error('time mark prefix replaced');
+    }
+    retained[h]=new Map(now[h].map(m=>[m.index,m]));
+   }
+   for(const uniform of [false,true]){
+    hosts.forEach(h=>h.uniform(uniform));
+    for(const check of [false,true]){
+     const present=new Map(points.flatMap((_,i)=>i%3===1?[]:[[i,false]]));
+     for(const [spacing,width,revision] of [[1,1,0],[2,5,2],[2,5.8,2],[2,5.8,3],[1,18,3],[0,20,3]]){
+      const result=hosts.map(h=>h.build(spacing,width,check,present,revision));
+      if(JSON.stringify(result[0])!==JSON.stringify(result[1]))throw Error('time mark selection differs');
+      if((previous[0]===result[0])!==(previous[1]===result[1]))throw Error('time mark cache invalidation differs');
+      previous=result;
+      count++;
+     }
+    }
+   }
+  }
+ }finally{charts.forEach(c=>c.remove());containers.forEach(c=>c.remove())}
+ return count;
+}
+
 export async function compareCharts() {
   const module=await loadEngine();
   checkTimeWeights(module);
@@ -972,7 +1017,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=checkMarketCalendar(module)+await checkTimeline(module,geometry);
+  let comparisons=checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));
