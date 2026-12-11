@@ -14,12 +14,12 @@ from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from nasmarket_scan_native import validate_schedule
+from nasmarket_scan_native import ScanCacheCoverage, validate_schedule
 from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars, scan_history_limits
 from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
-from .scan_session_data import extended_bars, session_values, us_segments
+from .scan_session_data import session_values, us_segments
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows, market_segments
 from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
@@ -651,31 +651,10 @@ class ScanService:
             cached=await asyncio.to_thread(getattr(self.main,'read_scan_bars',self.main.read_bars),key,max(known,tail_days) if latest is None or now-latest<=tail_days*86400 else tail_days,10000)
             await rows.merge(cached)
 
+        coverage = ScanCacheCoverage(days, symbol, period, mode, now, live, bool(aggregate), required, native_due)
+
         def current():
-            if not rows or required is None:
-                return False
-            closed=next((r for r in reversed(rows) if r['confirmed'] and r['close_time']==required),None)
-            if closed is None:
-                return False
-            if aggregate and native_due:
-                native=extended_bars([rows.native[t] for t in sorted(rows.native)],source_period,us_segments(days,mode),time.time())
-                last_native=next((r for r in reversed(native) if r['confirmed'] and r['close_time']==native_due),None)
-                final_piece=next((r for r in reversed(native) if r['confirmed'] and r['close_time']==required),None)
-                if not last_native or not final_piece:
-                    return False
-                proofs=[r for r in native if closed['open_time']<r['close_time']<=required]+[last_native]
-            else:
-                proofs=[closed]
-            if hasattr(self.main,'read_scan_bars') and any(r.get('observed_at',0)<r['close_time'] for r in proofs):
-                return False
-            # The live mainland two-hour indicator also needs the active half-day.
-            if live and market_of(symbol)=='CN' and period=='120m' and str(now_local.date()) in days:
-                minute=now_local.hour*60+now_local.minute
-                if 570<=minute<690 or 780<=minute<900:
-                    start=now_local.replace(hour=9 if minute<690 else 13,minute=30 if minute<690 else 0,second=0,microsecond=0)
-                    if rows[-1]['open_time']<start.timestamp():
-                        return False
-            return True
+            return coverage.current(rows, rows.native, hasattr(self.main, 'read_scan_bars'), time.time)
 
         freshness=native_due or required or now
         # A live preview within a session can change before the next close.

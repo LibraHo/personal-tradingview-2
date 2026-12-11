@@ -41,6 +41,7 @@ mod market_data;
 mod market_flow;
 mod market_routes;
 mod monitor_clock;
+mod monitor_notice;
 mod monitor_settings;
 mod notifications;
 mod opend_accounts;
@@ -77,6 +78,7 @@ mod rule_timeline;
 mod scan_audit;
 mod scan_batch;
 mod scan_boundaries;
+mod scan_cache_coverage;
 mod scan_calendar_input;
 mod scan_decisions;
 mod scan_evaluate;
@@ -571,6 +573,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(capital::vwap_minutes, module)?)?;
     module.add_function(wrap_pyfunction!(capital::vwap_daily, module)?)?;
     module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        monitor_notice::monitor_start_message,
+        module
+    )?)?;
+    module.add_class::<scan_cache_coverage::ScanCacheCoverage>()?;
     module.add_function(wrap_pyfunction!(extended_session::us_segments, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::extended_bars, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::session_values, module)?)?;

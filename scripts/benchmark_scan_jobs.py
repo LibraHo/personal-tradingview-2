@@ -1,7 +1,7 @@
 """Compare completed manual scanner jobs across V1 and V2 on one SQLite snapshot."""
 import argparse
 from contextlib import contextmanager, ExitStack
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import importlib.util
 import json
@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,25 +63,41 @@ class ReferenceBatch:
         return min(getattr(data[k],'valid_until',int(clock()//60)*60+60) for k in required)
 
 
-def seed(directory, symbols, bars):
-    from benchmark_scanner import fixture, PERIOD, PLAN
+def seed(directory, symbols, bars, period):
+    from benchmark_scanner import fixture, ET, PLAN
     from app import main as market
 
     rows, calendar, observed = fixture(symbols, bars)
+    source_period = period
+    rules = list(PLAN['rules'])
+    if period in ('120m', '240m'):
+        source_period = '60m'
+        # Coarser candles need a sustained price condition for a mix of hits and misses.
+        rules[0] = {**rules[0], 'op':'gt'}
+        # Use the same OHLCV samples, assigning each an OpenD regular-session hour.
+        sessions = sorted(calendar)
+        calendar = {day: 'WHOLE' for day in sessions[:(bars + 6) // 7]}
+        times = [(datetime.fromisoformat(day).replace(tzinfo=ET, hour=9, minute=30)
+                  + timedelta(hours=hour)).timestamp() for day in calendar for hour in range(7)][:bars]
+        for candles in rows.values():
+            for bar, stamp in zip(candles, times, strict=True):
+                bar['time'] = int(stamp)
+        last = datetime.fromtimestamp(times[-1], ET)
+        observed = int(min(last + timedelta(hours=1), last.replace(hour=16, minute=0)).timestamp()) + 180
     market.init_db()
     market.scan_service.init()
     with patch.object(time, 'time', lambda: observed):
         for symbol, candles in rows.items():
-            key = symbol, PERIOD, 'regular'
+            key = symbol, source_period, 'regular'
             for bar in candles[-8:]:
                 bar['observed_at'] = observed
             market.save_bars(key, candles)
             market.save_sync_state(key, 3650)
-    plan = market.scan_service.plan({**PLAN, 'scope': {'kind': 'symbols', 'market': 'US', 'symbols': list(rows)}})
+    plan = market.scan_service.plan({**PLAN, 'rules':rules, 'periods':[period], 'scope': {'kind': 'symbols', 'market': 'US', 'symbols': list(rows)}})
     with market.connect_db() as db, sqlite3.connect(directory / 'snapshot.db') as dest:
         db.backup(dest)
     (directory / 'fixture.json').write_text(json.dumps(dict(plan=plan['id'], symbols=list(rows),
-                                                           calendar=calendar, observed=observed)))
+                                                           calendar=calendar, observed=observed, period=period)))
 
 
 @contextmanager
@@ -133,6 +150,17 @@ def run_job(directory, mode, reader, verify):
         stack.enter_context(patch.object(time, 'time', lambda: observed))
         stack.enter_context(patch.object(market, 'datetime', FixtureDatetime))
         stack.enter_context(patch.object(market.scan_service.calendar, 'days', lambda symbol: fixture['calendar']))
+        if fixture['period'] in ('120m','240m'):
+            from app import scan_service
+            # Only select the OpenD aggregation rules. Prices come from the isolated
+            # SQLite fixture. Any request to a live history provider fails the run.
+            select_feed = scan_service.select_feed
+            def select_source(feed, market_id, feature):
+                if feature == 'history' and market_id.startswith('US.'):
+                    return SimpleNamespace(provider=SimpleNamespace(source_id='opend'))
+                return select_feed(feed, market_id, feature)
+            stack.enter_context(patch.object(scan_service, 'select_feed', select_source))
+            stack.enter_context(patch.object(market, 'scan_tail', side_effect=AssertionError('unexpected live history read')))
         if mode in SQLITE_MODES:
             if market.native_cache.read_local is None:
                 raise RuntimeError('missing in-process Rust SQLite reader')
@@ -245,7 +273,7 @@ def compare(args, directory):
         active = '1' if mode in NATIVE_MODES else '0'
         return subprocess.check_output(
             [sys.executable, str(SCRIPT), '--worker', mode, '--directory', str(directory),
-             '--symbols', str(args.symbols), '--bars', str(args.bars),
+             '--symbols', str(args.symbols), '--bars', str(args.bars), '--period', args.period,
              *(['--reader', str(args.reader)] if args.reader else []),
              *(['--verify'] if verify else [])],
             cwd=directory, env={**env, 'PYTHONPATH': str(source), 'SCAN_REFERENCE_SOURCE':str(args.v1.resolve()), 'NAS_MARKET_RUST_SMA': active,
@@ -296,7 +324,7 @@ def compare(args, directory):
                 times[mode].append(round(run['seconds'] * 1000, 2))
                 peaks[mode].append(run['python_peak_mib'])
     digest = hashlib.sha256(json.dumps(reference, sort_keys=True).encode()).hexdigest()
-    print(json.dumps(dict(symbols=args.symbols, bars_per_symbol=args.bars, matched=run['hits'],
+    print(json.dumps(dict(symbols=args.symbols, bars_per_symbol=args.bars, period=args.period, matched=run['hits'],
                           results_sha256=digest, decision_count=expected_decisions[0],
                           decisions_sha256=expected_decisions[1], elapsed_ms=times, python_peak_mib=peaks,
                           median_ms={k: statistics.median(v) for k, v in times.items()}), indent=2))
@@ -307,6 +335,7 @@ if __name__ == '__main__':
     parser.add_argument('--v1', type=Path, help='clean checkout of the original V1 source')
     parser.add_argument('--previous-v2', type=Path, help='compare the previous and current production readers with V1 using the installed compatible Rust extension')
     parser.add_argument('--reader', type=Path, help='also measure the Rust HTTP cache')
+    parser.add_argument('--period', choices=('1d','120m','240m'), default='1d')
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--symbols', type=int, default=128)
     parser.add_argument('--bars', type=int, default=512)
@@ -320,7 +349,7 @@ if __name__ == '__main__':
     parser.add_argument('--verify', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker == 'seed':
-        seed(args.directory, args.symbols, args.bars)
+        seed(args.directory, args.symbols, args.bars, args.period)
     elif args.worker:
         print(json.dumps(run_job(args.directory, args.worker, args.reader, args.verify)))
     elif args.v1 and args.rounds > 0 and args.bars >= 70 and args.symbols > 0:

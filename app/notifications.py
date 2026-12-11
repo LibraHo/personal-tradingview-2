@@ -1,7 +1,7 @@
 """Durable, channel-independent delivery of scanner events. No market subscriptions."""
 import asyncio
 from .entry_urls import event_chart_url
-from nasmarket_scan_native import notification_message
+from nasmarket_scan_native import monitor_start_message, notification_message
 import json
 import logging
 import os
@@ -13,9 +13,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
-from .monitor_sessions import DEFAULTS, ZONES, scope_markets
+from .monitor_sessions import scope_markets
 
 
 _native_collect = _native_deliver = _native_recover = None
@@ -128,55 +128,7 @@ def prepare_notice(event):
 
 
 def start_message(monitor):
-    plan = monitor['plan']
-    periods = '、'.join(plan['periods'])
-    schedule = monitor.get('schedule')
-    stamp = monitor.get('activated_at') or time.time()
-    beijing = ZONES['CN']
-
-    def local_clock(clock, zone, day_offset=0):
-        day = datetime.fromtimestamp(stamp,zone).date() + timedelta(days=day_offset)
-        return datetime.fromisoformat(f'{day}T{clock}').replace(tzinfo=zone)
-
-    def hhmm(minutes):
-        return f'{minutes//60:02d}:{minutes%60:02d}'
-
-    cadence = f"每 {monitor['interval_seconds']} 秒"
-    if schedule:
-        zone = ZoneInfo(schedule['timezone'])
-        groups = {}
-        for clock in schedule['times']:
-            local = local_clock(clock,zone)
-            bj = local.astimezone(beijing)
-            shift = (bj.date()-local.date()).days
-            weekdays = tuple(sorted((day+shift)%7 for day in schedule['weekdays']))
-            groups.setdefault(weekdays,[]).append(bj.strftime('%H:%M'))
-        cadence = '；'.join('周'+'、'.join('一二三四五六日'[d] for d in days)+' '+'、'.join(sorted(times))
-                           for days,times in groups.items())+'（北京时间）'
-        if zone == ZONES['US']:
-            cadence += '，随美股夏冬令时调整'
-    windows = []
-    for market in scope_markets(plan.get('scope',{})):
-        ranges = (monitor.get('session_windows') or {}).get(market) or [
-            {'start':hhmm(a),'end':hhmm(b)} for a,b in DEFAULTS[market]]
-        spans = []
-        exchange_clock = False
-        for r in ranges:
-            zone = ZoneInfo(r['timezone']) if r.get('timezone') else ZONES[market]
-            exchange_clock |= zone == ZONES['US']
-            start = local_clock(r['start'],zone).astimezone(beijing)
-            end = local_clock(r['end'],zone,int(r['end']<r['start'])).astimezone(beijing)
-            spans.append(start.strftime('%H:%M')+'–'+('次日 ' if end.date()>start.date() else '')+end.strftime('%H:%M'))
-        windows.append(('美股 ' if market=='US' else 'A 股 ')+'、'.join(spans)+('（随夏冬令时调整）' if exchange_clock else ''))
-    valid = monitor.get('validity') or {'mode':'always'}
-    lifetime = '一直有效'
-    if valid['mode']=='once':
-        lifetime = '一次性，首次命中后失效'
-    if valid['mode']=='until':
-        lifetime = '至 '+datetime.fromtimestamp(valid['expires_at'],beijing).strftime('%Y-%m-%d %H:%M')+'（北京时间）'
-    return {'title':'NAS Market · 盯盘已启动', 'body':
-            f"监控：{monitor['name']}\n周期：{periods}\n检查频率：{cadence}\n检查时段（北京时间）："
-            +' / '.join(windows)+'\n有效期：'+lifetime}
+    return monitor_start_message(monitor, time.time, scope_markets)
 
 
 def start_route_exists(db, event_id, channel):

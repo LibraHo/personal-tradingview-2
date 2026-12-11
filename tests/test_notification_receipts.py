@@ -199,3 +199,31 @@ class NotificationMessageParity(unittest.TestCase):
                             with self.subTest(origin=origin,symbol=symbol[:12],i=i):
                                 self.assertEqual(notifications.format_event(event), old.format_event(event))
         self.assertEqual(notifications.format_event({}), old.format_event({}))
+
+    def test_activation_notice_agrees_on_weekdays_sessions_and_expiry(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        root = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not root:
+            self.skipTest('frozen monitor source required')
+        with patch.dict(os.environ, NAS_MARKET_V1_REFERENCE=root):
+            old = reference()
+        dates = ['1988-04-17T02:30', '2006-10-29T01:30', '2026-03-08T01:30',
+                 '2026-11-01T01:30','2026-12-31T23:50']
+        for date in dates:
+            now = datetime.fromisoformat(date).replace(tzinfo=ZoneInfo('America/New_York')).timestamp()
+            for tz in ('Asia/Shanghai','America/New_York','UTC','US/Eastern','Pacific/Apia','Australia/Lord_Howe'):
+                for scope in ({}, {'market':'US'}, {'kind':'symbols','symbols':['SH.600000']}):
+                    for mode in ('always','once','until'):
+                        monitor = dict(name='夜盘 🕑', plan={'periods':['120m','1d'],'scope':scope},
+                                       activated_at=now, interval_seconds=120,
+                                       validity={'mode':mode,'expires_at':now+.9999998})
+                        for schedule in (None, {'timezone':tz,'times':['23:45','01:30','02:30','16:00','00:00'],
+                                                'weekdays':[6,0,4]}):
+                            monitor['schedule']=schedule
+                            for windows in ({}, {'US':[{'start':'23:45','end':'02:30','timezone':tz}],
+                                                 'CN':[{'start':'00:30','end':'01:30','timezone':tz},
+                                                       {'start':'21:00','end':'04:00'}]}):
+                                monitor['session_windows']=windows
+                                with self.subTest(date=date,tz=tz,scope=scope,mode=mode):
+                                    self.assertEqual(notifications.start_message(monitor),old.start_message(monitor))
