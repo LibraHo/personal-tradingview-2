@@ -75,6 +75,71 @@ impl LogScale {
     }
 }
 
+// Public axis conversions preserve scalar operation order, which differs from
+// rendering a full OHLC batch (the latter precomputes pixels per unit).
+fn relative(price: f64, base: f64, mode: u8) -> f64 {
+    if mode < 2 {
+        return price;
+    }
+    let percent = 100.0 * (price - base) / base;
+    let indexed = if mode == 3 { percent + 100.0 } else { percent };
+    if base < 0.0 {
+        -indexed
+    } else {
+        indexed
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn axis_project(
+    price: f64,
+    base: f64,
+    mode: u8,
+    raw: bool,
+    min: f64,
+    span: f64,
+    inner: f64,
+    bottom: f64,
+    height: f64,
+    inverted: bool,
+) -> f64 {
+    let logical = if raw {
+        relative(price, base, mode)
+    } else {
+        price
+    };
+    let y = bottom + (inner - 1.0) * (logical - min) / span;
+    if inverted {
+        y
+    } else {
+        height - 1.0 - y
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn axis_unproject(
+    y: f64,
+    min: f64,
+    span: f64,
+    inner: f64,
+    bottom: f64,
+    height: f64,
+    inverted: bool,
+) -> f64 {
+    let y = if inverted { y } else { height - 1.0 - y };
+    min + span * ((y - bottom) / (inner - 1.0))
+}
+
+#[no_mangle]
+pub extern "C" fn axis_absolute(logical: f64, base: f64, mode: u8) -> f64 {
+    if mode < 2 {
+        return logical;
+    }
+    let relative = if mode == 3 { logical - 100.0 } else { logical };
+    let signed = if base < 0.0 { -relative } else { relative };
+    (signed / 100.0) * base + base
+}
+
 #[derive(Clone, Copy)]
 enum PriceProjection {
     Sampled {
@@ -201,15 +266,7 @@ pub extern "C" fn price_y(price: f64) -> f64 {
         }) => {
             let logical = match mode {
                 1 => log.value(price),
-                2 | 3 => {
-                    let scaled = 100.0 * (price - base) / base;
-                    let indexed = if mode == 3 { scaled + 100.0 } else { scaled };
-                    if base < 0.0 {
-                        -indexed
-                    } else {
-                        indexed
-                    }
-                }
+                2 | 3 => relative(price, base, mode),
                 _ => price,
             };
             let y = bottom + units * (logical - min);

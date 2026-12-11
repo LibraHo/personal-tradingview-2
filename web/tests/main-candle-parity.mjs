@@ -130,6 +130,14 @@ export async function compareCharts() {
       }
       throw Error(JSON.stringify({name,differing,ink,coords,differencePixels}));
     }
+    for(const y of [-12.25,0,1.5,73.375,131.75,258,412]){
+      const [reference,actual]=series.map(s=>s.coordinateToPrice(y));
+      if(!Object.is(reference,actual))throw Error(name+' coordinateToPrice '+JSON.stringify({y,reference,actual}));
+    }
+    for(const price of [0,row.open,row.close,row.low,row.high]){
+      const [reference,actual]=series.map(s=>s.priceToCoordinate(price));
+      if(!Object.is(reference,actual))throw Error(name+' priceToCoordinate '+JSON.stringify({price,reference,actual}));
+    }
     const original=charts[0].timeScale(), migrated=charts[1].timeScale();
     for(let x=-15;x<=migrated.width()+15;x+=2.5) {
       if(original.coordinateToLogical(x)!==indexAtX(geometry,migrated,x) ||

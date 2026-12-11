@@ -1,5 +1,8 @@
 type Engine={
  memory:WebAssembly.Memory;
+ axis_project(price:number,base:number,mode:number,raw:boolean,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
+ axis_unproject(y:number,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
+ axis_absolute(logical:number,base:number,mode:number):number;
  pane_drag_unit(total:number,height:number):number;
  pane_drag_top(top:number,total:number,unit:number,delta:number):number;
  pane_layout_buffer(length:number):number;

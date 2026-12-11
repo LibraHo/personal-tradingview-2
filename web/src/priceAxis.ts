@@ -1,3 +1,4 @@
+import {installPriceCoordinates} from './priceCoordinates';
 import {plotGeometry} from './plotGeometry';
 
 type Kernel=ReturnType<typeof plotGeometry>;
@@ -25,7 +26,10 @@ export function installPriceTicks(pane:object,kernel:Kernel,dev:boolean) {
  const f=dev?development:production;
  const host=pane as Host;
  function attach(scale:Host) {
+  const coordinates=installPriceCoordinates(scale,kernel,dev);
   function prepare(builder:Host) {
+   builder[f.atY]=coordinates.atY;
+   builder[f.project]=coordinates.logicalY;
    if(typeof builder[f.span]!=='function'||typeof builder[f.update]!=='function')throw Error('Unsupported price tick host');
    const markHeight=()=>Number((builder[f.markHeight] as ()=>number).call(builder));
    const span=(high:number,low:number)=>{
