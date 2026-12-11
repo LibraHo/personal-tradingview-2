@@ -1,7 +1,7 @@
 import {installCrosshairPosition,type CursorEngine} from './crosshairPosition';
 import {installSlotUpdates,type TimeSlotEngine} from './timeSlotUpdates';
 import {installTimeCoordinates} from './timeCoordinates';
-import type {IChartApi,Time} from 'lightweight-charts';
+import type {IChartApi,IHorzScaleBehavior,Time} from 'lightweight-charts';
 import {registerTimeline} from './chartViewport';
 
 type TimePoint<T>={time:T;originalTime:Time};
@@ -12,7 +12,7 @@ type IndexEngine=CursorEngine & Parameters<typeof installTimeCoordinates>[1] & T
  timeline_at(index:number):number;
 };
 
-export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,key:(time:T)=>number,dev:boolean){
+export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,axis:IHorzScaleBehavior<Time>,key:(time:T)=>number,dev:boolean){
  const api=chart.timeScale();
  const fields=dev?{scale:'_private__timeScale',update:'_internal_update',find:'_internal_timeToIndex'}:
   {scale:'ia',update:'Pt',find:'Mc'};
@@ -29,7 +29,7 @@ export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,key
   const keys=new Float64Array(engine.memory.buffer,ptr,next.length);
   for(let i=start;i<next.length;i++)keys[i]=key(next[i].time);
  }
- installSlotUpdates(chart,engine,key,dev,(next,start)=>{if(next===points)fill(next,start)});
+ installSlotUpdates(chart,engine,axis,key,dev,(next,start)=>{if(next===points)fill(next,start)});
  host[fields.update]=(next:TimePoint<T>[],changed:number)=>{
   const start=Number.isInteger(changed)&&changed>=0&&changed<=points.length&&changed<=next.length?changed:0;
   fill(next,start);

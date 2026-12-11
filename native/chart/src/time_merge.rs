@@ -11,8 +11,30 @@ struct TimeMerge {
     first_change: i32,
     removed: Vec<u32>,
     retained: Vec<u32>,
+    series_tails: Vec<f64>,
 }
 thread_local! { static MERGE: RefCell<TimeMerge> = RefCell::default(); }
+
+/// The base is absent when there are no registered series. A whitespace-only
+/// series has no priced row but still contributes the logical origin.
+#[no_mangle]
+pub extern "C" fn series_tails(count: usize) -> *mut f64 {
+    MERGE.with_borrow_mut(|m| {
+        m.series_tails.resize(count, 0.);
+        m.series_tails.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn series_base_index() -> f64 {
+    MERGE.with_borrow(|m| {
+        if m.series_tails.is_empty() {
+            -1.
+        } else {
+            m.series_tails.iter().copied().fold(0., f64::max)
+        }
+    })
+}
 
 #[no_mangle]
 pub extern "C" fn merge_previous(count: usize) -> *mut f64 {

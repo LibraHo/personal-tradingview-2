@@ -880,10 +880,31 @@ async function checkTimeline(module,geometry){
  const scales=charts.map(c=>c.timeScale()),main=charts.map(c=>c.addSeries(LineSeries));
  const overlay=charts.map(c=>c.addSeries(LineSeries));
  const begin=1704067200,day=86400,t=i=>begin+i*day;
+ const dev='_private__dataLayer' in charts[0];
+ const layerField=dev?'_private__dataLayer':'ub';
+ if(Object.getPrototypeOf(charts[1][layerField])===Object.getPrototypeOf(charts[0][layerField]))throw Error('V2 still uses the upstream data layer');
+ const field=(name,prod)=>dev?'_internal_'+name:prod;
+ const send=dev?'_private__sendUpdateToChart':'gb';
+ const messages=[[],[]], originalSend=charts.map(c=>c[send]);
+ charts.forEach((chart,i)=>{
+  const sources=[main[i],overlay[i]].map(s=>s[dev?'_internal__series':'ae']);
+  const accept=chart[send];
+  chart[send]=function(update){
+   const timeline=update[field('timeScale','Et')];
+   const rows=[...update[field('series','Y_')]].map(([source,r])=>[
+    sources.indexOf(source),r[field('data','ue')].map(row=>row[field('index','$n')]),r[field('info','bg')],
+   ]);
+   messages[i].push([timeline[field('baseIndex','Dc')],timeline[field('firstChangedPointIndex','xg')],
+    timeline[field('points','Sg')]?.map(point=>point.originalTime),rows]);
+   return accept.call(chart,update);
+  };
+ });
  const probes=[...Array.from({length:15},(_,i)=>t(i-2)),t(1)+1,t(3)-1,t(6)+day/2,
   '2024-01-03',{year:2024,month:1,day:8}];
  const steps=[
   ['empty',()=>{}],
+  ['whitespace-only initial series',i=>main[i].setData([{time:t(1)},{time:t(4)}])],
+  ['clear whitespace-only history',i=>main[i].setData([])],
   ['main bars',i=>main[i].setData([{time:t(2),value:5},{time:t(5),value:8}])],
   ['other series and whitespace',i=>overlay[i].setData([{time:t(3),value:4},{time:t(4)},{time:t(6),value:7}])],
   ['prepend history',i=>main[i].setData([{time:t(0),value:3},{time:t(2),value:5},{time:t(5),value:8}])],
@@ -909,7 +930,9 @@ async function checkTimeline(module,geometry){
  ];
  try{
   for(const [name,change] of steps){
+   messages.forEach(log=>log.length=0);
    const changed=charts.map((_,i)=>change(i));
+   if(JSON.stringify(messages[0])!==JSON.stringify(messages[1]))throw Error('series update message '+name+' '+JSON.stringify(messages));
    if(Array.isArray(changed[0])&&JSON.stringify(changed[0])!==JSON.stringify(changed[1]))throw Error('popped rows '+name);
    for(let index=-1;index<=12;index++)for(const direction of [-1,0,1]){
     const values=main.map(s=>s.dataByIndex(index,direction));
@@ -930,7 +953,8 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  charts.forEach((c,i)=>{c[send]=originalSend[i]});
+  return steps.length*2+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
