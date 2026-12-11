@@ -112,6 +112,49 @@ async def check_static_assets(http, chart, trade):
     print(f'{count} browser file responses matched the installed ASGI contract')
 
 
+def check_market_gateway(http, chart, trade, cookie, csrf):
+    def fetch(url, method, body, headers):
+        query = Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                        headers={'Content-Type':'application/json', **headers})
+        try:
+            response = http.open(query,timeout=8)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.status, response.read(), response.headers
+
+    count = 0
+    for group, suffix, method, body in [
+            ('market','settings/theme','GET',None), ('market','settings/theme','PUT',{'value':'dark'}),
+            ('market','settings/theme','GET',None), ('market','settings/templates','GET',None),
+            ('market','settings/templates','PUT',{'value':{'工作区':[1,2]}}),
+            ('market','settings/workspace','GET',None), ('market','scanner/plans','GET',None),
+            ('market','scanner/plans/'+'a'*32,'GET',None), ('market','scanner/jobs?limit=100','GET',None),
+            ('market','scanner/events?limit=0','GET',None), ('market','scanner/watchlists?market=US','GET',None),
+            ('market','scanner/scope-preview','POST',{'scope':{'kind':'symbols','symbols':['US.AAPL']}}),
+            ('v1','plans','GET',None), ('v1','events?after=0','GET',None),
+            ('v1','requests/missing','GET',None), ('v1','scope-preview','POST',{'scope':{'kind':'all'}})]:
+        prefix = '/api/' if group == 'market' else '/api/v1/'
+        for auth in ([{}, {'Authorization':'Bearer synthetic-invalid'}] if group=='v1' else [{}]):
+            direct = fetch(chart+prefix+suffix,method,body,auth)
+            forwarded = fetch(trade+'/api/'+group+'/'+suffix,method,body,
+                              {'Cookie':cookie,'X-CSRF-Token':csrf,'Origin':trade, **auth})
+            assert forwarded[:2]==direct[:2], (group,suffix,method,forwarded[:2],direct[:2])
+            assert forwarded[2]['content-type']=='application/json'
+            assert forwarded[2]['cache-control']=='no-store'
+            assert 'www-authenticate' not in forwarded[2]
+            count += 1
+    for headers, expected in [({},401), ({'Cookie':cookie},403),
+                 ({'Cookie':cookie,'X-CSRF-Token':csrf,'Origin':'https://foreign.test'},403)]:
+        actual=fetch(trade+'/api/market/scanner/scope-preview','POST',{'scope':{'kind':'all'}},
+                     {'Origin':trade,**headers})
+        assert actual[0]==expected, (actual[0],expected)
+        count += 1
+    blocked=fetch(trade+'/api/market/scanner/plans/missing','GET',None,{'Cookie':cookie})
+    assert blocked[:2]==(404,'{"detail":"行情接口不存在"}'.encode())
+    print(f'{count+1} HTTPS market gateway responses matched')
+
+
 def check(launcher, kind, *, force_protocol=True):
     with tempfile.TemporaryDirectory() as storage:
         root = Path(storage)
@@ -212,6 +255,8 @@ def check(launcher, kind, *, force_protocol=True):
                     with http.open(req, timeout=3) as res:
                         return json.load(res)
                 assert status(cookie)=={'setup_required':False,'authenticated':True,'csrf':session['csrf']}
+                if kind == 'pkcs8':
+                    check_market_gateway(http,chart,trade,cookie,session['csrf'])
                 asyncio.run(compare_streams(tls,cookie))
                 login = Request(trade+'/api/trade/login',data=json.dumps({'password':'offline-test-password'}).encode(),
                                 headers={'Origin':trade,'Content-Type':'application/json'})

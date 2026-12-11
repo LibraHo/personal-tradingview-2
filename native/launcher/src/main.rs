@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 mod chart_http;
 mod http_reply;
 mod legacy_json;
+mod market_forward;
 mod public_settings;
 mod scanner;
 mod scanner_jobs;

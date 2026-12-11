@@ -113,7 +113,12 @@ async def serve(role, host, port):
         import mimetypes
         config['js_mime'] = mimetypes.guess_type('asset.js')[0]
         if secure:
+            from urllib.request import OpenerDirector, getproxies, proxy_bypass
             from .trade_api import ROOT
+            config['upstream_user_agent'] = dict(OpenerDirector().addheaders)['User-agent']
+            upstream = os.getenv('MARKET_INTERNAL_URL', 'http://market:8000').rstrip('/')
+            config['market_loopback'] = (upstream == 'http://127.0.0.1:8000'
+                                         and ('http' not in getproxies() or proxy_bypass('127.0.0.1:8000')))
             config.update(credential_root=str(ROOT.resolve()), index=str(Path(__file__).resolve().parent / 'static' / 'index.html'))
         else:
             from .main import DB, STATIC, market_data

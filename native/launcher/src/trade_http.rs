@@ -40,7 +40,7 @@ pub fn tls() -> io::Result<TlsAcceptor> {
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
-fn secure_headers(res: &mut Response<Body>) {
+pub(super) fn secure_headers(res: &mut Response<Body>) {
     const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
     for (name, value) in [
         ("cache-control", "no-store"),
@@ -77,7 +77,7 @@ fn now() -> f64 {
         .as_secs_f64()
 }
 
-fn internal_error() -> Response<Body> {
+pub(super) fn internal_error() -> Response<Body> {
     response(
         StatusCode::INTERNAL_SERVER_ERROR,
         "text/plain; charset=utf-8",
@@ -85,7 +85,7 @@ fn internal_error() -> Response<Body> {
     )
 }
 
-fn login_error(code: u16, detail: &str) -> Response<Body> {
+pub(super) fn secure_error(code: u16, detail: &str) -> Response<Body> {
     let mut res = response(
         StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         "application/json",
@@ -102,6 +102,8 @@ pub struct Trade {
     credential_root: PathBuf,
     index: PathBuf,
     js_mime: String,
+    market_loopback: bool,
+    upstream_user_agent: HeaderValue,
     sessions: SharedSessions,
     auth_gate: tokio::sync::Mutex<()>,
 }
@@ -117,6 +119,9 @@ impl Trade {
             index: PathBuf,
             #[serde(default)]
             js_mime: String,
+            #[serde(default)]
+            market_loopback: bool,
+            upstream_user_agent: Option<String>,
         }
         let config: Config = serde_json::from_slice(&fs::read(socket.with_extension("json"))?)?;
         let peer =
@@ -131,6 +136,14 @@ impl Trade {
             credential_root: config.credential_root,
             index: config.index,
             js_mime: config.js_mime,
+            market_loopback: config.market_loopback,
+            upstream_user_agent: HeaderValue::from_str(
+                config
+                    .upstream_user_agent
+                    .as_deref()
+                    .unwrap_or("nas-market"),
+            )
+            .map_err(io::Error::other)?,
         })
     }
 
@@ -273,14 +286,14 @@ impl Trade {
             })
             .await??;
         if code != 200 {
-            return Ok(login_error(code, message));
+            return Ok(secure_error(code, message));
         }
         if !setup {
             // Broker locking and strategy disarming stay with their owning process.
             // Never create a replacement session until both have succeeded.
             let (status, message) = self.reset_worker(b'L').await?;
             if status != 200 {
-                return Ok(login_error(status, &message));
+                return Ok(secure_error(status, &message));
             }
         }
         let trade = Arc::clone(self);
@@ -340,7 +353,7 @@ impl Trade {
         }
         let (status, message) = self.reset_worker(b'O').await?;
         if status != 200 {
-            return Ok(login_error(status, &message));
+            return Ok(secure_error(status, &message));
         }
         let mut res = response(
             StatusCode::OK,
@@ -388,6 +401,13 @@ impl Trade {
             }
         }
         let mut req = req.map(BodyExt::boxed_unsync);
+        if admitted && self.market_loopback && req.body().size_hint().exact().is_some() {
+            if let Some(route) = crate::market_forward::Route::parse(req.method(), req.uri().path())
+            {
+                let target = SocketAddr::from(([127, 0, 0, 1], 8000));
+                return route.send(target, &self.upstream_user_agent, req).await;
+            }
+        }
         let auth_path = percent_encoding::percent_decode_str(req.uri().path())
             .decode_utf8()
             .ok()
@@ -411,7 +431,7 @@ impl Trade {
             let normal = crate::chart_http::small_json(&req);
             let incoming = std::mem::replace(req.body_mut(), full(""));
             let Ok(body) = incoming.collect().await else {
-                return login_error(422, "请求字段或格式不正确");
+                return secure_error(422, "请求字段或格式不正确");
             };
             let bytes = body.to_bytes();
             let login = if admitted && normal {
