@@ -9,6 +9,7 @@ pub mod formula;
 mod formula_browser;
 pub mod macd_events;
 pub mod sixpulse;
+pub mod sixpulse_price;
 
 #[derive(Clone, Copy)]
 pub enum EmaFormula {

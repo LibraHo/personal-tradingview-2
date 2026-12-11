@@ -454,6 +454,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(job_store::save_job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_progress, module)?)?;
+    module.add_function(wrap_pyfunction!(sixpulse::sixpulse_boundary, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_lines, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_signals, module)?)?;
     module.add_function(wrap_pyfunction!(extra::extra_indicator, module)?)?;

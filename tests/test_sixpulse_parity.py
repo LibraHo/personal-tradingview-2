@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import random
 import unittest
-from app import sixpulse
+from app import plan_follow, sixpulse
 
 
 class SixPulseParity(unittest.TestCase):
@@ -32,3 +32,25 @@ class SixPulseParity(unittest.TestCase):
                 for config in ({},dict(confirm='live',enabled=['RSI']),dict(enabled=['MTM','BBI','MACD'],enterReds=2,exitGreens=2)):
                     self.assertEqual(json.dumps(sixpulse.signal_values(actual,config)),
                                      json.dumps(old.signal_values(expected,config)), (len(bars),overrides,config))
+
+
+    def test_plan_boundary_matches_original_at_valid_cents(self):
+        root=os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not root:
+            self.skipTest('requires frozen V1 trading plan functions')
+        spec=importlib.util.spec_from_file_location('app._reference_follow',Path(root)/'app/plan_follow.py')
+        old=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+        baseline=importlib.util.spec_from_file_location('app._pure_six',Path(root)/'app/sixpulse.py')
+        pure=importlib.util.module_from_spec(baseline)
+        baseline.loader.exec_module(pure)
+        old.compute_six=pure.calculate_sixpulse
+        rng=random.Random(823)
+        for size in (1,2,9,24,57):
+            for base in (.007,22,90,2**54):
+                rows=[dict(close=base*(1+rng.uniform(-.04,.04)), high=base*1.08,low=base*.93) for _ in range(size)]
+                for params in ({}, dict(bbi1=1,bbi2=2,bbi3=3,bbi4=4,kdjPeriod=2,lwrPeriod=2)):
+                    for signal,threshold in [('reds',6),('greens',3),('reds',2)]:
+                        c=dict(params=params,signal=signal,threshold=threshold)
+                        self.assertEqual(plan_follow.six_boundary(rows,c),old.six_boundary(rows,c),
+                                         (size,base,params,signal,threshold))

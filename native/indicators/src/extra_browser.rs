@@ -127,3 +127,96 @@ pub extern "C" fn six_signals(
         )
     })
 }
+
+use crate::sixpulse_price::Forecast;
+thread_local! {
+    static FORECAST: RefCell<Forecast> = RefCell::default();
+    static PRICE_OUTPUT: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
+// Forecast is a C-layout record containing only f64 scalars and arrays. Callers
+// can copy its bytes to retain independent snapshots for simultaneously open charts.
+#[no_mangle]
+pub extern "C" fn six_forecast() -> *mut Forecast {
+    FORECAST.with_borrow_mut(|f| f as *mut Forecast)
+}
+#[no_mangle]
+pub extern "C" fn six_forecast_size() -> usize {
+    std::mem::size_of::<Forecast>()
+}
+#[no_mangle]
+pub extern "C" fn six_prepare() -> usize {
+    let p = SIX_PARAMS.with_borrow(|p| p.map(|v| v as usize));
+    if p.contains(&0) {
+        return 0;
+    }
+    BARS.with_borrow(|bars| {
+        let Some(forecast) = Forecast::new(bars, &p, true, SumMode::Plain) else {
+            return 0;
+        };
+        let points = forecast.breakpoints();
+        let len = points.len();
+        PRICE_OUTPUT.replace(points);
+        FORECAST.replace(forecast);
+        len
+    })
+}
+#[no_mangle]
+pub extern "C" fn six_price_output() -> *const f64 {
+    PRICE_OUTPUT.with_borrow(|v| v.as_ptr())
+}
+#[no_mangle]
+pub extern "C" fn six_price(price: f64) -> *const f64 {
+    let (votes, margins) = FORECAST.with_borrow(|f| f.evaluate(price, SumMode::Plain));
+    PRICE_OUTPUT.with_borrow_mut(|v| {
+        v.clear();
+        v.extend(votes);
+        v.extend(margins);
+        v.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn six_grid(tick: f64) -> usize {
+    let indices = FORECAST.with_borrow(|f| f.chart_indices(tick));
+    let len = indices.len();
+    PRICE_OUTPUT.replace(indices);
+    len
+}
+thread_local! {
+    static GRID:RefCell<Vec<[f64;3]>>=const {RefCell::new(Vec::new())};
+    static TARGETS:RefCell<Vec<[f64;2]>>=const {RefCell::new(Vec::new())};
+}
+#[no_mangle]
+pub extern "C" fn six_grid_prices(n: usize) -> *mut [f64; 3] {
+    GRID.with_borrow_mut(|v| {
+        v.resize(n, [0.0; 3]);
+        v.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn six_targets(n: usize) -> *mut [f64; 2] {
+    TARGETS.with_borrow_mut(|v| {
+        v.resize(n, [0.0; 2]);
+        v.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn six_levels() -> usize {
+    let levels = FORECAST.with_borrow(|f| {
+        GRID.with_borrow(|grid| TARGETS.with_borrow(|targets| f.chart_levels(grid, targets)))
+    });
+    PRICE_OUTPUT.with_borrow_mut(|out| {
+        out.clear();
+        for level in levels {
+            out.extend_from_slice(&[
+                level.price,
+                level.red as u8 as f64,
+                level.names.len() as f64,
+                level.targets.len() as f64,
+            ]);
+            out.extend(level.names.into_iter().map(|v| v as f64));
+            out.extend(level.targets.into_iter().map(|v| v as f64));
+        }
+        out.len()
+    })
+}

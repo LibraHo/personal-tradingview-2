@@ -18,6 +18,15 @@ interface Engine {
   calculate_macd(fast: number, slow: number, signal: number): number;
   reserve_bars(count: number): number;
   six_params():number;
+  six_forecast():number;
+  six_forecast_size():number;
+  six_prepare():number;
+  six_price_output():number;
+  six_price(price:number):number;
+  six_grid(tick:number):number;
+  six_grid_prices(n:number):number;
+  six_targets(n:number):number;
+  six_levels():number;
   calculate_sixpulse():number;
   six_votes(size:number):number;
   six_signals(rows:number,size:number,enter:number,leave:number,live:boolean):number;
@@ -74,11 +83,60 @@ const sixPeriods=['fast','slow','signal','kdjPeriod','smoothK','smoothD','rsiFas
   'lwrSmooth1','lwrSmooth2','bbi1','bbi2','bbi3','bbi4','mtmFast','mtmFastSmooth','mtmSlow','mtmSlowSmooth'];
 const sixNames=['MACD','KDJ','RSI','LWR','BBI','MTM','SCORE','DIFF','DEA','K','D','RSI1','RSI2','LWR1','LWR2','BBI_VALUE','MMS','MMM'];
 export function sixPulseLines(bars:Ohlcv[],params:Record<string,number>){
-  return barLines(bars,sixNames,wasm=>{
-    const pointer=wasm.six_params(),values=new Uint32Array(wasm.memory.buffer,pointer,sixPeriods.length);
-    sixPeriods.forEach((name,i)=>{values[i]=params[name]});
-    return wasm.calculate_sixpulse();
-  });
+  return barLines(bars,sixNames,wasm=>{writeSixPeriods(wasm,params);return wasm.calculate_sixpulse()});
+}
+function writeSixPeriods(wasm:Engine,params:Record<string,number>){
+  const ptr=wasm.six_params(),periods=new Uint32Array(wasm.memory.buffer,ptr,sixPeriods.length);
+  sixPeriods.forEach((name,i)=>{periods[i]=params[name]});
+}
+let activeForecast:Uint8Array|null=null;
+export function sixPriceForecast<K extends string>(bars:Ohlcv[],params:Record<string,number>,names:readonly K[]){
+  const wasm=indicatorEngine();
+  writeBars(wasm,bars);
+  writeSixPeriods(wasm,params);
+  const count=wasm.six_prepare();
+  if(!count)return null;
+  const points=wasm.six_price_output();
+  const breakpoints=Array.from(new Float64Array(wasm.memory.buffer,points,count));
+  const ptr=wasm.six_forecast(),size=wasm.six_forecast_size();
+  const snapshot=new Uint8Array(wasm.memory.buffer,ptr,size).slice();
+  activeForecast=snapshot;
+  function activate(){
+    if(activeForecast!==snapshot){
+      new Uint8Array(wasm.memory.buffer,ptr,size).set(snapshot);activeForecast=snapshot;
+    }
+  }
+  function evaluate(price:number){
+    activate();
+    const output=wasm.six_price(price),values=new Float64Array(wasm.memory.buffer,output,12);
+    const line=(offset:number)=>Object.fromEntries(names.map((key,i)=>{
+      const value=values[offset+i];return [key,Number.isNaN(value)?null:value];
+    })) as Record<K,number|null>;
+    return {votes:line(0),margins:line(6)};
+  }
+  function levels(tick:number,targets:readonly (readonly [boolean,number,string])[]){
+    activate();
+    const n=wasm.six_grid(tick),indicesPtr=wasm.six_price_output();
+    const gridPtr=wasm.six_grid_prices(n),targetPtr=wasm.six_targets(targets.length);
+    const indices=new Float64Array(wasm.memory.buffer,indicesPtr,n),grid=new Float64Array(wasm.memory.buffer,gridPtr,n*3);
+    // Use the same ECMAScript decimal conversion for non-binary market tick sizes.
+    const priceAt=(index:number)=>Number((index*tick).toPrecision(14));
+    indices.forEach((index,i)=>{
+      grid[i*3]=priceAt(index);grid[i*3+1]=index>1?priceAt(index-1):NaN;grid[i*3+2]=priceAt(index+1);
+    });
+    const conditions=new Float64Array(wasm.memory.buffer,targetPtr,targets.length*2);
+    targets.forEach(([red,threshold],i)=>{conditions[i*2]=Number(red);conditions[i*2+1]=threshold});
+    const length=wasm.six_levels(),output=wasm.six_price_output(),data=new Float64Array(wasm.memory.buffer,output,length);
+    const result=[];
+    for(let i=0;i<length;){
+      const price=data[i++],red=Boolean(data[i++]),nameCount=data[i++],targetCount=data[i++];
+      const rows=Array.from(data.subarray(i,i+nameCount),id=>names[id]);i+=nameCount;
+      const emphasis=[...new Set(Array.from(data.subarray(i,i+targetCount),id=>targets[id][2]))];i+=targetCount;
+      result.push({price,red,names:rows,emphasis});
+    }
+    return result;
+  }
+  return {evaluate,breakpoints,levels};
 }
 export function sixPulseSignals(lines:Series[],enter:number,leave:number,live:boolean){
   const wasm=indicatorEngine(),size=lines[0].length,ptr=wasm.six_votes(lines.length*size);
@@ -92,8 +150,7 @@ export function directional(bars: Ohlcv[], dmi: boolean, period: number, multipl
   return barLines(bars, names, wasm => wasm.calculate_directional(dmi, period, multiplier));
 }
 
-function barLines(bars: Ohlcv[], names: string[], run: (wasm: Engine) => number) {
-  const wasm = indicatorEngine();
+function writeBars(wasm:Engine,bars:Ohlcv[]){
   const address = wasm.reserve_bars(bars.length);
   const input = new Float64Array(wasm.memory.buffer, address, bars.length * 4);
   bars.forEach((bar, i) => {
@@ -102,6 +159,11 @@ function barLines(bars: Ohlcv[], names: string[], run: (wasm: Engine) => number)
     input[i * 4 + 2] = bar.low;
     input[i * 4 + 3] = bar.volume ?? NaN;
   });
+}
+
+function barLines(bars: Ohlcv[], names: string[], run: (wasm: Engine) => number) {
+  const wasm = indicatorEngine();
+  writeBars(wasm,bars);
   const result = run(wasm);
   return unpackLines(wasm, result, bars.length, names);
 }

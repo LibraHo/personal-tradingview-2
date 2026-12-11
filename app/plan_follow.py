@@ -1,6 +1,9 @@
 """Daily closing value for the defense rules selectable in TradingPlanEditor."""
 import math
+import sys
 from functools import lru_cache
+
+from nasmarket_scan_native import sixpulse_boundary
 
 from .indicators import calculate
 from .sixpulse import DEFAULTS, smooth, calculate_sixpulse as compute_six
@@ -9,6 +12,12 @@ from .sixpulse import DEFAULTS, smooth, calculate_sixpulse as compute_six
 def six_boundary(bars, condition):
     """Find the nearest qualifying cent at a six-vote transition (same piecewise roots as the chart)."""
     p = {**DEFAULTS, **condition['params']}
+    if isinstance(bars, list) and bars and 'signal' in condition and type(condition.get('threshold')) in (int, float):
+        handled, boundary = sixpulse_boundary(
+            bars, p, condition['signal'] == 'reds', condition['threshold'], sys.version_info >= (3, 12),
+        )
+        if handled:
+            return boundary
     history, last = bars[:-1], bars[-1]
     if len(bars) < max(p[k] for k in ('kdjPeriod', 'lwrPeriod', 'bbi1', 'bbi2', 'bbi3', 'bbi4')) or len(history) < 2:
         return None
