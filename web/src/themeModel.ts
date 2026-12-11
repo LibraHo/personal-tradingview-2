@@ -1,5 +1,4 @@
-import wasm from './wasm/browser.wasm?url&inline';
-import {compileInlineWasm} from './inlineWasm';
+import {browserInstance} from './browserModel';
 
 export type Theme = 'dark' | 'light';
 type Result = Theme | null | 'error';
@@ -19,11 +18,9 @@ type Engine = {
 
 const codes = {dark: 1, light: 2, error: 3};
 const errors = ['', '读取共享主题失败，请稍后重试', '主题保存失败，请重试'];
-let compiled: WebAssembly.Module;
 
 export function createThemeModel(initial: Theme) {
-  compiled ??= compileInlineWasm(wasm);
-  const api = new WebAssembly.Instance(compiled).exports as unknown as Engine;
+  const api = browserInstance() as unknown as Engine;
   api.theme_init(initial === 'light');
   return {
     state(): State {

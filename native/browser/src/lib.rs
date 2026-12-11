@@ -132,3 +132,5 @@ pub extern "C" fn theme_saving() -> bool {
 pub extern "C" fn theme_error() -> u8 {
     STATE.with_borrow(|s| s.error)
 }
+
+mod book;

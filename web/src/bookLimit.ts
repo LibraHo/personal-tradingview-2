@@ -1,3 +1,5 @@
+import {browserInstance} from './browserModel';
+
 export type LimitSource = 'manual' | 'mid' | 'buy' | 'sell';
 export type LimitSelection = {source: LimitSource; rank: number};
 export const manualLimit: LimitSelection = {source: 'manual', rank: 1};
@@ -11,30 +13,28 @@ export type TradingBook = {
   ask_at?: number | null;
 };
 
+type BookEngine = {
+  book_begin(same: boolean, active: boolean, readAt: number, now: number, source: number,
+             hasBid: boolean, bid: number, hasAsk: boolean, ask: number): number;
+  book_level(side: number, price: number, qty: number): void;
+  book_price(source: number, rank: number): number;
+};
+const sources = {manual: 0, mid: 1, buy: 2, sell: 3};
+const messages = ['', '等待读取盘口', '休市或交易时段未确认', '盘口读取已过期', '所选盘口报价已过期',
+  '中间价需要买一和卖一报价', '买一高于卖一，等待盘口更新', '所选档位暂无报价', '报价低于最小可用价格'];
+const numeric = (value: unknown) => typeof value === 'number' ? value : NaN;
+let engine: BookEngine;
+
 export function bookLimit(book: TradingBook | null, symbol: string, selection: LimitSelection, now: number) {
-  const unavailable = (message: string) => ({price: '', message});
-  if (!book || book.symbol !== symbol) return unavailable('等待读取盘口');
-  if (!book.active) return unavailable('休市或交易时段未确认');
-  const fresh = (stamp: number) => Number.isFinite(stamp) && stamp <= now + 2 && now - stamp <= 6;
-  if (!fresh(book.read_at)) return unavailable('盘口读取已过期');
-  const {source, rank} = selection;
-  if ((source !== 'sell' && book.bid_at != null && !fresh(book.bid_at)) ||
-      (source !== 'buy' && book.ask_at != null && !fresh(book.ask_at))) return unavailable('所选盘口报价已过期');
-  const sidePrices = (side: 'buy' | 'sell') => [...new Set(book.levels
-    .filter(row => row.side === side && Number.isFinite(row.price) && row.price > 0 && row.qty > 0)
-    .map(row => row.price))].sort((a, b) => side === 'buy' ? b - a : a - b);
-  const bids = sidePrices('buy'), asks = sidePrices('sell');
-  let raw: number;
-  if (source === 'mid') {
-    if (!bids.length || !asks.length) return unavailable('中间价需要买一和卖一报价');
-    if (bids[0] > asks[0]) return unavailable('买一高于卖一，等待盘口更新');
-    raw = (bids[0] + asks[0]) / 2;
-  } else {
-    raw = (source === 'buy' ? bids : asks)[rank - 1];
-    if (!raw) return unavailable('所选档位暂无报价');
+  engine ??= browserInstance() as unknown as BookEngine;
+  const source = sources[selection.source];
+  const error = engine.book_begin(!!book && book.symbol === symbol, !!book?.active, numeric(book?.read_at), now, source,
+    book?.bid_at != null, numeric(book?.bid_at), book?.ask_at != null, numeric(book?.ask_at));
+  if (error || !book) return {price: '', message: messages[error]};
+  for (const row of book.levels) {
+    engine.book_level(sources[row.side], numeric(row.price), row.qty);
   }
-  const scale = raw >= 1 ? 100 : 10000;
-  const rounded = Math.round((raw + Number.EPSILON * raw) * scale) / scale;
-  if (rounded <= 0) return unavailable('报价低于最小可用价格');
-  return {price: rounded.toFixed(rounded >= 1 ? 2 : 4), message: ''};
+  const price = engine.book_price(source, selection.rank);
+  if (price < 0) return {price: '', message: messages[-price]};
+  return {price: price.toFixed(price >= 1 ? 2 : 4), message: ''};
 }
