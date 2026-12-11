@@ -2,6 +2,8 @@ import {createChart,CandlestickSeries} from 'lightweight-charts';
 import {addMainCandles,configurePriceProjection} from '../src/mainCandleSeries';
 import {bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
 import {sessionBackground as v1Background} from './fixtures/v1SessionBackground';
+import {visibleExtremeLabels as v1Extremes} from './fixtures/v1VisibleExtremes';
+import {visibleExtremeLabels} from '../src/VisibleExtremes';
 import {createSessionBackground} from '../src/SessionBackground';
 import {loadEngine} from '../src/rustCandleChart';
 
@@ -75,6 +77,8 @@ export async function compareCharts() {
       const extended=rows.map((r,i)=>({...r,session:['overnight','pre','regular','post'][Math.floor(i/6)%4],session_date:String(Math.floor(i/17))}));
       const underlays=[v1Background(extended),background(extended)];
       series.forEach((s,i)=>s.attachPrimitive(underlays[i]));
+      const labels=[v1Extremes(rows),visibleExtremeLabels(rows,geometry)];
+      series.forEach((s,i)=>s.attachPrimitive(labels[i]));
       await check(step+' clipped session underlay',rows[37]);
       const before=charts[0].timeScale().getVisibleLogicalRange();
       for(const chart of charts) {
@@ -179,7 +183,7 @@ export async function compareCharts() {
         if(enabled && (pinchCount!==count+3 || after.to-after.from>=initial.to-initial.from))throw Error('missing Rust pinch zoom');
         if(!enabled && (pinchCount!==count || Math.abs(initial.to-after.to)>1e-8))throw Error('disabled pinch zoomed');
       }
-      series.forEach((s,i)=>s.detachPrimitive(underlays[i]));
+      series.forEach((s,i)=>{s.detachPrimitive(labels[i]);s.detachPrimitive(underlays[i])});
       charts.forEach(c=>c.applyOptions({handleScale:{pinch:true}}));
       const countBeforeInterrupt=pinchCount;
       for(const chart of charts){
