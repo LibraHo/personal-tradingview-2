@@ -1,4 +1,5 @@
 mod alpaca;
+mod alpaca_reference;
 mod analysis_archive;
 mod analysis_jobs;
 mod analysis_levels;
@@ -455,6 +456,18 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(trading_presets::trade_presets, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_forward, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_review_day, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_history, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_quotes, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_ticker, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_assets, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_names, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_search, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        alpaca_reference::alpaca_watchlists,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_calendar, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_days, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_bucket, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_snapshots, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_pages, module)?)?;

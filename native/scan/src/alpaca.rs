@@ -9,7 +9,7 @@ use pyo3::{
 };
 use std::collections::BTreeMap;
 
-struct Buckets<'py> {
+struct Buckets<'py, 'config> {
     calendar: Bound<'py, PyAny>,
     zone: Bound<'py, PyAny>,
     date_time: Bound<'py, PyAny>,
@@ -18,16 +18,16 @@ struct Buckets<'py> {
     late: Bound<'py, PyAny>,
     midnight: Bound<'py, PyAny>,
     anchors: Bound<'py, PyDict>,
-    period: &'py str,
-    mode: &'py str,
+    period: &'config str,
+    mode: &'config str,
     seconds: Option<i64>,
 }
 
-impl<'py> Buckets<'py> {
+impl<'py, 'config> Buckets<'py, 'config> {
     fn new(
         py: Python<'py>,
-        period: &'py str,
-        mode: &'py str,
+        period: &'config str,
+        mode: &'config str,
         calendar: &Bound<'py, PyAny>,
         zone: &Bound<'py, PyAny>,
     ) -> PyResult<Self> {
@@ -134,8 +134,8 @@ impl<'py> Buckets<'py> {
 pub fn alpaca_aggregate<'py>(
     provider: &Bound<'py, PyAny>,
     code: &str,
-    period: &'py str,
-    mode: &'py str,
+    period: &str,
+    mode: &str,
     start: &Bound<'py, PyAny>,
     end: &Bound<'py, PyAny>,
     minutes: i64,
@@ -353,8 +353,8 @@ impl AlpacaPages {
 #[pyfunction]
 pub fn alpaca_bucket<'py>(
     stamp: &Bound<'py, PyAny>,
-    period: &'py str,
-    mode: &'py str,
+    period: &str,
+    mode: &str,
     sessions: &Bound<'py, PyAny>,
     overnight_feed: bool,
     zone: &Bound<'py, PyAny>,
