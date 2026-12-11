@@ -216,6 +216,7 @@ mod pane_tracking;
 mod pane_widgets;
 mod screenshot;
 
-mod series;
 mod hover;
 mod pane_model;
+mod series;
+mod time_window;

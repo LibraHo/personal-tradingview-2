@@ -1,7 +1,7 @@
 """Run the V1/Rust pixel and coordinate comparison in headless Chrome."""
 import argparse
 import asyncio
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -41,6 +41,34 @@ def wait_until(operation, child):
         except (OSError, IndexError, StopIteration):
             time.sleep(.1)
     raise TimeoutError(f'Connecting to {child.args[0]}')
+
+
+@contextmanager
+def browser_page(url, flags):
+    # Ubuntu's chromium launcher may run in a separate /tmp namespace. Query
+    # the debugging endpoint directly, and only retry failures during startup.
+    failures = []
+    for binary in dict.fromkeys(filter(None, map(shutil.which, ('google-chrome', 'chromium')))):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', 0))
+                port = probe.getsockname()[1]
+            args = [binary, '--headless', '--disable-dev-shm-usage', '--no-proxy-server',
+                    '--disable-background-networking', '--remote-debugging-address=127.0.0.1',
+                    f'--remote-debugging-port={port}', '--user-data-dir='+profile, *flags, url]
+            with process(args) as child:
+                def debugger():
+                    with urlopen(f'http://127.0.0.1:{port}/json/list', timeout=2) as res:
+                        return next(page['webSocketDebuggerUrl'] for page in json.load(res)
+                                    if page.get('type') == 'page' and page.get('url') == url)
+                try:
+                    endpoint = wait_until(debugger, child)
+                except (TimeoutError, RuntimeError) as exc:
+                    failures.append(str(exc))
+                    continue
+                yield endpoint
+                return
+    raise RuntimeError('Headless browser startup failed: '+', '.join(failures or ['no Chrome or Chromium executable']))
 
 
 async def outcome(debugger):
@@ -84,7 +112,7 @@ def serve(bundle, port):
             yield child
 
 
-def check_bundle(chrome, bundle):
+def check_bundle(bundle):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
@@ -92,31 +120,20 @@ def check_bundle(chrome, bundle):
     with serve(bundle, port) as vite:
         wait_until(lambda: urlopen(url, timeout=1).close(), vite)
         for ratio in [1, 2]:
-            with ExitStack() as stack:
-                profile = stack.enter_context(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
-                args = [chrome, '--headless', '--disable-dev-shm-usage', '--no-proxy-server',
-                        '--remote-debugging-port=0', '--user-data-dir='+profile,
-                        f'--force-device-scale-factor={ratio}']
-                if os.getuid() == 0 or os.getenv('CHROME_NO_SANDBOX') == '1':
-                    args.append('--no-sandbox')
-                child = stack.enter_context(process([*args, url]))
-                dev_port = wait_until(lambda: (Path(profile)/'DevToolsActivePort').read_text().splitlines()[0], child)
-                def debugger():
-                    with urlopen(f'http://127.0.0.1:{dev_port}/json/list', timeout=2) as res:
-                        return next(page['webSocketDebuggerUrl'] for page in json.load(res) if page['url'] == url)
-                count = asyncio.run(outcome(wait_until(debugger, child)))
-                print(f'{bundle} DPR {ratio}: {count} matched chart scenarios')
+            flags = [f'--force-device-scale-factor={ratio}']
+            if os.getuid() == 0 or os.getenv('CHROME_NO_SANDBOX') == '1':
+                flags.append('--no-sandbox')
+            with browser_page(url, flags) as endpoint:
+                count = asyncio.run(outcome(endpoint))
+                print(f'{bundle} DPR {ratio}: {count} matched chart scenarios', flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', choices=('development', 'production', 'both'), default='both')
     bundle = parser.parse_args().bundle
-    chrome = shutil.which('chromium') or shutil.which('google-chrome')
-    if not chrome:
-        raise RuntimeError('Chromium or Google Chrome is required')
     for mode in (('development', 'production') if bundle == 'both' else (bundle,)):
-        check_bundle(chrome, mode)
+        check_bundle(mode)
 
 
 if __name__ == '__main__':

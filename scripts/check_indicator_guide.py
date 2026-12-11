@@ -6,13 +6,10 @@ import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-import shutil
-import tempfile
 import threading
-from urllib.request import urlopen
 import websockets
 
-from check_main_candles import process, wait_until
+from check_main_candles import browser_page
 
 REPLAY = """(async()=>{
  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
@@ -89,17 +86,12 @@ async def capture(socket,width,url,theme,replay=REPLAY):
         return value['result']['value']
 
 def inspect_page(url,width,theme,replay=REPLAY,ignore_test_certificate=False):
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-        chrome=shutil.which('chromium') or shutil.which('google-chrome')
-        flags=['--ignore-certificate-errors'] if ignore_test_certificate else []
-        with process([chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--no-proxy-server',
-                      '--disable-background-networking','--user-data-dir='+profile,'--remote-debugging-port=0',*flags,'about:blank']) as child:
-            port=wait_until(lambda:(Path(profile)/'DevToolsActivePort').read_text().splitlines()[0],child)
-            def page_socket():
-                with urlopen(f'http://127.0.0.1:{port}/json/list',timeout=4) as reply:
-                    return [tab['webSocketDebuggerUrl'] for tab in json.load(reply) if tab['type']=='page'][0]
-            socket=wait_until(page_socket,child)
-            return asyncio.run(asyncio.wait_for(capture(socket,width,url,theme,replay),60))
+    flags=['--no-sandbox']
+    if ignore_test_certificate:
+        flags.append('--ignore-certificate-errors')
+    with browser_page('about:blank',flags) as endpoint:
+        return asyncio.run(asyncio.wait_for(capture(endpoint,width,url,theme,replay),60))
+
 
 def run(path,width,route,theme,migrated):
     with serve(path,theme) as (origin,requests):

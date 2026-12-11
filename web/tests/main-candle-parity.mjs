@@ -201,6 +201,46 @@ async function checkTimeBounds(charts,series){
  return count;
 }
 
+async function checkTimeWindow(module){
+ const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
+ const options={width:480,height:150,layout:{attributionLogo:false}};
+ const charts=[createChart(parents[0],options),createMarketChart(parents[1],module,options)];
+ const rows=Array.from({length:123},(_,i)=>({time:1700000000+60*i,value:12+i%3}));
+ const series=charts.map(c=>c.addSeries(LineSeries)),axes=charts.map(c=>c.timeScale());
+ const traces=[[],[]];
+ let count=0;
+ async function check(label,action){
+  traces.forEach(log=>log.length=0);
+  for(let i=0;i<2;i++)action(i);
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  const samples=axes.map((axis,i)=>[axis.getVisibleLogicalRange(),axis.getVisibleRange(),axis.scrollPosition(),
+   axis.options().barSpacing,axis.logicalToCoordinate(1),traces[i]]);
+  if(JSON.stringify(samples[0])!==JSON.stringify(samples[1]))throw Error('time window '+label+' '+JSON.stringify(samples));
+  count++;
+ }
+ try{
+  axes.forEach((axis,i)=>{
+   axis.subscribeVisibleLogicalRangeChange(range=>traces[i].push(['logical',range]));
+   axis.subscribeVisibleTimeRangeChange(range=>traces[i].push(['time',range]));
+  });
+  for(const fixed of [false,true])for(const lock of [false,true])for(const pixels of [0,37.125]){
+   const tag=[fixed,lock,pixels].join('/');
+   await check(tag+' options',i=>axes[i].applyOptions({fixLeftEdge:fixed,lockVisibleTimeRangeOnResize:lock,
+    rightOffsetPixels:pixels,rightOffset:3.125,barSpacing:4.75}));
+   await check(tag+' empty',i=>series[i].setData([]));
+   await check(tag+' fit empty',i=>axes[i].fitContent());
+   await check(tag+' data',i=>series[i].setData(rows));
+   await check(tag+' fit content',i=>axes[i].fitContent());
+   for(const range of [{from:-9.75,to:20.125},{from:50.25,to:50.25},{from:95.5,to:126.25}]){
+    await check(tag+' set range',i=>axes[i].setVisibleLogicalRange(range));
+    for(const width of [341,550,480])await check(tag+' resize '+width,i=>charts[i].resize(width,150,true));
+   }
+   await check(tag+' reset',i=>axes[i].resetTimeScale());
+  }
+ }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
+ return count;
+}
+
 async function checkAutoScale(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
@@ -796,7 +836,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
