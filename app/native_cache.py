@@ -28,13 +28,13 @@ if os.getenv('NAS_MARKET_RUST_HISTORY_WRITE', '1') != '0':
         pass
 
 
-read_job = save_job_progress = save_job_checkpoint = job_session = job_control_state = job_command = job_queue_rows = None
+read_job = save_job_progress = save_job_checkpoint = job_session = job_control_state = job_command = job_queue_rows = job_submit = None
 if os.getenv('NAS_MARKET_RUST_JOBS', '1') != '0':
     try:
         from nasmarket_scan_native import ScanJobSession, bind_sqlite, job_checkpoint, save_job_progress as _save_progress
         from nasmarket_scan_native import save_job_checkpoint as _save_checkpoint
         bind_sqlite()
-        from nasmarket_scan_native import job_control_state, job_command, job_queue_rows
+        from nasmarket_scan_native import job_control_state, job_command, job_queue_rows, job_submit
         save_job_checkpoint = _save_checkpoint
         read_job, save_job_progress, job_session = job_checkpoint, _save_progress, ScanJobSession
     except (ImportError, OSError):

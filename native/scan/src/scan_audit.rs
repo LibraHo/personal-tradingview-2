@@ -355,3 +355,199 @@ pub fn scan_timing_version(plan: &Bound<'_, PyAny>, lines: &Bound<'_, PyTuple>) 
     }
     Ok(version + 2 * u8::from(raw) + 4 * u8::from(structure))
 }
+
+#[pyfunction]
+pub fn scan_queued_job<'py>(
+    id: &str,
+    plan: &Bound<'py, PyAny>,
+    monitor: &Bound<'py, PyAny>,
+    parent: &Bound<'py, PyAny>,
+    schedule: &Bound<'py, PyAny>,
+    fingerprint: &Bound<'py, PyAny>,
+    now: &Bound<'py, PyAny>,
+    source: &Bound<'py, PyAny>,
+    snapshot: &Bound<'py, PyAny>,
+    effective: &Bound<'py, PyAny>,
+    timing: &Bound<'py, PyAny>,
+    feed: &Bound<'py, PyAny>,
+    sources: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = plan.py();
+    let job = PyDict::new(py);
+    let monitored = monitor.is_truthy()?;
+    job.set_item("id", id)?;
+    job.set_item("plan", plan)?;
+    job.set_item(
+        "monitor_id",
+        if monitored {
+            monitor.get_item("id")?
+        } else {
+            py.None().into_bound(py)
+        },
+    )?;
+    job.set_item("execution_plan", effective)?;
+    job.set_item("audit_version", 1)?;
+    job.set_item("scope_snapshot", snapshot)?;
+    job.set_item("scope_summary", scan_scope_summary(snapshot)?)?;
+    job.set_item("fingerprint", fingerprint)?;
+    job.set_item("timing_version", timing)?;
+    job.set_item("market_feed", feed)?;
+    job.set_item("market_sources", sources)?;
+    job.set_item("status", "queued")?;
+    job.set_item("phase", "queued")?;
+    if monitored {
+        job.set_item("source", "monitor")?;
+    } else {
+        job.set_item("source", source)?;
+    }
+    job.set_item("created", now)?;
+    job.set_item("queued_at", now)?;
+    job.set_item(
+        "monitor_snapshot",
+        if monitored {
+            monitor.clone()
+        } else {
+            py.None().into_bound(py)
+        },
+    )?;
+    for key in ["started", "finished"] {
+        job.set_item(key, py.None())?;
+    }
+    for key in ["total", "done"] {
+        job.set_item(key, 0)?;
+    }
+    for key in ["results", "failures"] {
+        job.set_item(key, PyList::empty(py))?;
+    }
+    job.set_item("matched_count", 0)?;
+    job.set_item("controls", PyList::empty(py))?;
+    job.set_item("updated", now)?;
+    if monitored {
+        job.set_item("push_audit_version", 1)?;
+    }
+    if schedule.is_truthy()? {
+        let slot = get(schedule, "last_schedule_slot")?;
+        if !slot.is_none() {
+            job.set_item("trigger_slot", slot)?;
+        }
+    }
+    if parent.is_truthy()? {
+        if monitored {
+            job.set_item(
+                "session_trigger",
+                parent.call_method1("get", ("session_trigger", parent.get_item("created")?))?,
+            )?;
+            if parent.contains("trigger_slot")? {
+                job.set_item("trigger_slot", parent.get_item("trigger_slot")?)?;
+            }
+        }
+        job.set_item("retry_of", parent.get_item("id")?)?;
+        let frozen = get(parent, "execution_plan")?;
+        if frozen.is_truthy()? {
+            job.set_item("execution_plan", frozen)?;
+        }
+        for key in ["scope_snapshot", "scope_summary", "targets"] {
+            if parent.contains(key)? {
+                job.set_item(key, parent.get_item(key)?)?;
+            }
+        }
+        let done = PySet::empty(py)?;
+        for row in list(parent, "results")?.try_iter()? {
+            let row = row?;
+            if !row.get_item("status")?.eq("failed")? {
+                done.add((row.get_item("symbol")?, row.get_item("period")?))?;
+            }
+        }
+        if let Some(targets) = job.get_item("targets")?.filter(|v| !v.is_none()) {
+            if targets.is_truthy()? {
+                let overrides = dict(parent, "retry_periods")?;
+                let remaining = PyDict::new(py);
+                let selected = PyList::empty(py);
+                for target in targets.try_iter()? {
+                    let target = target?;
+                    let sym = target.get_item("symbol")?;
+                    let periods =
+                        overrides.call_method1("get", (&sym, plan.get_item("periods")?))?;
+                    let missing = PyList::empty(py);
+                    for period in periods.try_iter()? {
+                        let period = period?;
+                        if !done.contains((&sym, &period))? {
+                            missing.append(period)?;
+                        }
+                    }
+                    if !missing.is_empty() {
+                        selected.append(target)?;
+                    }
+                    remaining.set_item(sym, missing)?;
+                }
+                job.set_item("targets", selected)?;
+                job.set_item("retry_periods", remaining)?;
+            }
+        }
+    }
+    Ok(job)
+}
+
+#[pyfunction]
+pub fn scan_job_view<'py>(
+    job: &Bound<'py, PyDict>,
+    reused: &Bound<'py, PyAny>,
+    reason: &Bound<'py, PyAny>,
+    clock: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = job.py();
+    let builtins = py.import("builtins")?;
+    let value = job.copy()?;
+    let j = job.as_any();
+    let state = j.get_item("status")?;
+    let is = |states: &[&str]| -> PyResult<bool> {
+        for s in states {
+            if state.eq(*s)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    value.set_item("job_id", j.get_item("id")?)?;
+    value.set_item(
+        "complete",
+        is(&["completed", "partial", "cancelled", "failed", "interrupted"])?,
+    )?;
+    value.set_item("ready", is(&["completed", "partial"])?)?;
+    let total = j.call_method1("get", ("total", 0))?;
+    let done = j.call_method1("get", ("done", 0))?;
+    let progress = if total.is_truthy()? {
+        let percent = 100i32.into_pyobject(py)?.as_any().mul(done)?.div(total)?;
+        builtins.call_method1("round", (percent, 1))?
+    } else {
+        py.None().into_bound(py)
+    };
+    value.set_item("progress_percent", progress)?;
+    let mut end = get(j, "finished")?;
+    if !end.is_truthy()? {
+        end = clock.call0()?;
+    }
+    let start = j.call_method1("get", ("created", clock.call0()?))?;
+    let seconds = builtins.call_method1("round", (end.sub(start)?,))?;
+    value.set_item(
+        "elapsed_seconds",
+        builtins.call_method1("max", (0, seconds))?,
+    )?;
+    if let Some(f) = job.get_item("failures")? {
+        value.set_item("failure_count", f.len()?)?;
+    } else {
+        value.set_item(
+            "failure_count",
+            j.call_method1("get", ("failure_count", 0))?,
+        )?;
+    }
+    value.set_item("reused", reused)?;
+    value.set_item("reuse_reason", reason)?;
+    value.set_item(
+        "retry_after_seconds",
+        is(&["queued", "running", "pausing", "cancelling"])?.then_some(5),
+    )?;
+    value.set_item("needs_action", is(&["paused", "failed", "interrupted"])?)?;
+    value.set_item("queue_position", py.None())?;
+    Ok(value)
+}

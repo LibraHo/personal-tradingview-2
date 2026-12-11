@@ -385,6 +385,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_audit::scan_scope_snapshot, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_scope_summary, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_job_summary, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_queued_job, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_job_view, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_fingerprint, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_timing_version, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
@@ -512,6 +514,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_control_state, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_command, module)?)?;
+    module.add_function(wrap_pyfunction!(job_store::job_submit, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_progress, module)?)?;

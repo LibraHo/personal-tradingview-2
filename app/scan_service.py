@@ -22,8 +22,9 @@ from .scan_calendar import TradingCalendar
 from .scan_session_data import extended_bars, session_values, us_segments
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows, market_segments
-from nasmarket_scan_native import scan_fingerprint, scan_timing_version
-from .scan_audit import execution_plan, scope_snapshot, scope_summary, job_summary
+from nasmarket_scan_native import scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
+from .ledger import storage_path
+from .scan_audit import execution_plan, scope_snapshot, job_summary
 
 
 _native_batch = None
@@ -43,7 +44,6 @@ def dump(value): return json.dumps(value, ensure_ascii=False, allow_nan=False)
 def uid(): return uuid.uuid4().hex
 
 
-ACTIVE_STATUSES = ('queued', 'running', 'pausing', 'cancelling')
 TERMINAL_STATUSES = ('completed', 'partial', 'cancelled', 'failed', 'interrupted')
 PROGRESS_FIELDS = ('phase', 'phase_started_at', 'current_symbol', 'current_period', 'done', 'matched_count', 'updated')
 
@@ -461,16 +461,8 @@ class ScanService:
         return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     def job_view(self, job, reused=False, reuse_reason=None, queue_positions=None):
-        value = dict(self.get('jobs', job) if isinstance(job, str) else job)
-        total, done = value.get('total', 0), value.get('done', 0)
-        value.update(job_id=value['id'], complete=value['status'] in TERMINAL_STATUSES,
-                     ready=value['status'] in ('completed', 'partial'),
-                     progress_percent=round(100 * done / total, 1) if total else None,
-                     elapsed_seconds=max(0, round((value.get('finished') or time.time()) - value.get('created', time.time()))),
-                     failure_count=len(value['failures']) if 'failures' in value else value.get('failure_count', 0), reused=reused, reuse_reason=reuse_reason,
-                     retry_after_seconds=5 if value['status'] in ACTIVE_STATUSES else None,
-                     needs_action=value['status'] in ('paused', 'failed', 'interrupted'),
-                     queue_position=None)
+        value = scan_job_view(self.get('jobs', job) if isinstance(job, str) else dict(job),
+                              reused, reuse_reason, time.time)
         if value['status'] == 'queued':
             if queue_positions is None:
                 queued = self.native_queue_rows('positions')
@@ -581,18 +573,21 @@ class ScanService:
         return await self.submit(parent['plan'], monitor=monitor, source=source, force=True, parent=parent)
 
     @staticmethod
-    def update_due_monitor(db, snapshot, changes):
-        # Check the exact state used for the asynchronous calendar lookup while
-        # holding the same write transaction that claims this scheduled run.
-        row = db.execute('SELECT payload FROM scan_monitors WHERE id=?', (snapshot['id'],)).fetchone()
-        if not row or json.loads(row[0]) != snapshot or not snapshot['enabled']:
-            return False
+    def updated_monitor(raw, snapshot, changes):
+        if json.loads(raw) != snapshot or not snapshot['enabled']:
+            return None
         updated = time.time()
         if validity_status(snapshot, updated) != 'active':
+            return None
+        return dump({**snapshot, **changes, 'updated': updated}), updated
+
+    @staticmethod
+    def update_due_monitor(db, snapshot, changes):
+        row = db.execute('SELECT payload FROM scan_monitors WHERE id=?', (snapshot['id'],)).fetchone()
+        update = ScanService.updated_monitor(row[0], snapshot, changes) if row else None
+        if update is None:
             return False
-        value = {**snapshot, **changes, 'updated': updated}
-        db.execute('UPDATE scan_monitors SET payload=?,updated=? WHERE id=?',
-                   (dump(value), updated, snapshot['id']))
+        db.execute('UPDATE scan_monitors SET payload=?,updated=? WHERE id=?', (*update, snapshot['id']))
         return True
 
     async def submit(self, p, monitor=None, request_id=None, force=False, reuse_seconds=86400, source='api', parent=None,
@@ -609,7 +604,41 @@ class ScanService:
         now = time.time()
         if request_id is not None and (not isinstance(request_id, str) or not 1 <= len(request_id) <= 128):
             raise ValueError('request_id 长度须为 1–128')
+
+        def new_job(ident, workspace_row):
+            workspace = json.loads(workspace_row[0]) if workspace_row else {}
+            snapshot = scope_snapshot(p.get('scope', {'kind':'all'}), workspace, monitor if monitor and not monitor.get('follow_watchlists', True) else None)
+            return scan_queued_job(ident, json.loads(dump(p)), json.loads(dump(monitor)) if monitor else None,
+                parent, schedule_update, fingerprint, now, source, snapshot, execution_plan(p),
+                self.timing_version(p), self.feed_identity(), self.market_sources(p.get('scope', {}).get('market'), needs_raw_prices(p)))
+
+        def serialized(ident, workspace_row):
+            job = new_job(ident, workspace_row)
+            return dump(job), self.job_summary_row(job)
+
+        def compatible(previous, timing):
+            return not parent and previous in (self.fingerprint(p,version=timing), self.fingerprint(p,legacy_timing=True))
+
+        def scheduled(raw, ident):
+            return self.updated_monitor(raw, monitor, {**schedule_update, 'last_job':ident})
+
+        def submitted(ident, reason):
+            if reason is None:
+                self.queue_job(ident, monitor)
+            return self.job_view(ident, reason is not None, reason)
+
         with self.db() as db:
+            path = storage_path(db, self.native_database) if native_cache.job_submit is not None else None
+            plan_id = p.get('id')
+            sqlite_plan_id = (plan_id is None or type(plan_id) in (str, float)
+                              or type(plan_id) is int and -(2**63) <= plan_id < 2**63)
+            if (path is not None and sqlite_plan_id and (monitor_id is None or type(monitor_id) is str)
+                    and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (bytes, type(None)))):
+                timeout = db.execute('PRAGMA busy_timeout').fetchone()[0]
+                fresh_since = now - reuse_seconds if not force and not monitor and reuse_seconds > 0 else None
+                result = native_cache.job_submit(path, timeout, fingerprint, monitor_id, request_id, now, fresh_since,
+                    schedule_update is not None, uid, compatible, scheduled, serialized, JobConflict, native_cache.database_error)
+                return submitted(*result) if result is not None else None
             db.execute('BEGIN IMMEDIATE')
             if monitor_id and self.monitor_deleted(db,monitor_id):
                 if schedule_update is not None:
@@ -619,7 +648,7 @@ class ScanService:
             if row:
                 if row[0] != fingerprint:
                     stored = db.execute("SELECT coalesce(json_extract(payload,'$.timing_version'),1) FROM scan_jobs WHERE id=?", (row[1],)).fetchone()
-                    if parent or not stored or row[0] not in (self.fingerprint(p,version=stored[0]), self.fingerprint(p,legacy_timing=True)):
+                    if not stored or not compatible(row[0], stored[0]):
                         raise JobConflict('同一 request_id 已用于不同扫描参数')
                 return self.job_view(row[1], True, 'request_id')
             row = db.execute("""SELECT id FROM scan_jobs WHERE json_extract(payload,'$.fingerprint')=?
@@ -643,44 +672,13 @@ class ScanService:
                 reused = True
             else:
                 workspace_row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
-                workspace = json.loads(workspace_row[0]) if workspace_row else {}
-                snapshot = scope_snapshot(p.get('scope', {'kind':'all'}), workspace, monitor if monitor and not monitor.get('follow_watchlists', True) else None)
-                job = {'id': ident, 'plan': json.loads(dump(p)), 'monitor_id': monitor_id,
-                       'execution_plan': execution_plan(p), 'audit_version': 1,
-                       'scope_snapshot': snapshot, 'scope_summary': scope_summary(snapshot),
-                       'fingerprint': fingerprint, 'timing_version': self.timing_version(p), 'market_feed': self.feed_identity(),
-                       'market_sources': self.market_sources(p.get('scope', {}).get('market'), needs_raw_prices(p)), 'status': 'queued', 'phase': 'queued',
-                       'source': 'monitor' if monitor else source, 'created': now, 'queued_at': now,
-                       'monitor_snapshot': json.loads(dump(monitor)) if monitor else None,
-                       'started': None, 'finished': None, 'total': 0, 'done': 0, 'results': [],
-                       'failures': [], 'matched_count': 0, 'controls': [], 'updated': now}
-                if monitor:
-                    job['push_audit_version'] = 1
-                if schedule_update and schedule_update.get('last_schedule_slot') is not None:
-                    job['trigger_slot']=schedule_update['last_schedule_slot']
-                if parent:
-                    if monitor:
-                        job['session_trigger'] = parent.get('session_trigger',parent['created'])
-                        if 'trigger_slot' in parent:
-                            job['trigger_slot'] = parent['trigger_slot']
-                    job.update(retry_of=parent['id'], execution_plan=parent.get('execution_plan') or job['execution_plan'])
-                    for key in ('scope_snapshot','scope_summary','targets'):
-                        if key in parent:
-                            job[key] = parent[key]
-                    successful = {(r['symbol'],r['period']) for r in parent.get('results',[]) if r['status'] != 'failed'}
-                    if job.get('targets'):
-                        original_periods = parent.get('retry_periods', {})
-                        remaining = {t['symbol']:[period for period in original_periods.get(t['symbol'],p['periods']) if (t['symbol'],period) not in successful] for t in job['targets']}
-                        job['targets'] = [t for t in job['targets'] if remaining[t['symbol']]]
-                        job['retry_periods'] = remaining
+                job = new_job(ident, workspace_row)
                 db.execute('INSERT INTO scan_jobs(id,payload,updated) VALUES(?,?,?)', (ident, dump(job), now))
                 self.store_job_summary(db, job)
                 if request_id:
                     db.execute('INSERT INTO scan_requests VALUES(?,?,?,?)', (request_id, fingerprint, ident, now))
                 reused = False
-        if not reused:
-            self.queue_job(ident, monitor)
-        return self.job_view(ident, reused, reason if reused else None)
+        return submitted(ident, reason if reused else None)
 
     async def control(self, ident, action):
         job = self.get('jobs', ident)
