@@ -11,8 +11,9 @@ import {monitorStartNotice} from './monitorTaskStatus';
 import {PushProfilePicker,usePushProfiles} from './MonitorPushProfiles';
 import ScanScopePicker from './ScanScopePicker';
 import RunPushAudit from './RunPushAudit';
+import {jobStatus,jobPhase} from './scanHistoryModel';
 import ScanJobDetails from './ScanJobDetails';
-import ScanJobHistory,{JobControls,jobStatusLabels,jobPhaseLabels,formatScanTime} from './ScanJobHistory';
+import ScanJobHistory,{JobControls,formatScanTime} from './ScanJobHistory';
 type Group={id:string;name:string;symbols:string[]};
 const periods=['1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'];
 const labels:Record<string,string>={main:'数值',REDS:'红灯数',GREENS:'绿灯数',close:'收盘价',open:'开盘价',high:'最高价',low:'最低价',volume:'成交量',average:'平均成交量',macd:'DIF',signal:'DEA',hist:'柱值',upper:'上轨',mid:'中轨',lower:'下轨'};
@@ -157,7 +158,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  const controlJob=(ident:string,operation:'pause'|'resume'|'cancel')=>void action(async()=>{
   const changed=await scannerApi('jobs/'+ident+'/'+operation,'POST');
   if(job?.id===ident)setJob(changed);
-  setMessage(changed.status==='pausing'?'正在暂停，当前数据请求结束后停止。':changed.status==='cancelling'?'正在取消，当前数据请求结束后停止。':jobStatusLabels[changed.status]||changed.status);
+  setMessage(changed.status==='pausing'?'正在暂停，当前数据请求结束后停止。':changed.status==='cancelling'?'正在取消，当前数据请求结束后停止。':jobStatus(changed.status));
   await refresh();
  });
  async function startScan(force=false){
@@ -274,7 +275,6 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   setCreating(false);setMessage('');setMonitorSuccess('已新增并启用监控「'+(monitorName??monitorPlan.name).trim()+'」。'+monitorStartNotice(created));await refresh();
  }
  const running=job&&['queued','running','pausing','cancelling'].includes(job.status);
- const statusLabel=jobStatusLabels;
  function openJob(ident:string){
   void action(async()=>{const loadedJob=await scannerApi('jobs/'+ident);if(historyMonitor&&historyMonitor.id!==loadedJob.monitor_id){setHistoryMonitor(null);setHistoryCursor(null)}setJob(loadedJob);setTab('history')});
  }
@@ -334,9 +334,9 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  {historyMonitor&&<div className="scan-job-actions"><strong>{historyMonitor.name}</strong><button onClick={()=>{setHistoryMonitor(null);setHistoryCursor(null);setJob(null)}}>查看全部扫描</button></div>}
  {loaded?<ScanJobHistory jobs={history} selectedId={job?.id} busy={busy} hasMore={!!nextHistoryCursor} isOlder={!!historyCursor} onOlder={()=>setHistoryCursor(nextHistoryCursor)} onLatest={()=>setHistoryCursor(null)} onSelect={openJob} onControl={controlJob}/>:<p>正在读取扫描记录…</p>}
  {job&&<section ref={resultsRef} className="scan-results" aria-label="扫描命中结果">
-  <header><div><h3>{marketName} · 命中 {rows.length} 个</h3><p>{job.plan?.name} · {statusLabel[job.status]||job.status} · {job.total?'已检查 '+job.done+' / '+job.total:'尚未读取名单'}{job.failures?.length?' · '+job.failures.length+' 个暂无法判断':''}</p></div><JobControls job={job} busy={busy} onControl={controlJob}/></header>
+  <header><div><h3>{marketName} · 命中 {rows.length} 个</h3><p>{job.plan?.name} · {jobStatus(job.status)} · {job.total?'已检查 '+job.done+' / '+job.total:'尚未读取名单'}{job.failures?.length?' · '+job.failures.length+' 个暂无法判断':''}</p></div><JobControls job={job} busy={busy} onControl={controlJob}/></header>
   <div className="scan-job-progress">
-   <div><strong>{job.queue_position?'排队第 '+job.queue_position+' 位':jobPhaseLabels[job.phase]||statusLabel[job.status]}</strong><span>{job.current_symbol} {job.current_period?periodName(job.current_period):''}</span><span>{job.progress_percent!=null?job.progress_percent+'%':''}</span></div>
+   <div><strong>{job.queue_position?'排队第 '+job.queue_position+' 位':jobPhase(job.phase)||jobStatus(job.status)}</strong><span>{job.current_symbol} {job.current_period?periodName(job.current_period):''}</span><span>{job.progress_percent!=null?job.progress_percent+'%':''}</span></div>
    <progress aria-label="扫描进度" value={job.done||0} max={job.total||1}/>
    <dl><div><dt>创建</dt><dd>{formatScanTime(job.created)}</dd></div><div><dt>开始</dt><dd>{formatScanTime(job.started)}</dd></div><div><dt>完成</dt><dd>{formatScanTime(job.finished)}</dd></div><div><dt>扫描模式</dt><dd>{job.plan?.live?'包含未收线 K 线':'仅收线 K 线'}</dd></div></dl>
    <small className="scan-job-id">任务 {job.id} · {job.source==='monitor'||job.monitor_id?'定时监控':job.source==='browser'?'页面提交':job.source==='api'?'API 提交':'历史任务'}</small>

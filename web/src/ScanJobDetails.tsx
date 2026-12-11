@@ -1,5 +1,6 @@
 import {catalog,operators,type Rule,type Operand} from './scanner';
-import {formatScanTime,scanSourceText} from './ScanJobHistory';
+import {formatScanTime} from './ScanJobHistory';
+import {scanSourceText} from './scanHistoryModel';
 
 const period=(value:string)=>({'1d':'日线','1w':'周线','1mo':'月线'}[value]||value?.replace('m',' 分钟'));
 const lines:Record<string,string>={main:'数值',REDS:'红灯数',GREENS:'绿灯数',close:'收盘价',open:'开盘价',high:'最高价',low:'最低价',volume:'成交量',average:'均量',macd:'DIF',signal:'DEA',hist:'柱值',upper:'上轨',mid:'中轨',lower:'下轨'};
