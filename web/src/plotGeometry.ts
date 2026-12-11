@@ -2,6 +2,14 @@ type Engine={
  memory:WebAssembly.Memory;
  signal_labels(count:number):number;
  select_signal_labels(width:number,focus:number):number;
+ price_tick_span(base:number,initial:number,target:number):number;
+ price_ticks_begin(high:number,low:number,span:number,minY:number,maxY:number,separation:number):void;
+ price_tick_value():number;
+ price_tick_accept(y:number):boolean;
+ price_tick_advance(span:number):void;
+ price_ticks_end():void;
+ boundary_price(price:number,span:number):number;
+ price_edge_collisions(first:number,last:number,top:number,bottom:number,spanPx:number):number;
  magnet_positions(count:number):number;
  magnet_nearest(y:number):number;
  pane_line_positions(count:number):number;

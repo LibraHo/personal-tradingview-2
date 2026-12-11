@@ -517,6 +517,38 @@ export async function compareCharts() {
         }
       }
     }
+    const priceRows=Array.from({length:44},(_,i)=>({
+      time:1704205800+i*60,open:12+i/32,close:12+(i+2)/32,high:12+(i+4)/32,low:12+(i-4)/32,color:'#45caa6'
+    }));
+    times=priceRows.map(bar=>bar.time);
+    const labels=[[],[]];
+    charts.forEach((c,i)=>{
+      c.applyOptions({localization:{tickmarksPriceFormatter:values=>{
+        labels[i]=values.slice();
+        return values.map(price=>price.toFixed(4));
+      }}});
+      series[i].setData(priceRows);
+      c.timeScale().fitContent();
+    });
+    for(const minMove of [.01,1/32,.2,1e-10]){
+      series.forEach(s=>s.applyOptions({priceFormat:{type:'price',minMove,precision:8}}));
+      for(const [density,edges,invert,mode] of [[2.5,false,false,0],[1,true,false,0],[3,true,true,0],[1.75,true,false,1]]){
+        labels.forEach(arr=>{arr.length=0});
+        charts.forEach(c=>c.priceScale('right').applyOptions({mode,autoScale:true,scaleMargins:{top:0,bottom:0},
+          ensureEdgeTickMarksVisible:edges,entireTextOnly:edges,invertScale:invert,tickMarkDensity:density}));
+        const name='price ticks '+[minMove,density,edges,invert,mode];
+        await check(name,priceRows[22]);
+        if(!labels[0].length||JSON.stringify(labels[0])!==JSON.stringify(labels[1]))
+          throw Error(name+' formatter values differ '+JSON.stringify(labels));
+      }
+    }
+    const negative=priceRows.map(bar=>({...bar,open:bar.open-25,close:bar.close-25,low:bar.low-25,high:bar.high-25}));
+    series.forEach(s=>s.setData(negative));
+    for(const mode of [0,1]){
+      charts.forEach(c=>c.priceScale('right').applyOptions({mode,ensureEdgeTickMarksVisible:true,tickMarkDensity:1.6}));
+      await check('negative edge prices '+mode,negative[22]);
+      if(JSON.stringify(labels[0])!==JSON.stringify(labels[1]))throw Error('negative edge formatter mismatch');
+    }
     return comparisons;
   } finally {unbindPinch();unbindDrag();unbind();charts.forEach(c=>c.remove())}
 }

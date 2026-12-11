@@ -1,3 +1,4 @@
+import {installPriceTicks} from './priceAxis';
 import {version,type IChartApi} from 'lightweight-charts';
 import {plotGeometry} from './plotGeometry';
 
@@ -72,6 +73,7 @@ export function installPaneLines(chart:IChartApi,module:WebAssembly.Module) {
  const crosshair=model[f.crosshair]() as Crosshair;
 
  function install(pane:Pane) {
+  installPriceTicks(pane,kernel,f===development);
   const grid=pane[f.grid]()[f.gridView]()[f.renderer];
   const cursor=crosshair[f.views](pane)[0][f.renderer];
   if(typeof grid?.[f.draw]!=='function'||typeof cursor?.[f.draw]!=='function')throw Error('Unsupported pane renderer layout');
