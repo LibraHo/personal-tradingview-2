@@ -27,6 +27,7 @@ mod macd_events;
 mod market_breadth;
 mod market_data;
 mod market_flow;
+mod market_routes;
 mod monitor_clock;
 mod notifications;
 mod opend_chips;
@@ -45,6 +46,7 @@ mod plan_observation;
 mod plan_persist;
 mod plan_schedule;
 mod protection;
+mod quote_streams;
 mod radar;
 mod review;
 mod rule_timeline;
@@ -537,6 +539,23 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        market_routes::market_batch_quotes,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(market_routes::market_of, module)?)?;
+    module.add_function(wrap_pyfunction!(market_routes::market_route_table, module)?)?;
+    module.add_function(wrap_pyfunction!(market_routes::market_identities, module)?)?;
+    module.add_function(wrap_pyfunction!(market_routes::market_providers, module)?)?;
+    module.add_function(wrap_pyfunction!(market_routes::market_batches, module)?)?;
+    module.add_function(wrap_pyfunction!(market_routes::market_metadata, module)?)?;
+    module.add_function(wrap_pyfunction!(quote_streams::subscribe_provider, module)?)?;
+    module.add_function(wrap_pyfunction!(quote_streams::release_provider, module)?)?;
+    module.add_function(wrap_pyfunction!(quote_streams::routed_active, module)?)?;
+    module.add_function(wrap_pyfunction!(quote_streams::routed_connected, module)?)?;
+    module.add_function(wrap_pyfunction!(quote_streams::routed_subscribe, module)?)?;
+    module.add_function(wrap_pyfunction!(market_data::quote_bars, module)?)?;
+    module.add_function(wrap_pyfunction!(market_data::fetch_quote_history, module)?)?;
     module.add_class::<tdx::TdxGraph>()?;
     module.add_class::<trade_sessions::TradingSessions>()?;
     module.add_function(wrap_pyfunction!(trade_sessions::trading_owner, module)?)?;

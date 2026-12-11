@@ -11,6 +11,9 @@ from datetime import date
 from decimal import Decimal
 from importlib import import_module
 from typing import Protocol
+from nasmarket_scan_native import (market_of, market_route_table, market_batches, market_batch_quotes,
+                                   market_identities, market_providers, market_metadata, subscribe_provider, release_provider,
+                                   routed_active, routed_connected, routed_subscribe, quote_bars, fetch_quote_history)
 
 _native_bar = _native_snapshots = _native_chips = None
 if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
@@ -177,18 +180,13 @@ class MarketData:
                 'historical_chips': getattr(self.provider, 'historical_chips', False) is True}
 
     def history(self, key, days, end_date=None):
-        requested_at = time.time()
-        rows = self.feature('fetch_bars')(key, days, end_date, self.adjustment)
-        bars = [normalize_bar(row, key, self.adjustment) for row in rows]
-        for bar in bars:
-            bar['observed_at'] = requested_at
-        self.save(key, bars)
-        return len(bars)
+        return fetch_quote_history(self, key, days, end_date, time.time(), normalize_bar,
+                                   historical_chip_fields, _native_bar is not None)
 
     def opening_five(self, symbol, day):
         key = (symbol, '5m', 'regular')
-        return [normalize_bar(row, key, self.adjustment) for row in self.feature('fetch_bars')(
-            key, 0, date.fromisoformat(day), self.adjustment)]
+        rows = self.feature('fetch_bars')(key, 0, date.fromisoformat(day), self.adjustment)
+        return quote_bars(rows, key, None, self, normalize_bar, historical_chip_fields, _native_bar is not None)
 
     def snapshots(self, symbols):
         rows, stale = self.feature('snapshots')(symbols)
@@ -228,61 +226,19 @@ class DisabledFeed:
     live_adjustments = ()
 
 
-def market_of(value):
-    value = value.upper()
-    if value == 'US' or value.startswith('US.'):
-        return 'US'
-    if value == 'CN' or value.startswith(('SH.', 'SZ.', 'BJ.')):
-        return 'CN'
-    raise ValueError(f'无法确定行情市场 {value}')
-
-
 class MarketRoutes:
     """Resolve each read before crossing a vendor boundary, including mixed-market batches."""
     def __init__(self, default, basis, config, builtins, save):
-        if not isinstance(config, dict) or set(config) - {'*', 'US', 'CN'}:
-            raise ValueError('MARKET_DATA_ROUTES 只接受 *, US, CN')
-        for entry in config.values():
-            if not isinstance(entry, dict) or set(entry) - {*CAPABILITIES, 'default', 'adjustment'}:
-                raise ValueError('行情路由包含未知能力')
-        self.routes = {}
-        providers = {}
-        identifiers = {}
-        def resolve(setting):
-            if not isinstance(setting, str) or not setting:
-                raise ValueError('行情路由需要数据源名称或 module:factory')
-            if setting not in providers:
-                instance = builtins[setting] if setting in builtins else load_provider(setting, builtins['opend'])
-                if instance.source_id in identifiers and identifiers[instance.source_id] is not instance:
-                    raise ValueError(f'数据源标识重复：{instance.source_id}')
-                identifiers[instance.source_id] = providers[setting] = instance
-            return providers[setting]
-
-        for market in ('US','CN'):
-            settings = {**config.get('*', {}), **config.get(market, {})}
-            base = settings.get('default', default)
-            adjustment = settings.get('adjustment', basis)
-            routes = {}
-            for cap in CAPABILITIES:
-                provider = resolve(settings.get(cap, base))
-                if cap == 'limit_pool' and market == 'CN' and cap not in settings and not callable(getattr(provider, cap, None)):
-                    provider = builtins['eastmoney']
-                routes[cap] = MarketData(provider, adjustment, save, history=cap == 'history')
-            self.routes[market] = routes
+        self.routes = market_route_table(default, basis, config, builtins, save, CAPABILITIES, MarketData, load_provider)
 
     def for_market(self, symbol_or_market, capability='history'):
         return self.routes[market_of(symbol_or_market)][capability]
 
     def configured_providers(self):
-        providers = {}
-        for routes in self.routes.values():
-            for feed in routes.values():
-                providers[feed.provider.source_id] = feed.provider
-        return list(providers.values())
+        return market_providers(self.routes)
 
     def route_identities(self):
-        return {market:{cap: feed.provider.source_id for cap,feed in routes.items()}
-                for market,routes in self.routes.items()}
+        return market_identities(self.routes)
 
     @property
     def identity(self):
@@ -295,20 +251,7 @@ class MarketRoutes:
         market = market_of(symbol)
         history = self.for_market(market)
         live = self.for_market(market, 'live')
-        h, l = history.provider, live.provider
-        basis = history.adjustment
-        enabled = basis in getattr(l, 'live_adjustments', ()) and callable(getattr(l, 'subscribe_bars', None))
-        reason = '' if enabled else f'{l.source_id} 未提供{ADJUSTMENTS[basis]}推送'
-        if enabled and h is not l:
-            hp = getattr(h, 'bar_profiles', {}).get(basis)
-            lp = getattr(l, 'bar_profiles', {}).get(basis)
-            if (not hp or hp != lp or getattr(h, 'bar_label', None) not in ('start', 'end')
-                    or h.bar_label != getattr(l, 'bar_label', None)
-                    or period and history.time_label(symbol, period) != live.time_label(symbol, period)):
-                enabled = False
-                reason = '历史与实时源的 K 线时间、复权或量价口径未确认兼容'
-        return {**history.metadata(), 'live_provider':l.source_id,
-                'live_supported':enabled, 'live_reason':reason}
+        return market_metadata(history, live, symbol, period, ADJUSTMENTS)
 
     def history(self, key, days, end_date=None):
         return self.for_market(key[0]).history(key, days, end_date)
@@ -317,19 +260,10 @@ class MarketRoutes:
         return self.for_market(symbol).opening_five(symbol, day)
 
     def batches(self, symbols, capability):
-        groups = {}
-        for symbol in dict.fromkeys(symbols):
-            feed = self.for_market(symbol, capability)
-            groups.setdefault(feed.provider.source_id, []).append(symbol)
-        return [(self.for_market(codes[0], capability), codes) for codes in groups.values()]
+        return market_batches(self.for_market, symbols, capability)
 
     def snapshots(self, symbols):
-        rows, stale = {}, False
-        for feed, codes in self.batches(symbols, 'snapshots'):
-            batch, old = feed.snapshots(codes)
-            rows.update((row['symbol'], row) for row in batch)
-            stale |= old
-        return [rows[s] for s in dict.fromkeys(symbols) if s in rows], stale
+        return market_batch_quotes(self.batches(symbols, 'snapshots'), symbols)
 
 
 class ProviderStreams:
@@ -340,35 +274,24 @@ class ProviderStreams:
         self.active = {}
         self.lock = threading.RLock()
 
+    def _emitter(self, key, basis):
+        def emit(rows):
+            bars = quote_bars(rows, key, basis, None, normalize_bar, historical_chip_fields, _native_bar is not None)
+            return self.publish(key, bars)
+        return emit
+
     def subscribe(self, key):
         with self.lock:
-            if not self.market.live:
-                raise ValueError('当前行情源与复权口径只支持历史刷新')
-            if key in self.active:
-                subscribed = getattr(self.market.provider, 'is_subscribed', None)
-                if subscribed is None or subscribed(key):
-                    return
-                cancel, _ = self.active.pop(key)
-                cancel()
-            if len(self.active) >= self.limit:
-                raise ValueError('实时订阅已达到上限')
-            basis = self.market.adjustment
-            cancel = self.market.feature('subscribe_bars')(
-                key, basis, lambda rows: self.publish(key, [normalize_bar(r, key, basis) for r in rows]))
-            self.active[key] = (cancel, time.monotonic())
+            subscribe_provider(self, key, time.monotonic)
 
     def unsubscribe_unused(self):
         with self.lock:
-            for key, (cancel, started) in list(self.active.items()):
-                if not self.listeners.get(key) and time.monotonic() - started >= 65:
-                    cancel()
-                    del self.active[key]
+            release_provider(self, time.monotonic, False)
 
     def close(self):
         with self.lock:
-            for key, (cancel, _) in list(self.active.items()):
-                cancel()
-                del self.active[key]
+            release_provider(self, time.monotonic, True)
+
 
 class RoutedStreams:
     def __init__(self, routes, publish, listeners, limit):
@@ -381,22 +304,15 @@ class RoutedStreams:
     @property
     def active(self):
         with self.lock:
-            return {key for manager in self.managers.values() for key in manager.active}
+            return routed_active(self.managers)
 
     def connected(self, key):
         with self.lock:
-            manager = self.managers[market_of(key[0])]
-            healthy = getattr(manager.market.provider, 'stream_healthy', None)
-            return key in manager.active and (healthy is None or healthy(key))
+            return routed_connected(self.managers, key)
 
     def subscribe(self, key):
         with self.lock:
-            meta = self.routes.metadata(*key[:2])
-            if not meta['live_supported']:
-                raise ValueError(meta['live_reason'])
-            if key not in self.active and len(self.active) >= self.limit:
-                raise ValueError('实时订阅已达到上限')
-            self.managers[market_of(key[0])].subscribe(key)
+            routed_subscribe(self, key)
 
     def unsubscribe_unused(self):
         with self.lock:

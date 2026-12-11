@@ -249,3 +249,70 @@ pub fn chip_levels<'py>(
     }
     Ok(Some(result))
 }
+
+/// Normalize a whole vendor response before saving or publishing any part of it.
+#[pyfunction]
+pub fn quote_bars<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyAny>,
+    key: &Bound<'py, PyAny>,
+    adjustment: &Bound<'py, PyAny>,
+    feed: &Bound<'py, PyAny>,
+    normalize: &Bound<'py, PyAny>,
+    chips: &Bound<'py, PyAny>,
+    native: bool,
+) -> PyResult<Bound<'py, PyList>> {
+    let bars = PyList::empty(py);
+    for item in rows.try_iter()? {
+        let row = item?;
+        let basis = if feed.is_none() {
+            adjustment.clone()
+        } else {
+            feed.getattr("adjustment")?
+        };
+        if native {
+            if let Ok(dict) = row.downcast_exact::<PyDict>() {
+                if dict
+                    .get_item("fields")?
+                    .is_none_or(|v| v.is_exact_instance_of::<PyDict>())
+                {
+                    bars.append(normalize_bar(py, dict, key, &basis, chips)?)?;
+                    continue;
+                }
+            }
+        }
+        bars.append(normalize.call1((row, key, basis))?)?;
+    }
+    Ok(bars)
+}
+
+#[pyfunction]
+pub fn fetch_quote_history<'py>(
+    py: Python<'py>,
+    feed: &Bound<'py, PyAny>,
+    key: &Bound<'py, PyAny>,
+    days: &Bound<'py, PyAny>,
+    end: &Bound<'py, PyAny>,
+    now: f64,
+    normalize: &Bound<'py, PyAny>,
+    chips: &Bound<'py, PyAny>,
+    native: bool,
+) -> PyResult<usize> {
+    let fetch = feed.call_method1("feature", ("fetch_bars",))?;
+    let rows = fetch.call1((key, days, end, feed.getattr("adjustment")?))?;
+    let bars = quote_bars(
+        py,
+        &rows,
+        key,
+        &py.None().into_bound(py),
+        feed,
+        normalize,
+        chips,
+        native,
+    )?;
+    for bar in &bars {
+        bar.set_item("observed_at", now)?;
+    }
+    feed.call_method1("save", (key, &bars))?;
+    Ok(bars.len())
+}
