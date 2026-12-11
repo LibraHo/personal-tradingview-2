@@ -44,6 +44,43 @@ function checkTimeWeights(module) {
   }
 }
 
+function checkMarketCalendar(module){
+ const axes=[new (defaultHorzScaleBehavior())(),marketTimeAxis(module)];
+ let cases=0;
+ function check(tag,fn){
+  const values=axes.map(a=>{try{return JSON.stringify(fn(a))}catch(e){return e.name+': '+e.message}});
+  if(values[0]!==values[1])throw Error('chart calendar '+tag+' '+JSON.stringify(values));
+  cases++;
+ }
+ const times=['1900-02-28','2000-02-29','2026-11-01','2026-2-3','2026-02-30','invalid',0,-.125,1.00023,
+  -8640000000000,8640000000000,8640000000001,{year:0,month:1,day:1},{year:99.7,month:2.5,day:0,stamp:123},
+  {year:2024,month:-23,day:60},{year:-1,month:13,day:1},{year:2000,month:12,day:-.8}];
+ for(const v of times){
+  check('convert '+JSON.stringify(v),axis=>{const t=axis.convertHorzItemToInternal(v);return [axis.key(v),axis.key(t),axis.cacheKey(t)]});
+  check('preprocess '+JSON.stringify(v),axis=>{const rows=[{time:v},{time:v}];axis.preprocessData(rows);return rows});
+ }
+ for(const v of [[],[{time:'2025-01-01'}],[{time:43.25}],[{time:{year:5,month:1,day:1}}]]){
+  for(const probe of [0,'2025-01-01',{year:2026,month:2,day:31},'bad']){
+   check('converter '+JSON.stringify([v,probe]),axis=>axis.key(axis.createConverterToInternalObj(v)(probe)));
+  }
+ }
+ for(const locale of ['en-US','zh-CN','fr-FR'])for(const [timeVisible,secondsVisible] of [[false,true],[true,false],[true,true]]){
+  const dateFormat="dd MMM 'yy / yyyy-MMMM-MM-dd yy 🙂",localization={locale,dateFormat};
+  const options={timeScale:{timeVisible,secondsVisible},localization};
+  axes.forEach(a=>a.setOptions(options));
+  for(const v of times){
+   check('date label '+locale+' '+JSON.stringify(v),axis=>axis.formatHorzItem(axis.convertHorzItemToInternal(v)));
+  }
+  for(const weight of [0,10,20,21,22,30,31,32,33,50,60,70,10.4])for(const cb of [0,1,2]){
+   const original='2024-11-03',v={year:2024,month:11,day:3};
+   options.timeScale.tickMarkFormatter=cb===0?undefined:(at,kind,lang)=>cb===1?null:[at,kind,lang].join('|');
+   check('tick '+[locale,timeVisible,secondsVisible,weight,cb],axis=>
+    axis.formatTickmark({originalTime:original,time:axis.convertHorzItemToInternal(v),weight},localization));
+  }
+ }
+ return cases;
+}
+
 function checkSeriesRanges(charts){
  const series=charts.map(chart=>chart.addSeries(CandlestickSeries));
  const support=charts.map(chart=>chart.addSeries(LineSeries,{},1));
@@ -591,7 +628,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=await checkTimeline(module,geometry);
+  let comparisons=checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));

@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 // Gregorian civil year and month of a day relative to 1970-01-01. Shift
 // January and February to the end of the leap-year cycle before decomposing.
-fn year_month(days: i64) -> (i64, i64) {
+pub(super) fn civil(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let day = z.rem_euclid(146_097);
@@ -12,10 +12,19 @@ fn year_month(days: i64) -> (i64, i64) {
     let doy = day - (365 * year + year / 4 - year / 100);
     let m = (5 * doy + 2) / 153;
     let month = if m < 10 { m + 3 } else { m - 9 };
-    (era * 400 + year + i64::from(month <= 2), month)
+    (
+        era * 400 + year + i64::from(month <= 2),
+        month,
+        doy - (153 * m + 2) / 5 + 1,
+    )
 }
 
-fn milliseconds(seconds: f64) -> Option<i64> {
+fn year_month(days: i64) -> (i64, i64) {
+    let (year, month, _) = civil(days);
+    (year, month)
+}
+
+pub(super) fn milliseconds(seconds: f64) -> Option<i64> {
     let ms = seconds * 1000.0;
     (ms.abs() <= 8_640_000_000_000_000.0).then_some(ms as i64)
 }

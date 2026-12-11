@@ -203,6 +203,7 @@ mod magnet;
 mod pane_lines;
 mod price_axis_paint;
 mod price_ticks;
+mod time_calendar;
 mod time_ticks;
 
 mod axis_labels;

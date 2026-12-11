@@ -66,6 +66,11 @@ type Engine={
  time_label_x(coord:number,textWidth:number,axisWidth:number):number;
  time_label_y(border:number,length:number,padding:number,font:number):number;
  tick_times(count:number):number;
+ chart_business_day(year:number,monthIndex:number,day:number):number;
+ chart_tick_type(weight:number,time:boolean,seconds:boolean):number;
+ chart_date_input(length:number):number;
+ chart_date_label(stamp:number,pattern:number,longMonth:number,clock:number):number;
+ chart_date_size():number;
  tick_weights(hasPrevious:boolean,previous:number):number;
  emphasized_weight(max:number):number;
  line_points(count:number):number;

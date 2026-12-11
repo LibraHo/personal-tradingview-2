@@ -1,16 +1,18 @@
+import {chartCalendar} from './chartCalendar';
 import {installChartSeries} from './chartSeries';
 import {installTimeline} from './chartTimeline';
 import {installPaneLayout} from './paneLayout';
 import {installPriceLabelLayout} from './priceLabelLayout';
 import {installTimeAxisPainter} from './timeAxisPainter';
 import {installMagnet} from './crosshairMagnet';
-import {version,createChartEx,defaultHorzScaleBehavior,type ChartOptions,type DeepPartial,type IChartApi,type Time,type TickMarkWeightValue} from 'lightweight-charts';
+import {version,createChartEx,type IHorzScaleBehavior,type ChartOptions,type DeepPartial,type IChartApi,type Time,type TickMarkWeightValue} from 'lightweight-charts';
 import {installPaneLines} from './paneLines';
 import {plotGeometry} from './plotGeometry';
 
-export function marketTimeAxis(module:WebAssembly.Module){
- const axis=new (defaultHorzScaleBehavior())(),kernel=plotGeometry(module);
- axis.fillWeightsForPoints=(points,start=0)=>{
+export function marketTimeAxis(module:WebAssembly.Module):IHorzScaleBehavior<Time>{
+ const kernel=plotGeometry(module);
+ const axis:IHorzScaleBehavior<Time>={...chartCalendar(kernel),
+ fillWeightsForPoints(points,start=0){
   const count=points.length-start;
   if(count<=0 || (start===0&&count===1))return;
   const previous=start>0?Number(axis.key(points[start-1].time)):0;
@@ -18,12 +20,12 @@ export function marketTimeAxis(module:WebAssembly.Module){
   for(let i=0;i<count;i++)times[i]=Number(axis.key(points[start+i].time));
   const result=kernel.tick_weights(start>0,previous),weights=new Uint8Array(kernel.memory.buffer,result,count);
   for(let i=0;i<count;i++)points[start+i].timeWeight=weights[i] as TickMarkWeightValue;
- };
- axis.maxTickMarkWeight=marks=>{
+ },
+ maxTickMarkWeight(marks){
   let max=0;
   for(const mark of marks)max=Math.max(max,mark.weight);
   return kernel.emphasized_weight(max) as TickMarkWeightValue;
- };
+ }};
  return axis;
 }
 
