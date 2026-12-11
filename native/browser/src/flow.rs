@@ -186,7 +186,7 @@ impl Snapshot {
         }
     }
 
-    fn finish(&mut self, mut cvd: f64) {
+    fn finish(&mut self, mut cvd: f64, export: bool) -> f64 {
         let first = self.ticks[0].index;
         let last = self.ticks.last().unwrap().index;
         for t in &self.ticks {
@@ -210,21 +210,25 @@ impl Snapshot {
             running += b.delta;
             b.cvd = running;
         }
-        self.output.extend([cvd, f64::from(first), f64::from(last)]);
+        if export {
+            self.output.extend([cvd, f64::from(first), f64::from(last)]);
+        }
         self.bars.drain(..self.bars.len().saturating_sub(390));
         self.by_minute.clear();
         for (index, b) in self.bars.iter_mut().enumerate() {
-            self.output.extend([
-                f64::from(b.origin),
-                b.delta,
-                b.cvd,
-                if b.changed {
-                    b.levels.len() as f64
-                } else {
-                    -1.0
-                },
-            ]);
-            if b.changed {
+            if export {
+                self.output.extend([
+                    f64::from(b.origin),
+                    b.delta,
+                    b.cvd,
+                    if b.changed {
+                        b.levels.len() as f64
+                    } else {
+                        -1.0
+                    },
+                ]);
+            }
+            if export && b.changed {
                 for level in &b.levels {
                     self.output.extend(level);
                 }
@@ -234,6 +238,7 @@ impl Snapshot {
             b.changed = false;
             self.by_minute.entry(b.minute).or_insert(index);
         }
+        cvd
     }
 }
 
@@ -307,7 +312,7 @@ pub extern "C" fn flow_prior_level(price: f64, buy: f64, sell: f64, neutral: f64
 #[no_mangle]
 pub extern "C" fn flow_finish(cvd: f64) -> *const f64 {
     STATE.with_borrow_mut(|s| {
-        s.finish(cvd);
+        s.finish(cvd, true);
         s.output.as_ptr()
     })
 }
@@ -315,3 +320,6 @@ pub extern "C" fn flow_finish(cvd: f64) -> *const f64 {
 pub extern "C" fn flow_length() -> usize {
     STATE.with_borrow(|s| s.output.len())
 }
+
+#[path = "flow_card.rs"]
+mod card;

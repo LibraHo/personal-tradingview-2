@@ -8,7 +8,7 @@ extern "C" {
     fn number_text(number: f64, digits: i32, output: *mut u8, capacity: usize) -> usize;
 }
 pub(super) fn number(n: f64, digits: i32) -> String {
-    let mut bytes = [0_u8; 64]; // The longest finite ECMAScript decimal with these precisions fits.
+    let mut bytes = [0_u8; 512]; // Grouped locale output can include a full 309-digit integer.
     let size = unsafe { number_text(n, digits, bytes.as_mut_ptr(), bytes.len()) };
     String::from_utf8_lossy(&bytes[..size]).into_owned()
 }
