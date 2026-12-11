@@ -18,6 +18,13 @@ jobs:
           maturin build --manifest-path native/scan/Cargo.toml --release --locked --interpreter python
           python -m pip install native/scan/target/wheels/*.whl
           cargo build --manifest-path native/cache/Cargo.toml --release --locked
+      - name: Build and verify the Rust chart engine
+        run: |
+          node web/test-rust-candles.mjs
+          rustup target add wasm32-unknown-unknown
+          cargo build --manifest-path native/chart/Cargo.toml --release --locked --target wasm32-unknown-unknown
+          cp native/chart/target/wasm32-unknown-unknown/release/nas_market_chart.wasm web/src/wasm/candles.wasm
+          node web/test-rust-candles.mjs
       - run: npm ci --no-audit --no-fund && npm run build
         working-directory: web
       - run: |

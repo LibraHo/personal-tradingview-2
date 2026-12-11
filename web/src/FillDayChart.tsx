@@ -1,12 +1,13 @@
 import {useEffect, useRef, useState} from 'react';
-import {CandlestickSeries, ColorType, createChart, type CandlestickData, type UTCTimestamp} from 'lightweight-charts';
+import type {Bar} from './indicators';
+import {renderDayCandles} from './rustCandleChart';
 import {readFillDay,type FillChartTarget} from './fillChartHistory';
 import {marketToday,type ReviewMarket} from './reviewClient';
 import {zone,type Fill} from './tradeBookClient';
 
 function DayCandles({symbol, day, contract, market, period}:{symbol:string; day:string; contract:boolean; market:ReviewMarket; period:'5m'|'1d'}) {
   const host = useRef<HTMLDivElement>(null);
-  const [bars, setBars] = useState<CandlestickData<UTCTimestamp>[]>([]);
+  const [bars, setBars] = useState<Bar[]>([]);
   const [notice, setNotice] = useState('正在读取成交日行情…');
   useEffect(() => {
     const controller = new AbortController();
@@ -14,7 +15,7 @@ function DayCandles({symbol, day, contract, market, period}:{symbol:string; day:
       const rows=await readFillDay(symbol,day,period,market==='US'&&!contract&&period==='5m'?'all':'regular',controller.signal);
       if (controller.signal.aborted) return;
       if (!rows.length) {setNotice('行情源未返回该证券在成交日的 K 线'); return}
-      setBars(rows.map(row=>({...row,time:row.time as UTCTimestamp})));
+      setBars(rows);
       setNotice('');
     }
     void load().catch(error => {if (!controller.signal.aborted) setNotice('无法读取成交日行情 · ' + error.message)});
@@ -26,14 +27,11 @@ function DayCandles({symbol, day, contract, market, period}:{symbol:string; day:
       timeZone:zone(market), ...(period==='1d' ? {month:'2-digit',day:'2-digit'} : {hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),
     });
     const formatTime = (time:number) => formatter.format(time * 1000);
-    const chart = createChart(host.current, {
-      autoSize:true, layout:{background:{type:ColorType.Solid,color:'transparent'},textColor:getComputedStyle(host.current).color},
-      localization:{timeFormatter:formatTime},
-      timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:formatTime},
+    const controller = new AbortController();
+    void renderDayCandles(host.current,bars,formatTime,controller.signal).catch(error => {
+      if (!controller.signal.aborted) setNotice('无法绘制成交日 K 线 · ' + error.message);
     });
-    chart.addSeries(CandlestickSeries).setData(bars);
-    chart.timeScale().fitContent();
-    return () => chart.remove();
+    return () => controller.abort();
   }, [bars, market, period]);
   return <><div ref={host} className="book-day-chart" hidden={Boolean(notice)} aria-label={symbol+' 成交日 K 线'}/>
     {notice && <p role="status" className="review-muted">{notice}</p>}</>;

@@ -12,3 +12,4 @@ tests/__pycache__
 
 .venv/
 native/cache/target/
+native/chart/target/
