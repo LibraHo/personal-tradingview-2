@@ -1,6 +1,6 @@
 # NAS Market V2
 
-V2 沿用 NAS Market 的 React 看盘和 HTTPS 交易入口，逐项迁移后端。首批 Rust 代码支持 SQLite 历史缓存读取、SMA 和扫描条件比较。
+V2 的目标是用 Rust 重写服务端、浏览器业务界面和 K 线引擎，保留 V1 的功能与交互。OpenD 继续独立运行。当前版本沿用 V1 的看盘和交易入口，已接入的 Rust 实现与仍待迁移的模块见设计文档。
 
 - [架构、界面语言与迁移计划](docs/DESIGN.md)
 - [V1 → V2 接口对照](docs/ROUTES.md)
