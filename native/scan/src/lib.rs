@@ -52,6 +52,7 @@ mod strategy;
 mod strategy_order;
 mod strategy_store;
 mod symbol_search;
+mod tencent_archive;
 mod trade_log;
 mod trade_sessions;
 mod trading_credentials;
@@ -455,6 +456,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(alpaca::alpaca_snapshots, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_pages, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_aggregate, module)?)?;
+    module.add_class::<tencent_archive::TencentHistory>()?;
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;
