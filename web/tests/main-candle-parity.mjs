@@ -120,6 +120,48 @@ async function checkTimeBounds(charts,series){
  return count;
 }
 
+async function checkPriceGestures(charts){
+ const dev=Boolean(charts[0].timeScale()._private__timeScale);
+ const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
+   low:'_internal_minValue',high:'_internal_maxValue',zoom:['_internal_startScale','_internal_scaleTo','_internal_endScale'],
+   pan:['_internal_startScroll','_internal_scrollTo','_internal_endScroll']}:
+   {source:'ae',scale:'Ft',range:'ar',low:'Je',high:'Qe',zoom:['u_','c_','d_'],pan:['f_','p_','v_']};
+ let count=0;
+ for(const [id,pane] of [['left',0],['right',1],['overlay-test',1]]){
+  const series=charts.map(chart=>chart.addSeries(LineSeries,{priceScaleId:id},pane));
+  const hosts=series.map(s=>s[f.source][f.scale]());
+  const api=series.map(s=>s.priceScale());
+  const range=host=>{const r=host[f.range]();return r?[r[f.low](),r[f.high]()]:[]};
+  const verify=(label)=>{
+   const left=range(hosts[0]),right=range(hosts[1]);
+   if(left.length!==right.length||left.some((n,i)=>!Object.is(n,right[i])))throw Error('pane price gesture '+label+' '+JSON.stringify([left,right]));
+   for(const price of [-75.5,0,.25,99.25]){
+    if(!Object.is(series[0].priceToCoordinate(price),series[1].priceToCoordinate(price)))throw Error('pane price coordinate '+label);
+   }
+  };
+  try {
+   series.forEach(s=>s.setData(Array.from({length:30},(_,i)=>({time:1704067200+i*60,value:25+i%7+i/11}))));
+   charts.forEach(c=>c.timeScale().fitContent());
+   for(const mode of [0,1,2,3])for(const invertScale of [false,true]){
+    api.forEach(s=>s.applyOptions({mode,invertScale,autoScale:true,scaleMargins:{top:.17,bottom:.08}}));
+    await new Promise(r=>requestAnimationFrame(r));
+    verify('initial');
+    for(const [action,automatic] of [[f.pan,true],[f.zoom,true],[f.pan,false]]){
+     if(!automatic)api.forEach(s=>s.setAutoScale(false));
+     hosts.forEach(h=>h[action[0]](37.625));
+     for(const y of [-20.5,37.625,43.875,125,500]){
+      hosts.forEach(h=>h[action[1]](y));
+      verify([id,pane,mode,invertScale,action,y]);
+     }
+     hosts.forEach(h=>h[action[2]]());
+    }
+    count++;
+   }
+  }finally{charts.forEach((c,i)=>c.removeSeries(series[i]))}
+ }
+ return count;
+}
+
 async function checkTimeline(module,geometry){
  const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const options={width:512,height:160,layout:{attributionLogo:false}};
@@ -161,7 +203,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkTimeBounds(charts,main)+checkSeriesRanges(charts);
+  return steps.length+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

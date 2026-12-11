@@ -1,5 +1,7 @@
 type Engine={
  memory:WebAssembly.Memory;
+ pane_price_pan(endpoint:number,span:number,inner:number,start:number,current:number,inverted:boolean):number;
+ pane_price_zoom(endpoint:number,low:number,high:number,height:number,start:number,current:number):number;
  axis_project(price:number,base:number,mode:number,raw:boolean,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
  axis_unproject(y:number,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
  axis_absolute(logical:number,base:number,mode:number):number;

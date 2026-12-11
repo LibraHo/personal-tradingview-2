@@ -229,3 +229,44 @@ pub extern "C" fn time_axis_drag_spacing(width: f64, start: f64, x: f64, origina
         original * current / anchor
     }
 }
+
+/// The scale gesture captures its start in inverted pane coordinates. Reuse
+/// that value directly when scaling logarithmic or manually positioned panes.
+#[no_mangle]
+pub extern "C" fn pane_price_zoom(
+    endpoint: f64,
+    low: f64,
+    high: f64,
+    height: f64,
+    inverted_start: f64,
+    current: f64,
+) -> f64 {
+    let padding = (height - 1.0) * 0.2;
+    let cursor = height - current;
+    let ratio = (inverted_start + padding) / ((if cursor < 0.0 { 0.0 } else { cursor }) + padding);
+    let ratio = if ratio < 0.1 { 0.1 } else { ratio };
+    if !ratio.is_finite() || high - low == 0.0 {
+        return endpoint;
+    }
+    let center = (high + low) * 0.5;
+    center + (endpoint - center) * ratio
+}
+
+#[no_mangle]
+pub extern "C" fn pane_price_pan(
+    endpoint: f64,
+    span: f64,
+    inner: f64,
+    start: f64,
+    current: f64,
+    inverted: bool,
+) -> f64 {
+    let units = span / (inner - 1.);
+    let pixels = current - start;
+    let shift = (if inverted { -pixels } else { pixels }) * units;
+    if shift.is_finite() {
+        endpoint + shift
+    } else {
+        endpoint
+    }
+}
