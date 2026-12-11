@@ -51,6 +51,10 @@ def verify_child_stop(child, expected):
 
 class ProtectionMixin:
     def init_protection(self):
+        store = self._log_store()
+        if store is not None:
+            store.recover_plans()
+            return
         with self.db() as db:
             db.execute('CREATE TABLE IF NOT EXISTS protection (id TEXT PRIMARY KEY, data TEXT)')
             rows = db.execute('SELECT id,data FROM protection').fetchall()
@@ -63,11 +67,18 @@ class ProtectionMixin:
     def save_protection(self, p, db=None):
         if db is not None:
             db.execute('INSERT OR REPLACE INTO protection VALUES (?,?)', (p['id'], json.dumps(p)))
+            return
+        store = self._log_store() if type(p['id']) is str else None
+        if store is not None:
+            store.save_plan(p['id'], json.dumps(p))
         else:
             with self.db() as conn:
                 self.save_protection(p, conn)
 
     def protections(self, acc=None, env=None):
+        store = self._log_store() if acc is None or type(acc) is str else None
+        if store is not None:
+            return store.plans(acc, env)
         with self.db() as db:
             rows = db.execute('SELECT data FROM protection ORDER BY rowid DESC').fetchall()
         return [p for row in rows if (p := json.loads(row[0])) and

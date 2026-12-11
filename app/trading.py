@@ -594,13 +594,17 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
             if any(n != int(n) or n > min(self.max_shares, 100) for n in option_quantities):
                 raise TradeError('期权快捷张数超出允许范围')
             value = dict(quantities=quantities, stops=stops, templates=validated, option_quantities=option_quantities)
-        with self.db() as db:
-            if value is not None:
-                encoded = json.dumps(value)
-                if len(encoded) > 12000:
-                    raise TradeError('快捷设置过大')
-                db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', ('presets', encoded))
-            row = db.execute('SELECT value FROM preferences WHERE key=?', ('presets',)).fetchone()
+        encoded = json.dumps(value) if value is not None else None
+        if encoded is not None and len(encoded) > 12000:
+            raise TradeError('快捷设置过大')
+        store = self._log_store()
+        if store is not None:
+            row = store.presets(encoded)
+        else:
+            with self.db() as db:
+                if encoded is not None:
+                    db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', ('presets', encoded))
+                row = db.execute('SELECT value FROM preferences WHERE key=?', ('presets',)).fetchone()
         result = json.loads(row[0]) if row else {'quantities': [10, 50, 100], 'stops': [1, 2.5, 3]}
         result.setdefault('option_quantities', [1, 2, 5])
         result.setdefault('templates', [dict(name='开盘 10 股 · 2.5% 止损', qty=10, percent=2.5, mode='STOP', tolerance=0)])

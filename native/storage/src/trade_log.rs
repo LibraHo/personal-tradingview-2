@@ -11,9 +11,21 @@ pub struct Records {
     pub rows: Vec<Vec<Value>>,
 }
 
-pub fn read(path: &Path, id: Option<&str>) -> Result<Records> {
+fn reader(path: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::from_secs(5))?;
+    Ok(db)
+}
+
+fn cell(row: &rusqlite::Row<'_>, index: usize) -> Result<Value> {
+    match row.get_ref(index)? {
+        ValueRef::Text(_) => Ok(Value::Text(row.get(index)?)),
+        other => Ok(other.into()),
+    }
+}
+
+pub fn read(path: &Path, id: Option<&str>) -> Result<Records> {
+    let db = reader(path)?;
     let sql = if id.is_some() {
         "SELECT * FROM operations WHERE id=?"
     } else {
@@ -30,11 +42,7 @@ pub fn read(path: &Path, id: Option<&str>) -> Result<Records> {
     while let Some(row) = query.next()? {
         let mut values = Vec::with_capacity(names.len());
         for i in 0..names.len() {
-            let value = match row.get_ref(i)? {
-                ValueRef::Text(_) => Value::Text(row.get::<_, String>(i)?),
-                other => other.into(),
-            };
-            values.push(value);
+            values.push(cell(row, i)?);
         }
         rows.push(values);
     }
@@ -84,17 +92,12 @@ pub fn initialize(path: &Path, source: &str) -> Result<Option<&'static str>> {
 fn pending(db: &Connection) -> Result<Vec<Value>> {
     let mut stmt =
         db.prepare("SELECT payload FROM operations WHERE state IN ('UNKNOWN','SENDING')")?;
-    let rows = stmt.query_map([], |r| match r.get_ref(0)? {
-        ValueRef::Text(_) => Ok(Value::Text(r.get(0)?)),
-        other => Ok(other.into()),
-    })?;
+    let rows = stmt.query_map([], |r| cell(r, 0))?;
     rows.collect()
 }
 
 pub fn pending_payloads(path: &Path) -> Result<Vec<Value>> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    pending(&db)
+    pending(&reader(path)?)
 }
 
 pub struct Reservation<'a> {
@@ -151,4 +154,63 @@ pub fn settle(path: &Path, id: &str, state: &str, result: Option<&str>) -> Resul
         )?;
     }
     Ok(())
+}
+
+pub fn recover_plans<E>(
+    path: &Path,
+    mut pause: impl FnMut(Value) -> std::result::Result<Option<String>, E>,
+) -> Result<std::result::Result<(), E>> {
+    let mut db = writer(path)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS protection (id TEXT PRIMARY KEY, data TEXT)")?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let records = {
+        let mut stmt = tx.prepare("SELECT id,data FROM protection")?;
+        let rows = stmt.query_map([], |r| Ok((cell(r, 0)?, cell(r, 1)?)))?;
+        rows.collect::<Result<Vec<_>>>()?
+    };
+    for (id, data) in records {
+        match pause(data) {
+            Ok(Some(json)) => {
+                tx.execute("UPDATE protection SET data=? WHERE id=?", params![json, id])?;
+            }
+            Ok(None) => {}
+            Err(error) => return Ok(Err(error)),
+        }
+    }
+    tx.commit()?;
+    Ok(Ok(()))
+}
+
+pub fn plans(path: &Path) -> Result<Vec<Value>> {
+    let db = reader(path)?;
+    let mut stmt = db.prepare("SELECT data FROM protection ORDER BY rowid DESC")?;
+    let rows = stmt.query_map([], |r| cell(r, 0))?;
+    rows.collect()
+}
+
+pub fn save_plan(path: &Path, id: &str, json: &str) -> Result<()> {
+    writer(path)?.execute(
+        "INSERT OR REPLACE INTO protection VALUES (?,?)",
+        params![id, json],
+    )?;
+    Ok(())
+}
+
+pub fn presets(path: &Path, json: Option<&str>) -> Result<Option<Value>> {
+    let select = "SELECT value FROM preferences WHERE key='presets'";
+    if let Some(json) = json {
+        let mut db = writer(path)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO preferences VALUES ('presets',?)",
+            [json],
+        )?;
+        let row = tx.query_row(select, [], |r| cell(r, 0)).optional()?;
+        tx.commit()?;
+        Ok(row)
+    } else {
+        reader(path)?
+            .query_row(select, [], |r| cell(r, 0))
+            .optional()
+    }
 }

@@ -121,6 +121,67 @@ impl TradeLog {
             .map_err(|e| sqlite_error(self.database_error.bind(py), e))
     }
 
+    fn recover_plans(&self, py: Python<'_>) -> PyResult<()> {
+        let json = py.import("json")?;
+        let loads = json.getattr("loads")?.unbind();
+        let dumps = json.getattr("dumps")?.unbind();
+        py.allow_threads(|| {
+            store::recover_plans(&self.path, |raw| {
+                Python::with_gil(|py| {
+                    let plan = loads.call1(py, (cell(py, raw)?,))?;
+                    let plan = plan.bind(py);
+                    if !plan.get_item("state")?.eq("WAITING")? {
+                        return Ok(None);
+                    }
+                    plan.set_item("state", "PAUSED")?;
+                    plan.set_item("message", "服务已重启，请核对买单和止损后重新启用跟进")?;
+                    Ok(Some(dumps.call1(py, (plan,))?.extract(py)?))
+                })
+            })
+        })
+        .map_err(|e| sqlite_error(self.database_error.bind(py), e))?
+    }
+
+    #[pyo3(signature=(acc,env))]
+    fn plans<'py>(
+        &self,
+        py: Python<'py>,
+        acc: Option<&str>,
+        env: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let rows = py
+            .allow_threads(|| store::plans(&self.path))
+            .map_err(|e| sqlite_error(self.database_error.bind(py), e))?;
+        let loads = py.import("json")?.getattr("loads")?;
+        let plans = PyList::empty(py);
+        for row in rows {
+            let plan = loads.call1((cell(py, row)?,))?;
+            if !plan.is_truthy()? {
+                continue;
+            }
+            if let Some(acc) = acc {
+                if !plan.get_item("acc_id")?.eq(acc)? || !plan.get_item("env")?.eq(env)? {
+                    continue;
+                }
+            }
+            plans.append(plan)?;
+        }
+        Ok(plans)
+    }
+
+    fn save_plan(&self, py: Python<'_>, id: &str, data: &str) -> PyResult<()> {
+        py.allow_threads(|| store::save_plan(&self.path, id, data))
+            .map_err(|e| sqlite_error(self.database_error.bind(py), e))
+    }
+
+    #[pyo3(signature=(data=None))]
+    fn presets(&self, py: Python<'_>, data: Option<&str>) -> PyResult<Vec<Py<PyAny>>> {
+        let row = py
+            .allow_threads(|| store::presets(&self.path, data))
+            .map_err(|e| sqlite_error(self.database_error.bind(py), e))?;
+        row.into_iter().map(|v| cell(py, v)).collect()
+    }
+
     fn operation<'py>(&self, py: Python<'py>, id: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
         Ok(self.read(py, Some(id), None)?.iter().next())
     }

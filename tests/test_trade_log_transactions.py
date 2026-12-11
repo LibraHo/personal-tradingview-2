@@ -2,6 +2,7 @@
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from importlib import import_module
 from pathlib import Path
+import json
 import os
 import sqlite3
 import sys
@@ -81,6 +82,39 @@ class TradeLogTransactions(unittest.TestCase):
                     self.assertEqual([f.result()['state'] for f in futures if f not in done], ['ACCEPTED'])
                 self.assertEqual(len(broker.rows), 1)
                 self.assertEqual(len(first.protections()), 1)
+
+    def test_restart_rolls_back_all_pauses_on_malformed_legacy_plan(self):
+        broker = FakeBroker()
+        engine = self.open(self.root/'wallet', broker)
+        plan = dict(id='first', state='WAITING', acc_id=self.order['acc_id'], env='REAL', extra=['旧记录'])
+        with engine.db() as db:
+            db.execute('INSERT INTO protection VALUES (?,?)', ('first', json.dumps(plan).encode('utf-16')))
+            db.execute('INSERT INTO protection VALUES (?,?)', ('invalid', '{}'))
+        with self.assertRaises(KeyError):
+            trading.TradeEngine(engine.path, broker)
+        with engine.db() as db:
+            raw = db.execute("SELECT data FROM protection WHERE id='first'").fetchone()[0]
+            self.assertEqual(json.loads(raw), plan)
+            db.execute("DELETE FROM protection WHERE id='invalid'")
+        restarted = trading.TradeEngine(engine.path, broker)
+        restored = restarted.protections(self.order['acc_id'], 'REAL')
+        self.assertEqual(restored[0]['state'], 'PAUSED')
+        self.assertEqual(restored[0]['extra'], plan['extra'])
+        self.assertEqual(restarted.protections(self.order['acc_id'], 'SIMULATE'), [])
+        self.assertFalse(broker.rows)
+
+    def test_presets_read_legacy_encoding_and_write_failure(self):
+        engine = self.open(self.root/'wallet', FakeBroker())
+        with engine.db() as db:
+            db.execute("INSERT INTO preferences VALUES ('presets',?)",
+                       (json.dumps({'quantities': [3], 'stops': [5]}).encode('utf-16'),))
+            db.execute("CREATE TRIGGER reject_preset BEFORE INSERT ON preferences BEGIN SELECT RAISE(ABORT,'preset failure'); END")
+        prefs = engine.preferences()
+        self.assertEqual(prefs['quantities'], [3])
+        self.assertEqual(prefs['option_quantities'], [1, 2, 5])
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'preset failure'):
+            engine.preferences({**prefs, 'quantities': [2]})
+        self.assertEqual(engine.preferences(), prefs)
 
     def test_v1_restart_results_and_raw_rows(self):
         def exercise(engine_type, path):
