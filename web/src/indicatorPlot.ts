@@ -1,8 +1,10 @@
 import {
- HistogramSeries,LineSeries,customSeriesDefaultOptions,type IChartApi,type ISeriesApi,type ICustomSeriesPaneView,
+ HistogramSeries,customSeriesDefaultOptions,type IChartApi,type ISeriesApi,type ICustomSeriesPaneView,
  type CustomSeriesOptions,type HistogramStyleOptions,type HistogramData,type WhitespaceData,type Time,
  type HistogramSeriesPartialOptions,type LineSeriesPartialOptions,type PaneRendererCustomData,
 } from 'lightweight-charts';
+
+import {addIndicatorLine} from './indicatorLine';
 
 type Options=CustomSeriesOptions & HistogramStyleOptions;
 type Input=HistogramData<Time>;
@@ -15,7 +17,7 @@ type Engine={
 
 export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histogram:boolean,
  options:HistogramSeriesPartialOptions & LineSeriesPartialOptions,pane:number):ISeriesApi<any>{
- if(!histogram)return chart.addSeries(LineSeries,options,pane);
+ if(!histogram)return addIndicatorLine(chart,module,options,pane);
  let data:PaneRendererCustomData<Time,Input>,style:Options,ctx:CanvasRenderingContext2D|undefined;
  const engine=new WebAssembly.Instance(module,{canvas:{
   label(){},

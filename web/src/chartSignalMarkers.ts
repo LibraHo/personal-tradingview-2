@@ -1,43 +1,41 @@
 import {createSeriesMarkers,type IChartApi,type ISeriesApi,type MouseEventParams,type SeriesMarker,type Time} from 'lightweight-charts';
 
+import {plotGeometry} from './plotGeometry';
+
 /** Keep every symbol. Give text at the crosshair first choice of horizontal space. */
-export function chartSignalMarkers(chart:IChartApi,series:ISeriesApi<any>,markers:SeriesMarker<Time>[]){
+export function chartSignalMarkers(chart:IChartApi,module:WebAssembly.Module,series:ISeriesApi<any>,markers:SeriesMarker<Time>[]){
  const hidden=markers.map(marker=>marker.text?{...marker,text:undefined}:marker);
  const plugin=createSeriesMarkers(series,hidden,{autoScale:true});
  if(!markers.some(marker=>marker.text))return plugin;
  const scale=chart.timeScale(),ctx=document.createElement('canvas').getContext('2d')!;
  const {fontSize,fontFamily}=chart.options().layout;
  ctx.font=fontSize+'px '+fontFamily;
- const labels=markers.flatMap((marker,index)=>marker.text?[{index,time:marker.time,half:ctx.measureText(marker.text).width/2+3}]:[]);
- const times=new Set(labels.map(label=>label.time));
+ const kernel=plotGeometry(module),groups=new Map<Time,number>();
+ const labels=markers.flatMap((marker,index)=>{
+  if(!marker.text)return [];
+  let group=groups.get(marker.time);
+  if(group===undefined){group=groups.size;groups.set(marker.time,group)}
+  return [{index,time:marker.time,group,half:ctx.measureText(marker.text).width/2+3}];
+ });
  let hover:Time|undefined,frame=0,previous=new Set<number>();
  function layout(){
   frame=0;
-  const chosen=new Set<number>();
-  const width=scale.width();
-  const visible=labels.flatMap(label=>{
-   const x=scale.timeToCoordinate(label.time);
-   return x!==null&&x>=0&&x<=width?[{...label,left:x-label.half,right:x+label.half}]:[];
+  const ptr=kernel.signal_labels(labels.length),input=new Float64Array(kernel.memory.buffer,ptr,labels.length*3);
+  labels.forEach((label,i)=>{
+   input[i*3]=scale.timeToCoordinate(label.time)??NaN;
+   input[i*3+1]=label.half;
+   input[i*3+2]=label.group;
   });
-  const focus=visible.filter(label=>label.time===hover);
-  const focusLeft=Math.min(...focus.map(label=>label.left)),focusRight=Math.max(...focus.map(label=>label.right));
-  for(const label of focus)chosen.add(label.index);
-  let nextLeft=Infinity,groupTime:Time|undefined,groupRightLimit=Infinity;
-  for(let i=visible.length-1;i>=0;i--){
-   const label=visible[i];
-   if(label.time===hover)continue;
-   if(label.time!==groupTime){groupTime=label.time;groupRightLimit=nextLeft}
-   if(label.right>groupRightLimit||(label.right>focusLeft&&label.left<focusRight))continue;
-   // The chart stacks simultaneous events on the same bar vertically.
-   chosen.add(label.index);nextLeft=Math.min(nextLeft,label.left);
-  }
+  const result=kernel.select_signal_labels(scale.width(),hover===undefined?-1:groups.get(hover)??-1);
+  const mask=new Uint8Array(kernel.memory.buffer,result,labels.length),chosen=new Set<number>();
+  labels.forEach((label,i)=>{if(mask[i])chosen.add(label.index)});
   if(chosen.size===previous.size&&[...chosen].every(index=>previous.has(index)))return;
   previous=chosen;
   plugin.setMarkers(hidden.map((marker,index)=>chosen.has(index)?markers[index]:marker));
  }
  function schedule(){if(!frame)frame=requestAnimationFrame(layout)}
  function cross(event:MouseEventParams<Time>){
-  const next=event.time!==undefined&&times.has(event.time)?event.time:undefined;
+  const next=event.time!==undefined&&groups.has(event.time)?event.time:undefined;
   if(next!==hover){hover=next;schedule()}
  }
  scale.subscribeVisibleLogicalRangeChange(schedule);

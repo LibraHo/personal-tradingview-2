@@ -50,7 +50,7 @@ export function drawTdx(chart:IChartApi,engine:WebAssembly.Module,bars:Bar[],ind
   const fallback=ind.name==='CHIEF_RESONANCE_PANE'?0:24;
   anchor.setData(bars.map((b,i)=>({time:b.time as UTCTimestamp,value:reference?.[i]??fallback})));
   series.push(anchor);
-  const plugin=chartSignalMarkers(chart,anchor,localMarkers.sort((a,b)=>Number(a.time)-Number(b.time)));
+  const plugin=chartSignalMarkers(chart,engine,anchor,localMarkers.sort((a,b)=>Number(a.time)-Number(b.time)));
   cleanup.push(()=>plugin.detach());
  }
 

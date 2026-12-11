@@ -546,7 +546,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     const target=indicatorPane(ind)==='main'?0:pane++;
     let controller=capitalControllers.current.get(ind.id);
     if(controller&&(controller.target!==target||controller.name!==ind.name)){controller.destroy();capitalControllers.current.delete(ind.id);controller=undefined}
-    if(!controller){controller=createCapitalPane(chart,ind,target);capitalControllers.current.set(ind.id,controller)}
+    if(!controller){controller=createCapitalPane(chart,chartEngine,ind,target);capitalControllers.current.set(ind.id,controller)}
     if(controller.update(filtered,ind,latestCapitalResults.current[ind.id],tile.symbol,tile.period,priceBasis))capitalIssueChanged=true;
     readoutHosts.push(controller.host);continue;
    }
@@ -623,7 +623,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
         return {time:toTime(filtered[first].time),position:high?'aboveBar':'belowBar',shape:'circle',size:0.5,
          color:high?(theme==='light'?'#85540a':'#e7b569'):(theme==='light'?'#216599':'#87c1ef'),text};
        });
-       macdMarkers.push(chartSignalMarkers(chart,s,markers));
+       macdMarkers.push(chartSignalMarkers(chart,chartEngine,s,markers));
       }
      }
     }
@@ -637,7 +637,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
       return {time:toTime(filtered[i].time),position:side==='top'?'aboveBar':'belowBar',shape:'circle',size:.55,
        color:colors[state],text:macdParams.structureLabels===false?undefined:text};
      });
-     macdMarkers.push(chartSignalMarkers(chart,s,markers));
+     macdMarkers.push(chartSignalMarkers(chart,chartEngine,s,markers));
     }
     series.push(s)})
   }
@@ -666,7 +666,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   setPaneReadouts(mounted.map(plan=>plan.readout));
   setCapitalHosts(old=>!capitalIssueChanged&&old.length===readoutHosts.length&&old.every((h,i)=>h===readoutHosts[i])?old:readoutHosts);
   signalMarkers.sort((a,b)=>Number(a.time)-Number(b.time));
-  const signalPlugin=signalMarkers.length?chartSignalMarkers(chart,candle,signalMarkers):null;
+  const signalPlugin=signalMarkers.length?chartSignalMarkers(chart,chartEngine,candle,signalMarkers):null;
   setFormulaError(indicatorIssue);
   const entry=chartGroup.get(index);if(entry)markViewportReady(entry,data.length>0,performance.now());
   if(data.length&&fittedKey.current!==key){historyInteraction.current=false;if(entry)entry.suppressSyncUntil=performance.now()+350;resetChartViewport(chart,data.length,geometry);fittedKey.current=key}

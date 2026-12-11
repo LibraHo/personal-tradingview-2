@@ -1,4 +1,7 @@
-import {createChart,CandlestickSeries,HistogramSeries} from 'lightweight-charts';
+import {createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
+import {chartSignalMarkers as v1Signals} from './fixtures/v1SignalMarkers';
+import {chartSignalMarkers} from '../src/chartSignalMarkers';
+import {applyIndicatorLineOptions} from '../src/indicatorLine';
 import {addIndicatorPlot} from '../src/indicatorPlot';
 import {addMainCandles,configurePriceProjection} from '../src/mainCandleSeries';
 import {bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
@@ -153,6 +156,44 @@ export async function compareCharts() {
       charts.forEach((c,i)=>c.removeSeries(histograms[i]));
       charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from:16,to:53}));
       await check(step+' histogram pane removed',rows[37]);
+      for(const pane of [0,1]){
+        const settings={color:'#8170a6',priceLineVisible:false,lastValueVisible:true,lineWidth:2};
+        const plots=[charts[0].addSeries(LineSeries,settings,pane),addIndicatorPlot(charts[1],module,false,settings,pane)];
+        if(plots[1].options().lineVisible)throw Error('line path did not reach Rust');
+        const values=rows.map((r,i)=>i%9===1?{time:r.time}:{time:r.time,value:r.close+Math.sin(i),color:i%11<3?'#0071ba':undefined});
+        plots.forEach(p=>p.setData(values));
+        for(const [lineType,lineStyle] of [[0,0],[0,2],[1,1],[1,4]]){
+          plots.forEach(p=>p.applyOptions({lineType,lineStyle}));
+          await check(step+' colored line '+[pane,lineType,lineStyle],rows[37]);
+        }
+        for(const settings of [{pointMarkersVisible:true,pointMarkersRadius:3,color:'#ee8d32'},
+          {visible:false},{visible:true},{lineVisible:false},{lineVisible:true,pointMarkersVisible:false,lineWidth:3}]){
+          plots[0].applyOptions(settings);applyIndicatorLineOptions(plots[1],settings);
+          await check(step+' capital style '+JSON.stringify(settings),rows[37]);
+        }
+        charts.forEach((c,i)=>c.setCrosshairPosition(values[35].value,values[35].time,plots[i]));
+        await check(step+' line crosshair '+pane,rows[37]);
+        charts.forEach(c=>c.clearCrosshairPosition());
+        plots.forEach(p=>p.setData([values[35]]));
+        await check(step+' isolated point '+pane,rows[35]);
+        plots.forEach(p=>p.setData([]));
+        await check(step+' empty line '+pane,rows[37]);
+        charts.forEach((c,i)=>c.removeSeries(plots[i]));
+      }
+      const markers=rows.slice(24,49).flatMap((bar,i)=>{
+        const signal={time:bar.time,position:'aboveBar',shape:'arrowDown',color:'#af4a63',text:'MACD '+i};
+        return i===10?[signal,{...signal,text:'Reversal'}]:[signal];
+      });
+      const plugins=[v1Signals(charts[0],series[0],markers),chartSignalMarkers(charts[1],module,series[1],markers)];
+      await check(step+' crowded signal labels',rows[37]);
+      for(const chart of charts){
+        const x=chart.timeScale().timeToCoordinate(markers[10].time);
+        mouse(chart,'mousemove',x,92);
+      }
+      await check(step+' hovered simultaneous signals',rows[37]);
+      for(const chart of charts){mouse(chart,'mouseleave',0,0);chart.clearCrosshairPosition()}
+      plugins.forEach(plugin=>plugin.detach());
+      await check(step+' detached labels',rows[37]);
       const before=charts[0].timeScale().getVisibleLogicalRange();
       for(const chart of charts) {
         const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();

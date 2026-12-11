@@ -1,4 +1,5 @@
-import {LineSeries,type IChartApi,type ISeriesApi,type UTCTimestamp} from 'lightweight-charts';
+import {addIndicatorLine,applyIndicatorLineOptions} from './indicatorLine';
+import {type IChartApi,type ISeriesApi,type UTCTimestamp} from 'lightweight-charts';
 import type {Bar,Indicator} from './indicators';
 import type {CapitalResult} from './useCapitalIndicators';
 import {capitalLines,capitalSettings,projectCapital} from './capitalFlow';
@@ -46,11 +47,11 @@ export function mountPaneReadout(pane:Pane,element:HTMLDivElement){
 }
 
 /** Curves, pane, observer and portal host live until the indicator layout changes. */
-export function createCapitalPane(chart:IChartApi,indicator:Indicator,target:number):CapitalPaneController{
+export function createCapitalPane(chart:IChartApi,module:WebAssembly.Module,indicator:Indicator,target:number):CapitalPaneController{
  const plots=new Map<string,{series:ISeriesApi<'Line'>;points:Point[];style:string}>();
  const labels=[...capitalLines(indicator.name),...(indicator.name==='CLASSIFIED_VWAP'?['现价']:[])];
  labels.forEach((label,i)=>{
-  const series=chart.addSeries(LineSeries,{lineWidth:2,
+  const series=addIndicatorLine(chart,module,{lineWidth:2,
    priceFormat:indicator.name==='CAPITAL_FLOW'?{type:'volume'}:{type:'price',precision:3,minMove:.001},
    title:label==='现价'?'现价':'',lastValueVisible:i===0,priceLineVisible:false,...(label==='现价'?{color:'#74a9ff',lineWidth:1,lineStyle:2}: {})},target);
   plots.set(label,{series,points:[],style:''});
@@ -77,7 +78,7 @@ export function createCapitalPane(chart:IChartApi,indicator:Indicator,target:num
    const lastValueVisible=reference?visible:visible&&visibleIndex++===0;
    const pointMarkersVisible=!reference&&(['1d','1w','1mo'].includes(period)||(!symbol.startsWith('US.')&&period==='240m'));
    const style=JSON.stringify({visible,color,lastValueVisible,pointMarkersVisible});
-   if(style!==plot.style){plot.series.applyOptions({visible,color,lastValueVisible,pointMarkersVisible,pointMarkersRadius:3});plot.style=style}
+   if(style!==plot.style){applyIndicatorLineOptions(plot.series,{visible,color,lastValueVisible,pointMarkersVisible,pointMarkersRadius:3});plot.style=style}
    const row=reference&&visible?bars.map(()=>currentPrice!):visible?values[label]:undefined;
    const next=bars.map((bar,i):Point=>row?.[i]==null?{time:bar.time as UTCTimestamp}:{time:bar.time as UTCTimestamp,value:row[i]!});
    if(!samePoints(plot.points,next)){plot.series.setData(next);plot.points=next}
