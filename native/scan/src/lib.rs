@@ -7,6 +7,7 @@ mod analysis_patterns;
 mod analysis_ranges;
 mod analysis_strokes;
 mod archive_sync;
+mod basic_indicators;
 mod broker_access;
 mod broker_archive;
 mod broker_options;
@@ -24,6 +25,7 @@ mod history_projection;
 mod history_read;
 mod history_write;
 mod hour_bars;
+mod indicator_input;
 mod indicator_worker;
 mod job_store;
 mod limit_feedback;
@@ -731,6 +733,13 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(symbol_snapshot::directory_cycle, module)?)?;
+    module.add_function(wrap_pyfunction!(indicator_input::indicator_ema, module)?)?;
+    module.add_function(wrap_pyfunction!(indicator_input::indicator_sma, module)?)?;
+    module.add_function(wrap_pyfunction!(indicator_input::indicator_inputs, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        basic_indicators::indicator_calculate,
+        module
+    )?)?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
     module.add_class::<job_store::ScanJobSession>()?;

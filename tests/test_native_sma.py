@@ -8,6 +8,15 @@ from app import indicators
 from app.scan_engine import evaluate
 
 
+def reference_sma(prices, period):
+    out = [None] * len(prices)
+    for end in range(period, len(prices) + 1):
+        window = prices[end-period:end]
+        if all(price is not None for price in window):
+            out[end-1] = sum(window) / period
+    return out
+
+
 @unittest.skipUnless(
     sys.implementation.name == 'cpython'
     and sys.version_info[:2] in ((3, 11), (3, 12))
@@ -25,7 +34,7 @@ class NativeSMATests(unittest.TestCase):
         prices = [-0.0, 1e16, 1.0, -1e16, None, 100.0, math.nextafter(100.0, math.inf)]
         for period in (1, 2, 3, 7):
             with self.subTest(period=period):
-                expected = indicators._python_sma(prices, period)
+                expected = reference_sma(prices, period)
                 self.assertEqual(indicators.sma(prices, period), expected)
         self.assertEqual(self.native.call_count, 4)
         self.assertIsNotNone(self.native(prices, 3, sys.version_info[:2] == (3, 12)))
@@ -36,7 +45,7 @@ class NativeSMATests(unittest.TestCase):
 
         for prices in ([2**60, 2**60 + 1], [1.0, CustomPrice(3)], [float('inf'), 2.0]):
             with self.subTest(prices=prices):
-                self.assertEqual(indicators.sma(prices, 2), indicators._python_sma(prices, 2))
+                self.assertEqual(indicators.sma(prices, 2), reference_sma(prices, 2))
                 self.assertIsNone(self.native(prices, 2, sys.version_info[:2] == (3, 12)))
 
     def test_full_scan_results_match_at_crossover_and_equal_price(self):
