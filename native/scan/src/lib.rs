@@ -28,6 +28,8 @@ mod opend_quotes;
 mod opend_streams;
 mod opening_range;
 mod order_commit;
+mod order_normalize;
+mod order_numbers;
 mod order_preview;
 mod plan_calendar;
 mod plan_observation;
@@ -410,6 +412,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_push::opend_kline_update, module)?)?;
     module.add_function(wrap_pyfunction!(order_commit::trade_commit, module)?)?;
     module.add_function(wrap_pyfunction!(order_commit::trade_reconcile, module)?)?;
+    module.add_function(wrap_pyfunction!(order_normalize::trade_normalize, module)?)?;
+    module.add_function(wrap_pyfunction!(order_numbers::trade_number, module)?)?;
+    module.add_function(wrap_pyfunction!(order_numbers::trade_price, module)?)?;
     module.add_function(wrap_pyfunction!(order_preview::trade_preview, module)?)?;
     module.add_function(wrap_pyfunction!(order_preview::trade_capacity, module)?)?;
     module.add_class::<trading_credentials::OperatorCredentials>()?;

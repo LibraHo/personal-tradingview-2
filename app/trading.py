@@ -36,10 +36,19 @@ except ImportError:
     _native_commit = _native_reconcile = None
 
 
+try:
+    from nasmarket_scan_native import (trade_normalize as _native_normalize, trade_number as _native_number,
+                                       trade_price as _native_price)
+except ImportError:
+    _native_normalize = _native_number = _native_price = None
+
+
 ACTIVE = {'UNSUBMITTED', 'WAITING_SUBMIT', 'SUBMITTING', 'SUBMITTED', 'FILLED_PART',
           'CANCELLING_PART', 'CANCELLING_ALL', 'DISABLED'}
 TYPES = {'NORMAL', 'MARKET', 'STOP', 'STOP_LIMIT', 'TRAILING_STOP', 'TRAILING_STOP_LIMIT'}
 def number(value, name, positive=True):
+    if _native_number is not None:
+        return _native_number(value, name, positive)
     if isinstance(value, bool):
         raise TradeError(f'{name}须为有效数字')
     try:
@@ -52,6 +61,8 @@ def number(value, name, positive=True):
 
 
 def price(value, name='价格'):
+    if _native_price is not None:
+        return _native_price(value, name)
     n = number(value, name)
     step = Decimal('.01') if n >= 1 else Decimal('.0001')
     if n != n.quantize(step):
@@ -67,6 +78,13 @@ def quote_age_seconds(timestamp):
         return time.time() - dt.timestamp()
     except (ValueError, OverflowError, OSError):
         return float('inf')
+
+
+def _option_expired(value):
+    try:
+        return datetime.strptime(value, '%Y-%m-%d').date() < datetime.now(ZoneInfo('America/New_York')).date()
+    except (TypeError, ValueError):
+        raise TradeError('无法确认期权到期日')
 
 
 class TradeEngine(ProtectionMixin, OptionToolsMixin):
@@ -213,6 +231,8 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         return result
 
     def normalize(self, data):
+        if _native_normalize is not None and type(data) is dict:
+            return _native_normalize(self, data)
         acc, env = str(data.get('acc_id', '')), data.get('env')
         self.account(acc, env)
         code = str(data.get('code', '')).upper()
@@ -255,11 +275,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
             if any(number(q.get(k), '期权合约乘数') != 100 for k in
                    ('option_contract_size', 'option_contract_multiplier', 'lot_size')):
                 raise TradeError('仅开放标准 100 股交割的股票/ETF 期权；合约乘数不匹配')
-            try:
-                expired = datetime.strptime(q['strike_time'], '%Y-%m-%d').date() < datetime.now(ZoneInfo('America/New_York')).date()
-            except (KeyError, TypeError, ValueError):
-                raise TradeError('无法确认期权到期日')
-            if expired:
+            if _option_expired(q.get('strike_time')):
                 raise TradeError('期权合约已到期')
             multiplier = 100
             out.update(security_type='OPTION', multiplier=multiplier, option_type=q.get('option_type'),
