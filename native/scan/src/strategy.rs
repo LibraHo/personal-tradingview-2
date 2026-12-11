@@ -174,3 +174,72 @@ pub fn strategy_signal<'py>(
     result.set_item("evidence", signals.evidence)?;
     Ok(result)
 }
+
+#[pyfunction]
+#[pyo3(signature=(config, bars, now=None, python_runner=None))]
+pub fn strategy_evaluate<'py>(
+    py: Python<'py>,
+    config: &Bound<'py, PyAny>,
+    bars: &Bound<'py, PyAny>,
+    now: Option<&Bound<'py, PyAny>>,
+    python_runner: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let api = py.import("app.strategy_rules")?;
+    let now = match now {
+        Some(time) => time.clone(),
+        None => py.import("time")?.call_method0("time")?,
+    };
+    let duration = api
+        .getattr("PERIOD_SECONDS")?
+        .get_item(config.get_item("period")?)?
+        .extract()?;
+    let closed = strategy_closed(bars, duration, &now)?;
+    if closed.len() < 2 {
+        return Err(PyValueError::new_err(
+            "至少需要两根已完成 K 线；等待收线或加载更多历史",
+        ));
+    }
+    let series = PyDict::new(py);
+    for field in ["close", "open", "high", "low", "volume"] {
+        let column = PyList::empty(py);
+        for bar in closed.iter() {
+            column.append(bar.get_item(field)?)?;
+        }
+        series.set_item(field, column)?;
+    }
+    for source in config.get_item("sources")?.try_iter()? {
+        let source = source?;
+        let params = source.call_method1("get", ("params", PyDict::new(py)))?;
+        let name = source.get_item("name")?;
+        let values = if name.eq("PYTHON")? {
+            let runner =
+                python_runner.ok_or_else(|| PyValueError::new_err("Python 计算器不可用"))?;
+            runner
+                .call1((
+                    params.get_item("code")?,
+                    &closed,
+                    params.call_method1("get", ("inputs", PyDict::new(py)))?,
+                ))?
+                .get_item("values")?
+        } else {
+            api.getattr("calculate")?.call1((
+                &closed,
+                name,
+                &params,
+                params.call_method1("get", ("reset", "session"))?,
+            ))?
+        };
+        for entry in values.call_method0("items")?.try_iter()? {
+            let pair = entry?;
+            let key = source.get_item("id")?.add(":")?.add(pair.get_item(0)?)?;
+            series.set_item(key, pair.get_item(1)?)?;
+        }
+    }
+    strategy_signal(
+        config,
+        closed.as_any(),
+        &series,
+        &api.getattr("check_inputs")?,
+        duration,
+    )
+}

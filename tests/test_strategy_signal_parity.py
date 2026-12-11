@@ -60,16 +60,16 @@ def replay():
 
 class StrategySignalParity(unittest.TestCase):
     def test_frozen_candle_replay(self):
-        from app import strategy_rules
-        if not strategy_rules._native_signal:
-            self.skipTest('native strategy disabled')
+        reference = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not reference:
+            self.skipTest('requires frozen V1 strategy rules')
         root = Path(__file__).resolve().parents[1]
         def run(directory, use_rust):
             env = dict(os.environ, NAS_MARKET_RUST_STRATEGIES=str(use_rust),
                        MARKET_DATA_PROVIDER='disabled', BROKER_PROVIDER='disabled',
                        PYTHONPATH=os.pathsep.join((str(directory), os.getenv('PYTHONPATH',''))))
             return subprocess.check_output([sys.executable, str(Path(__file__).resolve())], cwd=directory, env=env)
-        old = json.loads(run(os.getenv('NAS_MARKET_V1_REFERENCE',root),0))
+        old = json.loads(run(reference,0))
         new = json.loads(run(root,1))
         self.assertEqual(old.keys(),new.keys())
         for key in old:

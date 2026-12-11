@@ -6,6 +6,7 @@ import time
 import urllib.error
 import urllib.request
 from fastapi import HTTPException, Request
+from nasmarket_scan_native import strategy_poll_signal, strategy_poll_receipt
 from .strategy_rules import validate_strategy, PERIOD_SECONDS
 from .strategy_store import StrategyStore
 
@@ -97,35 +98,12 @@ def register_strategy_api(app,root,sessions,rpc):
             sid=item_value['id'];cfg=item_value['config']
             try:
                 result=await market_evaluate(cfg,True)
-                current=store.get(sid)
-                if not current['enabled'] or current['revision']!=item_value['revision']:continue
-                if result.get('stale'):
-                    if current['status']!='行情过期，暂停信号执行':store.event(sid,'STALE','行情过期，暂停信号执行')
+                pending = strategy_poll_signal(store, sessions, item_value, result, PERIOD_SECONDS, time.time)
+                if pending is None:
                     continue
-                stamp=result['bar_time']
-                missed=stamp-current['last_bar']>PERIOD_SECONDS[cfg['period']]*1.5 or time.time()-result['bar_end']>90
-                if not store.claim(sid,stamp,missed,current['revision']):continue
-                if missed:continue
-                side='BUY' if result['buy'] else 'SELL' if result['sell'] else None
-                if result['buy'] and result['sell']:
-                    store.event(sid,'CONFLICT','买卖条件同时满足，本根不执行',result);continue
-                if side is None:
-                    store.event(sid,'CHECK','已检查收线 · 条件未满足',result);continue
-                store.event(sid,'SIGNAL',('买入' if side=='BUY' else '卖出')+'条件满足',result)
-                arm_value=store.arms.get(sid)
-                if not arm_value:continue
-                owner_session=sessions.valid(arm_value['owner'],time.time())
-                if not owner_session or arm_value['expires']<=time.time():
-                    store.disarm(sid);continue
-                if arm_value['executions']>=cfg['execution']['max_executions']:
-                    store.disarm(sid);continue
-                # Claiming the candle happened durably before any broker operation.
-                operation=await rpc('strategy_execute',arm_value['owner'],cfg,side,result,arm_value)
-                arm_value['executions']+=1
-                store.event(sid,'ORDER','订单'+{'ACCEPTED':'接口已受理','REJECTED':'已拒绝','UNKNOWN':'结果待核对','SENDING':'发送中'}.get(operation['state'],operation['state']),
-                            {'operation_id':operation['id'],'state':operation['state'],'bar_time':stamp})
-                if operation['state']!='ACCEPTED' or arm_value['executions']>=cfg['execution']['max_executions']:
-                    store.revoke(sid)
+                side, arm_value, stamp = pending
+                operation = await rpc('strategy_execute', arm_value['owner'], cfg, side, result, arm_value)
+                strategy_poll_receipt(store, sid, cfg, arm_value, stamp, operation)
             except asyncio.CancelledError:raise
             except (ValueError,HTTPException) as exc:
                 message=str(exc.detail if isinstance(exc,HTTPException) else exc)

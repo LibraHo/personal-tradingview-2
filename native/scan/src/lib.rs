@@ -65,6 +65,8 @@ mod scoped_api;
 mod settings;
 mod sixpulse;
 mod strategy;
+mod strategy_config;
+mod strategy_monitor;
 mod strategy_order;
 mod strategy_store;
 mod symbol_search;
@@ -613,6 +615,19 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(archive_sync::archive_account, module)?)?;
     module.add_function(wrap_pyfunction!(archive_sync::archive_accounts, module)?)?;
     module.add_function(wrap_pyfunction!(archive_sync::archive_once, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        strategy_monitor::strategy_poll_signal,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        strategy_monitor::strategy_poll_receipt,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        strategy_config::validate_strategy,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(strategy::strategy_evaluate, module)?)?;
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;
