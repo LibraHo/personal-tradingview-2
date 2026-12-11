@@ -17,3 +17,4 @@ native/indicators/target/
 native/browser/target/
 app/static/
 native/launcher/target/
+native/opend/target/

@@ -1,9 +1,19 @@
 """Current chip summary in Qot_StockScreen (3252), fetched one page at a time."""
 import math
+import os
 import re
 import threading
 import time
 from collections import OrderedDict, deque
+
+
+_native_request = _native_page = _native_cache = None
+if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
+    try:
+        from nasmarket_scan_native import (stock_screen_request as _native_request, stock_screen_page as _native_page,
+                                           StockScreenCache as _native_cache)
+    except ImportError:
+        pass
 
 
 # Property identifiers from moomoo.quote.stock_screen_const.
@@ -40,6 +50,8 @@ def stock_symbol(market, code):
 
 
 def chip_page(response, market):
+    if _native_page is not None and hasattr(response, 'SerializePartialToString'):
+        return _native_page(response.SerializePartialToString(), market)
     if response.retType:
         return -1, response.retMsg, None
     if not response.HasField('s2c') or not response.s2c.HasField('allCount') or response.s2c.allCount < 0:
@@ -71,8 +83,11 @@ def request_page(ctx, market, offset, limit):
     from moomoo.quote.quote_query import ProtoId, pack_pb_req
 
     def pack(conn_id):
-        req = Request()
-        fill_request(req, market, offset, limit)
+        if _native_request is not None:
+            req = Request.FromString(_native_request(market, offset, limit))
+        else:
+            req = Request()
+            fill_request(req, market, offset, limit)
         return pack_pb_req(req, ProtoId.Qot_StockScreen, conn_id)
 
     # Use the same synchronized protocol transport as get_stock_screen, retaining
@@ -87,8 +102,10 @@ def request_page(ctx, market, offset, limit):
 class ChipPages:
     def __init__(self):
         self.lock = threading.Lock()
-        self.cache = OrderedDict()
-        self.requests = deque()
+        self.native = _native_cache() if _native_cache is not None else None
+        if self.native is None:
+            self.cache = OrderedDict()
+            self.requests = deque()
 
     def get(self, market, offset, limit, fetch):
         if market not in MARKET or type(offset) is not int or not 0 <= offset <= 2**31 - 1:
@@ -97,6 +114,8 @@ class ChipPages:
             raise ValueError('筹码单页证券数须在 1 至 200 之间')
         key = (market, offset, limit)
         with self.lock:
+            if self.native is not None:
+                return self.native.get(market, offset, limit, time.monotonic, fetch)
             now = time.monotonic()
             cached = self.cache.get(key)
             if cached and now - cached[0] < 60:
