@@ -1,10 +1,11 @@
+import {installCrosshairPosition,type CursorEngine} from './crosshairPosition';
 import {installSlotUpdates,type TimeSlotEngine} from './timeSlotUpdates';
 import {installTimeCoordinates} from './timeCoordinates';
 import type {IChartApi,Time} from 'lightweight-charts';
 import {registerTimeline} from './chartViewport';
 
 type TimePoint<T>={time:T;originalTime:Time};
-type IndexEngine=Parameters<typeof installTimeCoordinates>[1] & TimeSlotEngine & {
+type IndexEngine=CursorEngine & Parameters<typeof installTimeCoordinates>[1] & TimeSlotEngine & {
  memory:WebAssembly.Memory;
  timeline_resize(size:number):number;
  timeline_find(key:number,nearest:boolean):number;
@@ -21,6 +22,7 @@ export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,key
  if(typeof update!=='function'||typeof host[fields.find]!=='function')throw Error('Unsupported chart timeline host');
  const engine=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as IndexEngine;
  installTimeCoordinates(host,engine,dev);
+ installCrosshairPosition(chart,engine,dev);
  let points:TimePoint<T>[]=[];
  function fill(next:TimePoint<T>[],start:number){
   const ptr=engine.timeline_resize(next.length);

@@ -81,6 +81,48 @@ function checkMarketCalendar(module){
  return cases;
 }
 
+function checkCrosshairPosition(charts){
+ const dev='_private__timeScale' in charts[0].timeScale();
+ const f=dev?{model:'_private__model',cross:'_internal_crosshairSource',index:'_internal_appliedIndex',x:'_internal_appliedX',y:'_internal_appliedY',
+  price:'_private__price',visible:'_internal_visible',ox:'_internal_originCoordX',oy:'_internal_originCoordY',save:'_internal_saveOriginCoord',erase:'_internal_clearOriginCoord',
+  move:'_internal_setPosition',clear:'_internal_clearPosition',snap:'_internal_snapToVisibleSeriesIfNeeded',notify:'_internal_updateAllViews',pane:'_internal_pane',opts:'_private__options',
+  scale:'_internal_defaultPriceScale',first:'_internal_firstValue',empty:'_internal_isEmpty',priceY:'_internal_priceToCoordinate',time:'_internal_timeScale',toX:'_internal_indexToCoordinate',
+  visibleSeries:'_internal_visibleSerieses',bars:'_internal_bars',search:'_internal_search',row:'_internal_index'}:
+  {model:'sn',cross:'Vd',index:'Bt',x:'ni',y:'si',price:'fn',visible:'It',ox:'Bn',oy:'En',save:'In',erase:'Vn',move:'An',clear:'zn',snap:'Fn',notify:'Nn',pane:'Kn',
+  opts:'yn',scale:'kn',first:'Lt',empty:'Zi',priceY:'Nt',time:'Et',toX:'jt',visibleSeries:'Wn',bars:'Un',search:'Hn',row:'$n'};
+ const run=chart=>{
+  const model=chart.timeScale()[f.model],cursor=model[f.cross](),time=model[f.time](),log=[],trace=[];
+  const notify=cursor[f.notify],project=time[f.toX],sources=model[f.visibleSeries],snapOption=cursor[f.opts].doNotSnapToHiddenSeriesIndices;
+  let nonlinear=false;
+  const panes=[false,true,null,0,21].map((v,i)=>({[f.scale]:()=>({[f.empty]:()=>v===true,[f.first]:()=>v===null?null:10,
+    [f.priceY]:(price,anchor)=>{log.push(['y',i,price,anchor,cursor[f.index]()]);return price*2-anchor}})}));
+  const stamp=n=>typeof n==='number'&&!Number.isFinite(n)?String(n):Object.is(n,-0)?'-0':n;
+  const snapshot=()=>[cursor[f.index](),cursor[f.x](),cursor[f.y](),cursor[f.price],cursor[f.visible](),cursor[f.ox](),cursor[f.oy](),panes.indexOf(cursor[f.pane]())].map(stamp);
+  try{
+   cursor[f.notify]=()=>log.push('views');
+   time[f.toX]=i=>{log.push(['x',i,cursor[f.index]()]);return nonlinear?NaN:i*7.25};
+   cursor[f.clear]();cursor[f.save](123.5,-0);trace.push(snapshot());
+   for(const [i,price,pane] of [[1,11,0],[1,11,0],[1,11,4],[1,0,1],[NaN,7,1],[-1,NaN,2],[3,44,3],[-0,-0,0]]){
+    log.length=0;cursor[f.move](i,price,panes[pane]);trace.push([snapshot(),log.slice()]);
+   }
+   cursor[f.erase]();trace.push(snapshot());cursor[f.clear]();trace.push(snapshot());
+   for(const enabled of [true,false])for(const pairs of [[],[[null,null]],[[2,null],[4,8]],[[null,8],[null,9]],[[2,6],[3,7]],[[2,6],[4,8]],[[4,4],[null,8]]]){
+    cursor[f.opts].doNotSnapToHiddenSeriesIndices=enabled;
+    model[f.visibleSeries]=()=>pairs.map(([left,right],n)=>({[f.bars]:()=>({[f.search]:(i,dir)=>{
+     log.push([n,i,dir]);const candidate=dir<0?left:right;return candidate===null?null:{[f.row]:candidate};
+    }})}));
+    for(const t of [2,4,5,5.5,10])for(nonlinear of [false,true]){
+     log.length=0;trace.push([stamp(cursor[f.snap](t)),log.slice()]);
+    }
+   }
+   return trace;
+  }finally{cursor[f.notify]=notify;time[f.toX]=project;model[f.visibleSeries]=sources;cursor[f.opts].doNotSnapToHiddenSeriesIndices=snapOption;cursor[f.clear]();}
+ };
+ const [old,next]=charts.map(run);
+ for(let i=0;i<old.length;i++)if(JSON.stringify(old[i])!==JSON.stringify(next[i]))throw Error('crosshair state '+i+' '+JSON.stringify([old[i],next[i]]));
+ return old.length;
+}
+
 function checkSeriesRanges(charts){
  const series=charts.map(chart=>chart.addSeries(CandlestickSeries));
  const support=charts.map(chart=>chart.addSeries(LineSeries,{},1));
@@ -610,7 +652,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
+  return steps.length+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

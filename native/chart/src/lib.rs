@@ -199,6 +199,7 @@ mod signal_labels;
 
 mod links;
 
+mod cursor;
 mod magnet;
 mod pane_lines;
 mod price_axis_paint;
