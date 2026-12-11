@@ -7,13 +7,33 @@ import {
 type Options = CustomSeriesOptions & CandlestickStyleOptions;
 type Input = CandlestickData<Time>;
 type Engine = {
-  linear_prices(from:number,to:number,fromY:number,toY:number):void;
+  linear_prices(from:number,to:number,fromY:number,toY:number):number;
+  log_prices(from:number,to:number,fromY:number,toY:number,zeroY:number,oneY:number,hundredY:number):number;
   host_prices():void;
   bar_x(width:number,spacing:number,right:number,index:number):number;
   begin_candles(spacing:number, ratio:number):void;
   projected_candle(x:number,open:number,high:number,low:number,close:number,
     verticalRatio:number,wicks:boolean,borders:boolean):void;
 };
+
+/** Relative and indexed modes are affine in raw price for each series.
+ * Sample two visible prices so the pane's current base value, including a
+ * negative base or a sparse overlay's own base, is already accounted for. */
+export function configurePriceProjection(engine:Pick<Engine,'linear_prices'|'log_prices'|'host_prices'>,
+  mode:number,from:number,to:number,priceToY:(price:number)=>number|null) {
+  if (from<to) {
+    const low=priceToY(from),high=priceToY(to);
+    if(low!==null && high!==null) {
+      if(mode===0 || mode===2 || mode===3)return Boolean(engine.linear_prices(from,to,low,high));
+      if(mode!==1){engine.host_prices();return false}
+      const zero=priceToY(0),one=priceToY(1),hundred=priceToY(100);
+      if(zero!==null && one!==null && hundred!==null)
+        return Boolean(engine.log_prices(from,to,low,high,zero,one,hundred));
+    }
+  }
+  engine.host_prices();
+  return false;
+}
 
 /** Lightweight Charts still hosts the axes, attached primitives and chart panes.
  * The custom series receives its public projected coordinates for the visible bars. */
@@ -42,16 +62,24 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
         try {
           engine.begin_candles(data.barSpacing*data.conflationFactor,horizontalPixelRatio);
           const prices=series.priceScale();
-          const limits=prices.options().mode===0 ? prices.getVisibleRange() : null;
-          const fromY=limits ? priceToY(limits.from) : null, toY=limits ? priceToY(limits.to) : null;
-          const linear=limits!==null && limits.to>limits.from && fromY!==null && toY!==null;
-          if(linear)engine.linear_prices(limits.from,limits.to,fromY,toY);
-          else engine.host_prices();
+          const mode=prices.options().mode;
+          const limits=mode===0?prices.getVisibleRange():null;
+          let from=limits?.from??Infinity, to=limits?.to??-Infinity;
+          if(!limits){
+            for(let i=range.from;i<range.to;i++){
+              const bar=data.bars[i].originalData;
+              from=Math.min(from,bar.low);
+              to=Math.max(to,bar.high);
+            }
+            // A flat candle still needs a nonzero reference interval.
+            if(from===to && Number.isFinite(from))to=from+Math.max(Math.abs(from)*.01,.000001);
+          }
+          const native=configurePriceProjection(engine,mode,from,to,priceToY);
           for (let i=range.from;i<range.to;i++) {
             const {time:index,barColor,originalData:bar}=data.bars[i];
             const x=engine.bar_x(width,data.barSpacing,logical.to,index);
-            const open=linear?bar.open:priceToY(bar.open), high=linear?bar.high:priceToY(bar.high);
-            const low=linear?bar.low:priceToY(bar.low), close=linear?bar.close:priceToY(bar.close);
+            const open=native?bar.open:priceToY(bar.open), high=native?bar.high:priceToY(bar.high);
+            const low=native?bar.low:priceToY(bar.low), close=native?bar.close:priceToY(bar.close);
             if (open===null || high===null || low===null || close===null) continue;
             const up=bar.close>=bar.open;
             wick=bar.wickColor ?? (up?options.wickUpColor:options.wickDownColor);

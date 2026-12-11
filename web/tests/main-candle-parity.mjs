@@ -1,5 +1,5 @@
 import {createChart,CandlestickSeries} from 'lightweight-charts';
-import {addMainCandles} from '../src/mainCandleSeries';
+import {addMainCandles,configurePriceProjection} from '../src/mainCandleSeries';
 import {bindViewportDrag,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
 import {loadEngine} from '../src/rustCandleChart';
 
@@ -147,6 +147,35 @@ export async function compareCharts() {
       await check(step+' append',next);
       series.forEach(s=>s.update({...next,close:next.open+0.125}));
       await check(step+' correction',next);
+    }
+    const kernel=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports;
+    for(const [sample,base,amplitude] of [['small positive',2e-7,1e-8],['negative',-15,1],['cross zero',0,1e-5]]){
+      const rows=Array.from({length:64},(_,i)=>{
+        const open=base+amplitude*Math.cos(i/7),close=open+amplitude*.2*(i%3-1);
+        return {time:1704067200+i*300,open,close,high:Math.max(open,close)+amplitude*.18,
+                low:Math.min(open,close)-amplitude*.24,color:close>=open?'#45caa6':'#ed6b7d'};
+      });
+      times=rows.map(r=>r.time);
+      charts.forEach(c=>c.priceScale('right').applyOptions({mode:0,autoScale:true}));
+      for(const s of series){
+        s.applyOptions({priceFormat:{type:'price',minMove:1e-10,precision:10}});
+        s.setData(rows);
+      }
+      for(const mode of [1,2,3]){
+        charts.forEach(c=>c.priceScale('right').applyOptions({mode,autoScale:true}));
+        for(const [from,to] of [[0,60],[15,45]]){
+          charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from,to}));
+          await check(sample+' mode '+mode+' from '+from,rows[30]);
+          const visible=rows.slice(from,to+1);
+          const lo=Math.min(...visible.map(r=>r.low)), hi=Math.max(...visible.map(r=>r.high));
+          const project=p=>series[0].priceToCoordinate(p);
+          if(!configurePriceProjection(kernel,mode,lo,hi,project))throw Error(sample+' unexpectedly delegated to host');
+          for(const row of visible)for(const p of [row.open,row.high,row.low,row.close]){
+            const difference=Math.abs(project(p)-kernel.price_y(p));
+            if(!(difference<1e-7))throw Error(sample+' coordinate error '+difference+' at '+p);
+          }
+        }
+      }
     }
     return comparisons;
   } finally {unbindDrag();unbind();charts.forEach(c=>c.remove())}

@@ -35,3 +35,22 @@ engine.fit();
 assert.ok(draw()[0][4] > compressed);
 assert.deepEqual(draw(),full);
 console.log('Rust/WASM candle geometry, timestamps, drag, zoom and fit passed');
+
+// The public scale API exposes coordinates rather than the log offset selected
+// for a pane. Check each offset used by the V1 autoscaler in both directions.
+for(let digits=4;digits<=19;digits++){
+  const log=p=>Math.abs(p)<1e-15?0:Math.sign(p)*(Math.log10(Math.abs(p)+1/(10**digits))+digits);
+  for(const height of [-12.5,23]){
+    const y=p=>197+height*log(p);
+    assert.equal(engine.log_prices(-2,3,y(-2),y(3),y(0),y(1),y(100)),1);
+    for(const price of [-2,-1e-11,-1e-16,0,1e-16,1e-13,.01,1,3]){
+      assert.ok(Math.abs(engine.price_y(price)-y(price))<1e-10);
+    }
+  }
+}
+assert.equal(engine.log_prices(-2,3,200,10,5,5,5),0);
+assert.equal(engine.price_y(7),7);
+assert.equal(engine.linear_prices(1,1,20,20),0);
+assert.equal(engine.linear_prices(0,100,20,Infinity),0);
+assert.equal(engine.linear_prices(0,100,20,220),1);
+assert.equal(engine.price_y(50),120);

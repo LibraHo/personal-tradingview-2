@@ -43,27 +43,101 @@ pub extern "C" fn begin_candles(spacing: f64, ratio: f64) {
 }
 
 #[derive(Clone, Copy)]
+struct LogScale {
+    digits: f64,
+    offset: f64,
+}
+
+impl LogScale {
+    fn new(digits: i32) -> Self {
+        Self {
+            digits: f64::from(digits),
+            offset: 1.0 / 10_f64.powi(digits),
+        }
+    }
+
+    fn value(self, price: f64) -> f64 {
+        if price.abs() < 1e-15 {
+            return 0.0;
+        }
+        ((price.abs() + self.offset).log10() + self.digits).copysign(price)
+    }
+
+    // The host chooses one of 16 offsets from the shared axis range, which
+    // may include indicators. Its public range rounds log endpoints to ticks.
+    // Probe three fixed prices: their distance ratio cancels viewport scale,
+    // inversion and margins. Reject an unrecognisable or degenerate axis.
+    fn from_axis(zero_y: f64, one_y: f64, hundred_y: f64) -> Option<Self> {
+        let ratio = (hundred_y - zero_y) / (one_y - zero_y);
+        (4..=19)
+            .map(Self::new)
+            .find(|log| (log.value(100.0) / log.value(1.0) - ratio).abs() < 1e-8)
+    }
+}
+
+#[derive(Clone, Copy)]
 struct PriceProjection {
     from: f64,
     span: f64,
     from_y: f64,
     height: f64,
+    log: Option<LogScale>,
 }
 
 thread_local! { static PRICE: Cell<Option<PriceProjection>> = const { Cell::new(None) }; }
 
-#[no_mangle]
-pub extern "C" fn linear_prices(from: f64, to: f64, from_y: f64, to_y: f64) {
-    PRICE.set(Some(PriceProjection {
-        from,
-        span: to - from,
+fn configure(from: f64, to: f64, from_y: f64, to_y: f64, log: Option<LogScale>) -> bool {
+    let value = |p| log.map_or(p, |l| l.value(p));
+    let from_value = value(from);
+    let span = value(to) - from_value;
+    let height = to_y - from_y;
+    let valid = span.is_finite() && span > 0.0 && height.is_finite() && height != 0.0;
+    PRICE.set(valid.then_some(PriceProjection {
+        from: from_value,
+        span,
         from_y,
-        height: to_y - from_y,
+        height,
+        log,
     }));
+    valid
 }
+
+#[no_mangle]
+pub extern "C" fn linear_prices(from: f64, to: f64, from_y: f64, to_y: f64) -> bool {
+    configure(from, to, from_y, to_y, None)
+}
+
+#[no_mangle]
+pub extern "C" fn log_prices(
+    from: f64,
+    to: f64,
+    from_y: f64,
+    to_y: f64,
+    zero_y: f64,
+    one_y: f64,
+    hundred_y: f64,
+) -> bool {
+    if let Some(log) = LogScale::from_axis(zero_y, one_y, hundred_y) {
+        return configure(from, to, from_y, to_y, Some(log));
+    }
+    host_prices();
+    false
+}
+
 #[no_mangle]
 pub extern "C" fn host_prices() {
     PRICE.set(None);
+}
+
+#[no_mangle]
+pub extern "C" fn price_y(price: f64) -> f64 {
+    match PRICE.get() {
+        Some(p) => {
+            let value = p.log.map_or(price, |l| l.value(price));
+            p.from_y + p.height * (value - p.from) / p.span
+        }
+        None => price,
+    }
 }
 
 fn paint(color: u32, x: f64, y: f64, w: f64, h: f64) {
@@ -90,11 +164,7 @@ pub extern "C" fn projected_candle(
     borders: bool,
 ) {
     let mut f = FRAME.get();
-    let project = |price| match PRICE.get() {
-        Some(p) => p.from_y + p.height * (price - p.from) / p.span,
-        None => price,
-    };
-    let (open, high, low, close) = (project(open), project(high), project(low), project(close));
+    let (open, high, low, close) = (price_y(open), price_y(high), price_y(low), price_y(close));
     let pixel = |v: f64| (v * vertical + 0.5).floor();
     let x = (x * f.ratio + 0.5).floor();
     let top = pixel(open.min(close));
