@@ -5,7 +5,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import opend_order_flow
+from . import opend_accounts, opend_order_flow
 from .broker_provider import ArchiveError, BrokerRejected, BrokerUncertain, TradeError, STOCK_SYMBOL, OPTION_SYMBOL, SYMBOL
 from .ledger import OPTION, SYMBOL as LEDGER_SYMBOL
 
@@ -65,7 +65,10 @@ class OpenDBroker:
         return records(data)
 
     def accounts(self):
-        rows = self.unpack(self.ensure().get_acc_list())
+        ctx = self.ensure()
+        if opend_accounts.supported(ctx):
+            return opend_accounts.accounts(ctx)
+        rows = self.unpack(ctx.get_acc_list())
         return [r for r in rows if 'US' in str(r.get('trdmarket_auth', ''))
                 and r.get('trd_env') in {'REAL', 'SIMULATE'} and r.get('sim_acc_type') != 'FUTURES']
 
