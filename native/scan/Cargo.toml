@@ -13,6 +13,7 @@ nas-market-opend = { path = "../opend" }
 nas-market-storage = { path = "../storage" }
 nas-market-settings = { path = "../settings" }
 nas-market-indicators = { path = "../indicators" }
+libc = "0.2"
 pyo3 = { version = "=0.25.1", features = ["extension-module"] }
 nas-market-history = { path = "../history", features = ["sqlite-extension"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

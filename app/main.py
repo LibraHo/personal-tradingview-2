@@ -9,7 +9,6 @@ import math
 import os
 import re
 import sqlite3
-import subprocess
 import sys
 import time
 from contextlib import asynccontextmanager, contextmanager, nullcontext
@@ -29,6 +28,7 @@ from pydantic import BaseModel, Field
 from .market_data import (CAPABILITIES, MarketRoutes, DisabledFeed, RoutedStreams, QuotePermissionError, market_of)
 from .broker_provider import broker_config
 from .indicators import calculate, check_inputs
+from nasmarket_scan_native import indicator_worker
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
 from . import drawing_api, native_cache, scan_calendar
@@ -318,25 +318,9 @@ def run_python_indicator(code, bars, inputs=None):
     payload = {'code': code, 'inputs': validate_inputs(inputs if inputs is not None else {}), 'bars': [{field: bar[field] for field in
         ('time', 'open', 'high', 'low', 'close', 'volume', 'session', 'trade_date')} for bar in bars]}
     worker = Path(__file__).with_name('python_indicator_worker.py')
-    def limit_resources():
-        import resource
-        memory = 128 * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-        resource.setrlimit(resource.RLIMIT_CPU, (2, 2))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    result = indicator_worker(sys.executable, worker, json.dumps(payload).encode('ascii'))
     try:
-        result = subprocess.run(
-            [sys.executable, '-I', '-S', str(worker)], input=json.dumps(payload),
-            text=True, capture_output=True, timeout=3,
-            env={'PYTHONIOENCODING': 'utf-8'}, cwd='/',
-            preexec_fn=limit_resources if os.name == 'posix' else None,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError('Python 指标运行超时（3 秒）') from exc
-    if result.returncode != 0:
-        raise ValueError('Python 指标进程异常或达到资源限制')
-    try:
-        data = json.loads(result.stdout)
+        data = json.loads(result.decode('utf-8'))
     except json.JSONDecodeError as exc:
         raise ValueError('Python 指标未返回有效结果') from exc
     if 'error' in data:

@@ -330,6 +330,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "libc",
  "nas-market-history",
  "nas-market-indicators",
  "nas-market-opend",

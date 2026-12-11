@@ -18,6 +18,7 @@ mod history_lifecycle;
 mod history_projection;
 mod history_write;
 mod hour_bars;
+mod indicator_worker;
 mod job_store;
 mod limit_ladder;
 mod limit_pool;
@@ -381,6 +382,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_windows, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_slot, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_fixed, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        indicator_worker::indicator_worker,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_execution_plan, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_scope_snapshot, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_scope_summary, module)?)?;
