@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from html import escape
 from inspect import signature
 import json
 import math
@@ -28,7 +27,7 @@ from pydantic import BaseModel, Field
 from .market_data import (CAPABILITIES, MarketRoutes, DisabledFeed, RoutedStreams, QuotePermissionError, market_of)
 from .broker_provider import broker_config
 from .indicators import calculate, check_inputs
-from nasmarket_scan_native import indicator_worker
+from nasmarket_scan_native import indicator_worker, market_access, public_entry_html
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
 from . import drawing_api, native_cache, scan_calendar
@@ -542,16 +541,14 @@ app = FastAPI(title='NAS Market', lifespan=lifespan)
 
 @app.middleware('http')
 async def auth(request: Request, call_next):
-    if (request.url.path.startswith(('/api/scanner/', '/api/review/', '/api/market-analysis/')) or request.url.path=='/api/settings/theme') and request.method not in ('GET','HEAD','OPTIONS'):
-        origin=request.headers.get('origin')
-        fetch_site=request.headers.get('sec-fetch-site')
-        different_origin=origin and origin!=str(request.base_url).rstrip('/')
-        # Browser metadata describes the public origin even when a proxy rewrites the URL.
-        if fetch_site=='cross-site' or (different_origin and fetch_site!='same-origin'):
-            from fastapi.responses import JSONResponse
-            return JSONResponse({'detail':'请从 NAS Market 页面发起操作'},status_code=403)
-    if request.url.path.startswith('/api/drawings/'):
-        from fastapi.responses import JSONResponse
+    header = os.getenv('TRUSTED_USER_HEADER', '')
+    code, detail, drawing = market_access(
+        request.method, request.url.path, request.headers.get('origin', ''), str(request.base_url).rstrip('/'),
+        request.headers.get('sec-fetch-site', ''), not header or bool(request.headers.get(header)),
+    )
+    if code != 200:
+        return JSONResponse({'detail': detail}, status_code=code)
+    if drawing:
         try:
             drawing_api.authenticate(request)
         except HTTPException as exc:
@@ -559,15 +556,9 @@ async def auth(request: Request, call_next):
         try:
             length = int(request.headers.get('content-length', '0'))
         except ValueError:
-            from fastapi.responses import JSONResponse
             return JSONResponse({'detail': '请求长度无效'}, status_code=400)
         if length > 32768:
-            from fastapi.responses import JSONResponse
             return JSONResponse({'detail': '请求过大'}, status_code=413)
-    header = os.getenv('TRUSTED_USER_HEADER', '')
-    if header and not request.headers.get(header) and not request.url.path.startswith(('/api/drawings/', '/api/v1/')):
-        from fastapi.responses import JSONResponse
-        return JSONResponse({'detail': '登录后访问'}, status_code=401)
     return await call_next(request)
 
 
@@ -1287,7 +1278,5 @@ def frontend(path: str):
     if not STATIC.exists():
         raise HTTPException(404, '前端尚未构建')
     html = (STATIC / 'index.html').read_text(encoding='utf-8')
-    entry = ('<html data-market-entry="public" '
-             f'data-lan-origin="{escape(https_origin("TRADING_URL"))}" '
-             f'data-public-origin="{escape(https_origin("PUBLIC_TRADING_URL"))}" ')
-    return HTMLResponse(html.replace('<html ', entry, 1), headers={'Cache-Control':'no-store, max-age=0'})
+    entry = public_entry_html(html, https_origin('TRADING_URL'), https_origin('PUBLIC_TRADING_URL'))
+    return HTMLResponse(entry, headers={'Cache-Control':'no-store, max-age=0'})

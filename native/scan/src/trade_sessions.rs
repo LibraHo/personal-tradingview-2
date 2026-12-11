@@ -2,6 +2,49 @@
 use nas_market_trading::gateway::{self, Access, Request, Sessions};
 use pyo3::{prelude::*, types::PyDict};
 
+use nas_market_trading::market_gateway;
+
+#[pyfunction]
+pub fn market_access(
+    method: &str,
+    path: &str,
+    origin: &str,
+    base: &str,
+    site: &str,
+    trusted: bool,
+) -> (u16, &'static str, bool) {
+    use market_gateway::Access::*;
+    match market_gateway::authorize(method, path, origin, base, site, trusted) {
+        Allow => (200, "", false),
+        Drawing => (200, "", true),
+        Denied(code, detail) => (code, detail, false),
+    }
+}
+
+#[pyfunction]
+pub fn drawing_token(
+    py: Python<'_>,
+    configured: String,
+    path: std::path::PathBuf,
+) -> std::io::Result<String> {
+    py.allow_threads(|| market_gateway::drawing_token(&configured, &path))
+}
+
+#[pyfunction]
+pub fn drawing_bearer(header: &str, token: &str) -> PyResult<bool> {
+    if !token.is_empty() && (!header.is_ascii() || !token.is_ascii()) {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "comparing strings with non-ASCII characters is not supported",
+        ));
+    }
+    Ok(market_gateway::bearer_matches(header, token))
+}
+
+#[pyfunction]
+pub fn public_entry_html(html: &str, lan: &str, public: &str) -> String {
+    market_gateway::public_html(html, lan, public)
+}
+
 #[pyfunction]
 pub fn trading_owner(cookie: &str) -> String {
     gateway::owner(cookie)

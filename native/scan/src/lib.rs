@@ -506,6 +506,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(protection::protection_tick, module)?)?;
     module.add_function(wrap_pyfunction!(strategy_order::execute_strategy, module)?)?;
     module.add_function(wrap_pyfunction!(trading_presets::trade_presets, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_sessions::market_access, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_sessions::drawing_token, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_sessions::drawing_bearer, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_sessions::public_entry_html, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_forward, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_review_day, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_history, module)?)?;

@@ -3,6 +3,7 @@ pub mod chart_proxy;
 pub mod gateway;
 #[cfg(unix)]
 pub mod login_socket;
+pub mod market_gateway;
 pub mod order;
 pub mod scopes;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};

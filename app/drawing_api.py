@@ -1,15 +1,14 @@
 """Scoped chart-object API. No broker or trading dependencies."""
 import copy
-import hmac
 import json
 import math
 import os
 import re
-import secrets
 import sqlite3
 import uuid
 from pathlib import Path
 
+from nasmarket_scan_native import drawing_bearer, drawing_token as _drawing_token
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -38,25 +37,12 @@ def token_file():
 
 
 def drawing_token():
-    configured = os.getenv('DRAWING_API_TOKEN', '')
-    if configured:
-        return configured if len(configured) >= 32 else ''
-    path = token_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        pass
-    else:
-        with os.fdopen(fd, 'w') as handle:
-            handle.write(secrets.token_urlsafe(40))
-    value = path.read_text().strip()
-    return value if len(value) >= 32 else ''
+    return _drawing_token(os.getenv('DRAWING_API_TOKEN', ''), token_file())
 
 
 def authenticate(request: Request):
     expected = drawing_token()
-    if not expected or not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + expected):
+    if not drawing_bearer(request.headers.get('authorization', ''), expected):
         raise HTTPException(401, '需要有效的画线 API Token')
 
 
