@@ -21,6 +21,7 @@ pub fn opend_orders_request(
                 environment,
                 account,
                 market,
+                japan_type: None,
             },
             refresh,
         ),

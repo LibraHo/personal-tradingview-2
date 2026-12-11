@@ -18,6 +18,7 @@ pub fn opend_positions_request(
             environment,
             account,
             market,
+            japan_type: None,
         }),
     )
 }

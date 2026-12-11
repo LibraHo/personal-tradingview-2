@@ -22,7 +22,7 @@ def replay():
     from moomoo.common import utils
     from moomoo.common.constant import ProtoId
     from moomoo.common.pb import (Trd_GetAccList_pb2 as accounts, Trd_GetPositionList_pb2 as positions,
-                                  Trd_GetFunds_pb2 as funds, Trd_GetOrderList_pb2 as orders)
+                                  Trd_GetFunds_pb2 as funds, Trd_GetOrderList_pb2 as orders, Trd_GetMaxTrdQtys_pb2 as capacity)
 
     reference = OpenDBroker
     if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
@@ -93,6 +93,13 @@ def replay():
             leg.positionID=2**64-1
             leg.predSide=1
     order_book.s2c.orderList.add()
+    power = capacity.Response(retType=0)
+    limits = power.s2c.maxTrdQtys
+    limits.maxCashBuy, limits.maxPositionSell = 12.5, -0.0
+    limits.maxBuyBack, limits.maxCashAndMarginBuy = float('nan'), float('inf')
+    limits.maxSellShort, limits.session = 0.75, 4
+    limits.shortRequiredIM, limits.longRequiredIM = -0.25, 98.125
+
     class Context(OpenSecTradeContext):
         def __init__(self, native, account_reply, position_reply):
             self._OpenTradeContextBase__security_firm = 'FUTUINC'
@@ -102,7 +109,7 @@ def replay():
             self._OpenTradeContextBase__last_acc_list = []
             self.native = native
             self.replies = {ProtoId.Trd_GetAccList:account_reply, ProtoId.Trd_GetPositionList:position_reply,
-                            ProtoId.Trd_GetFunds:position_reply, ProtoId.Trd_GetOrderList:position_reply}
+                            ProtoId.Trd_GetFunds:position_reply, ProtoId.Trd_GetOrderList:position_reply, ProtoId.Trd_GetMaxTrdQtys:position_reply}
             self.frames = []
 
         def get_sync_conn_id(self): return 12
@@ -110,14 +117,14 @@ def replay():
         def close(self, *args): pass
 
         def _get_sync_query_processor(self, pack, unpack):
-            assert (pack in (opend_accounts._pack, opend_portfolio._pack_positions, opend_portfolio._pack_funds, opend_portfolio._pack_orders)) == self.native
+            assert (pack in (opend_accounts._pack, opend_portfolio._pack_positions, opend_portfolio._pack_funds, opend_portfolio._pack_orders, opend_portfolio._pack_capacity)) == self.native
             def query(**kwargs):
                 status, detail, frame, proto, serial = pack(**kwargs)
                 self.frames.append((proto, serial, frame))
                 return (status, detail, None) if status else unpack(self.replies[proto])
             return query
 
-    def run(native, env, acc, accs, reply, refresh=True):
+    def run(native, env, acc, accs, reply, refresh=True, ticket=None):
         ctx = Context(native, accs, reply)
         broker = (OpenDBroker if native else reference)()
         broker.ctx = ctx
@@ -127,7 +134,15 @@ def replay():
                 supported.return_value = False
             try:
                 fetch = broker.funds if isinstance(reply,funds.Response) else broker.positions
-                result = ('ok', broker.orders(str(acc),env,refresh) if isinstance(reply,orders.Response) else fetch(str(acc), env))
+                if ticket:
+                    symbol,kind,session,order_id=ticket
+                    order={'acc_id':str(acc),'env':env,'code':symbol,'order_type':kind,'session':session,'reference_price':123.75}
+                    data=broker.capacity(order,order_id)
+                elif isinstance(reply,orders.Response):
+                    data=broker.orders(str(acc),env,refresh)
+                else:
+                    data=fetch(str(acc),env)
+                result=('ok',data)
             except BrokerRejected as error:
                 result = ('error', str(error))
         return json.dumps([result,ctx._OpenTradeContextBase__last_acc_list],ensure_ascii=False,allow_nan=False,default=vars), ctx.frames
@@ -155,6 +170,14 @@ def replay():
                                 old,new=run(False,*args),run(True,*args)
                                 assert old==new,(env,acc,wire,encrypted,refresh,old,new)
                                 comparisons+=1
+                        for reply in [power, capacity.Response(retType=0), capacity.Response(retType=-1,retMsg='查询失败')]:
+                            for ticket in [('US.BRK.B','NORMAL','ALL',None),('US.AAPL260101C00200000','MARKET','RTH','00012345678901234567890'),
+                                           ('SH.600000','NORMAL','ETH',''),('INVALID','NORMAL','RTH',None),
+                                           ('US.MSFT','NORMAL','oops',None)]:
+                                args=(env,acc,ledger,reply,True,ticket)
+                                old,new=run(False,*args),run(True,*args)
+                                assert old==new,(env,acc,wire,encrypted,ticket,old,new)
+                                comparisons+=1
     return comparisons
 
 
@@ -170,7 +193,7 @@ class PositionsProtocolTests(unittest.TestCase):
         env = {**os.environ, 'PYTHONPATH':os.pathsep.join(sys.path)}
         proc = subprocess.run([sys.executable,__file__,'replay'], env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode,0,proc.stderr)
-        self.assertIn('520 portfolio replays',proc.stdout)
+        self.assertIn('1120 portfolio replays',proc.stdout)
 
 
 if __name__ == '__main__' and 'replay' in sys.argv:

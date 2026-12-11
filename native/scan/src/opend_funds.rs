@@ -19,6 +19,7 @@ pub fn opend_funds_request(
             environment,
             account,
             market,
+            japan_type: None,
         }),
     )
 }

@@ -9,6 +9,8 @@ pub struct Header {
     pub account: u64,
     #[prost(int32, required, tag = "3")]
     pub market: i32,
+    #[prost(int32, optional, tag = "4")]
+    pub japan_type: Option<i32>,
 }
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct MarketFilter {

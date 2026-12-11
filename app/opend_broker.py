@@ -110,7 +110,10 @@ class OpenDBroker:
             order_market='US', acc_id=int(acc), trd_env=env, refresh_cache=refresh))
 
     def capacity(self, order, order_id=None):
-        rows = self.unpack(self.ensure().acctradinginfo_query(
+        ctx = self.ensure()
+        if opend_accounts.supported(ctx, 'acctradinginfo_query'):
+            return opend_portfolio.capacity(ctx, order, order_id)
+        rows = self.unpack(ctx.acctradinginfo_query(
             order_type=order['order_type'], code=order['code'], price=order['reference_price'],
             acc_id=int(order['acc_id']), trd_env=order['env'], session=order['session'],
             order_id=order_id))

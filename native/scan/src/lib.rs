@@ -44,6 +44,7 @@ mod monitor_clock;
 mod monitor_settings;
 mod notifications;
 mod opend_accounts;
+mod opend_capacity;
 mod opend_chips;
 mod opend_funds;
 mod opend_history;
@@ -412,6 +413,14 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(opend_orders::opend_orders_page, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_capacity::opend_capacity_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_capacity::opend_capacity_page,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(opend_funds::opend_funds_request, module)?)?;
     module.add_function(wrap_pyfunction!(opend_funds::opend_funds_page, module)?)?;
     module.add_function(wrap_pyfunction!(
