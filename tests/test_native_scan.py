@@ -1,5 +1,7 @@
 from contextlib import asynccontextmanager
+import importlib.util
 import math
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -24,6 +26,14 @@ except ImportError:
 
 @unittest.skipUnless(compare_series is not None, 'optional Rust comparison extension')
 class NativeComparisonTests(unittest.TestCase):
+    def frozen(self):
+        root=os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not root:self.skipTest('requires frozen scanner')
+        spec=importlib.util.spec_from_file_location('app._native_scan_reference',Path(root)/'app/scan_engine.py')
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
     def test_macd_full_precision_and_noncanonical_inputs(self):
         from nasmarket_scan_native import macd
         from app import indicator_math
@@ -47,9 +57,10 @@ class NativeComparisonTests(unittest.TestCase):
         # Include every combination of previous and current pairs.
         sequence = [pair for previous in pairs for current in pairs for pair in (previous, current)]
         left, right = map(list, zip(*sequence))
+        legacy=self.frozen()
         for operator in sorted(scan_engine.OPS):
             with self.subTest(operator=operator):
-                expected = [scan_engine.compare(left, right, operator, i) for i in range(len(left))]
+                expected = [legacy.compare(left, right, operator, i) for i in range(len(left))]
                 self.assertEqual(compare_series(left, right, operator), expected)
 
     def test_exact_python_fallback_for_large_integers_and_numeric_subclasses(self):
@@ -69,7 +80,8 @@ class NativeComparisonTests(unittest.TestCase):
     )
     def test_read_only_scan_jobs_return_identical_api_results(self):
         from nasmarket_scan_native import sma, macd
-        from app import main as market
+        from app import main as market, scan_service
+        legacy=self.frozen()
         from scripts.benchmark_scanner import PERIOD, PLAN, fixture
 
         rows, calendar, confirmed_at = fixture(16, 512)
@@ -117,7 +129,7 @@ class NativeComparisonTests(unittest.TestCase):
                     with (
                         patch.object(indicators, '_native_sma', None),
                         patch.object(indicators, 'native_macd', None),
-                        patch.object(scan_engine, '_native_compare', None),
+                        patch.object(scan_service, 'evaluate', legacy.evaluate),
                     ):
                         python_job = run_job(client, endpoint)
                     with (

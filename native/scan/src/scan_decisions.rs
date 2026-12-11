@@ -40,6 +40,7 @@ struct Rule {
     right: Operand,
     needed: isize,
     timeline: Py<RuleTimeline>,
+    clocks: Option<(Py<PyAny>, Py<PyAny>, bool)>,
 }
 
 impl Rule {
@@ -86,6 +87,7 @@ impl ScanRules {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(rule,needed,period,cross_period,rows,left,right,timeline,clocks=None))]
     fn add(
         &mut self,
         rule: &Bound<'_, PyDict>,
@@ -96,6 +98,7 @@ impl ScanRules {
         left: &Bound<'_, PyAny>,
         right: &Bound<'_, PyAny>,
         timeline: Py<RuleTimeline>,
+        clocks: Option<(Py<PyAny>, Py<PyAny>, bool)>,
     ) -> PyResult<()> {
         let spec = rule.as_any();
         self.rules.push(Rule {
@@ -104,6 +107,7 @@ impl ScanRules {
             rows,
             needed,
             timeline,
+            clocks,
             temporal: spec
                 .call_method1("get", ("temporal", "current"))?
                 .extract()?,
@@ -119,17 +123,38 @@ impl ScanRules {
         &self,
         py: Python<'py>,
         idx: usize,
-        cutoff: f64,
+        cutoff: &Bound<'py, PyAny>,
         preview: bool,
         required: bool,
     ) -> PyResult<(bool, bool, Bound<'py, PyList>)> {
         let checks = PyList::empty(py);
         let mut matched = self.join_all;
         let mut all_valid = true;
+        let numeric = crate::scan_evaluate::ordinary_clock(cutoff, true);
         for r in &self.rules {
             let timeline = r.timeline.borrow(py);
-            let (j, ok, valid, evidence) =
-                timeline.check(py, idx, r.cross_period, cutoff, preview)?;
+            let (j, ok, valid, evidence) = match &r.clocks {
+                Some((ends, starts, fast)) if r.cross_period && (!fast || numeric.is_none()) => {
+                    let pos = crate::scan_evaluate::aligned(
+                        r.rows.bind(py),
+                        ends.bind(py),
+                        starts.bind(py),
+                        cutoff,
+                        preview,
+                    )?;
+                    timeline.check_position(py, pos)?
+                }
+                _ => timeline.check(
+                    py,
+                    idx,
+                    r.cross_period,
+                    match numeric {
+                        Some(n) => n,
+                        None => cutoff.extract::<f64>()?,
+                    },
+                    preview,
+                )?,
+            };
             if required && j + 1 < r.needed {
                 return Err(r.shortage(py, self.shortage.bind(py), r.needed - j - 1)?);
             }

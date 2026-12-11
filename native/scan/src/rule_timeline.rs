@@ -30,7 +30,7 @@ impl RuleTimeline {
     #[new]
     #[pyo3(signature = (ends, starts, confirmed, states, mode, offset, window, minimum, maximum))]
     #[allow(clippy::too_many_arguments)]
-    fn new(
+    pub(super) fn new(
         ends: Vec<f64>,
         starts: Vec<f64>,
         confirmed: Vec<bool>,
@@ -96,6 +96,16 @@ impl RuleTimeline {
         } else {
             Some(index)
         };
+        self.check_position(py, pos)
+    }
+}
+
+impl RuleTimeline {
+    pub(super) fn check_position<'py>(
+        &self,
+        py: Python<'py>,
+        pos: Option<usize>,
+    ) -> PyResult<Checked<'py>> {
         // Negative positions retain their distance: the history-shortage response uses it.
         let j = pos.map_or(-1, |i| i as isize) - self.offset as isize;
         let evidence = PyDict::new(py);
@@ -148,9 +158,6 @@ impl RuleTimeline {
         };
         Ok((j, ok, valid, evidence))
     }
-}
-
-impl RuleTimeline {
     pub(super) fn state(&self, index: isize) -> Option<bool> {
         self.states
             .get(usize::try_from(index).ok()?)

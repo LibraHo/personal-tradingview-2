@@ -35,7 +35,7 @@ def replay(native):
     def run(key,data,plan,**opts):
         try:
             result=engine.evaluate(data,plan,'1m',**opts)
-        except (ValueError,TypeError) as e:
+        except (ValueError,TypeError,KeyError) as e:
             result=dict(error=type(e).__name__,message=str(e),
                         shortage=[getattr(e,k,None) for k in ('period','needed','available')])
         digest[key]=hashlib.sha256(json.dumps(result,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
@@ -62,6 +62,13 @@ def replay(native):
         for tag,candles in [('missing source',[]),('no confirmed source',[{**b,'confirmed':False} for b in higher])]:
             for strict in (True,False):
                 run(tag+str(strict),{'1m':base,'5m':candles},plan,strict=strict)
+        for epoch in (2**100,1e3):
+            source=[{**b,'open_time':epoch+i*6,'time':epoch+i*6,'close_time':epoch+i*6+5} for i,b in enumerate(higher)]
+            target=[{**b,'open_time':epoch+i,'time':epoch+i,'close_time':epoch+i+1,'confirmed':True} for i,b in enumerate(base)]
+            for live in (True,False):
+                run('clock'+str((epoch,live)),{'1m':target,'5m':source},{**plan,'live':live},history_limit=48)
+        incomplete=[{k:v for k,v in b.items() if k!='confirmed'} for b in higher]
+        run('missing future confirmation',{'1m':base[:1],'5m':incomplete},plan)
         all_up=[{**b,'confirmed':True,'close':100} for b in base]
         streak={**cross,'period':'1m','temporal':'streak','min_count':1,'max_count':100}
         run('truncated streak',{'1m':all_up},{**plan,'rules':[streak]},strict=True)
@@ -83,7 +90,9 @@ class ScanDecisionParity(unittest.TestCase):
             env=dict(os.environ,NAS_MARKET_RUST_COMPARE=str(int(native)),NAS_MARKET_RUST_SMA=str(int(native)),
                      PYTHONPATH=os.pathsep.join((str(directory),os.environ.get('PYTHONPATH',''))))
             return json.loads(subprocess.check_output([sys.executable,__file__,str(int(native))],env=env,cwd=directory))
-        old=run(os.environ.get('NAS_MARKET_V1_REFERENCE',root),False)
+        reference=os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not reference:self.skipTest('requires frozen scanner decisions')
+        old=run(reference,False)
         new=run(root,True)
         self.assertEqual(len(old),len(new))
         for key,digest in old.items():

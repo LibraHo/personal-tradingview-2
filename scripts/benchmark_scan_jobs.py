@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager, ExitStack
 from datetime import datetime
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -108,7 +109,20 @@ def run_job(directory, mode, reader, verify):
                 stack.enter_context(patch.object(scan_service, '_native_batch', None))
             elif scan_service._native_batch is None:
                 raise RuntimeError('missing Rust batch planning')
-        if mode == 'prior-decisions':
+        if mode in ('python','prior-decisions') and hasattr(scan_engine, 'scan_evaluate'):
+            from app import scan_service
+            path = Path(os.environ['SCAN_REFERENCE_SOURCE']) / 'app/scan_engine.py'
+            if path.parent.parent.resolve() == ROOT and hasattr(scan_engine, 'scan_evaluate'):
+                frozen = os.getenv('NAS_MARKET_V1_TRADE_REFERENCE') or os.getenv('NAS_MARKET_V1_REFERENCE')
+                path = Path(frozen) / 'app/scan_engine.py' if frozen else None
+            if path is not None:
+                spec = importlib.util.spec_from_file_location('app._bench_scan_reference', path)
+                reference = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(reference)
+                stack.enter_context(patch.object(scan_service, 'evaluate', reference.evaluate))
+            elif mode == 'prior-decisions':
+                raise ValueError('Pass --v1 with the original scanner for a prior decision comparison')
+        elif mode == 'prior-decisions':
             stack.enter_context(patch.object(scan_engine, '_native_scan_rules', None))
         if mode == 'prior-lifecycle':
             stack.enter_context(patch.multiple(market.native_cache, save_job_checkpoint=None, job_control_state=None,
@@ -195,7 +209,7 @@ def compare(args, directory):
              '--symbols', str(args.symbols), '--bars', str(args.bars),
              *(['--reader', str(args.reader)] if args.reader else []),
              *(['--verify'] if verify else [])],
-            cwd=directory, env={**env, 'PYTHONPATH': str(source), 'NAS_MARKET_RUST_SMA': active,
+            cwd=directory, env={**env, 'PYTHONPATH': str(source), 'SCAN_REFERENCE_SOURCE':str(args.v1.resolve()), 'NAS_MARKET_RUST_SMA': active,
                                 'NAS_MARKET_RUST_COMPARE': active,
                                 'NAS_MARKET_RUST_JOBS': '1' if mode in JOURNAL_MODES else '0',
                                 'NAS_MARKET_RUST_HISTORY': '1' if mode in SQLITE_MODES else '0',
