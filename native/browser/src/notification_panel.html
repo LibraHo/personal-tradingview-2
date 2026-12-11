@@ -1,0 +1,22 @@
+<header class="notify-heading"><div class="notify-icon"><svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bell"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg></div><div><h3>推送方案</h3><p>保存接收地址和发送格式，在个股或后台监控中选择方案。</p></div></header>
+<div class="notify-login" data-region="public"><p>登录 HTTPS 看盘页后，可以读取和编辑已保存的推送方案。</p><a class="notify-primary">打开 HTTPS 通知设置</a></div>
+<div role="status" data-region="loading">正在读取推送方案…<button data-action="reload">重新读取</button> <a>重新登录</a></div>
+<div class="notify-library" data-region="editor"><label>读取方案<select data-name="profile"></select></label><button type="button" data-action="new"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>新建方案</button></div>
+<form class="notify-form" data-region="editor"><fieldset>
+<div class="notify-form-title"><h4></h4><label class="notify-enable"><input type="checkbox" name="enabled">启用方案</label></div>
+<label class="notify-field">方案名称<input name="name" required maxlength="80" placeholder="例如：手机行情提醒"></label>
+<label class="notify-field">接收地址<input name="url" type="url" autocomplete="off" spellcheck="false" maxlength="4096"></label>
+<p class="notify-hint">更换地址时，请在高级设置重新填写请求头，或输入 清空。</p>
+<details class="notify-advanced"><summary><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down"><path d="m6 9 6 6 6-6"></path></svg>高级设置 <small>请求格式、鉴权与限额</small></summary>
+<div class="notify-fields"><label>请求格式<select name="format"><option value="json">JSON</option><option value="form">表单（URL 编码）</option></select></label>
+<label>每日请求上限<input required type="number" name="daily_limit" min="1" max="1000"></label>
+<label>标题字段名<input required name="title_field"></label><label>正文字段名<input required name="body_field"></label>
+<label>请求头（JSON 对象）<textarea name="headers" rows="2" autocomplete="off" spellcheck="false"></textarea></label>
+<label>附加字段（JSON 对象）<textarea name="extra_fields" rows="2" spellcheck="false"></textarea></label>
+<label>响应成功字段<input name="success_field" placeholder="可选，例如 code"></label>
+<label>成功值<input name="success_value" placeholder="例如 0"></label></div>
+<button type="button" class="notify-delete" data-action="remove">删除此方案</button></details>
+<div class="notify-actions"><button class="notify-primary" type="submit"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-save"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"></path><path d="M7 3v4a1 1 0 0 0 1 1h7"></path></svg><span>保存方案</span></button><button type="button" data-action="test"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-send"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"></path><path d="m21.854 2.147-10.94 10.939"></path></svg>发送测试消息</button></div>
+</fieldset></form>
+<p class="notify-notice" role="status"></p><p class="notify-error" role="alert"></p>
+<details class="notify-history" data-region="editor"><summary><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down"><path d="m6 9 6 6 6-6"></path></svg><span></span></summary><button type="button" data-action="refresh">刷新记录</button><p>暂无投递记录。</p></details>

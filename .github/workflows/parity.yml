@@ -63,6 +63,7 @@ jobs:
           python scripts/check_public_entry.py --dist web/dist
           python scripts/check_operator_login.py --dist web/dist
           python scripts/check_agent_settings.py --v1 "$NAS_MARKET_V1_TRADE_REFERENCE" --dist web/dist
+          python scripts/check_notification_settings.py --v1 "$NAS_MARKET_V1_TRADE_REFERENCE" --dist web/dist
           python scripts/check_api_management.py --dist web/dist
           python scripts/check_cache_panel.py --dist web/dist
           python scripts/check_limit_board.py --dist web/dist

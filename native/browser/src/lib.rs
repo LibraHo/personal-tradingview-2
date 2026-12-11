@@ -146,8 +146,8 @@ mod js_text;
 mod operator_login;
 mod scan_history;
 mod security_search;
-mod watchlist;
 mod watch_quote;
+mod watchlist;
 
 #[cfg(target_arch = "wasm32")]
 mod agent_panel;
@@ -158,6 +158,7 @@ mod chip_summary;
 mod depth_panel;
 mod drawing_access;
 mod limit_board;
+mod notification_panel;
+mod opend_panel;
 #[cfg(target_arch = "wasm32")]
 mod radar_catalog;
-mod opend_panel;

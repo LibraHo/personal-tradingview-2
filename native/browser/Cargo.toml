@@ -13,4 +13,5 @@ strip = true
 
 [dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "raw_value"] }
+indexmap = { version = "2", features = ["serde"] }

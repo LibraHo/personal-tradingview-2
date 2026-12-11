@@ -65,8 +65,8 @@ REPLAY = r"""(async()=>{
 })()"""
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def compare_settings(description, tab, mock, script):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--v1', type=Path, required=True)
     parser.add_argument('--dist', type=Path, default=Path(__file__).resolve().parents[1]/'app/static')
     args = parser.parse_args()
@@ -78,17 +78,17 @@ def main():
         tls.load_cert_chain(cert,key)
         for route, width, context in [('/',390,None),('/chart',1100,tls),('/chart',390,tls)]:
             def replay(dist):
-                with serve(dist, mock=MOCK, tls=context) as origin:
-                    return inspect_page(origin+route+'?settings=agents',width,'dark',REPLAY,bool(context))
+                with serve(dist, mock=mock, tls=context) as origin:
+                    return inspect_page(origin+route+'?settings='+tab,width,'dark',script,bool(context))
             old = replay(args.v1/'app/static')
             new = replay(args.dist)
-            assert old['requests']==new['requests'], 'configuration request sequence differs'
+            assert old['requests']==new['requests'], (tab, 'request sequence differs', old['requests'], new['requests'])
             assert len(old['snapshots'])==len(new['snapshots'])
             for i,(want,got) in enumerate(zip(old['snapshots'],new['snapshots'],strict=True)):
                 for key in want:
                     assert want[key]==got[key],(route,width,i,key,want[key],got[key])
-            print(f'{route} {width}px · {len(new["snapshots"])} AI settings states matched V1',flush=True)
+            print(f'{route} {width}px · {len(new["snapshots"])} {tab} settings states matched V1',flush=True)
 
 
 if __name__=='__main__':
-    main()
+    compare_settings(__doc__, 'agents', MOCK, REPLAY)
