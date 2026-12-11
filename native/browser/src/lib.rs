@@ -147,6 +147,7 @@ mod operator_login;
 mod scan_history;
 mod security_search;
 mod watchlist;
+mod watch_quote;
 
 #[cfg(target_arch = "wasm32")]
 mod analytics_view;

@@ -69,6 +69,7 @@ jobs:
           python scripts/check_opend_panel.py --dist web/dist
           python scripts/check_chip_summary.py
           python scripts/check_stock_search.py --dist web/dist
+          python scripts/check_watch_quotes.py --dist web/dist
           python scripts/check_symbol_directory.py
           python scripts/check_v1_routes.py
           python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache

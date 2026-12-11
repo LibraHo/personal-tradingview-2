@@ -1,3 +1,5 @@
+import WatchQuotes from './WatchQuotes';
+import type {StockQuote} from './watchQuoteRows';
 import {watchlistAction,watchSymbol,watchGroupName,restoreWatchlist} from './watchlistModel';
 import {addMainCandles} from './mainCandleSeries';
 import {loadEngine} from './rustCandleChart';
@@ -33,7 +35,7 @@ import type{PointerEvent as ReactPointerEvent}from'react';
 import{backfillHistory,marketDateWindow}from'./historyTools';
 import{type SeriesMarker,CrosshairMode,TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
 import './analysis-tool.css';
-import{Activity,BookOpen,Sparkles,Plus,Settings2,Trash2,Save,LayoutGrid,Wifi,WifiOff,RotateCw,Star}from'lucide-react';
+import{Activity,BookOpen,Sparkles,Plus,Settings2,Trash2,Save,LayoutGrid,Wifi,WifiOff,RotateCw}from'lucide-react';
 import {inputIssue} from './indicatorInputs';
 import{type Bar,type Indicator,compute,indicatorPane}from'./indicators';
 import{formula}from'./formula';
@@ -87,50 +89,9 @@ const ChartPlanDialog=lazy(()=>import('./ChartPlanDialog'));
 type Mode='all'|'extended'|'regular';type Period='1m'|'5m'|'15m'|'30m'|'60m'|'120m'|'240m'|'1d'|'1w'|'1mo';
 type Tile={symbol:string;period:Period;adjustment?:'none';fillHistory?:FillChartTarget};
 const fillHistoryFor=(tile:Tile)=>tile.fillHistory?.symbol===tile.symbol?tile.fillHistory:undefined;
-type StockQuote={symbol:string;name:string;price:number|null;change_percent:number|null;pre_price:number|null;pre_change_percent:number|null;after_price:number|null;after_change_percent:number|null;overnight_price:number|null;overnight_change_percent:number|null;update_time:string};
 const percent=(value:number|null)=>value===null?'—':`${value>0?'+':''}${value.toFixed(2)}%`;
 const priceText=(value:number|null,market:'US'|'CN')=>value===null?'—':`${market==='US'?'$':'¥'}${value.toFixed(2)}`;
 
-function watchChangeTone(value:number|null|undefined) {
-  if (value == null || value === 0) return 'flat';
-  return value > 0 ? 'gain' : 'loss';
-}
-
-function WatchlistQuoteRow({symbol, market, name, quote, active, favorite, onSelect, onFavorite, onRemove}:{
-  symbol:string; market:Market; name?:string; quote?:StockQuote; active:boolean; favorite:boolean;
-  onSelect:()=>void; onFavorite:()=>void; onRemove:()=>void;
-}) {
-  const ticker = symbol.slice(symbol.indexOf('.') + 1);
-  const label = market === 'CN' && name && /[\u3400-\u9fff]/.test(name) ? name : ticker;
-  const caption = market === 'CN' ? symbol : name || symbol;
-  const after = market === 'US' && (quote?.after_price ?? 0) > 0;
-  const overnight = market === 'US' && (quote?.overnight_price ?? 0) > 0;
-  const favoriteLabel = favorite ? '从精选移除' : '加入精选';
-  return <div className="watch-quote" data-active={active}>
-    <button type="button" className="watch-open" aria-current={active || undefined}
-      aria-label={`查看 ${label}（${symbol}），${priceText(quote?.price ?? null, market)}，${percent(quote?.change_percent ?? null)}`}
-      title={quote?.update_time ? `报价更新：${quote.update_time}` : symbol} onClick={onSelect}/>
-    <div className="watch-name"><strong title={label}>{label}</strong>
-      <button type="button" className="watch-icon watch-star" aria-pressed={favorite}
-        aria-label={`${favoriteLabel} · ${symbol}`} title={favoriteLabel} onClick={onFavorite}>
-        <Star size={13} fill={favorite ? 'currentColor' : 'none'}/>
-      </button>
-    </div>
-    <span className="watch-price">{priceText(quote?.price ?? null, market)}</span>
-    <span className="watch-change" data-tone={watchChangeTone(quote?.change_percent)}>{percent(quote?.change_percent ?? null)}</span>
-    <div className="watch-details">
-      <div className="watch-caption">
-        <small title={caption}>{caption}</small>
-        {active && <button type="button" className="watch-icon watch-remove" title="从当前分组移除"
-          aria-label={`从当前分组移除 ${symbol}`} onClick={onRemove}><Trash2 size={12}/></button>}
-      </div>
-      {(after || overnight) && <div className="watch-hours">
-        {after && <span>盘后 <b data-tone={watchChangeTone(quote?.after_change_percent)}>{percent(quote?.after_change_percent ?? null)}</b></span>}
-        {overnight && <span>夜盘 <b data-tone={watchChangeTone(quote?.overnight_change_percent)}>{percent(quote?.overnight_change_percent ?? null)}</b></span>}
-      </div>}
-    </div>
-  </div>;
-}
 const mergeBars=(older:Bar[],newer:Bar[])=>[...new Map([...older,...newer].map(bar=>[bar.time,bar])).values()].sort((a,b)=>a.time-b.time);
 type TrendPoint={time:number;price:number};
 const defaultPinnedPeriods:Period[]=['5m','15m','60m','1d','1w'];
@@ -1361,12 +1322,9 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
         {quoteError&&<div className="quote-notice" title={quoteError}>报价暂不可用，图表仍可查看</div>}
         {quotesStale&&<div className="quote-notice">报价为上次缓存数据</div>}
         {!selectedGroup.symbols.includes(current.symbol)&&(selectedGroup.symbols.length>0||previewSymbol===current.symbol)&&<div className="preview-instrument" aria-label="临时查看股票"><span>正在查看 · 未加入当前分组</span><strong>{stockNames[current.symbol]||quotes[current.symbol]?.name||current.symbol.replace('US.','')}</strong><div><code>{current.symbol}</code><button onClick={()=>addSymbol(current.symbol,stockNames[current.symbol]||quotes[current.symbol]?.name)}>＋ 加入本组</button></div></div>}
-        <div className="symbol-list quote-list" role="region" aria-label="自选股票列表" tabIndex={0}>
-          {selectedGroup.symbols.map(symbol=><WatchlistQuoteRow key={symbol} symbol={symbol} market={market}
-            name={stockNames[symbol] || quotes[symbol]?.name} quote={quotes[symbol]} active={current.symbol===symbol}
-            favorite={featured.symbols.includes(symbol)} onSelect={()=>{setTile({symbol});setMobileWatchOpen(false)}}
-            onFavorite={()=>toggleFeatured(symbol)} onRemove={()=>removeSymbol(symbol)}/>)}
-        </div>
+        <WatchQuotes symbols={selectedGroup.symbols} market={market} names={stockNames} quotes={quotes}
+          current={current.symbol} featured={featured.symbols} onSelect={symbol=>{setTile({symbol});setMobileWatchOpen(false)}}
+          onFavorite={toggleFeatured} onRemove={removeSymbol}/>
         <StockSearch knownNames={searchNames} key={market} market={market} query={newSymbol} onQuery={value=>{setNewSymbol(value);setSymbolError('')}} onView={viewSymbol} onAdd={addSymbol}/>
         {symbolError&&<div className="side-error">{symbolError}</div>}
       </div>
