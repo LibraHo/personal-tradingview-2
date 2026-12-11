@@ -282,6 +282,88 @@ async function checkFrameUpdates(charts){
  return count;
 }
 
+async function checkFrameDispatch(charts) {
+ const dev=Boolean(charts[0]._private__chartWidget);
+ const f=dev?{
+  widget:'_private__chartWidget',model:'_private__model',scale:'_internal_timeScale',animate:'_internal_setTimeScaleAnimation',
+  scroll:'_internal_scrollToOffsetAnimated',source:'_private__rightOffset',position:'_internal_getPosition',finished:'_internal_finished',
+  send:'_private__invalidateHandler',pending:'_private__invalidateMask',planned:'_private__drawPlanned',raf:'_private__drawRafId',
+  full:'_internal_fullUpdate',draw:'_private__drawImpl',queue:'_private__timeScaleInvalidations',level:'_private__globalLevel',
+  kind:'_internal_type',value:'_internal_value',dirty:'_private__invalidatedPanes',paneLevel:'_internal_level',auto:'_internal_autoScale',
+  paint:'_internal_paint',widgets:'_private__paneWidgets',axis:'_private__timeAxisWidget',options:'_private__options',
+  autoScale:'_private__applyMomentaryAutoScale',models:'_internal_panes',paneAuto:'_internal_momentaryAutoScale',
+ }:{widget:'hv',model:'sn',scale:'Et',animate:'ps',scroll:'Yc',source:'lc',position:'Gc',finished:'Kc',send:'gd',
+  pending:'aM',planned:'lM',raf:'eM',full:'ka',draw:'yM',queue:'ns',level:'ss',kind:'ds',value:'Wt',
+  dirty:'ts',paneLevel:'rs',auto:'hs',paint:'Rm',widgets:'nM',axis:'vM',options:'yn',autoScale:'NM',models:'Gn',paneAuto:'lu'};
+ const hosts=charts.map(c=>c[f.widget]);
+ const masks=hosts.map(host=>{host[f.model][f.full]();return host[f.pending].constructor});
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ let comparisons=0;
+ function compare(name,exercise){
+  const results=hosts.map((host,index)=>{
+   const undo=[];
+   function swap(obj,key,value){
+    const descriptor=Object.getOwnPropertyDescriptor(obj,key);
+    Object.defineProperty(obj,key,{value,configurable:true,writable:true});
+    undo.push(()=>{if(descriptor)Object.defineProperty(obj,key,descriptor);else delete obj[key]});
+   }
+   try{return exercise(host,masks[index],swap,index)}
+   finally{undo.reverse().forEach(fn=>fn())}
+  });
+  if(JSON.stringify(results[0])!==JSON.stringify(results[1]))throw Error(name+' '+JSON.stringify(results));
+  comparisons++;
+ }
+ for(const offset of [-17.25,0,37.5,'12',NaN,Infinity])for(const duration of [undefined,0,12.5,1000]){
+  compare('animated scroll '+[offset,duration],(host,Mask,swap)=>{
+   const model=host[f.model],scale=model[f.scale]();
+   const samples=[];
+   swap(performance,'now',()=>77);
+   swap(scale,f.source,-8.5);
+   swap(model,f.animate,animation=>{
+    for(const time of [-19,77,80.25,89.5,477,1234]){
+     const value=animation[f.position](time);
+     samples.push([time,animation[f.finished](time),typeof value,value]);
+    }
+   });
+   try{scale[f.scroll](offset,duration)}catch(e){samples.push([e.name,e.message])}
+   return samples;
+  });
+ }
+ for(const state of ['normal','drained','reentrant'])for(const finished of [true,false]){
+  compare('scheduled frame '+[state,finished],(host,Mask,swap)=>{
+   const model=host[f.model],calls=[],frames=[];
+   swap(host,f.pending,null);swap(host,f.planned,false);swap(host,f.raf,0);
+   swap(window,'requestAnimationFrame',fn=>{frames.push(fn);calls.push('requested');return frames.length});
+   swap(model,f.animate,motion=>calls.push(['continue',motion.label]));
+   const mask=new Mask(2);
+   const anim=(label,done)=>({label,[f.finished](time){calls.push([label,time]);return done}});
+   mask[f.queue].push({[f.kind]:5,[f.value]:anim('first',finished)},{[f.kind]:5,[f.value]:anim('next',false)});
+   swap(host,f.draw,(value,time)=>{
+    calls.push(['draw',value[f.level],time,host[f.pending]===null,host[f.planned],host[f.raf]]);
+    if(state==='reentrant'&&frames.length===1)model[f.send](new Mask(1));
+   });
+   model[f.send](mask);model[f.send](new Mask(1));
+   calls.push(['before',host[f.planned],host[f.raf]]);
+   if(state==='drained')host[f.pending]=null;
+   for(let i=0;i<frames.length;i++)frames[i](210+i);
+   return [...calls,['after',host[f.planned],host[f.raf],host[f.pending]===null]];
+  });
+ }
+ for(const level of [0,1,2,3])for(const local of [undefined,0,1,2,3])for(const visible of [true,false]){
+  compare('pane and time-axis paint '+[level,local,visible],(host,Mask,swap)=>{
+   const mask=new Mask(level),calls=[];
+   swap(host[f.options].timeScale,'visible',visible);
+   if(local!==undefined)mask[f.dirty].set(0,{[f.paneLevel]:local,[f.auto]:Boolean(local%2)});
+   host[f.widgets].forEach((widget,i)=>swap(widget,f.paint,v=>calls.push(['pane',i,v])));
+   host[f.model][f.models]().forEach((pane,i)=>swap(pane,f.paneAuto,()=>calls.push(['auto',i])));
+   swap(host[f.axis],f.paint,v=>calls.push(['axis',v]));
+   host[f.autoScale](mask);host[f.paint](mask);host[f.paint]();
+   return calls;
+  });
+ }
+ return comparisons;
+}
+
 async function checkPaneTracking(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{widget:'_private__chartWidget',panes:'_private__paneWidgets',model:'_private__model',
@@ -491,7 +573,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+await checkFrameUpdates(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
+  return steps.length+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

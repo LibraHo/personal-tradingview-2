@@ -76,3 +76,44 @@ pub extern "C" fn frame_next(stage: u32, level: u32, pending_full: bool) -> u32 
         _ => 0,
     }
 }
+
+// The browser owns requestAnimationFrame and its cancellation token. The bits
+// describe whether to merge into a live mask and whether to request one frame.
+#[no_mangle]
+pub extern "C" fn frame_enqueue(pending: bool, scheduled: bool) -> u32 {
+    u32::from(pending) | (u32::from(!scheduled) << 1)
+}
+
+#[no_mangle]
+pub extern "C" fn frame_pane_level(global: u32, local: u32) -> u32 {
+    global.max(local)
+}
+
+#[no_mangle]
+pub extern "C" fn frame_scroll_progress(time: f64, start: f64, duration: f64) -> f64 {
+    (time - start) / duration
+}
+
+#[no_mangle]
+pub extern "C" fn frame_scroll_offset(progress: f64, source: f64, destination: f64) -> f64 {
+    if progress >= 1. {
+        destination
+    } else {
+        source + (destination - source) * progress
+    }
+}
+
+// Return the index of the next animation to inspect. A renderer may enqueue a
+// new frame while drawing, so this always operates on the mask just painted.
+#[no_mangle]
+pub extern "C" fn frame_next_animation(start: usize) -> i32 {
+    QUEUE.with_borrow(|queue| {
+        queue
+            .kinds
+            .iter()
+            .enumerate()
+            .skip(start)
+            .find(|(_, kind)| **kind == 5)
+            .map_or(-1, |(index, _)| index as i32)
+    })
+}

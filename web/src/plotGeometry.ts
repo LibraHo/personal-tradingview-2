@@ -8,6 +8,11 @@ type Engine={
  axis_project(price:number,base:number,mode:number,raw:boolean,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
  axis_unproject(y:number,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
  axis_absolute(logical:number,base:number,mode:number):number;
+ frame_enqueue(pending:boolean,scheduled:boolean):number;
+ frame_pane_level(global:number,local:number):number;
+ frame_scroll_progress(time:number,start:number,duration:number):number;
+ frame_scroll_offset(progress:number,source:number,destination:number):number;
+ frame_next_animation(start:number):number;
  frame_queue_buffer(count:number):number;
  frame_queue_merge(previous:number):number;
  frame_queue_order():number;
