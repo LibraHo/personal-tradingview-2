@@ -56,6 +56,17 @@ pub(super) fn secure_headers(res: &mut Response<Body>) {
     }
 }
 
+pub(super) fn session_cookie(header: &str) -> Option<&str> {
+    let cookie = header
+        .split(';')
+        .filter_map(|s| s.split_once('='))
+        .filter(|(k, _)| k.trim() == "__Host-nmt-session")
+        .map(|(_, v)| v.trim())
+        .last()
+        .unwrap_or("");
+    (!cookie.starts_with('"')).then_some(cookie)
+}
+
 enum Admission {
     Delegate,
     Allowed,
@@ -166,16 +177,9 @@ impl Trade {
         } else {
             return Ok(Admission::Delegate);
         };
-        let cookie = cookie
-            .split(';')
-            .filter_map(|s| s.split_once('='))
-            .filter(|(k, _)| k.trim() == "__Host-nmt-session")
-            .map(|(_, v)| v.trim())
-            .last()
-            .unwrap_or("");
-        if cookie.starts_with('"') {
+        let Some(cookie) = session_cookie(cookie) else {
             return Ok(Admission::Delegate);
-        } // Retain Starlette's quoted-cookie decoder.
+        };
         let now = now();
         let check = gateway::Request {
             scheme: "https",
@@ -370,12 +374,29 @@ impl Trade {
         Ok(res)
     }
 
+    pub(super) async fn operator_valid(self: &Arc<Self>, owner: &str) -> bool {
+        let trade = Arc::clone(self);
+        let owner = owner.to_owned();
+        tokio::task::spawn_blocking(move || {
+            trade.sessions.read(|s| s.valid(&owner, now()).is_some())
+        })
+        .await
+        .is_ok_and(|valid| valid.unwrap_or(false))
+    }
+
     pub async fn serve(
         self: &Arc<Self>,
-        req: Request<Incoming>,
+        mut req: Request<Incoming>,
         peer: SocketAddr,
         local: SocketAddr,
     ) -> Response<Body> {
+        if self.market_loopback && req.headers().contains_key(UPGRADE) {
+            if let Some(reply) =
+                crate::market_stream::upgrade(self, &mut req, &self.public_origin).await
+            {
+                return reply;
+            }
+        }
         let mut admitted = false;
         if !req.headers().contains_key(UPGRADE) && !req.uri().path().contains('%') {
             let trade = Arc::clone(self);

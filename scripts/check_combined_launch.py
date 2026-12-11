@@ -13,6 +13,7 @@ import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
+from websockets.exceptions import InvalidStatusCode
 from websockets.legacy.client import connect
 
 
@@ -32,6 +33,16 @@ def certificate(root, kind):
         subprocess.run(['openssl','pkey','-in',str(original),'-traditional','-out',str(key)],
                        check=True,capture_output=True)
     return key,cert
+
+
+async def refused_stream(tls, cookie, origin):
+    try:
+        async with connect('wss://127.0.0.1:8443/api/market/stream',ssl=tls,open_timeout=3,
+                           origin=origin,extra_headers={'Cookie':cookie}):
+            raise AssertionError('market stream accepted an unauthorized operator')
+    except InvalidStatusCode as error:
+        assert error.status_code == 403
+        assert error.headers.get('content-length') == '0'
 
 
 async def compare_streams(tls, cookie):
@@ -263,6 +274,8 @@ def check(launcher, kind, *, force_protocol=True):
                 with http.open(login,timeout=5) as response:
                     newer = response.headers['Set-Cookie'].split(';',1)[0]
                     second = json.load(response)
+                for bad_cookie,origin in [(cookie,trade), (newer,None), (newer,'https://other.test')]:
+                    asyncio.run(refused_stream(tls,bad_cookie,origin))
                 assert status(cookie)=={'setup_required':False,'authenticated':False,'csrf':None}
                 assert status(newer)['csrf']==second['csrf']
                 for csrf,expected in ((session['csrf'],403),(second['csrf'],200)):

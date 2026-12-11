@@ -6,6 +6,7 @@ mod chart_http;
 mod http_reply;
 mod legacy_json;
 mod market_forward;
+mod market_stream;
 mod public_settings;
 mod scanner;
 mod scanner_jobs;
