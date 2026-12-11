@@ -93,6 +93,7 @@ pub mod trade_log;
 
 pub mod ledger;
 pub mod ledger_plans;
+pub use rusqlite::types::Value as SqlValue;
 pub mod review;
 pub mod review_write;
 

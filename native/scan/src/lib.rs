@@ -39,6 +39,7 @@ mod order_numbers;
 mod order_preview;
 mod plan_calendar;
 mod plan_observation;
+mod plan_persist;
 mod plan_schedule;
 mod protection;
 mod radar;
@@ -358,6 +359,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(plan_calendar::plan_reference, module)?)?;
     module.add_function(wrap_pyfunction!(plan_observation::plan_outcome, module)?)?;
     module.add_function(wrap_pyfunction!(plan_schedule::plan_schedule, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_persist::plan_persist, module)?)?;
     module.add_function(wrap_pyfunction!(plan_schedule::plan_retry, module)?)?;
     module.add_function(wrap_pyfunction!(plan_observation::plan_summary, module)?)?;
     module.add_class::<capital::VwapBatch>()?;

@@ -185,3 +185,80 @@ pub fn save<E>(
     }
     Ok(Ok(result))
 }
+
+/// Take the revision lock before asking the caller for any observation data. An
+/// obsolete worker must not overwrite bars or try to decode a stale input.
+pub fn store_observations<E>(
+    path: &Path,
+    market: &str,
+    id: &str,
+    revision: i64,
+    rows: impl Iterator<Item = std::result::Result<ObservedBar, E>>,
+    mut closed: impl FnMut(&str) -> std::result::Result<bool, E>,
+    mut summarize: impl FnMut(Vec<rusqlite::types::Value>) -> std::result::Result<Option<String>, E>,
+) -> Result<std::result::Result<bool, E>> {
+    let mut db = crate::open_wal(path)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current: Option<i64> = tx.query_row(
+        "SELECT max(revision) FROM ledger_plans WHERE market=? AND id=?",
+        [market, id],
+        |r| r.get(0),
+    )?;
+    if current != Some(revision) {
+        return Ok(Ok(true));
+    }
+
+    let mut days = std::collections::BTreeSet::new();
+    {
+        let mut write =
+            tx.prepare("INSERT OR REPLACE INTO ledger_plan_bars VALUES(?,?,?,?,?,?)")?;
+        for bar in rows {
+            let bar = match bar {
+                Ok(bar) => bar,
+                Err(e) => return Ok(Err(e)),
+            };
+            write.execute(params![market, id, bar.end, bar.day, bar.retry, bar.value])?;
+            days.insert(bar.day);
+        }
+    }
+    for day in days {
+        match closed(&day) {
+            Ok(false) => continue,
+            Ok(true) => (),
+            Err(e) => return Ok(Err(e)),
+        }
+        let mut read =
+            tx.prepare("SELECT value FROM ledger_plan_bars WHERE market=? AND id=? AND day=?")?;
+        let mut cursor = read.query([market, id, &day])?;
+        let mut raw = Vec::new();
+        while let Some(row) = cursor.next()? {
+            let value = row.get_ref(0)?;
+            // Python's connection reports invalid TEXT through its own text_factory.
+            // Roll back the transaction and let that connection reproduce its error.
+            if matches!(value, rusqlite::types::ValueRef::Text(bytes) if std::str::from_utf8(bytes).is_err())
+            {
+                return Ok(Ok(false));
+            }
+            raw.push(crate::SqlValue::from(value));
+        }
+        match summarize(raw) {
+            Ok(Some(value)) => {
+                tx.execute(
+                    "INSERT OR REPLACE INTO ledger_plan_daily VALUES(?,?,?,?)",
+                    params![market, id, day, value],
+                )?;
+            }
+            Ok(None) => (),
+            Err(e) => return Ok(Err(e)),
+        }
+    }
+    tx.commit()?;
+    Ok(Ok(true))
+}
+
+pub struct ObservedBar {
+    pub end: i64,
+    pub day: String,
+    pub retry: crate::SqlValue,
+    pub value: String,
+}

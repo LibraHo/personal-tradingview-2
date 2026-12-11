@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import sqlite3
 import sys
 import uuid
 from contextlib import contextmanager
@@ -17,6 +18,15 @@ try:
         ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan)
 except ImportError:
     _native_book = _native_detail = _native_save_plan = _native_delete_plan = None
+
+
+def storage_path(db, path):
+    if (path and str(path) != ':memory:' and not str(path).startswith('file:')
+            and type(db) is sqlite3.Connection and not db.in_transaction and db.row_factory is sqlite3.Row
+            and db.text_factory is str and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters
+                                                   for t in (str, int, float, bool))):
+        return path
+    return None
 
 
 def native_book(path, market, **query):

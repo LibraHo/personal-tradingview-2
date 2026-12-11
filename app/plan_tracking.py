@@ -3,10 +3,11 @@ import asyncio
 import json
 import logging
 import math
+from functools import partial
 from bisect import bisect_right
 from datetime import date, datetime, timedelta, timezone
 
-from nasmarket_scan_native import plan_retry, plan_schedule
+from nasmarket_scan_native import plan_retry, plan_schedule, plan_persist
 
 from . import ledger
 from .plan_daily import LOOKBACK, ZONES, session, _native_slots, _native_series, _native_outcome, _native_summary
@@ -163,11 +164,19 @@ def summarize(rows):
             'high':max((r['high'] for r in valid),default=None),'low':min((r['low'] for r in valid),default=None)}
 
 
-def persist(connect, market, plan, rows, calendar, now):
+def persist(connect, market, plan, rows, calendar, now, *, database_path=None):
     if not rows:
         return
     ident = plan['id']
-    with ledger.transaction(connect,True) as db:
+    with connect() as db:
+        ledger.schema(db)
+        path = ledger.storage_path(db, database_path()) if database_path else None
+        if path is not None and type(rows) is list and type(plan['revision']) is int and -(2**63) <= plan['revision'] < 2**63:
+            from .native_cache import database_error
+            if plan_persist(path, market, ident, plan['revision'], rows, now, calendar, session,
+                            ledger.dump, json.loads, summarize, database_error):
+                return
+        db.execute('BEGIN IMMEDIATE')
         current = db.execute('SELECT max(revision) FROM ledger_plans WHERE market=? AND id=?',(market,ident)).fetchone()[0]
         if current!=plan['revision']:
             return
@@ -194,8 +203,9 @@ def enabled_plans(connect):
 
 
 class Tracker:
-    def __init__(self, connect, calendar, load_bars):
+    def __init__(self, connect, calendar, load_bars, database_path=None):
         self.connect,self.calendar,self.load_bars = connect,calendar,load_bars
+        self.database_path = database_path
         self.calendars,self.calendar_retry = {},{}
         self.next_check = {}
         self.series_cache = {}
@@ -292,7 +302,8 @@ class Tracker:
                 row['next_retry'] = plan_retry(market, period, str(today), now, attempts, days, session)
                 upcoming.append(row['next_retry'])
             rows.append(row)
-        await asyncio.to_thread(persist,self.connect,market,plan,rows,days,now)
+        writer = partial(persist, database_path=self.database_path) if self.database_path else persist
+        await asyncio.to_thread(writer,self.connect,market,plan,rows,days,now)
         self.next_check[plan_key] = min(upcoming, default=now+86400)
         with ledger.transaction(self.connect,True) as db:
             if db.execute('SELECT 1 FROM ledger_plans WHERE market=? AND id=?',(market,plan['id'])).fetchone():

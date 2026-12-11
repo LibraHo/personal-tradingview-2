@@ -210,9 +210,9 @@ async def sweep(connect, calendar, load_bars, clock=None, *, long_only=False):
             report(connect,market,ident,expected,'行情或交易日历暂不可用，等待重试')
 
 
-async def run(connect,calendar,load_bars):
+async def run(connect,calendar,load_bars,database_path=None):
     from .plan_tracking import Tracker
-    tracker = Tracker(connect,calendar,load_bars)
+    tracker = Tracker(connect,calendar,load_bars,database_path)
     loop = asyncio.get_running_loop()
     next_long = 0
     while True:

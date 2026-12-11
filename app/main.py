@@ -525,7 +525,7 @@ async def lifespan(app):
     from .ledger_broker import run as sync_trade_archive
     archive_task = asyncio.create_task(sync_trade_archive(connect_db))
     from .plan_daily import run as run_plan_daily
-    plan_daily_task = asyncio.create_task(run_plan_daily(connect_db, scan_service.calendar, actual_price_bars))
+    plan_daily_task = asyncio.create_task(run_plan_daily(connect_db, scan_service.calendar, actual_price_bars, lambda: DB))
     directory_stop = asyncio.Event()
     directory_markets = {m for m in ('CN','US') if market_data.for_market(m,'search_symbols').provider is bridge}
     directory_task = (asyncio.create_task(maintain_directory(bridge, connect_db, directory_stop, Bridge, directory_markets))

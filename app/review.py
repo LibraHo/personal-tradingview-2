@@ -2,7 +2,6 @@
 import calendar
 import json
 import re
-import sqlite3
 import time
 import uuid
 from datetime import date, timedelta
@@ -187,12 +186,7 @@ def install(app: FastAPI, connect_db, database_path=None):
     agent = APIRouter(prefix='/api/v1/review', tags=['每日复盘 API'], dependencies=[Depends(authorize)])
     def review_path(db):
         path = database_path() if _native_dashboard is not None and database_path else None
-        if (path and str(path) != ':memory:' and not str(path).startswith('file:')
-                and type(db) is sqlite3.Connection and not db.in_transaction and db.row_factory is sqlite3.Row
-                and db.text_factory is str and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters
-                                                       for t in (str, int, float, bool))):
-            return path
-        return None
+        return ledger.storage_path(db, path)
 
     ledger.install(app, agent, connect_db, read_path=review_path)
     ledger_broker.install(app, agent, connect_db)
