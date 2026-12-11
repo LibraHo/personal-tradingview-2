@@ -68,6 +68,7 @@ pub(super) fn session_cookie(header: &str) -> Option<&str> {
 }
 
 enum OperatorAction {
+    Agent(crate::agent_settings::Action),
     Notification(crate::notification_routes::Action),
     Token(crate::operator_tokens::Action),
 }
@@ -76,11 +77,13 @@ impl OperatorAction {
         crate::notification_routes::Action::parse(method, path)
             .map(Self::Notification)
             .or_else(|| crate::operator_tokens::Action::parse(method, path).map(Self::Token))
+            .or_else(|| crate::agent_settings::Action::parse(method, path).map(Self::Agent))
     }
     fn needs_body(&self) -> bool {
         matches!(
             self,
-            Self::Notification(crate::notification_routes::Action::Save(_))
+            Self::Agent(crate::agent_settings::Action::Save)
+                | Self::Notification(crate::notification_routes::Action::Save(_))
                 | Self::Token(crate::operator_tokens::Action::Create)
         )
     }
@@ -93,6 +96,7 @@ impl OperatorAction {
         match self {
             Self::Notification(action) => action.run(db, bytes, origin),
             Self::Token(action) => Ok(action.run(db, bytes)),
+            Self::Agent(action) => action.run(db, bytes),
         }
     }
 }

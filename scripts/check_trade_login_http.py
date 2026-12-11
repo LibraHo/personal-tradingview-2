@@ -175,6 +175,45 @@ def compare_notifications(client, database, origin, cookie, csrf):
     return outputs
 
 
+def compare_agent_configuration(client,database,origin,cookie,csrf):
+    path,alias='/api/trade/agent-settings','/api/trade/plan-agent'
+    headers={'Cookie':cookie,'Origin':origin,'X-CSRF-Token':csrf}
+    results=[]
+    def request(method,endpoint,body=None,extra=None):
+        client.cookies.clear()
+        res=client.request(method,endpoint,headers={**headers,**(extra or {})},json=body)
+        assert 'private-fixture' not in res.text
+        results.append((endpoint,method,res.status_code,res.text,res.headers.get('cache-control')))
+        return res
+    assert request('GET',path).json()=={'provider':'server','url':'','agent':'','has_token':False}
+    request('GET',alias,extra={'Cookie':'bad=fixture'})
+    request('PUT',path,{'provider':'server'},extra={'X-CSRF-Token':'stale'})
+    for i,(data,status) in enumerate([
+        ({'provider':'server'},200),({'provider':'local'},200),({'provider':' local '},422),
+        ({'provider':'openclaw','url':'https://example.invalid'},422),
+        ({'provider':'openclaw','url':'https://Example.invalid:443/path///','agent':' bot_1 ','token':' private-fixture '},200),
+        ({'provider':'openclaw','url':'https://Example.invalid:443/path','agent':'bot-2'},200),
+        ({'provider':'local','token':'ignored-private-fixture','url':'other','agent':'ignored'},200),
+        ({'provider':'server'},200),
+        ({'provider':'openclaw','url':'https://new.invalid'},422),
+        ({'provider':'openclaw','url':'https://Example.invalid:443/path','agent':'restored','token':''},200),
+        ({'provider':'openclaw','url':'https://Example.invalid:443/path','token':'中文'},422),
+        ({'provider':'openclaw','url':'https://example.invalid?x','token':'private-fixture'},422),
+        ({'provider':'openclaw','url':'HTTPS://example.invalid:99999','token':'private-fixture'},422),
+        ({'provider':'openclaw','url':'http://[::1]:8765/','token':'other-private-fixture'},200),
+        ({'provider':'openclaw','url':'https://例子.example/','token':'private-fixture'},200),
+        ({'provider':'openclaw','agent':'中文'},422),
+        ({'provider':'server','extra':None},422),({'provider':'local','token':'x'*8193},422),
+    ]):
+        result=request('PUT',path if i%2 else alias,data)
+        assert result.status_code==status,(i,result.status_code)
+        request('GET',alias if i%2 else path)
+        with sqlite3.connect(database) as db:
+            provider,url,token,agent=db.execute('SELECT provider,url,token,agent FROM plan_fill_settings WHERE id=1').fetchone()
+            results.append(('stored provider',provider,url,hashlib.sha256(token.encode()).hexdigest(),agent))
+    return results
+
+
 def replay(client, volume, database):
     cookie = csrf = ''
     outputs = []
@@ -229,6 +268,7 @@ def replay(client, volume, database):
     request('drawing-token',method='GET',headers={'Host':'desk.example:8443'})
     outputs.extend(compare_operator_tokens(client,database,origin,cookie,csrf))
     outputs.extend(compare_notifications(client,database,origin,cookie,csrf))
+    outputs.extend(compare_agent_configuration(client,database,origin,cookie,csrf))
     request('setup',{'password':password,'setup_code':code})
     request('login',{'password':'x'*257})
     request('login',{'password':'wrong'})
