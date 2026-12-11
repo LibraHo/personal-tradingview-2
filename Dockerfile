@@ -3,6 +3,7 @@ WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
+COPY app/indicator_inputs.json app/tdx_formulas.json /app/
 RUN npm run build
 
 FROM python:3.11-slim
