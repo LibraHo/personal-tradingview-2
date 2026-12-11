@@ -12,6 +12,7 @@ mod broker_archive;
 mod broker_options;
 mod calendar;
 mod capital;
+mod chart_gateway;
 mod chart_grid;
 mod chart_stream;
 mod depth;
@@ -499,6 +500,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_batch::scan_job_abort, module)?)?;
     module.add_function(wrap_pyfunction!(scan_batch::scan_job_save_row, module)?)?;
     module.add_function(wrap_pyfunction!(scan_batch::scan_job_start, module)?)?;
+    module.add_class::<chart_gateway::ChartForward>()?;
+    module.add_class::<chart_gateway::GatewayStream>()?;
     module.add_class::<scan_batch::ScanBatch>()?;
     module.add_function(wrap_pyfunction!(
         notifications::notification_collect,

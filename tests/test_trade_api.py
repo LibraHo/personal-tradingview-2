@@ -143,7 +143,7 @@ class TradeApiTests(unittest.TestCase):
         reply.__enter__.return_value = reply
         reply.status = 200
         reply.read.return_value = b'{"connected":true}'
-        with patch('app.chart_gateway.urllib.request.urlopen', return_value=reply) as forward:
+        with patch('urllib.request.urlopen', return_value=reply) as forward:
             r = self.client.get('/api/market/status')
             self.assertEqual(r.status_code, 200)
             req = forward.call_args.args[0]
@@ -171,7 +171,7 @@ class TradeApiTests(unittest.TestCase):
         reply.__enter__.return_value = reply
         reply.status = 200
         reply.read.return_value = b'{}'
-        with patch('app.chart_gateway.urllib.request.urlopen', return_value=reply) as forward:
+        with patch('urllib.request.urlopen', return_value=reply) as forward:
             self.assertEqual(self.client.get('/api/market/review/dashboard?market=CN&day=2026-11-18').status_code, 200)
             self.assertTrue(forward.call_args.args[0].full_url.endswith('/api/review/dashboard?market=CN&day=2026-11-18'))
             for path, method in [('rules', 'POST'), ('rules/cn-default-0', 'PUT'), ('days/2026-11-18', 'PUT'), ('weeks/2026-11-16', 'PUT')]:
@@ -201,7 +201,7 @@ class TradeApiTests(unittest.TestCase):
         reply.__enter__.return_value = reply
         reply.status = 200
         reply.read.return_value = b'{}'
-        with patch('app.chart_gateway.urllib.request.urlopen', return_value=reply) as forward:
+        with patch('urllib.request.urlopen', return_value=reply) as forward:
             path = '/api/v1/review/days/2026-11-18?market=CN'
             response = self.client.patch(path, headers={'Authorization': 'Bearer test-only'},
                 json={'revision': 0, 'lesson': '同步内容' * 3000})
@@ -217,7 +217,7 @@ class TradeApiTests(unittest.TestCase):
         reply.__enter__.return_value = reply
         reply.status = 200
         reply.read.return_value = b'{"value":"light"}'
-        with patch('app.chart_gateway.urllib.request.urlopen', return_value=reply) as forward:
+        with patch('urllib.request.urlopen', return_value=reply) as forward:
             self.assertEqual(self.client.get('/api/market/settings/theme').json()['value'], 'light')
             saved = self.client.put('/api/market/settings/theme', headers=self.origin, json={'value': 'light'})
             self.assertEqual(saved.status_code, 200, saved.text)
@@ -232,7 +232,7 @@ class TradeApiTests(unittest.TestCase):
         reply.__enter__.return_value=reply
         reply.status=202
         reply.read.return_value=b'{"id":"job","status":"queued"}'
-        with patch('app.chart_gateway.urllib.request.urlopen',return_value=reply) as forward:
+        with patch('urllib.request.urlopen',return_value=reply) as forward:
             response=self.client.post('/api/v1/plans/'+'a'*32+'/run',
                 headers={'Authorization':'Bearer temporary','Idempotency-Key':'intent-1'},json={'force':True})
             self.assertEqual(response.status_code,202,response.text)
@@ -248,7 +248,7 @@ class TradeApiTests(unittest.TestCase):
         token = 'drawing-agent-test-token-longer-than-32'
         headers = {'Authorization': 'Bearer ' + token}
         reply = MagicMock();reply.__enter__.return_value = reply;reply.status = 200;reply.read.return_value = b'{"created":true}'
-        with patch.dict(os.environ, {'DRAWING_API_TOKEN':token}), patch('app.chart_gateway.urllib.request.urlopen', return_value=reply) as forward:
+        with patch.dict(os.environ, {'DRAWING_API_TOKEN':token}), patch('urllib.request.urlopen', return_value=reply) as forward:
             self.assertEqual(self.client.get('/api/drawings/capabilities').status_code,401)
             self.assertEqual(self.client.post('/api/drawings/objects',headers=headers,json={'price':130}).status_code,200)
             req = forward.call_args.args[0]
