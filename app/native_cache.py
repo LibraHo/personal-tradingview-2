@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlencode
 
-from nasmarket_scan_native import (BarsRequest, history_days, history_needs_refresh, history_refresh_span, history_admit, history_receipt,
+from nasmarket_scan_native import (BarsRequest, HistoryPage, history_days, history_needs_refresh, history_refresh_span, history_admit, history_receipt,
                                    adapted_history_rows, cached_bars, covering_start, decode_history, history_page_days, history_status, initialize_history,
                                    persist_bars, prune_history, remember_window, save_sync_state, sync_state)
 

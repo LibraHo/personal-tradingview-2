@@ -34,8 +34,8 @@ impl Failure {
     }
 }
 
-fn post(endpoint: &str, token: &str, data: &[u8], user_agent: &str) -> Result<Vec<u8>, Failure> {
-    let timeout = Some(Duration::from_secs(75));
+pub(super) fn direct_client(seconds: u64, user_agent: &str) -> ureq::Agent {
+    let timeout = Some(Duration::from_secs(seconds));
     let config = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
@@ -52,7 +52,11 @@ fn post(endpoint: &str, token: &str, data: &[u8], user_agent: &str) -> Result<Ve
                 .root_certs(RootCerts::PlatformVerifier)
                 .build(),
         );
-    let agent = ureq::Agent::new_with_config(config.build());
+    ureq::Agent::new_with_config(config.build())
+}
+
+fn post(endpoint: &str, token: &str, data: &[u8], user_agent: &str) -> Result<Vec<u8>, Failure> {
+    let agent = direct_client(75, user_agent);
     let mut response = agent
         .post(endpoint)
         .header("Content-Type", "application/json")
@@ -85,7 +89,7 @@ fn post(endpoint: &str, token: &str, data: &[u8], user_agent: &str) -> Result<Ve
 
 // urllib's persisted endpoint syntax includes empty ports, fragments, bracketed
 // IPv6 and legacy error types. These two parsers do not open a socket.
-fn request_target(py: Python<'_>, endpoint: &str) -> PyResult<String> {
+pub(super) fn request_target(py: Python<'_>, endpoint: &str) -> PyResult<String> {
     let req = py
         .import("urllib.request")?
         .call_method1("Request", (endpoint,))?;

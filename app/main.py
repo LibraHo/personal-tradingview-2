@@ -680,25 +680,23 @@ def remember_history_window(key, start, end):
 @app.get('/api/bars/window')
 @scoped
 async def bars_window(symbol: str, period: str, mode: str, start: int, end: int, adjustment: Literal['none'] | None = None):
-    try:
-        key = validate(symbol, period, mode, fill_history=True)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    if start >= end or end-start > 31*86400 or end > time.time()+86400 or start < time.time()-max(HISTORY_LOOKBACK_DAYS,retention_days(period, symbol))*86400:
-        raise HTTPException(400, '日期范围无效或超出可配置的历史查询范围')
-    async with fetch_locks.setdefault(key, asyncio.Lock()):
-        covered = await asyncio.to_thread(native_cache.covering_start, DB, cache_key(key), start, end,
-                                          time.time()-86400, native_cache.database_error)
-        if covered is None:
-            zone = ET if key[0].startswith('US.') else CN_TZ
-            first = datetime.fromtimestamp(start,zone).date()
-            last = datetime.fromtimestamp(end,zone).date()
+    page = native_cache.HistoryPage.window(sys.modules[__name__], symbol, period, mode, start, end)
+    return await _history_page(page)
+
+
+async def _history_page(page):
+    terminal = page.terminal()
+    if terminal is not None:
+        return terminal
+    async with page.lock():
+        fetch = page.fetch(await page.coverage())
+        if fetch is not None:
             try:
-                await asyncio.to_thread(market_data.history,key,(last-first).days+1,last)
+                await fetch
             except Exception as exc:
-                raise HTTPException(503,f'目标日期行情暂不可用：{exc}')
-            remember_history_window(key,start,end)
-        return {'bars': await asyncio.to_thread(_read_cached_bars, key, start, through=end)}
+                raise page.failed(exc) from exc
+            page.remember()
+        return page.result(await page.read())
 
 
 @app.get('/api/bars/older')
@@ -709,42 +707,8 @@ async def older_bars(symbol: str, period: str, mode: str, before: int, limit: in
 
 @scoped
 async def older_history_page(symbol,period,mode,before,limit, *, scan=False, expansion=1):
-    try:
-        key = validate(symbol, period, mode)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    if before <= 0 or before > int(time.time()) + 86400:
-        raise HTTPException(400, '无效的历史时间')
-    limit = min(max(limit, 1), 2000)
-    cutoff = int(time.time()) - max(HISTORY_LOOKBACK_DAYS,retention_days(period, symbol))*86400
-    if before <= cutoff:
-        return {'bars': [], 'next_before': before, 'has_more': False}
-    lock = fetch_locks.setdefault(key, asyncio.Lock())
-    async with lock:
-        # An isolated old date window is not proof that the gap before the
-        # current viewport was fetched. Reuse only verified adjacent coverage.
-        coverage = await asyncio.to_thread(native_cache.covering_start, DB, cache_key(key), before-1, before-1,
-                                           0 if scan else time.time()-86400, native_cache.database_error)
-        if coverage is not None:
-            cached=await asyncio.to_thread(read_bars_before,key,before,limit)
-            cached=[b for b in cached if b['time']>=coverage]
-            cursor=cached[0]['time'] if cached else max(cutoff,coverage)
-            return {'bars':cached,'next_before':cursor,'has_more':cursor>cutoff}
-        zone = ET if key[0].startswith('US.') else CN_TZ
-        end_date = datetime.fromtimestamp(before, zone).date()
-        window_days = native_cache.history_page_days(period, symbol.startswith('US.'), mode, limit, scan,
-                                                     expansion, (before-cutoff)//86400+1)
-        start_date = end_date - timedelta(days=window_days)
-        try:
-            await asyncio.to_thread(market_data.history, key, window_days, end_date)
-        except Exception as exc:
-            raise HTTPException(503, f'历史 K 线暂不可用：{exc}')
-        remember_history_window(key, int(datetime.combine(start_date, datetime.min.time(), zone).timestamp()), before)
-        result = await asyncio.to_thread(read_bars_before, key, before, limit)
-        window_start=int(datetime.combine(start_date,datetime.min.time(),zone).timestamp())
-        result=[b for b in result if b['time']>=window_start]
-        next_before = result[0]['time'] if result else int(datetime.combine(start_date, datetime.min.time(), zone).timestamp())
-        return {'bars': result, 'next_before': next_before, 'has_more': next_before > cutoff}
+    page = native_cache.HistoryPage.older(sys.modules[__name__], symbol, period, mode, before, limit, scan, expansion)
+    return await _history_page(page)
 
 
 @app.get('/api/indicators')

@@ -16,6 +16,7 @@ from .entry_urls import https_origin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from nasmarket_scan_native import BrokerRpc
 from .broker_provider import broker_config
 from .trading import TradeEngine, TradeError
 from .trade_sessions import TradingSessions, trading_owner
@@ -54,36 +55,20 @@ def create_app(data_dir=None, broker=None, session_directory=None):
     auth_lock = asyncio.Lock()
     sessions = TradingSessions(session_directory)
 
+    dispatch = BrokerRpc(gate, executor, engine, config, TradeError)
+
     async def rpc(method, *args):
-        if 'trading' not in config.capabilities and method not in {'state', 'accounts', 'lock', 'preferences', 'journal'}:
-            raise HTTPException(503, '当前未启用券商交易接口')
         try:
-            await asyncio.wait_for(gate.acquire(), timeout=.2)
+            await dispatch.admission(method)
         except asyncio.TimeoutError:
-            raise HTTPException(503, '上一项券商操作仍在处理，请稍后刷新；不要重复下单')
-        if getattr(app.state, 'opend_restarting', False) and method not in {'lock', 'state', 'preferences'}:
-            gate.release()
-            raise HTTPException(503, 'OpenD 正在重启登录，请在连接面板确认恢复后再操作')
-        future = asyncio.get_running_loop().run_in_executor(executor, getattr(engine, method), *args)
+            raise dispatch.busy()
+        future = dispatch.submit(method, args, app.state)
         try:
-            return await asyncio.wait_for(asyncio.shield(future), 15)
-        except asyncio.TimeoutError:
-            raise HTTPException(504, '券商响应超时。若刚提交订单，请核对操作流水，系统不会自动重发。')
-        except TradeError as exc:
-            raise HTTPException(400, str(exc))
-        except Exception:
-            raise HTTPException(503, '券商暂不可用，请检查登录和网络；已提交操作请到流水核对')
+            return await dispatch.waiting(future)
+        except Exception as error:
+            raise dispatch.failure(error) from error
         finally:
-            if future.done():
-                gate.release()
-            else:
-                def done(f):
-                    try:
-                        f.exception()
-                    except BaseException:
-                        pass
-                    gate.release()
-                future.add_done_callback(done)
+            dispatch.finish(future)
 
     async def maintenance():
         while True:

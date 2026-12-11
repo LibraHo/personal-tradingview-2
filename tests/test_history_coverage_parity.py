@@ -14,6 +14,49 @@ from test_order_preview_parity import legacy
 
 
 class HistoryCoverageParity(unittest.TestCase):
+    def test_windows_share_inflight_work_and_failed_fetches_can_retry(self):
+        old = importlib.import_module(legacy().__package__ + '.main')
+        now = 1773054000
+        async def replay(module, path):
+            calls, results = [], []
+            reject = False
+            def provider(key, days, end):
+                calls.append((key,days,str(end)))
+                if reject:
+                    raise RuntimeError('离线回放')
+                return 0
+            with (patch.object(module,'DB',str(path)), patch.object(module,'fetch_locks',{}),
+                  patch.object(module.time,'time',return_value=now), patch.object(module.market_data,'history',side_effect=provider)):
+                module.init_db()
+                for symbol in ('US.MSFT','SH.600000'):
+                    key = (symbol,'15m','regular')
+                    window = module.bars_window.__wrapped__
+                    async def capture(start,end,series=key):
+                        try:
+                            return await window(*series,start,end)
+                        except module.HTTPException as exc:
+                            return exc.status_code,exc.detail
+                    for start,end in [(now-3*86400,now),(now-3600,now),(now-31*86400,now),
+                                      (now-32*86400,now),(now,now),(now,now+86401),(-10**48,now)]:
+                        results.extend(await asyncio.gather(capture(start,end),capture(start,end)))
+                    results.append(await capture(now-3600,now,('bad','bad','bad')))
+                    reject = True
+                    results.append(await capture(now-90*86400,now-89*86400))
+                    reject = False
+                    results.append(await capture(now-90*86400,now-89*86400))
+                    for cursor in (0,10**48,1,now+86401):
+                        try:
+                            results.append(await module.older_history_page.__wrapped__(*key,cursor,10**60))
+                        except module.HTTPException as exc:
+                            results.append((exc.status_code,exc.detail))
+            return results,calls
+        with tempfile.TemporaryDirectory() as folder:
+            reference = asyncio.run(replay(old,Path(folder)/'v1'))
+            actual = asyncio.run(replay(main,Path(folder)/'v2'))
+            self.assertEqual(actual,reference)
+            # Two distinct windows per market, and a failed window followed by one successful retry.
+            self.assertEqual(len(actual[1]),8)
+
     def test_sqlite_checkpoints_and_history_page_responses(self):
         old = importlib.import_module(legacy().__package__ + '.main')
         now = 1773054000  # immediately after the New York spring clock change

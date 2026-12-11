@@ -1,4 +1,5 @@
 import io
+import os
 import json
 import sqlite3
 import tempfile
@@ -17,6 +18,8 @@ class NotificationTests(unittest.TestCase):
 
     def setUp(self):
         from app.notifications import Notifications
+        # These tests intercept the platform proxy opener. Always select that transport.
+        self.enterContext(patch.dict(os.environ,{'https_proxy':'http://127.0.0.1:1','no_proxy':'127.0.0.1,localhost','NO_PROXY':'127.0.0.1,localhost'}))
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name) / 'db'
         with self.db() as db:

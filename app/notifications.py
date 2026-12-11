@@ -2,7 +2,7 @@
 import asyncio
 from .entry_urls import event_chart_url
 from nasmarket_scan_native import (
-    monitor_start_message, notification_message, operator_webhook_url,
+    monitor_start_message, notification_message, notification_send_webhook, operator_webhook_url,
     notification_legacy_route as legacy_route, notification_subscribed as subscribed,
     notification_monitor_routes, notification_channel_configs as channel_configs, notification_queue_signal, notification_set_routes,
 )
@@ -14,7 +14,6 @@ import re
 from pathlib import Path
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime
@@ -35,31 +34,19 @@ class Rejected(Exception):
     """The provider explicitly rejected this request (safe to retry)."""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _proxy_send(request, limit):
+    # urllib applies this installation's platform proxy policy, including CONNECT authentication.
+    with urllib.request.build_opener(_NoRedirect).open(request, timeout=15) as response:
+        return response.read(limit) if limit else b''
+
+
 def send_webhook(credentials, message, config):
-    payload = {**config.get('extra_fields', {}), config['title_field']:message['title'], config['body_field']:message['body']}
-    if config['format']=='form':
-        data = urllib.parse.urlencode(payload).encode()
-        content_type = 'application/x-www-form-urlencoded; charset=utf-8'
-    else:
-        data = json.dumps(payload, ensure_ascii=False).encode()
-        content_type = 'application/json; charset=utf-8'
-    request = urllib.request.Request(credentials['url'], data=data, method='POST',
-                                     headers={**credentials['headers'], 'Content-Type':content_type})
-    # URLs and headers may contain credentials. Never redirect or log them.
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *args, **kwargs):
-            return None
-    opener = urllib.request.build_opener(NoRedirect)
-    with opener.open(request, timeout=15) as response:
-        if not config['success_field']:
-            return
-        result = json.loads(response.read(65536))
-    for key in config['success_field'].split('.'):
-        if not isinstance(result,dict) or key not in result:
-            raise ValueError('missing acknowledgement field')
-        result = result[key]
-    if str(result).lower() != config['success_value'].lower():
-        raise Rejected('响应字段与配置的成功值不符')
+    return notification_send_webhook(credentials, message, config, Rejected, _proxy_send)
 
 
 def dispatch(secret, config, stored_message, event):

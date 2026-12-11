@@ -13,6 +13,7 @@ mod basic_indicators;
 mod broker_access;
 mod broker_archive;
 mod broker_options;
+mod broker_rpc;
 mod calendar;
 mod capital;
 mod chart_gateway;
@@ -25,6 +26,7 @@ mod extended_session;
 mod extra;
 mod history;
 mod history_lifecycle;
+mod history_page;
 mod history_projection;
 mod history_read;
 mod history_request;
@@ -114,6 +116,7 @@ mod trade_sessions;
 mod trading_credentials;
 mod trading_presets;
 mod watchlists;
+mod webhook;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -514,6 +517,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         opend_trade_quote::opend_ticket_quote,
         module
     )?)?;
+    module.add_class::<broker_rpc::BrokerRpc>()?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
     module.add_class::<scan_session_gate::ScanSessionGate>()?;
     module.add_function(wrap_pyfunction!(
@@ -600,6 +604,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(session_compat::monitor_os_fixed, module)?)?;
     module.add_function(wrap_pyfunction!(session_compat::monitor_os_slot, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        webhook::notification_send_webhook,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(agent_client::agent_complete, module)?)?;
     module.add_function(wrap_pyfunction!(
         agent_settings::operator_webhook_url,
@@ -973,6 +981,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(history_request::history_admit, module)?)?;
     module.add_function(wrap_pyfunction!(history_request::history_receipt, module)?)?;
+    module.add_class::<history_page::HistoryPage>()?;
     module.add_class::<history_request::BarsRequest>()?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
