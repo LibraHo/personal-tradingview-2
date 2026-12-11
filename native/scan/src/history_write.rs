@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 // Unknown objects, including registered adapters and non-native ints, go through
 // sqlite3's parameter binder before any native connection or transaction opens.
-fn value(obj: &Bound<'_, PyAny>) -> Option<Value> {
+pub(crate) fn value(obj: &Bound<'_, PyAny>) -> Option<Value> {
     if obj.is_none() {
         Some(Value::Null)
     } else if let Ok(v) = obj.downcast_exact::<PyFloat>() {

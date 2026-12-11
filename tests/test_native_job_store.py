@@ -47,6 +47,47 @@ class NativeJobStoreTests(unittest.TestCase):
             self.service.save_progress(self.job, dict(status='matched', symbol='US.Y'))
         self.assertEqual(self.service.get('jobs', self.job['id']), native)
 
+    def test_full_checkpoint_rollback_and_monitor_deletion(self):
+        row = dict(status='matched', symbol='US.X')
+        self.job.update(done=1, matched_count=1)
+        self.service.save_progress(self.job, row)
+        observed = self.service.get('jobs', 'replay')
+        final = dict(observed, status='completed', phase='finished')
+        with self.service.db() as db:
+            db.execute("CREATE TRIGGER reject_summary BEFORE INSERT ON scan_job_history BEGIN SELECT RAISE(ABORT,'rollback'); END")
+        with patch.object(native_cache, 'save_job_checkpoint', wraps=native_cache.save_job_checkpoint) as save:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, 'rollback'):
+                self.service.put('jobs', final)
+            save.assert_called_once()
+        self.assertEqual(self.service.get('jobs', 'replay'), observed)
+        with self.service.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM scan_job_pending_results').fetchone()[0], 1)
+            db.execute('DROP TRIGGER reject_summary')
+            db.execute("INSERT INTO scan_deleted_monitors VALUES('gone')")
+        self.assertEqual(self.service.put('jobs', dict(final, monitor_id='gone')), observed)
+        self.assertEqual(self.service.put('jobs', dict(final, monitor_id='gone', invalid=float('nan'))), observed)
+        with self.assertRaises(KeyError):
+            self.service.put('jobs', dict(final, monitor_id='gone', id='absent'))
+        self.assertIs(self.service.put('jobs', final), final)
+        self.assertEqual(self.service.get('jobs', 'replay'), final)
+        with self.service.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM scan_job_pending_results').fetchone()[0], 0)
+
+    def test_queue_and_recovery_boundaries(self):
+        for ident, created, queued in [('q3', 10., 20.), ('q2', 10., None), ('q1', 10., 10.)]:
+            job = dict(self.job, id=ident, status='queued', created=created)
+            if queued is not None:
+                job['queued_at'] = queued
+            self.service.put('jobs', job)
+        with patch('time.time', return_value=123.5):
+            self.service.put('jobs', dict(self.job, id='interrupted', status='interrupted'))
+        with self.service.db() as db:
+            db.execute("UPDATE scan_job_history SET queued=0 WHERE id='q3'")
+        self.assertEqual(self.service.native_queue_rows('startup'), [('q1', None), ('q2', None), ('q3', None)])
+        self.assertEqual(self.service.native_queue_rows('positions'), [('q3',), ('q1',), ('q2',)])
+        self.assertEqual(json.loads(self.service.native_queue_rows('recovery', 123.5)[0][0])['id'], 'interrupted')
+        self.assertEqual(self.service.native_queue_rows('recovery', 124.), [])
+
     def test_reader_observes_one_revision_during_full_checkpoints(self):
         row = dict(status='matched', symbol='US.X')
         self.job['done'] = 1

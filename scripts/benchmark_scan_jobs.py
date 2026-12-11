@@ -21,10 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).resolve()
 
 
-SESSION_MODES = {'sessions', 'prior-macd', 'prior-journal', 'per-call-journal'}
+SESSION_MODES = {'sessions', 'prior-macd', 'prior-journal', 'per-call-journal', 'prior-lifecycle'}
 SQLITE_MODES = {'inprocess', *SESSION_MODES}
 NATIVE_MODES = {'reader', 'native', *SQLITE_MODES}
-JOURNAL_MODES = {'sessions', 'prior-macd', 'per-call-journal'}
+JOURNAL_MODES = {'sessions', 'prior-macd', 'per-call-journal', 'prior-lifecycle'}
 
 
 def seed(directory, symbols, bars):
@@ -102,6 +102,9 @@ def run_job(directory, mode, reader, verify):
             if market.native_cache.read_local is None:
                 raise RuntimeError('missing in-process Rust SQLite reader')
             stack.enter_context(patch.object(market, '_python_history_rows', side_effect=AssertionError('unexpected sqlite3 fallback')))
+        if mode == 'prior-lifecycle':
+            stack.enter_context(patch.multiple(market.native_cache, save_job_checkpoint=None, job_control_state=None,
+                                               job_command=None, job_queue_rows=None))
         if mode == 'per-call-journal':
             stack.enter_context(patch.object(market.native_cache, 'job_session', None))
         if mode == 'prior-macd':
@@ -122,6 +125,9 @@ def run_job(directory, mode, reader, verify):
                 journal = market.native_cache
                 if not journal.save_job_progress or not journal.read_job:
                     raise RuntimeError('missing Rust job journal')
+                if mode != 'prior-lifecycle':
+                    checkpoints = stack.enter_context(patch.object(journal, 'save_job_checkpoint', wraps=journal.save_job_checkpoint))
+                    controls = stack.enter_context(patch.object(journal, 'job_control_state', wraps=journal.job_control_state))
                 stored = stack.enter_context(patch.object(journal, 'save_job_progress', wraps=journal.save_job_progress))
                 restored = stack.enter_context(patch.object(journal, 'read_job', wraps=journal.read_job))
             from app import scan_service
@@ -149,6 +155,8 @@ def run_job(directory, mode, reader, verify):
             job = client.get('/api/scanner/jobs/' + job['id']).raise_for_status().json()
         elapsed = time.perf_counter() - start
         if verify and mode in JOURNAL_MODES:
+            if mode != 'prior-lifecycle' and (not checkpoints.called or controls.call_count < len(fixture['symbols'])):
+                raise RuntimeError('missing native checkpoints or per-symbol control reads')
             reused = any(call.args[-1] is not None for call in stored.call_args_list)
             if (stored.call_count < len(fixture['symbols']) or not restored.called
                     or reused != (mode != 'per-call-journal')):
@@ -187,6 +195,8 @@ def compare(args, directory):
 
     invoke('seed', ROOT)
     modes = ['v1', 'python', 'native', 'inprocess', 'sessions'] + (['reader'] if args.reader else [])
+    if args.compare_lifecycle:
+        modes.append('prior-lifecycle')
     if args.compare_journal:
         modes.extend(['prior-journal', 'per-call-journal'])
     if args.compare_macd:
@@ -229,9 +239,10 @@ if __name__ == '__main__':
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--symbols', type=int, default=128)
     parser.add_argument('--bars', type=int, default=512)
+    parser.add_argument('--compare-lifecycle', action='store_true', help='also time Python checkpoints and control polling on the same Rust journal')
     parser.add_argument('--compare-journal', action='store_true', help='also time the preceding Python scan journal')
     parser.add_argument('--compare-macd', action='store_true', help='also time the preceding production MACD implementation')
-    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'inprocess', 'sessions', 'prior-macd', 'prior-journal', 'per-call-journal', 'reader'), help=argparse.SUPPRESS)
+    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'inprocess', 'sessions', 'prior-macd', 'prior-journal', 'per-call-journal', 'prior-lifecycle', 'reader'), help=argparse.SUPPRESS)
     parser.add_argument('--directory', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--verify', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()

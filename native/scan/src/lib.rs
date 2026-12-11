@@ -233,6 +233,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
     module.add_class::<job_store::ScanJobSession>()?;
+    module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;
+    module.add_function(wrap_pyfunction!(job_store::job_control_state, module)?)?;
+    module.add_function(wrap_pyfunction!(job_store::job_command, module)?)?;
+    module.add_function(wrap_pyfunction!(job_store::save_job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_progress, module)?)?;
     module.add_function(wrap_pyfunction!(extra::extra_indicator, module)?)?;

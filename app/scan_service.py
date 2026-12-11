@@ -153,12 +153,15 @@ class ScanService:
                 self.store_job_summary(db, json.loads(row[0]))
 
     @staticmethod
-    def store_job_summary(db, job):
+    def job_summary_row(job):
         value = job_summary(job)
         created = job.get('created', job.get('updated', time.time()))
-        db.execute('INSERT OR REPLACE INTO scan_job_history VALUES(?,?,?,?,?,?,?)',
-                   (job['id'], created, job.get('queued_at', created), job['status'], value['market'],
-                    job.get('plan', {}).get('id'), dump(value)))
+        return (job['id'], created, job.get('queued_at', created), job['status'], value['market'],
+                job.get('plan', {}).get('id'), dump(value))
+
+    @staticmethod
+    def store_job_summary(db, job):
+        db.execute('INSERT OR REPLACE INTO scan_job_history VALUES(?,?,?,?,?,?,?)', ScanService.job_summary_row(job))
 
     def list(self, kind):
         with self.db() as db:
@@ -195,6 +198,15 @@ class ScanService:
             return self.database_path()
         return None
 
+    def native_queue_rows(self, query, cutoff=None):
+        path = self.native_database if native_cache.job_queue_rows is not None else None
+        if path is not None:
+            try:
+                return native_cache.job_queue_rows(path, query, native_cache.database_error, cutoff, self.job_connection.get())
+            except sqlite3.DatabaseError:
+                pass  # Preserve sqlite3 decoding and exception details on damaged databases.
+        return None
+
     def get(self, kind, ident):
         path = self.native_database if kind == 'jobs' and native_cache.read_job is not None else None
         if path is not None and type(ident) is str:
@@ -216,6 +228,26 @@ class ScanService:
 
     def put(self, kind, value):
         value['updated']=time.time()
+        if kind == 'jobs' and native_cache.save_job_checkpoint is not None:
+            path = self.native_database
+            monitor = value.get('monitor_id') or None
+            if (path is not None and type(value.get('id')) is str and (monitor is None or type(monitor) is str)
+                    and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (int, float, bytes, type(None)))):
+                try:
+                    job = dump(value)
+                    row = self.job_summary_row(value)
+                except (KeyError, AttributeError, TypeError, ValueError, OverflowError, RecursionError):
+                    # V1 checks deletion before inspecting the contents of a late write.
+                    pass
+                else:
+                    result = native_cache.save_job_checkpoint(path, value['id'], monitor, job, value['updated'],
+                                                              row, native_cache.database_error, self.job_connection.get())
+                    if result is True:
+                        return value
+                    if result is None:
+                        raise KeyError(value['id'])
+                    if result is not NotImplemented:
+                        return self.hydrate_job(*result)
         with self.db() as db:
             monitor_id = value['id'] if kind=='monitors' else value.get('monitor_id') if kind=='jobs' else None
             if monitor_id:
@@ -465,8 +497,10 @@ class ScanService:
                      queue_position=None)
         if value['status'] == 'queued':
             if queue_positions is None:
-                with self.db() as db:
-                    queued = db.execute("SELECT id FROM scan_job_history WHERE status='queued' ORDER BY queued,id").fetchall()
+                queued = self.native_queue_rows('positions')
+                if queued is None:
+                    with self.db() as db:
+                        queued = db.execute("SELECT id FROM scan_job_history WHERE status='queued' ORDER BY queued,id").fetchall()
                 queue_positions = {row[0]: index + 1 for index, row in enumerate(queued)}
             value['queue_position'] = queue_positions.get(value['id'])
         return value
@@ -678,9 +712,12 @@ class ScanService:
         now = time.time()
         if action not in ('pause', 'resume', 'cancel'):
             raise ValueError('操作须为 pause、resume 或 cancel')
-        if action == 'resume':
-            if job.get('monitor_id') and validity_status(self.get('monitors', job['monitor_id']), now) != 'active':
-                raise JobConflict('此监控已失效，无法继续')
+        if action == 'resume' and job.get('monitor_id') and validity_status(self.get('monitors', job['monitor_id']), now) != 'active':
+            raise JobConflict('此监控已失效，无法继续')
+        if native_cache.job_command is not None and type(state) is str and type(action) is str:
+            if not native_cache.job_command(job, state, action, now, JobConflict):
+                return self.job_view(job)
+        elif action == 'resume':
             if state in ('queued', 'running'):
                 return self.job_view(job)
             if state not in ('paused', 'interrupted', 'pausing'):
@@ -717,9 +754,19 @@ class ScanService:
         return self.job_view(ident)
 
     def halt_requested(self, job):
-        with self.db() as db:
-            state, controls = db.execute("SELECT status,json_extract(payload,'$.controls') FROM scan_job_history WHERE id=?",
-                                         (job['id'],)).fetchone()
+        ident = job['id']
+        path = self.native_database if native_cache.job_control_state is not None and type(ident) is str else None
+        row = NotImplemented
+        if path is not None:
+            try:
+                row = native_cache.job_control_state(path, ident, native_cache.database_error, self.job_connection.get())
+            except sqlite3.DatabaseError:
+                pass
+        if row is NotImplemented:
+            with self.db() as db:
+                row = db.execute("SELECT status,json_extract(payload,'$.controls') FROM scan_job_history WHERE id=?",
+                                 (ident,)).fetchone()
+        state, controls = row
         job['controls'] = json.loads(controls) if controls else []
         if state in ('paused', 'cancelled', 'interrupted'):
             return True
@@ -1505,8 +1552,11 @@ class ScanService:
 
     async def start(self):
         self.init()
-        with self.db() as db:
-            recovery = db.execute("SELECT payload FROM scan_jobs WHERE json_extract(payload,'$.status')='interrupted' AND updated>=?", (time.time()-600,)).fetchall()
+        cutoff = time.time()-600
+        recovery = self.native_queue_rows('recovery', cutoff)
+        if recovery is None:
+            with self.db() as db:
+                recovery = db.execute("SELECT payload FROM scan_jobs WHERE json_extract(payload,'$.status')='interrupted' AND updated>=?", (cutoff,)).fetchall()
         for row in recovery:
             job = json.loads(row[0])
             if job.get('monitor_id'):
@@ -1520,8 +1570,10 @@ class ScanService:
             self.put('jobs', job)
             if job.get('monitor_id'):
                 self.set_monitor_flags(job['monitor_id'],force_run=False)
-        with self.db() as db:
-            queued = db.execute("SELECT id,json_extract(payload,'$.monitor_id') FROM scan_jobs WHERE json_extract(payload,'$.status')='queued' ORDER BY coalesce(json_extract(payload,'$.queued_at'),json_extract(payload,'$.created')),id").fetchall()
+        queued = self.native_queue_rows('startup')
+        if queued is None:
+            with self.db() as db:
+                queued = db.execute("SELECT id,json_extract(payload,'$.monitor_id') FROM scan_jobs WHERE json_extract(payload,'$.status')='queued' ORDER BY coalesce(json_extract(payload,'$.queued_at'),json_extract(payload,'$.created')),id").fetchall()
         for ident, monitor_id in queued:
             try:
                 monitor = self.get('monitors', monitor_id) if monitor_id else None
