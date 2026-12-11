@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from nasmarket_scan_native import validate_schedule
 from .scan_engine import validate_plan, evaluate, HistoryShortage
-from .scan_history import ScanBars, due_close, next_change
+from .scan_history import ScanBars, scan_history_limits
 from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
 from .scan_session_data import extended_bars, session_values, us_segments
@@ -763,9 +763,7 @@ class ScanService:
         rows=ScanBars(self.main,symbol,period,mode,source_period,aggregate,days,session_end)
         key=(symbol,source_period,mode)
         now=time.time()
-        rows.valid_until=next_change(days,symbol,source_period,mode,now,live)
-        required=due_close(days,symbol,period,mode,now)
-        native_due=due_close(days,symbol,source_period,mode,now) if aggregate else required
+        rows.valid_until, required, native_due = scan_history_limits(days, symbol, period, source_period, mode, now, live)
         zone=ZONES[market_of(symbol)]
         now_local=datetime.fromtimestamp(now,zone)
         # Catch up the tail across weekends, holidays and disconnections. Older

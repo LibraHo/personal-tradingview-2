@@ -58,7 +58,9 @@ mod review;
 mod rule_timeline;
 mod scan_audit;
 mod scan_batch;
+mod scan_boundaries;
 mod scan_decisions;
+mod scan_history_rows;
 mod scoped_api;
 mod settings;
 mod sixpulse;
@@ -448,6 +450,20 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_audit::scan_job_view, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_fingerprint, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_timing_version, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_history_rows::scan_page_oldest,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_history_rows::scan_merge_page,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(scan_boundaries::scan_due_close, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_boundaries::scan_next_change, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_boundaries::scan_history_limits,
+        module
+    )?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
     module.add_function(wrap_pyfunction!(
         notifications::notification_collect,

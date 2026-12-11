@@ -1,68 +1,14 @@
 """Timestamp and coverage checks shared by scanner cache reads and history paging."""
 import asyncio
-import math
 import time
 from datetime import date, datetime, timedelta
 
-from .monitor_sessions import ZONES, market_of, market_segments
+from nasmarket_scan_native import (scan_page_oldest, scan_merge_page, scan_due_close as due_close,
+                                   scan_next_change as next_change, scan_history_limits)
+
+from .monitor_sessions import ZONES, market_of
 from .scan_calendar import annotate
 from .scan_session_data import extended_bars, us_segments
-
-
-def due_close(days,symbol,period,mode,now):
-    market=market_of(symbol)
-    zone=ZONES[market]
-    intraday=period.endswith('m') and (market=='US' or period!='240m')
-    width=int(period[:-1])*60 if intraday else 0
-    seen=set()
-    for label in sorted(days,reverse=True):
-        day=date.fromisoformat(label)
-        midnight=datetime.combine(day,datetime.min.time(),zone)
-        segments=market_segments(market,days[label])
-        if not segments:
-            continue
-        if not intraday:
-            bucket=(day.isocalendar()[:2] if period=='1w' else (day.year,day.month) if period=='1mo' else day)
-            if bucket in seen:
-                continue
-            seen.add(bucket)
-        for a,b,kind in reversed(segments):
-            if kind!='regular' and (mode=='regular' or (kind=='all' and mode!='all')):
-                continue
-            start=(midnight+timedelta(minutes=a)).timestamp()
-            end=(midnight+timedelta(minutes=b)).timestamp()
-            if end<=now:
-                return end
-            if intraday and start+width<=now:
-                return start+int((now-start)//width)*width
-            if not intraday:
-                break
-    return None
-
-
-def next_change(days,symbol,period,mode,now,live):
-    """Earliest next decision boundary; invalidate previews during the open session."""
-    market=market_of(symbol)
-    zone=ZONES[market]
-    start_day=(datetime.fromtimestamp(now,zone).date()-timedelta(days=1)).isoformat()
-    width=int(period[:-1])*60 if period.endswith('m') else 0
-    for day in sorted(d for d in days if d>=start_day):
-        midnight=datetime.fromisoformat(day).replace(tzinfo=zone)
-        for a,b,kind in market_segments(market,days[day]):
-            if kind!='regular' and (mode=='regular' or (kind=='all' and mode!='all')):
-                continue
-            start=(midnight+timedelta(minutes=a)).timestamp()
-            end=(midnight+timedelta(minutes=b)).timestamp()
-            if end<=now:
-                continue
-            if live and now<start:
-                return start
-            if live:
-                return min(end,int(now//60)*60+60)
-            if width:
-                return min(end,start+(max(0,int((now-start)//width))+1)*width)
-            return end
-    return int(now//60)*60+60
 
 
 class ScanBars(list):
@@ -90,11 +36,8 @@ class ScanBars(list):
         self.check()
         if not bars:
             return
-        if any(not all(isinstance(b.get(k),(int,float)) and math.isfinite(b[k]) for k in ('time','open','high','low','close')) for b in bars):
-            raise ValueError('行情包含无效数值')
-        await self.extend_calendar(min(b['time'] for b in bars))
-        self.native.update((b['time'],b) for b in bars)
-        raw=[self.native[t] for t in sorted(self.native)]
+        await self.extend_calendar(scan_page_oldest(bars))
+        raw = scan_merge_page(self.native, bars)
         now=time.time()
         if self.mode=='regular' and not self.aggregate:
             self[:]=annotate(raw,self.symbol,self.period,self.days,now)

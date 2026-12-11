@@ -8,6 +8,21 @@ use pyo3::{
 };
 use std::collections::BTreeMap;
 
+// Provider calendars use canonical YYYY-MM-DD keys. Validate once without
+// interpreting locale or allocating a formatted date for the round trip.
+pub(super) fn canonical_day(text: &str) -> Option<NaiveDate> {
+    let [y1, y2, y3, y4, b'-', m1, m2, b'-', d1, d2] = *text.as_bytes() else {
+        return None;
+    };
+    let digit = |c: u8| c.is_ascii_digit().then(|| u32::from(c - b'0'));
+    let year = 1000 * digit(y1)? + 100 * digit(y2)? + 10 * digit(y3)? + digit(y4)?;
+    NaiveDate::from_ymd_opt(
+        year as i32,
+        10 * digit(m1)? + digit(m2)?,
+        10 * digit(d1)? + digit(d2)?,
+    )
+}
+
 pub(super) enum Period {
     Day,
     Week,
@@ -247,12 +262,9 @@ pub fn annotate_bars<'py>(
             return Ok(None);
         };
         let key = date.to_cow()?;
-        let Ok(date) = NaiveDate::parse_from_str(&key, "%Y-%m-%d") else {
+        let Some(date) = canonical_day(&key) else {
             return Ok(None);
         };
-        if date.to_string() != key {
-            return Ok(None);
-        }
         dates.insert(
             date,
             match kind.to_cow()?.as_ref() {

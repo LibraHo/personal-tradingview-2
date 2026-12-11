@@ -1,6 +1,6 @@
 //! Build US session grids, annotate extended-hours samples, and select monitor observations.
 use crate::monitor_clock::{local, segments, stamp};
-use chrono::{NaiveDate, Timelike};
+use chrono::{Datelike, NaiveDate, Timelike};
 use chrono_tz::America::New_York;
 use pyo3::{
     exceptions::PyValueError,
@@ -20,18 +20,8 @@ pub fn us_segments<'py>(
         let canonical = key
             .extract::<String>()
             .ok()
-            .filter(|text| {
-                text.len() == 10
-                    && !text.starts_with("0000")
-                    && text.bytes().enumerate().all(|(i, b)| {
-                        if i == 4 || i == 7 {
-                            b == b'-'
-                        } else {
-                            b.is_ascii_digit()
-                        }
-                    })
-            })
-            .and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok());
+            .and_then(|s| crate::calendar::canonical_day(&s))
+            .filter(|d| d.year() != 0);
         let date = match canonical {
             Some(date) => date,
             _ => {
