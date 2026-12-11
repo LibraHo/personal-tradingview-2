@@ -17,6 +17,8 @@ mod chart_gateway;
 mod chart_grid;
 mod chart_stream;
 mod depth;
+mod drawing_api;
+mod drawings;
 mod extended_session;
 mod extra;
 mod history;
@@ -429,6 +431,16 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(settings::get_public_setting, module)?)?;
     module.add_function(wrap_pyfunction!(settings::put_public_setting, module)?)?;
     module.add_function(wrap_pyfunction!(settings::drawing_workspace, module)?)?;
+    module.add_function(wrap_pyfunction!(drawing_api::drawing_connection, module)?)?;
+    module.add_class::<drawing_api::DrawingEdit>()?;
+    module.add_function(wrap_pyfunction!(drawing_api::drawing_capabilities, module)?)?;
+    module.add_function(wrap_pyfunction!(drawing_api::drawing_objects, module)?)?;
+    module.add_function(wrap_pyfunction!(drawing_api::drawing_read, module)?)?;
+    module.add_function(wrap_pyfunction!(drawing_api::drawing_save, module)?)?;
+    module.add_function(wrap_pyfunction!(drawings::clean_object, module)?)?;
+    module.add_function(wrap_pyfunction!(drawings::drawing_view, module)?)?;
+    module.add_function(wrap_pyfunction!(drawings::merge_drawings, module)?)?;
+
     module.add_function(wrap_pyfunction!(strategy::strategy_closed, module)?)?;
     module.add_function(wrap_pyfunction!(strategy::strategy_signal, module)?)?;
     module.add_function(wrap_pyfunction!(plan_fill::plan_fill_coverage, module)?)?;
