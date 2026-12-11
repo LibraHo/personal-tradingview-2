@@ -153,3 +153,5 @@ mod cache_panel;
 mod chip_summary;
 mod drawing_access;
 mod limit_board;
+#[cfg(target_arch = "wasm32")]
+mod radar_catalog;

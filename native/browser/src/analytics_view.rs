@@ -7,12 +7,12 @@ use std::{cell::RefCell, fmt::Write};
 extern "C" {
     fn number_text(number: f64, digits: i32, output: *mut u8, capacity: usize) -> usize;
 }
-fn number(n: f64, digits: i32) -> String {
+pub(super) fn number(n: f64, digits: i32) -> String {
     let mut bytes = [0_u8; 64]; // The longest finite ECMAScript decimal with these precisions fits.
     let size = unsafe { number_text(n, digits, bytes.as_mut_ptr(), bytes.len()) };
     String::from_utf8_lossy(&bytes[..size]).into_owned()
 }
-fn text(v: &Value) -> String {
+pub(super) fn text(v: &Value) -> String {
     match v {
         Value::String(s) => escape(s),
         Value::Number(n) => number(n.as_f64().unwrap(), -1),
