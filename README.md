@@ -26,14 +26,14 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8089
 
 ## Rust 历史读取
 
-Rust 服务用 Axum 和 rusqlite 在回环地址提供内部读取接口。Python 入口继续执行认证、参数规范化、范围选择、复权、行情刷新与响应标注。Rust 按相同的复合键和时间条件读取同一数据库，处理历史缓存和扫描共用的近期窗口。历史翻页、WebSocket 和写入继续由兼容实现处理。
+通用镜像和 NAS 市场应用的构建配方会安装 Rust 扩展。看盘近期行情、历史翻页、指定日期窗口与手动扫描通过进程内只读 SQLite 连接按同一组复合键取数。Rust 计算美股与 A 股的时段、交易日和收盘确认。Python 入口继续处理权限、来源、复权、行情刷新与写入。源码环境可按扫描内核说明安装扩展。可选的 Axum 回环服务共用同一个 Rust 查询库，提供近期窗口读取。
 
 ```bash
 cargo build --manifest-path native/cache/Cargo.toml --release --locked
 python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
 ```
 
-日常启用时，先初始化 V2 数据库，在两个进程中设置同一绝对路径的 DB_PATH 和同一 NAS_MARKET_CACHE_PORT（例如 3101）。运行上面构建的 Rust 程序，再启动看盘服务。读取失败或数据库路径不匹配时，应用走原 SQLite 路径。取消端口变量并重启看盘服务即可回退。
+单独验证 HTTP 读取时，先初始化 V2 数据库，在两个进程中设置同一绝对路径的 DB_PATH 和同一 NAS_MARKET_CACHE_PORT（例如 3101）。运行上面构建的 Rust 程序，再启动看盘服务。取消端口变量后，近期读取也走进程内路径。设置 NAS_MARKET_RUST_HISTORY=0、NAS_MARKET_RUST_SESSIONS=0 后重启，可分别对照 Python 读取和时段实现。
 
 ## 验收
 

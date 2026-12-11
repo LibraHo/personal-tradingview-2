@@ -1,0 +1,11 @@
+[package]
+name = "nas-market-history"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+bundled = ["rusqlite/bundled"]
+sqlite-extension = ["rusqlite/loadable_extension"]
+
+[dependencies]
+rusqlite = "0.34"

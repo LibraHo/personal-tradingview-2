@@ -70,7 +70,7 @@ def run_job(directory, mode, reader, verify):
     from fastapi.testclient import TestClient
     from app import indicators, main as market, scan_engine
 
-    native = mode in ('native', 'reader')
+    native = mode in ('native', 'inprocess', 'sessions', 'reader')
     for backend in (getattr(indicators, '_native_sma', None), getattr(scan_engine, '_native_compare', None)):
         if bool(backend) != native:
             raise RuntimeError(f'Unexpected scan backend for {mode}')
@@ -90,6 +90,15 @@ def run_job(directory, mode, reader, verify):
         stack.enter_context(patch.object(time, 'time', lambda: observed))
         stack.enter_context(patch.object(market, 'datetime', FixtureDatetime))
         stack.enter_context(patch.object(market.scan_service.calendar, 'days', lambda symbol: fixture['calendar']))
+        if mode in ('inprocess', 'sessions'):
+            if market.native_cache.read_local is None:
+                raise RuntimeError('missing in-process Rust SQLite reader')
+            stack.enter_context(patch.object(market, '_python_history_rows', side_effect=AssertionError('unexpected sqlite3 fallback')))
+        if mode == 'sessions':
+            if market.scan_calendar._native_annotate is None or market.scan_calendar.native_session_fields is None:
+                raise RuntimeError('missing Rust session routines')
+            stack.enter_context(patch.object(market.scan_calendar, '_annotate_python', side_effect=AssertionError('unexpected calendar fallback')))
+            stack.enter_context(patch.object(market, '_python_session_fields', side_effect=AssertionError('unexpected timezone fallback')))
         if mode == 'reader':
             stack.enter_context(reader_process(reader))
             stack.enter_context(patch.object(market.native_cache, 'PORT', os.environ['NAS_MARKET_CACHE_PORT']))
@@ -141,17 +150,19 @@ def compare(args, directory):
     env.pop('NAS_MARKET_CACHE_PORT', None)
 
     def invoke(mode, source, verify=False):
-        active = '1' if mode in ('native', 'reader') else '0'
+        active = '1' if mode in ('native', 'inprocess', 'sessions', 'reader') else '0'
         return subprocess.check_output(
             [sys.executable, str(SCRIPT), '--worker', mode, '--directory', str(directory),
              '--symbols', str(args.symbols), '--bars', str(args.bars),
              *(['--reader', str(args.reader)] if args.reader else []),
              *(['--verify'] if verify else [])],
             cwd=directory, env={**env, 'PYTHONPATH': str(source), 'NAS_MARKET_RUST_SMA': active,
-                                'NAS_MARKET_RUST_COMPARE': active}, text=True)
+                                'NAS_MARKET_RUST_COMPARE': active,
+                                'NAS_MARKET_RUST_HISTORY': '1' if mode in ('inprocess', 'sessions') else '0',
+                                'NAS_MARKET_RUST_SESSIONS': '1' if mode == 'sessions' else '0'}, text=True)
 
     invoke('seed', ROOT)
-    modes = ['v1', 'python', 'native'] + (['reader'] if args.reader else [])
+    modes = ['v1', 'python', 'native', 'inprocess', 'sessions'] + (['reader'] if args.reader else [])
     times = {mode: [] for mode in modes}
     peaks = {mode: [] for mode in modes}
     reference = None
@@ -190,7 +201,7 @@ if __name__ == '__main__':
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--symbols', type=int, default=128)
     parser.add_argument('--bars', type=int, default=512)
-    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'reader'), help=argparse.SUPPRESS)
+    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'inprocess', 'sessions', 'reader'), help=argparse.SUPPRESS)
     parser.add_argument('--directory', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--verify', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()

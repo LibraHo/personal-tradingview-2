@@ -39,4 +39,6 @@ jobs:
           for test in web/test-*.mjs; do
             if [ "$test" != web/test-load-ts.mjs ]; then node "$test"; fi
           done
-      - run: docker build -t nas-market-v2 .
+      - run: |
+          docker build -t nas-market-v2 .
+          docker run --rm --network none nas-market-v2 python -c "from app import main, scan_calendar, indicators, scan_engine; assert all((main.native_cache.read_local, scan_calendar._native_annotate, scan_calendar.native_session_fields, indicators._native_sma, scan_engine._native_compare))"

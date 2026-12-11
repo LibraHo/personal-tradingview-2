@@ -299,10 +299,17 @@ name = "nas-market-cache"
 version = "0.1.0"
 dependencies = [
  "axum",
- "rusqlite",
+ "nas-market-history",
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "nas-market-history"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
 ]
 
 [[package]]

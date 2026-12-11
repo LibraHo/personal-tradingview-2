@@ -1,3 +1,5 @@
+mod calendar;
+mod history;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -170,6 +172,10 @@ fn compare_series(
 
 #[pymodule]
 fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(calendar::session_fields, module)?)?;
+    module.add_function(wrap_pyfunction!(calendar::annotate_bars, module)?)?;
+    module.add_function(wrap_pyfunction!(history::bind_sqlite, module)?)?;
+    module.add_function(wrap_pyfunction!(history::read_history, module)?)?;
     module.add_function(wrap_pyfunction!(sma, module)?)?;
     module.add_function(wrap_pyfunction!(compare_series, module)?)
 }

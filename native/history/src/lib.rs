@@ -1,0 +1,72 @@
+//! Indexed reads shared by the market service and in-process scanner.
+//! Every call uses its own read-only SQLite connection and statement snapshot.
+use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
+use std::{path::Path, time::Duration};
+
+#[cfg(feature = "sqlite-extension")]
+pub use rusqlite::ffi;
+
+pub use rusqlite::{types::Value, Error};
+
+pub enum Window {
+    Recent { since: i64, limit: i64 },
+    Before { since: i64, before: i64, limit: i64 },
+    Range { since: i64, through: i64 },
+}
+
+pub struct Table {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+}
+
+pub fn read(
+    database: &Path,
+    scope: &str,
+    symbol: &str,
+    period: &str,
+    mode: &str,
+    window: Window,
+) -> Result<Table, Error> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    let sql=match window {
+        Window::Recent{..}=>"SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=? ORDER BY time DESC LIMIT ?",
+        Window::Before{..}=>"SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=? AND time<? ORDER BY time DESC LIMIT ?",
+        Window::Range{..}=>"SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=? AND time<=? ORDER BY time",
+    };
+    let mut statement = db.prepare(sql)?;
+    let columns: Vec<_> = statement
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut cursor = match window {
+        Window::Recent { since, limit } => {
+            statement.query(params![scope, symbol, period, mode, since, limit])?
+        }
+        Window::Before {
+            since,
+            before,
+            limit,
+        } => statement.query(params![scope, symbol, period, mode, since, before, limit])?,
+        Window::Range { since, through } => {
+            statement.query(params![scope, symbol, period, mode, since, through])?
+        }
+    };
+    let mut rows = Vec::new();
+    while let Some(row) = cursor.next()? {
+        let mut values = Vec::with_capacity(columns.len());
+        for i in 0..columns.len() {
+            values.push(match row.get_ref(i)? {
+                // get::<String> reports invalid UTF-8 rather than panicking.
+                ValueRef::Text(_) => Value::Text(row.get(i)?),
+                other => Value::from(other),
+            });
+        }
+        rows.push(values);
+    }
+    if !matches!(window, Window::Range { .. }) {
+        rows.reverse();
+    }
+    Ok(Table { columns, rows })
+}

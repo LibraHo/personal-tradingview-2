@@ -1,4 +1,4 @@
-"""Optional local Rust reader. The public route owns auth, freshness and decoding."""
+"""Rust read-only cache drivers. The public route owns auth and freshness."""
 import http.client
 import json
 import os
@@ -6,6 +6,15 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 PORT = os.getenv('NAS_MARKET_CACHE_PORT')
+
+read_local = None
+if os.getenv('NAS_MARKET_RUST_HISTORY', '1') != '0':
+    try:
+        from nasmarket_scan_native import bind_sqlite, read_history
+        bind_sqlite()
+        read_local = read_history
+    except (ImportError, OSError):
+        pass
 
 
 def read(database, scope, key, since, limit):

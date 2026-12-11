@@ -1,10 +1,19 @@
 # This NAS already has the moomoo Python SDK in its local OpenD image.
 # The default runs charts; the trade Compose overlay runs charts + TLS trading together.
+FROM ghcr.io/pyo3/maturin:v1.9.4 AS scan-native
+RUN --mount=type=bind,source=native,target=/src/native \
+    CARGO_TARGET_DIR=/tmp/native-target maturin build --manifest-path /src/native/scan/Cargo.toml \
+    --release --locked --features pyo3/abi3-py39 --out /wheels
+
 FROM moomoo-opend:local
 WORKDIR /srv/market
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN python3 -m pip install --no-cache-dir --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
     fastapi==0.115.12 'uvicorn[standard]==0.34.2' tzdata==2026.1
+COPY --from=scan-native /wheels/ /tmp/nasmarket-wheels/
+RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl \
+    && python3 -c "from nasmarket_scan_native import read_history, annotate_bars, session_fields, sma, compare_series"
+ENV NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1
 COPY app/ ./app/
 EXPOSE 8000 8443
 ENTRYPOINT ["python3", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

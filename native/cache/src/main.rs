@@ -4,10 +4,10 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
+use nas_market_history::{self as history, Value as Cell, Window};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::{env, path::PathBuf, time::Duration};
+use std::{env, path::PathBuf};
 
 #[derive(Deserialize)]
 struct History {
@@ -20,44 +20,38 @@ struct History {
     limit: u16,
 }
 
-fn read(db: PathBuf, q: History) -> rusqlite::Result<Vec<Map<String, Value>>> {
-    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    conn.busy_timeout(Duration::from_secs(5))?;
-    let mut statement = conn.prepare(
-        "SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=?
-         ORDER BY time DESC LIMIT ?",
-    )?;
-    let names: Vec<_> = statement
-        .column_names()
+fn read(db: PathBuf, q: History) -> Result<Vec<Map<String, Value>>, String> {
+    let table = history::read(
+        &db,
+        &q.scope,
+        &q.symbol,
+        &q.period,
+        &q.mode,
+        Window::Recent {
+            since: q.since,
+            limit: i64::from(q.limit),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    table
+        .rows
         .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let mut rows = statement.query(params![
-        q.scope, q.symbol, q.period, q.mode, q.since, q.limit
-    ])?;
-    let mut result = Vec::new();
-    while let Some(row) = rows.next()? {
-        let mut bar = Map::new();
-        for (index, name) in names.iter().enumerate() {
-            let value = match row.get_ref(index)? {
-                ValueRef::Null => Value::Null,
-                ValueRef::Integer(i) => Value::from(i),
-                ValueRef::Real(v) if v.is_finite() => Value::from(v),
-                ValueRef::Text(_) => Value::String(row.get(index)?),
-                other => {
-                    return Err(rusqlite::Error::InvalidColumnType(
-                        index,
-                        name.clone(),
-                        other.data_type(),
-                    ))
-                }
-            };
-            bar.insert(name.clone(), value);
-        }
-        result.push(bar);
-    }
-    result.reverse();
-    Ok(result)
+        .map(|row| {
+            row.into_iter()
+                .zip(&table.columns)
+                .map(|(value, name)| {
+                    let json = match value {
+                        Cell::Null => Value::Null,
+                        Cell::Integer(i) => Value::from(i),
+                        Cell::Real(x) if x.is_finite() => Value::from(x),
+                        Cell::Text(text) => Value::String(text),
+                        _ => return Err(format!("cannot encode SQLite column {name}")),
+                    };
+                    Ok((name.clone(), json))
+                })
+                .collect()
+        })
+        .collect()
 }
 
 async fn bars(

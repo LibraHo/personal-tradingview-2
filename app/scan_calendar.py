@@ -3,7 +3,16 @@ from bisect import bisect_right
 from datetime import date, datetime, time as local_time, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo
+import os
 import time
+
+_native_annotate = None
+native_session_fields = None
+if os.getenv('NAS_MARKET_RUST_SESSIONS', '1') != '0':
+    try:
+        from nasmarket_scan_native import annotate_bars as _native_annotate, session_fields as native_session_fields
+    except ImportError:
+        pass
 
 US_ZONE = ZoneInfo('America/New_York')
 CN_ZONE = ZoneInfo('Asia/Shanghai')
@@ -70,6 +79,14 @@ def annotate(bars, symbol, period, days, now=None):
     if not bars:
         return []
     now = time.time() if now is None else now
+    if _native_annotate is not None and type(days) is dict and type(bars) is list:
+        native = _native_annotate(bars, symbol.startswith('US.'), period, days, now)
+        if native is not None:
+            return native
+    return _annotate_python(bars, symbol, period, days, now)
+
+
+def _annotate_python(bars, symbol, period, days, now):
     us = symbol.startswith('US.')
     zone = US_ZONE if us else CN_ZONE
     trading_dates = sorted(days) if period in PERIOD_LABELS else None

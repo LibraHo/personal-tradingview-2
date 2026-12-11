@@ -6,11 +6,20 @@ COPY web/ ./
 COPY app/indicator_inputs.json app/tdx_formulas.json /app/
 RUN npm run build
 
+FROM ghcr.io/pyo3/maturin:v1.9.4 AS scan-native
+RUN --mount=type=bind,source=native,target=/src/native \
+    CARGO_TARGET_DIR=/tmp/native-target maturin build --manifest-path /src/native/scan/Cargo.toml \
+    --release --locked --features pyo3/abi3-py39 --out /wheels
+
 FROM python:3.11-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=scan-native /wheels/ /tmp/nasmarket-wheels/
+RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl \
+    && python3 -c "from nasmarket_scan_native import read_history, annotate_bars, session_fields, sma, compare_series"
+ENV NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1
 COPY app/ ./app/
 COPY --from=web /web/dist ./app/static/
 EXPOSE 8000

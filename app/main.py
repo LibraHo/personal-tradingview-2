@@ -31,7 +31,7 @@ from .broker_provider import broker_config
 from .indicators import calculate, check_inputs
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
-from . import drawing_api, native_cache
+from . import drawing_api, native_cache, scan_calendar
 from .entry_urls import https_origin
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
@@ -167,6 +167,14 @@ def session_fields(ts, symbol='US.AAPL'):
 
 @lru_cache(maxsize=4096)
 def _session_fields(ts, us):
+    if scan_calendar.native_session_fields is not None and type(ts) is int and -(2**63) <= ts < 2**63:
+        result = scan_calendar.native_session_fields(ts, us)
+        if result is not None:
+            return result
+    return _python_session_fields(ts, us)
+
+
+def _python_session_fields(ts, us):
     dt = datetime.fromtimestamp(ts, ET if us else CN_TZ)
     day = dt.date()
     calendar_date = day.isoformat()
@@ -224,21 +232,46 @@ def row_to_bar(row, include_observation=False):
     return _decode_bar(d, include_observation, *_bar_context(d['symbol'], d['period'], scope))
 
 
-def _read_cached_bars(sql, key, args, *, reverse=False, include_observation=False):
-    scope = scope_for(*key[:2])
+def _python_history_rows(scope, key, since, limit, before, through):
+    sql = 'SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=?'
+    params = [scope, *key, since]
+    if before is not None:
+        sql += ' AND time<?'
+        params.append(before)
+    if through is not None:
+        sql += ' AND time<=? ORDER BY time'
+        params.append(through)
+    else:
+        sql += ' ORDER BY time DESC LIMIT ?'
+        params.append(limit)
     with connect_db() as db:
         cursor = db.cursor()
         cursor.row_factory = None
-        cursor.execute(sql, (scope, *key, *args))
+        cursor.execute(sql, params)
         columns = tuple(column[0] for column in cursor.description)
         rows = cursor.fetchall()
     if not rows:
         return []
+    if through is None:
+        rows.reverse()
+    return (dict(zip(columns, row)) for row in rows)
+
+
+def _read_cached_bars(key, since, limit=None, *, before=None, through=None, include_observation=False):
+    scope = scope_for(*key[:2])
+    rows = None
+    if native_cache.read_local is not None:
+        try:
+            rows = native_cache.read_local(DB, scope, key, since, limit, before, through)
+        except (OSError, OverflowError, TypeError):
+            # Preserve sqlite3's handling of older databases and numeric inputs.
+            pass
+    if rows is None:
+        rows = _python_history_rows(scope, key, since, limit, before, through)
+    if not rows:
+        return []
     context = _bar_context(*key[:2], scope, batch=True)
-    return [
-        _decode_bar(dict(zip(columns, row)), include_observation, *context)
-        for row in (reversed(rows) if reverse else rows)
-    ]
+    return [_decode_bar(row, include_observation, *context) for row in rows]
 
 
 def save_bars(key, bars):
@@ -268,10 +301,7 @@ def read_bars(key, days, limit, *, include_observation=False):
         if rows is not None:
             context = _bar_context(*key[:2], scope, batch=True)
             return [_decode_bar(row, include_observation, *context) for row in rows]
-    return _read_cached_bars(
-        'SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=? ORDER BY time DESC LIMIT ?',
-        key, (since, limit), reverse=True, include_observation=include_observation,
-    )
+    return _read_cached_bars(key, since, limit, include_observation=include_observation)
 
 
 def read_scan_bars(key, days, limit):
@@ -307,10 +337,7 @@ def save_sync_state(key, days):
 
 def read_bars_before(key, before, limit):
     cutoff = int(time.time()) - HISTORY_LOOKBACK_DAYS*86400
-    return _read_cached_bars(
-        'SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time<? AND time>=? ORDER BY time DESC LIMIT ?',
-        key, (before, cutoff, limit), reverse=True,
-    )
+    return _read_cached_bars(key, cutoff, limit, before=before)
 
 
 def run_python_indicator(code, bars, inputs=None):
@@ -897,10 +924,7 @@ async def bars_window(symbol: str, period: str, mode: str, start: int, end: int,
             except Exception as exc:
                 raise HTTPException(503,f'目标日期行情暂不可用：{exc}')
             remember_history_window(key,start,end)
-        return {'bars': _read_cached_bars(
-            'SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=? AND time<=? ORDER BY time',
-            key, (start, end),
-        )}
+        return {'bars': await asyncio.to_thread(_read_cached_bars, key, start, through=end)}
 
 
 @app.get('/api/bars/older')
