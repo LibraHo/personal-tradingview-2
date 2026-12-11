@@ -1,3 +1,4 @@
+import {installChartCapture} from '../src/chartCapture';
 import {createSeriesMarkers,defaultHorzScaleBehavior,createChart,customSeriesDefaultOptions,AreaSeries,BarSeries,BaselineSeries,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
 import {chartSignalMarkers as v1Signals} from './fixtures/v1SignalMarkers';
 import {chartSignalMarkers} from '../src/chartSignalMarkers';
@@ -595,6 +596,68 @@ async function checkBulkSeries(charts){
  return count;
 }
 
+async function checkWidgetLifecycle(charts,plotGeometryForCapture){
+ const dev='_private__chartWidget' in charts[0],widgets=charts.map(c=>c[dev?'_private__chartWidget':'hv']);
+ const f=dev?{traverse:'_private__traverseLayout',panes:'_private__paneWidgets',seps:'_private__paneSeparators',
+  leftVisible:'_private__isLeftAxisVisible',rightVisible:'_private__isRightAxisVisible',options:'_private__options',
+  left:'_internal_leftPriceAxisWidget',right:'_internal_rightPriceAxisWidget',time:'_private__timeAxisWidget',leftStub:'_internal_leftStub',rightStub:'_internal_rightStub',
+  bitmap:'_internal_getBitmapSize',draw:'_internal_drawBitmap',click:'_internal_clicked',double:'_internal_dblClicked',fire:'_internal_fire'}:
+  {traverse:'RM',panes:'nM',seps:'sM',leftVisible:'IM',rightVisible:'VM',options:'yn',left:'yw',right:'Pw',time:'vM',leftStub:'$w',rightStub:'jw',bitmap:'vv',draw:'mv',click:'mw',double:'ww',fire:'p'};
+ let checks=0;
+ const equal=(tag,a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error('pane lifecycle '+tag+' '+JSON.stringify([a,b]));checks++};
+ const paneEvents=[[],[]];
+ charts.forEach((c,i)=>{
+  c.subscribeClick(e=>paneEvents[i].push(['click',e.paneIndex,e.point]));
+  c.subscribeDblClick(e=>paneEvents[i].push(['double',e.paneIndex,e.point]));
+ });
+ for(const [count,resize,time,swap] of [[4,true,true,false],[4,false,false,true],[2,false,true,false],[5,true,false,true],[1,true,true,false],[3,true,true,false],[1,true,true,false]]){
+  charts.forEach(c=>{
+   while(c.panes().length<count)c.addPane(true);
+   while(c.panes().length>count)c.removePane(c.panes().length-1);
+   if(swap)c.swapPanes(0,count-1);
+   c.applyOptions({timeScale:{visible:time},layout:{panes:{enableResize:resize,separatorColor:'#abc',separatorHoverColor:'#f0a'}}});
+  });
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  const state=charts.map((c,i)=>{
+   const rows=[...c.chartElement().querySelectorAll('table > tr,table > tbody > tr')];
+   const result=rows.map(n=>[n.children.length,n.style.height,n.style.display,n.querySelector('td[colspan]')?.style.background||'',n.querySelectorAll('td[colspan] div').length]);
+   for(const pane of widgets[i][f.panes]){
+    for(const type of [f.click,f.double])pane[type]()[f.fire](null,{x:7,y:19},undefined);
+   }
+   return result;
+  });
+  equal('rows',[...state[0]],[...state[1]]);equal('subscriptions',paneEvents[0],paneEvents[1]);
+ }
+ // Capture surfaces have independent bitmap heights. Record the exact calls and flags,
+ // including the second width read, separator positions and nested screenshot restoration.
+ for(const n of [1,2,5])for(const left of [false,true])for(const right of [false,true])for(const time of [false,true])for(const top of [null,false,true]){
+  const results=widgets.map((host,impl)=>{
+   const log=[];let nested=false,reads=0;
+   const fake=Object.create(host);
+   const invoke=(ctx,layer)=>impl===0?host[f.traverse].call(fake,ctx,layer):fake[f.traverse](ctx,layer);
+   if(impl===1)installChartCapture(fake,plotGeometryForCapture,dev);
+   const surface=(id,index)=>({
+    [f.bitmap](){log.push(['read',id,index]);return {width:19+ ++reads*.25,height:2+index*.75+id.length}},
+    [f.draw](_ctx,x,y,...extra){
+     log.push(['draw',id,index,x,y,...extra]);
+     if(!nested&&id==='pane'&&index===0){nested=true;log.push(['nested',invoke(null,undefined)]);}
+    },
+   });
+   fake[f.leftVisible]=()=>left;fake[f.rightVisible]=()=>right;
+   fake[f.options]={timeScale:{visible:time}};fake[f.panes]=[];fake[f.seps]=[];
+   for(let i=0;i<n;i++){
+    fake[f.panes].push({...surface('pane',i),[f.left]:()=>surface('left',i),[f.right]:()=>surface('right',i)});
+    if(i+1<n)fake[f.seps].push(surface('separator',i));
+   }
+   fake[f.time]={...surface('time',0),[f.leftStub]:()=>surface('leftStub',0),[f.rightStub]:()=>surface('rightStub',0)};
+   const size=invoke(top===null?null:{},top);
+   return {size,log};
+  });
+  equal('bitmap '+[n,left,right,time,top],results[0],results[1]);
+ }
+ return checks;
+}
+
 async function checkTimeline(module,geometry){
  const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const options={width:512,height:160,layout:{attributionLogo:false}};
@@ -652,7 +715,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts);
+  return steps.length+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

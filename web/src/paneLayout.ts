@@ -1,4 +1,6 @@
 import {installFrameUpdates} from './frameUpdates';
+import {installChartCapture} from './chartCapture';
+import {installPaneWidgets} from './paneWidgets';
 import {paneScrollBinder} from './paneScroll';
 import type {IChartApi} from 'lightweight-charts';
 import type {plotGeometry} from './plotGeometry';
@@ -13,17 +15,13 @@ const development = {
  setState:'_internal_setState', setSize:'_internal_setSize', setAxis:'_internal_setPriceAxisSize',
  setHeight:'_internal_setPaneHeight', timeSizes:'_internal_setSizes', setWidth:'_internal_setWidth',
  savedLeft:'_private__leftPriceAxisWidth', savedRight:'_private__rightPriceAxisWidth',
- drag:'_private__mouseEventHandler', handlers:'_private__handler', handle:'_private__handle', backdrop:'_internal_backgroundElement',
- info:'_private__resizeInfo', upper:'_private__topPane', lower:'_private__bottomPane', size:'_internal_getSize',
- press:'_internal_mouseDownEvent', touch:'_internal_touchStartEvent', move:'_internal_pressedMouseMoveEvent', swipe:'_internal_touchMoveEvent',
  request:'_internal_changePanesHeight', paneHeight:'_internal_height', setStretch:'_internal_setStretchFactor', update:'_internal_fullUpdate',
 };
 const production:typeof development = {
  widget:'hv',model:'sn',adjust:'LM',panes:'Gn',widgets:'nM',separators:'sM',leftVisible:'IM',rightVisible:'VM',
  left:'yw',right:'Pw',optimalWidth:'Cm',stretch:'F_',options:'yn',width:'k_',height:'oo',time:'vM',optimalHeight:'Kw',
  state:'yv',setState:'ew',setSize:'km',setAxis:'gw',setHeight:'Ed',timeSizes:'Yw',setWidth:'H_',savedLeft:'rM',savedRight:'hM',
- drag:'sv',handlers:'up',handle:'nv',backdrop:'wv',info:'rv',upper:'av',lower:'ov',size:'pv',
- press:'Fp',touch:'Op',move:'Dp',swipe:'Tp',request:'Ld',paneHeight:'$t',setStretch:'W_',update:'ka',
+ request:'Ld',paneHeight:'$t',setStretch:'W_',update:'ka',
 };
 
 // Lightweight Charts 5.2.1 exposes the DOM and its text metrics through these widgets.
@@ -35,37 +33,14 @@ export function installPaneLayout(chart:IChartApi,kernel:ReturnType<typeof plotG
 
  installFrameUpdates(host,model,kernel,dev);
 
- // The host dispatches both mouse and touch gestures through the same handler object.
- // Toggling resize support creates a new handler, even for an existing separator.
- const installed=new WeakSet<object>();
- function bindSeparator(separator:Host){
-  const events=separator[f.drag]?.[f.handlers];
-  if(!events||installed.has(events))return;
-  const upper=separator[f.upper],lower=separator[f.lower];
-  events[f.press]=events[f.touch]=({pageY}:{pageY:number})=>{
-   const top=upper[f.state]()[f.stretch](), total=top+lower[f.state]()[f.stretch]();
-   const unit=kernel.pane_drag_unit(total,upper[f.size]().height+lower[f.size]().height);
-   if(Number.isNaN(unit))return;
-   separator[f.info]={top,total,unit,start:pageY};
-   separator[f.handle][f.backdrop].style.display='block';
-  };
-  events[f.move]=events[f.swipe]=({pageY}:{pageY:number})=>{
-   const drag=separator[f.info];
-   if(!drag)return;
-   const top=kernel.pane_drag_top(drag.top,drag.total,drag.unit,pageY-drag.start);
-   upper[f.state]()[f.setStretch](top);
-   lower[f.state]()[f.setStretch](drag.total-top);
-   model[f.update]();
-  };
-  installed.add(events);
- }
+ installPaneWidgets(host,model,kernel,dev);
+ installChartCapture(host,kernel,dev);
 
  const bindScroll=paneScrollBinder(kernel,dev);
  (host[f.widgets] as Host[]).forEach(bindScroll);
  host[f.adjust]=()=>{
   const widgets:Host[]=host[f.widgets], panes:Host[]=model[f.panes](), options=host[f.options];
   widgets.forEach(bindScroll);
-  for(const separator of host[f.separators])bindSeparator(separator);
   const left=host[f.leftVisible](), right=host[f.rightVisible](), time=host[f.time];
   let leftWidth=0,rightWidth=0,totalStretch=0;
   for(const w of widgets){

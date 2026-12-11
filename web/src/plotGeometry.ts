@@ -30,6 +30,18 @@ type Engine={
  kinetic_release(spacing:number,time:number):boolean;
  kinetic_position(start:number,speed:number,decay:number,log:number):number;
  kinetic_finished(time:number,start:number,duration:number):boolean;
+ chart_capture_begin(count:number,left:boolean,right:boolean,time:boolean,paint:boolean):void;
+ chart_capture_next(width:number,height:number):number;
+ chart_capture_end():void;
+ pane_widget_plan(current:number,target:number):number;
+ pane_widget_plan_size():number;
+ pane_separator_create():number;
+ pane_separator_destroy(id:number):void;
+ pane_separator_enable(id:number,enabled:boolean):number;
+ pane_separator_begin(id:number,top:number,bottom:number,height:number,y:number):boolean;
+ pane_separator_dragging(id:number):boolean;
+ pane_separator_weight(id:number,y:number,lower:boolean):number;
+ pane_separator_end(id:number):boolean;
  pane_layout_buffer(length:number):number;
  pane_layout(width:number,height:number,separators:number,totalStretch:number,ratio:number):void;
  pane_request_height(target:number,height:number):void;
