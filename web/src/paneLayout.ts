@@ -1,3 +1,4 @@
+import {installPaneModel} from './paneModel';
 import {installFrameUpdates} from './frameUpdates';
 import {installChartCapture} from './chartCapture';
 import {installPaneWidgets} from './paneWidgets';
@@ -32,6 +33,7 @@ export function installPaneLayout(chart:IChartApi,kernel:ReturnType<typeof plotG
  if(typeof host[f.adjust]!=='function'||typeof model[f.request]!=='function')throw Error('Unsupported chart pane layout host');
 
  installFrameUpdates(host,model,kernel,dev);
+ installPaneModel(model,kernel,dev);
 
  installPaneWidgets(host,model,kernel,dev);
  installChartCapture(host,kernel,dev);

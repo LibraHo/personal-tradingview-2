@@ -33,6 +33,10 @@ type Engine={
  chart_capture_begin(count:number,left:boolean,right:boolean,time:boolean,paint:boolean):void;
  chart_capture_next(width:number,height:number):number;
  chart_capture_end():void;
+ pane_series_next(operation:number,previous:number,answer:boolean):number;
+ pane_edit(op:number,count:number,from:number,to:number):number;
+ pane_target(index:number,count:number):number;pane_prune(preserve:boolean,sources:number,count:number):boolean;
+ pane_default_scale(left:boolean,right:boolean):number;
  pane_hover_begin():void;pane_hover_end():void;
  pane_hover_primitive(layer:number,same:boolean,point:boolean,distance:number):boolean;
  pane_hover_boundary(owner:boolean,background:boolean):number;

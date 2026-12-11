@@ -596,6 +596,41 @@ async function checkBulkSeries(charts){
  return count;
 }
 
+function checkPaneMembership(charts){
+ let count=0;
+ const outcomes=charts.map(chart=>{
+  const observations=[],original=chart.panes().length,series=[],panes=[];
+  function snap(name,action){
+   let error=null;
+   try{action()}catch(e){error=e.message}
+   const state=chart.panes().map(p=>[p.preserveEmptyPane(),p.getSeries().map(s=>series.indexOf(s))]);
+   observations.push([name,error,state,panes.map(p=>p.paneIndex())]);
+  }
+  for(const keep of [true,false,true])snap('create '+keep,()=>panes.push(chart.addPane(keep)));
+  for(const [slot,scale] of [[original,'left'],[original+1,'overlay-A'],[999,'right'],[0,'overlay-B']]){
+   snap('insert '+slot,()=>series.push(chart.addSeries(LineSeries,{priceScaleId:scale},slot)));
+  }
+  const swap=(a,b)=>snap('swap '+[a,b],()=>chart.swapPanes(a,b));
+  swap(original,original+1);swap(original,original);swap(-1,original);swap(original,NaN);
+  snap('reorder',()=>panes[2].moveTo(0));snap('already there',()=>panes[2].moveTo(0));
+  snap('invalid move',()=>panes[1].moveTo(-1));
+  for(const index of [original,0,999,0,-1,NaN])snap('transfer '+index,()=>series[1].moveToPane(index));
+  for(const id of ['right','another','left'])snap('scale '+id,()=>series[1].applyOptions({priceScaleId:id}));
+  for(const s of series)snap('remove',()=>chart.removeSeries(s));
+  // Return the original live chart to its initial pane order before the next scenario.
+  for(const pane of panes){
+   const pos=pane.paneIndex();
+   if(pos!==-1)chart.removePane(pos);
+  }
+  return observations;
+ });
+ for(let i=0;i<outcomes[0].length;i++){
+  if(JSON.stringify(outcomes[0][i])!==JSON.stringify(outcomes[1][i]))throw Error('pane series membership '+JSON.stringify([outcomes[0][i],outcomes[1][i]]));
+  count++;
+ }
+ return count;
+}
+
 function checkPaneHover(charts){
  const dev='_private__chartWidget' in charts[0];
  const f=dev?{widget:'_private__chartWidget',panes:'_private__paneWidgets',state:'_private__state',
@@ -761,7 +796,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

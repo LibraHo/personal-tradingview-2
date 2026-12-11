@@ -218,3 +218,4 @@ mod screenshot;
 
 mod series;
 mod hover;
+mod pane_model;
