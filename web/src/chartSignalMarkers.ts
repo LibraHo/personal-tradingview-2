@@ -1,11 +1,12 @@
-import {createSeriesMarkers,type IChartApi,type ISeriesApi,type MouseEventParams,type SeriesMarker,type Time} from 'lightweight-charts';
+import {seriesMarkers} from './seriesMarkers';
+import {type IChartApi,type ISeriesApi,type MouseEventParams,type SeriesMarker,type Time} from 'lightweight-charts';
 
 import {plotGeometry} from './plotGeometry';
 
 /** Keep every symbol. Give text at the crosshair first choice of horizontal space. */
 export function chartSignalMarkers(chart:IChartApi,module:WebAssembly.Module,series:ISeriesApi<any>,markers:SeriesMarker<Time>[]){
  const hidden=markers.map(marker=>marker.text?{...marker,text:undefined}:marker);
- const plugin=createSeriesMarkers(series,hidden,{autoScale:true});
+ const plugin=seriesMarkers(chart,module,series,hidden);
  if(!markers.some(marker=>marker.text))return plugin;
  const scale=chart.timeScale(),ctx=document.createElement('canvas').getContext('2d')!;
  const {fontSize,fontFamily}=chart.options().layout;

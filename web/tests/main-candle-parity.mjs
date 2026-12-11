@@ -1,6 +1,7 @@
-import {defaultHorzScaleBehavior,createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
+import {createSeriesMarkers,defaultHorzScaleBehavior,createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
 import {chartSignalMarkers as v1Signals} from './fixtures/v1SignalMarkers';
 import {chartSignalMarkers} from '../src/chartSignalMarkers';
+import {seriesMarkers as rustMarkers} from '../src/seriesMarkers';
 import {createMarketChart,marketTimeAxis} from '../src/timeAxis';
 import {plotGeometry} from '../src/plotGeometry';
 import {addIndicatorPlot} from '../src/indicatorPlot';
@@ -574,6 +575,47 @@ export async function compareCharts() {
       for(const chart of charts){mouse(chart,'mouseleave',0,0);chart.clearCrosshairPosition()}
       plugins.forEach(plugin=>plugin.detach());
       await check(step+' detached labels',rows[37]);
+      const allShapes=['arrowDown','arrowUp','square','circle'];
+      const allPositions=['atPriceMiddle','atPriceTop','atPriceBottom','aboveBar','belowBar','inBar'];
+      const markRows=allPositions.flatMap((position,i)=>allShapes.map((shape,j)=>{
+        const row=rows[23+3*i+j];
+        return {time:row.time+step/4,position,shape,id:'shape-'+i+'-'+j,price:row.close,
+          text:(j%2?'测试42':'ES 98'),color:['#a93c71','#4a7b39'][i%2],size:[0,0.65,1,2.5][j]};
+      })).sort((a,b)=>a.time-b.time);
+      const primitives=[];
+      const layers=series.map((s,i)=>{
+        const attach=s.attachPrimitive.bind(s);
+        s.attachPrimitive=p=>{primitives[i]=p;return attach(p)};
+        try{return i?rustMarkers(charts[i],module,s,markRows):createSeriesMarkers(s,markRows)}
+        finally{s.attachPrimitive=attach}
+      });
+      function hitTargets(){
+        let hits=0;
+        for(let x=1;x<charts[0].timeScale().width();x+=5.25){
+          for(let y=2;y<charts[0].paneSize().height;y+=5.75){
+            const [a,b]=primitives.map(p=>p.hitTest(x,y));
+            if(a)hits++;
+            if(JSON.stringify(a)!==JSON.stringify(b))throw Error('signal pointer '+JSON.stringify({x,y,a,b}));
+          }
+        }
+        if(!hits)throw Error('signal hit test missed every marker');
+      }
+      await check(step+' every signal position shape size and gap',rows[37]);
+      hitTargets();
+      charts.forEach(c=>c.priceScale('right').applyOptions({invertScale:true}));
+      await check(step+' inverted signals',rows[37]);hitTargets();
+      const extraMarks=allShapes.map((shape,i)=>({time:rows[40+i].time,shape,position:'belowBar',color:'#9371af'}));
+      const extraLayers=[createSeriesMarkers(series[0],extraMarks),rustMarkers(charts[1],module,series[1],extraMarks)];
+      await check(step+' two independent marker layers',rows[37]);hitTargets();
+      extraLayers.forEach(layer=>layer.detach());
+      charts.forEach(c=>c.priceScale('right').applyOptions({invertScale:false}));
+      layers.forEach(l=>l.setMarkers(markRows.filter((_,i)=>i%2)));
+      series.forEach(s=>s.update({...rows[37],high:rows[37].high+1},true));
+      await check(step+' changed markers and corrected series',rows[37]);hitTargets();
+      layers.forEach(l=>l.setMarkers([]));
+      await check(step+' empty marker layer',rows[37]);
+      layers.forEach(l=>l.detach());
+      series.forEach(s=>s.setData(rows));
       let clock=100,free=[null,null];
       const groups=[referenceLinks(()=>clock),createChartLinks(module,()=>clock)];
       // Replay a second tile's events onto each chart. Use different dates for
