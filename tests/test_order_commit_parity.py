@@ -111,8 +111,7 @@ class OrderCommitParity(unittest.TestCase):
                 for case in cases:
                     with self.subTest(action=action,case=case):
                         prefix=Path(directory)/f'{action}-{case}'
-                        with patch.multiple(trading,_native_commit=None,_native_reconcile=None):
-                            prior=replay(legacy(),str(prefix)+'-v1',action,case)
+                        prior=replay(legacy(),str(prefix)+'-v1',action,case)
                         actual=replay(trading,str(prefix)+'-v2',action,case)
                         self.assertEqual(actual,prior)
                         self.assertEqual(len(actual[6]),int(case in cases[:8]))

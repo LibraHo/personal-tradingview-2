@@ -24,6 +24,15 @@ python -m app.transport chart --host 127.0.0.1 --port 8089
 
 正式行情源、复权和历史缓存的 scope 必须一致。要对照现有数据，先用 SQLite backup 创建独立快照，再使用与快照相同的行情源配置。NAS 试运行使用独立 Compose 项目、数据目录和宿主端口。
 
+## 源码运行交易网关
+
+交易网关使用 Rust 执行平台认证、会话校验、工单预览、确认提交及未知回执核对。通用和 NAS 镜像已安装扩展。从源码运行交易网关或执行全部测试时，在已激活的虚拟环境中用 Rust 工具链构建一次。
+
+```bash
+python -m pip install maturin==1.9.4
+maturin develop --manifest-path native/scan/Cargo.toml --release --locked
+```
+
 ## Rust 历史读写
 
 通用镜像和 NAS 市场应用的构建配方会安装 Rust 扩展。看盘近期行情、历史翻页、指定日期窗口与手动扫描通过进程内只读 SQLite 连接按同一组复合键取数。Rust 计算美股与 A 股的时段、交易日和收盘确认。Rust 使用同一 SQLite 实现在事务内写入历史下载和实时修正，并处理 K 线与报价标准化、筹码、逐笔和期权成交量。Python 入口仍负责行情源调用、权限、复权路由和刷新调度。源码环境可按扫描内核说明安装扩展。可选的 Axum 回环服务共用同一个 Rust 查询库，提供近期窗口读取。

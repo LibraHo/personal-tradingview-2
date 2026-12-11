@@ -1,5 +1,6 @@
 //! Normalize PLACE and MODIFY inputs before the preview or any broker mutation.
 //! Decimal input parsing and the exchange clock share the existing adapter.
+use crate::order_numbers::{trade_number, trade_price};
 use crate::order_preview::{denied, get};
 use nas_market_trading::order;
 use pyo3::{
@@ -23,16 +24,11 @@ impl<'py> Checks<'py> {
         field: &str,
         label: &str,
     ) -> PyResult<Bound<'py, PyAny>> {
-        self.api
-            .getattr("number")?
-            .call1((get(data, field)?, label))
+        trade_number(data.py(), &get(data, field)?, label, true)
     }
 
     fn price(&self, data: &Bound<'py, PyAny>, field: &str, label: &str) -> PyResult<f64> {
-        self.api
-            .getattr("price")?
-            .call1((get(data, field)?, label))?
-            .extract()
+        trade_price(data.py(), &get(data, field)?, label)
     }
 
     fn option(

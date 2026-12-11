@@ -1,5 +1,4 @@
 """Compare the public order normalizer with V1 without placing any order."""
-from contextlib import nullcontext
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 from itertools import product
@@ -14,7 +13,6 @@ from test_trading import FakeBroker
 
 
 class OrderNormalization(unittest.TestCase):
-    @unittest.skipUnless(trading._native_price, 'requires the Rust ticket number checks')
     def test_number_and_tick_precision_before_float_conversion(self):
         reference = legacy()
         cases = (None, True, False, [], {}, 0, 1e-25, -5, 'NaN', 'sNaN', 'Inf', '1e1000000',
@@ -30,11 +28,9 @@ class OrderNormalization(unittest.TestCase):
             for ctx.prec in (5, 28):
                 for value in cases:
                     for name, args in [('number',(value,'测试',False)),('number',(value,'测试',True)),('price',(value,'测试'))]:
-                        with patch.multiple(trading, _native_number=None, _native_price=None) if reference is trading else nullcontext():
-                            expected = observe(getattr(reference,name), args)
+                        expected = observe(getattr(reference,name), args)
                         self.assertEqual(observe(getattr(trading,name),args),expected,(value,name,ctx.prec))
 
-    @unittest.skipUnless(trading._native_normalize, 'requires the Rust ticket normalizer')
     def test_order_terms_quotes_and_decimal_boundaries(self):
         reference = legacy()
         now = 1700000000
@@ -88,8 +84,7 @@ class OrderNormalization(unittest.TestCase):
             accepted = 0
             errors = set()
             for data,quote in cases:
-                with patch.multiple(trading,_native_normalize=None,_native_price=None,_native_number=None) if reference is trading else nullcontext():
-                    previous = invoke(old,data,quote)
+                previous = invoke(old,data,quote)
                 actual = invoke(new,data,quote)
                 self.assertEqual(actual,previous,(data,quote))
                 if isinstance(actual[0],dict):

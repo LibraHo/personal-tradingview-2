@@ -62,6 +62,7 @@ pub fn trade_number<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature=(value,name="价格"))]
 pub fn trade_price(py: Python<'_>, value: &Bound<'_, PyAny>, name: &str) -> PyResult<f64> {
     let ctx = DecimalContext::new(py)?;
     let n = ctx.number(value, name, true)?;

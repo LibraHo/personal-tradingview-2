@@ -36,7 +36,7 @@ class TradingSessionTests(unittest.TestCase):
         self.assertIsNone(sessions.valid('third-owner', 2000.))
 
     def test_gateway_session_timeline_matches_frozen_service(self):
-        if not (root := os.getenv('NAS_MARKET_V1_REFERENCE')):
+        if not (root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')):
             self.skipTest('requires frozen V1')
         with tempfile.TemporaryDirectory() as module_dir, patch.dict(os.environ,{'TRADING_DATA_DIR':module_dir}):
             spec = spec_from_file_location('app._v1_session_gateway',Path(root)/'app/trade_api.py')

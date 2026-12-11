@@ -14,8 +14,8 @@ from test_trading import FakeBroker
 
 
 def legacy():
-    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE')):
-        return trading
+    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')):
+        raise unittest.SkipTest('requires the frozen V1 trading reference')
     package = ModuleType('_v1_preview_reference')
     package.__path__ = [str(Path(root)/'app')]
     sys.modules[package.__name__] = package
@@ -30,7 +30,7 @@ class OrderPreviewParity(unittest.TestCase):
                     order_type='NORMAL', side='BUY', session='RTH', time_in_force='DAY')
         existing = dict(order_id='987654321012345678',code='US.SNDK',qty=10,dealt_qty=2.5,
                         trd_side='SELL',price=96,order_type='NORMAL',order_status='FILLED_PART',session='RTH')
-        def replay(module, db, use_native):
+        def replay(module, db):
             broker = FakeBroker()
             engine = module.TradeEngine(db,broker)
             reads = Mock()
@@ -40,8 +40,6 @@ class OrderPreviewParity(unittest.TestCase):
                 setattr(broker,name,fn)
             observed = []
             with contextlib.ExitStack() as stack:
-                if not use_native:
-                    stack.enter_context(patch.multiple(trading,_native_preview=None,_native_capacity=None))
                 stack.enter_context(patch('time.time',return_value=1700000000))
                 stack.enter_context(patch('secrets.token_urlsafe',return_value='fixture-preview'))
                 def take(data, rows=None, cash=1000, available=100):
@@ -74,8 +72,8 @@ class OrderPreviewParity(unittest.TestCase):
             return observed
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            expected = replay(legacy(),path/'old.db',False)
-            actual = replay(trading,path/'new.db',True)
+            expected = replay(legacy(),path/'old.db')
+            actual = replay(trading,path/'new.db')
             self.assertEqual(len(actual),31)
             for i,(got,prior) in enumerate(zip(actual,expected)):
                 with self.subTest(scenario=i):
