@@ -1,3 +1,4 @@
+import {installSeriesFormatter,type FormatKernel} from './chartFormatters';
 import {installSeriesListeners} from './chartListeners';
 import type {plotGeometry} from './plotGeometry';
 import {publicSeriesRow} from './seriesHistory';
@@ -5,7 +6,7 @@ import type {IChartApi} from 'lightweight-charts';
 
 type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
-type Kernel=ReturnType<typeof plotGeometry> & {
+type Kernel=ReturnType<typeof plotGeometry> & FormatKernel & {
  memory:WebAssembly.Memory;
  series_color_fields(kind:number):number;
  series_logical_range(id:number,from:number,to:number):number;
@@ -120,6 +121,7 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
    [f.indices]:()=>indices??=Array.from(new Float64Array(kernel.memory.buffer,kernel.series_indices(state.id),registeredCount)),
   };
   const publicRow=publicSeriesRow((api.seriesType as ()=>string).call(api),kernel,dev);
+  installSeriesFormatter(source,kernel,dev);
   installSeriesListeners(api,kernel,dev);
   const original=dev?'_internal_originalTime':'Qr';
   api.data=()=>rows.map(publicRow);

@@ -124,6 +124,36 @@ function checkCrosshairPosition(charts){
  return old.length;
 }
 
+function checkSeriesFormatters(charts){
+ const options=[
+  {type:'price',precision:0,minMove:1},{type:'price',precision:2,minMove:.01},
+  {type:'price',precision:2,minMove:.05},{type:'price',precision:3,minMove:.125},
+  {type:'price',precision:5,minMove:.00007},{type:'price',precision:2,minMove:5},
+  {type:'price',precision:12,minMove:1e-12},{type:'percent',precision:2,minMove:.01},
+  {type:'percent',precision:3,minMove:.001},{type:'volume',precision:0,minMove:1},
+  {type:'volume',precision:3,minMove:.001},{type:'volume',precision:9,minMove:1e-9},
+  {type:'custom',minMove:.01,formatter:v=>'unit '+v},
+  {type:'custom',minMove:1,formatter:v=>'value '+v,tickmarksFormatter:vs=>vs.map(v=>'axis '+v)}];
+ const prices=[0,-0,1e-20,1e-15,.00000005,.005,.05,.995,.9999,1,3.125,-3.125,42.375,
+  994.999,995,999994.99,999995,999999994,999999995,2**52+1,1e21,Infinity,-Infinity,NaN];
+ const series=charts.map(c=>c.addSeries(LineSeries));
+ let count=0;
+ try{
+  for(const option of options){
+   const formatter=series.map(s=>{s.applyOptions({priceFormat:option});return s.priceFormatter()});
+   for(const value of [...prices,...prices.map(v=>-v)]){
+    const [a,b]=formatter.map(f=>f.format(value));
+    if(a!==b)throw Error('series price label '+JSON.stringify({option,value,a,b}));
+    count++;
+   }
+   const [a,b]=formatter.map(f=>f.formatTickmarks(prices));
+   if(JSON.stringify(a)!==JSON.stringify(b))throw Error('series tick labels '+JSON.stringify({option,a,b}));
+   count++;
+  }
+ }finally{series.forEach((s,i)=>charts[i].removeSeries(s))}
+ return count;
+}
+
 function checkSeriesRanges(charts){
  const series=charts.map(chart=>chart.addSeries(CandlestickSeries));
  const support=charts.map(chart=>chart.addSeries(LineSeries,{},1));
@@ -976,7 +1006,7 @@ async function checkTimeline(module,geometry){
    }
   }
   charts.forEach((c,i)=>{c[send]=originalSend[i]});
-  return steps.length*2+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length*2+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

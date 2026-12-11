@@ -206,6 +206,7 @@ mod price_axis_paint;
 mod price_ticks;
 mod time_calendar;
 mod text_metrics;
+mod price_format;
 mod time_label_cache;
 mod time_ticks;
 
