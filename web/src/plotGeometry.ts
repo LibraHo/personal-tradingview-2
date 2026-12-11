@@ -2,6 +2,8 @@ import type {FormatKernel} from './chartFormatters';
 type Engine=FormatKernel & {
  format_source_ranks(count:number):number;
  format_source_index():number;
+ format_axis_style(mode:number,badge:number):number;
+ format_axis_relative(value:number,first:number,style:number):number;
  format_axis_base(mode:number,base:number):number;
  price_tick_layout(bottom:number,top:number,height:number,inset:number):number;
  price_tick_edges(span:number,low:number,high:number,min:number,max:number):boolean;

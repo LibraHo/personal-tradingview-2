@@ -107,3 +107,28 @@ pub extern "C" fn format_axis_base(mode: u32, source_base: f64) -> f64 {
         round(source_base)
     }
 }
+
+// Price-scale labels choose the caller's localization callback by their unit.
+// Absolute and percentage badges retain their dedicated fallback formatter in
+// all scale modes, while indexed values always use the scale formatter.
+#[no_mangle]
+pub extern "C" fn format_axis_style(mode: u8, badge: u8) -> u8 {
+    match badge {
+        1 => 3, // absolute badge, using the selected series formatter
+        2 => 4, // percentage badge, using the common percentage formatter
+        _ => match mode {
+            2 => 1,
+            3 => 2,
+            _ => 0,
+        },
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn format_axis_relative(price: f64, first: f64, style: u8) -> f64 {
+    match style {
+        1 | 4 => crate::projected::relative(price, first, 2),
+        2 => crate::projected::relative(price, first, 3),
+        _ => price,
+    }
+}

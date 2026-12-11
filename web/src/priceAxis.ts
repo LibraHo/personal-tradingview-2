@@ -3,6 +3,7 @@ import {installPriceGestures} from './priceScaleGesture';
 import {installPriceCoordinates} from './priceCoordinates';
 import {plotGeometry} from './plotGeometry';
 import {axisFormatter} from './chartFormatters';
+import {installAxisFormatting} from './priceFormattingHost';
 
 type Kernel=ReturnType<typeof plotGeometry>;
 type Host=Record<string,unknown>;
@@ -41,6 +42,7 @@ export function installPriceTicks(pane:object,kernel:Kernel,dev:boolean) {
  }
  const {absolute,percentage}=formats;
  function attach(scale:Host) {
+  installAxisFormatting(scale,kernel,percentage,dev);
   installPriceGestures(scale,kernel,dev);
   installAutoScale(scale,kernel,dev);
   const coordinates=installPriceCoordinates(scale,kernel,dev);

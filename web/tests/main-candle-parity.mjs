@@ -199,6 +199,41 @@ async function checkAxisFormatters(charts) {
  return count;
 }
 
+function checkScaleLabels(charts){
+ const valueSets=[[0,-0,1.005,-7.125,73],[Number.NaN,-Infinity,1e-20,2**52+1,Infinity]];
+ const endpoints=charts.map(chart=>chart.addSeries(LineSeries,{priceScaleId:'label-contract',
+  priceFormat:{type:'custom',minMove:.01,formatter:v=>'series '+v,tickmarksFormatter:vs=>vs.map(v=>'tick '+v)}},1));
+ const dev=Boolean(endpoints[0]._internal__series);
+ const f=dev?{source:'_internal__series',scale:'_internal_priceScale',locale:'_private__localizationOptions',
+  price:'_internal_formatPrice',logical:'_internal_formatLogical',absolute:'_internal_formatPriceAbsolute',
+  pct:'_internal_formatPricePercentage',batch:'_internal_formatLogicalTickmarks'}:
+  {source:'ae',scale:'Ft',locale:'Do',price:'Ji',logical:'ro',absolute:'xa',pct:'Ca',batch:'so'};
+ let count=0;
+ try{
+  for(const mode of [0,1,2,3])for(const localize of [0,1,2,3])for(const first of [-43,-0,.125,200]){
+   for(const values of valueSets){
+    const samples=endpoints.map(series=>{
+     series.priceScale().applyOptions({mode});
+     const axis=series[f.source][f.scale](),original=axis[f.locale],log=[];
+     const number=n=>Object.is(n,-0)?'-0':String(n);
+     const single=tag=>(v,...rest)=>{log.push([tag,number(v),rest.length]);return tag+' '+number(v)};
+     const batch=tag=>vs=>{log.push([tag,vs===values,...vs.map(number)]);return vs.map(n=>tag+' '+number(n))};
+     axis[f.locale]={...original,
+      priceFormatter:localize&1?single('价'):undefined,percentageFormatter:localize&1?single('幅'):undefined,
+      tickmarksPriceFormatter:localize&2?batch('刻度'):undefined,tickmarksPercentageFormatter:localize&2?batch('%刻度'):undefined};
+     try{
+      const scalar=values.map(v=>[axis[f.price](v,first),axis[f.logical](v),axis[f.absolute](v),axis[f.pct](v,first)]);
+      return [scalar,axis[f.batch](values),log];
+     }finally{axis[f.locale]=original}
+    });
+    if(JSON.stringify(samples[0])!==JSON.stringify(samples[1]))throw Error('localized label '+JSON.stringify({mode,localize,first,samples}));
+    count++;
+   }
+  }
+ }finally{endpoints.forEach((series,j)=>charts[j].removeSeries(series))}
+ return count;
+}
+
 function checkSeriesRanges(charts){
  const series=charts.map(chart=>chart.addSeries(CandlestickSeries));
  const support=charts.map(chart=>chart.addSeries(LineSeries,{},1));
@@ -1051,7 +1086,7 @@ async function checkTimeline(module,geometry){
    }
   }
   charts.forEach((c,i)=>{c[send]=originalSend[i]});
-  return steps.length*2+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length*2+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkScaleLabels(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
