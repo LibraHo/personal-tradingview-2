@@ -2,7 +2,35 @@
 from statistics import median
 
 
+try:
+    from nasmarket_scan_native import price_patterns as _native_patterns
+except ImportError:
+    _native_patterns = None
+
+
 def chart_patterns(bars, turns):
+    shapes = _native_patterns(bars, turns) if _native_patterns is not None else None
+    if shapes is None:
+        return _python_patterns(bars, turns)
+
+    def point(anchor):
+        index, wick, computed = anchor
+        return (index, bars[wick[0]][wick[1]] if wick is not None else computed)
+
+    patterns = []
+    for label, status, count, level, edges in shapes:
+        if label.endswith('旗形'):
+            evidence = f'旗杆幅度 {level:.4g}，整理区两侧反向倾斜。'
+        elif label.endswith('趋势线'):
+            evidence = f'{count} 个转折点触及趋势线，末端参考价 {level:.4g}。'
+        else:
+            evidence = f'{count} 个相近的转折点，颈线 {level:.4g}。'
+        patterns.append(dict(label=label, status=status, evidence=evidence,
+                             paths=[(point(a), point(b)) for a, b in edges]))
+    return patterns
+
+
+def _python_patterns(bars, turns):
     if len(bars) < 12:
         return []
     volatility = median(max(bars[i][2], bars[i-1][4]) - min(bars[i][3], bars[i-1][4]) for i in range(max(1,len(bars)-15),len(bars)))
