@@ -108,6 +108,7 @@ def check(reference):
                 comparisons += compare_drawings(old,new,Path(original.DB),db_path)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_ledger(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review_edits(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
@@ -436,6 +437,56 @@ def compare_review(old,new,legacy,database,trusted):
             compare(prefix+path+('&' if '?' in path else '?')+'market='+market,auth)
     for path in ('days','days?market=xx','dashboard?day=bad','rules?market=','weeks/2024-02-29'):
         compare(prefix+path,auth)
+    return count
+
+
+def compare_ledger(old,new,legacy,database,trusted):
+    reader={'Authorization':'Bearer review-fixture-reader'}
+    plan,fill='a'*32,'b'*32
+    date='2026-10-05T12:01:35.000000+00:00'
+    count=0
+    def check(route,headers):
+        nonlocal count
+        a,b=(c.get(route,headers=headers) for c in (old,new))
+        av,bv=a.json(),b.json()
+        if 'exported_at' in av:
+            assert abs(av.pop('exported_at')-bv.pop('exported_at'))<10
+        assert (a.status_code,av)==(b.status_code,bv),(route,a.status_code,b.status_code,str(av)[:120],str(bv)[:120])
+        for key in ('content-type','cache-control','www-authenticate'):
+            assert a.headers.get(key)==b.headers.get(key)
+        count+=1
+    check('/api/review/ledger/book?market=US',trusted)
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            for rev in (1,2):
+                doc={'id':plan,'market':'US','symbol':'US.SPY','revision':rev,'updated_at':date,'side':'BUY',
+                     'status':'active','summary':'计划','legacy':2**86+1}
+                db.execute('INSERT INTO ledger_plans VALUES(?,?,?,?,?,?)',('US',plan,'US.SPY',rev,date,json.dumps(doc)))
+            order={'id':fill,'market':'US','account':'离线','code':'US.SPY','symbol':'US.SPY','at':date,
+                   'kind':'stock','side':'BUY','qty':2.5,'price':5,'source':'manual','broker_id':None,
+                   'plan_id':plan,'plan_revision':2,'expiry':None,'strike':None,'right':None}
+            db.execute('INSERT INTO ledger_fills VALUES(?,?,?,?,?,?,?,?,NULL)',(fill,'US','离线','US.SPY','US.SPY',date,None,json.dumps(order)))
+            db.execute('INSERT INTO ledger_accounts VALUES(?,?,?,?,?)',('US','离线',date,1,'fixture'))
+            db.execute('INSERT INTO ledger_positions VALUES(?,?,?,?,?,?)',('US','离线','US.SPY','US.SPY',date,json.dumps({'code':'US.SPY','kind':'stock'})))
+            for i,day in enumerate(['2026-10-05','2026-10-06','2026-10-07']):
+                db.execute('INSERT INTO ledger_plan_daily VALUES(?,?,?,?)',('US',plan,day,json.dumps({'day':day,'closed':True})))
+                db.execute('INSERT INTO ledger_plan_bars VALUES(?,?,?,?,?,?)',('US',plan,200+i,day,0,json.dumps({'close_time':200+i})))
+            db.execute('INSERT INTO ledger_plan_daily_status VALUES(?,?,?,?,?)',('US',plan,'2026-10-08',date,''))
+            db.execute('INSERT INTO review_ledger_refs VALUES(?,?,?,?,?)',('US','day','2026-10-05','plan',plan))
+            db.execute('INSERT INTO review_ledger_refs VALUES(?,?,?,?,?)',('US','week','2026-10-05','fill',fill))
+    for root,auth in [('/api/review/',trusted),('/api/v1/review/',reader)]:
+        for path in ['export','ledger/book','ledger/book?symbol=US.BRK-B','ledger/book?symbol=US.AAPL260101C123',
+                     'ledger/book?symbol=US.SPY','ledger/book?symbol=','ledger/book?kind=option','ledger/book?kind=bad',
+                     'ledger/book?limit=1&offset=1','ledger/book?limit=0','ledger/book?offset=-1',
+                     'ledger/plans/'+plan,'ledger/plans/missing','ledger/fills/'+fill,'ledger/fills/missing',
+                     'ledger/backlinks?kind=plan&id='+plan,'ledger/backlinks?kind=fill&id='+fill,
+                     'ledger/backlinks?kind=fill&id='+plan,'ledger/backlinks?kind=plan&id=invalid',
+                     'ledger/plans/'+plan+'/bars?limit=1&before=202','ledger/plans/'+plan+'/bars?before=0',
+                     'ledger/plans/'+plan+'/daily?limit=1&before=2026-10-07','ledger/plans/'+plan+'/daily?before=2024-02-30',
+                     'ledger/plans/missing/daily','ledger/plans/missing/bars']:
+            check(root+path+('&' if '?' in path else '?')+'market=US',auth)
+        check(root+'ledger/book?market=CN&symbol=BJ.430047',auth)
+        check(root+'ledger/book?market=US',{})
     return count
 
 

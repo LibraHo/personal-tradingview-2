@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::{borrow::Cow, path::Path};
 
 pub enum Route {
+    Ledger(crate::ledger_routes::Route),
     Dashboard,
     Rules,
     Days,
@@ -19,6 +20,9 @@ pub enum Route {
 }
 impl Route {
     pub fn parse(path: &str, agent: bool) -> Option<Self> {
+        if let Some(route) = crate::ledger_routes::Route::parse(path) {
+            return Some(Self::Ledger(route));
+        }
         Some(match path {
             "dashboard" => Self::Dashboard,
             "rules" if agent => Self::Rules,
@@ -145,6 +149,9 @@ impl Route {
         else {
             return Ok(None);
         };
+        if let Self::Ledger(route) = self {
+            return route.read(path, db, market, &fields).unwrap_or(Ok(None));
+        }
         let action = match self.query(&fields) {
             Some(Ok(q)) => q,
             Some(Err(reply)) => return Ok(Some(reply)),

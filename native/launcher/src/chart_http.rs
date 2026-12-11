@@ -933,6 +933,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ledger_reads_initialize_their_tables_without_a_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        for (path, code) in [
+            ("/api/review/ledger/book?market=CN&symbol=BJ.430047", 200),
+            ("/api/review/ledger/plans/missing/daily?market=CN", 404),
+            ("/api/review/export?market=CN", 200),
+        ] {
+            let req = Request::get(path)
+                .header("x-user", "fixture")
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), code);
+            let data: serde_json::Value =
+                serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            if path.contains("book") {
+                assert_eq!(data["fills"], serde_json::json!([]))
+            }
+            if path.contains("export") {
+                assert_eq!(data["version"], 2)
+            }
+        }
+        let rules: i64 = db
+            .query_row("SELECT count(*) FROM review_rules", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rules, 12);
+    }
+
+    #[tokio::test]
     async fn scoped_credential_lifecycle_with_no_upstream() {
         let dir = tempfile::tempdir().unwrap();
         let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
