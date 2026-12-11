@@ -10,9 +10,10 @@ from .chart_patterns import chart_patterns
 
 try:
     from nasmarket_scan_native import (stroke_anchors as _native_strokes, swing_chain as _native_swing,
-                                       wick_pivots as _native_pivots, level_tests as _native_levels)
+                                       wick_pivots as _native_pivots, level_tests as _native_levels,
+                                       range_tests as _native_ranges)
 except ImportError:
-    _native_strokes = _native_swing = _native_pivots = _native_levels = None
+    _native_strokes = _native_swing = _native_pivots = _native_levels = _native_ranges = None
 
 
 FOCUS = {'levels': '最新价附近、经价格反应验证的支撑位与压力位', 'range': '震荡区间和成交密集带', 'strokes': '按交替分型连接的参考笔',
@@ -107,7 +108,30 @@ def level_candidates(bars, reference):
     return candidates
 
 
+def _consolidation(top,bottom,upper,lower,fraction):
+    return {'id':'consolidation','label':'震荡区间',
+            'evidence':f'连续 12 根的振幅为 {fraction:.1%}，上沿有 {upper} 次、下沿有 {lower} 次触及。',
+            'lines':[geometry('horizontal',point(top,2)),geometry('horizontal',point(bottom,3))]}
+
+
+def _volume_band(bottom,top,share):
+    return {'id':'volume-band','label':'成交密集带（估算）',
+            'evidence':f'按 K 线典型价分为 8 档，此档占成交量 {share:.0%}。边界取档内实际收盘价，属于非逐笔估算。',
+            'lines':[geometry('horizontal',point(bottom,4)),geometry('horizontal',point(top,4))]}
+
+
 def range_candidates(bars):
+    found = _native_ranges(bars) if _native_ranges is not None else None
+    if found is not None:
+        consolidation, band = found
+        groups = []
+        if consolidation is not None:
+            top,bottom,upper,lower,fraction = consolidation
+            groups.append(_consolidation(bars[top],bars[bottom],upper,lower,fraction))
+        if band is not None:
+            bottom,top,share = band
+            groups.append(_volume_band(bars[bottom],bars[top],share))
+        return groups
     if len(bars) < 12:
         return []
     groups = []
@@ -122,9 +146,7 @@ def range_candidates(bars):
         hits_top = sum(top[2] - r[2] <= width * .12 for r in window)
         hits_bottom = sum(r[3] - bottom[3] <= width * .12 for r in window)
         if min(hits_top, hits_bottom) >= 2:
-            groups.append({'id': 'consolidation', 'label': '震荡区间',
-                           'evidence': f'连续 12 根的振幅为 {width / bottom[3]:.1%}，上沿有 {hits_top} 次、下沿有 {hits_bottom} 次触及。',
-                           'lines': [geometry('horizontal', point(top, 2)), geometry('horizontal', point(bottom, 3))]})
+            groups.append(_consolidation(top,bottom,hits_top,hits_bottom,width/bottom[3]))
             break
 
     # Allocate each candle's entire volume to its typical price. This is a proxy,
@@ -148,9 +170,7 @@ def range_candidates(bars):
             if len(anchors) >= 2:
                 bottom, top = min(anchors, key=lambda r:r[4]), max(anchors, key=lambda r:r[4])
                 if top[4] > bottom[4]:
-                    groups.append({'id':'volume-band','label':'成交密集带（估算）',
-                                   'evidence':f'按 K 线典型价分为 8 档，此档占成交量 {share:.0%}。边界取档内实际收盘价，属于非逐笔估算。',
-                                   'lines':[geometry('horizontal', point(bottom,4)),geometry('horizontal', point(top,4))]})
+                    groups.append(_volume_band(bottom,top,share))
     return groups
 
 

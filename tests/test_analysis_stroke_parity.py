@@ -36,6 +36,30 @@ def fixtures():
 
 
 class AnalysisStrokeParityTests(unittest.TestCase):
+    def test_consolidation_and_volume_bands_with_fractional_and_missing_volume(self):
+        ref = None
+        if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+            spec = spec_from_file_location('app._reference_ranges',Path(root)/'app/analysis_drawings.py')
+            ref = module_from_spec(spec)
+            spec.loader.exec_module(ref)
+        cases=list(fixtures())
+        closes=[98,108]+[100.1+(i%3)*.04 for i in range(34)]
+        for volumes in ([0], [1], [0.1, 0.3, 0.2], [None,0,100,100], [1000000000000.25, 0.001]):
+            cases.append([[i+1,p,p+1,p-1,p,volumes[i%len(volumes)]] for i,p in enumerate(closes)])
+        baseline=[[i,10,10,10,10,0] for i in range(32)]
+        cases.extend([baseline, [[*r[:5],None] for r in baseline]])
+        seen=set()
+        for bars in cases:
+            if ref:
+                expected=ref.range_candidates(bars)
+            else:
+                with patch.object(drawings,'_native_ranges',None):
+                    expected=drawings.range_candidates(bars)
+            result=drawings.range_candidates(bars)
+            self.assertEqual(json.dumps(result,sort_keys=True),json.dumps(expected,sort_keys=True))
+            seen.update(r['id'] for r in result)
+        self.assertEqual(seen,{'volume-band','consolidation'})
+
     def test_support_and_resistance_sides_evidence_and_ids(self):
         ref = None
         if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
