@@ -1,19 +1,27 @@
-"""Read all US positions from the active SDK trade connection."""
-from nasmarket_scan_native import opend_positions_page, opend_positions_request
+"""Read positions and USD account balances on the authorized OpenD connection."""
+from nasmarket_scan_native import (opend_funds_page, opend_funds_request,
+                                   opend_positions_page, opend_positions_request)
 
 from . import opend_accounts
 from .broker_provider import BrokerRejected
 from .opend_wire import pack_quote
 
 
-def _pack(*, environment, account, market, conn_id):
+def _pack_positions(*, environment, account, market, conn_id):
     from moomoo.common.constant import ProtoId, TrdEnv, TrdMarket
     from moomoo.common.pb.Trd_GetPositionList_pb2 import Request
     body = opend_positions_request(TrdEnv.to_number(environment)[1], account, TrdMarket.to_number(market)[1])
     return pack_quote(body, Request, ProtoId.Trd_GetPositionList, conn_id)
 
 
-def positions(ctx, account, environment):
+def _pack_funds(*, environment, account, market, conn_id):
+    from moomoo.common.constant import ProtoId, TrdEnv, TrdMarket
+    from moomoo.common.pb.Trd_GetFunds_pb2 import Request
+    body = opend_funds_request(TrdEnv.to_number(environment)[1], account, TrdMarket.to_number(market)[1])
+    return pack_quote(body, Request, ProtoId.Trd_GetFunds, conn_id)
+
+
+def _read(ctx, account, environment, pack, decode):
     # Account selection may refresh the SDK cache and update its active firm.
     # Use the context's authorized market when constructing the trade header.
     status, detail = ctx._check_trd_env(environment)
@@ -26,9 +34,17 @@ def positions(ctx, account, environment):
         if status:
             raise BrokerRejected(str(detail)[:600])
         market = markets[0]
-    query = ctx._get_sync_query_processor(_pack, lambda pb: opend_positions_page(pb.SerializePartialToString()))
+    query = ctx._get_sync_query_processor(pack, lambda pb: decode(pb.SerializePartialToString()))
     status, detail, rows = query(account=account, environment=environment, market=market,
                                  conn_id=ctx.get_sync_conn_id())
     if status:
         raise BrokerRejected(str(detail)[:600])
     return rows
+
+
+def positions(ctx, account, environment):
+    return _read(ctx, account, environment, _pack_positions, opend_positions_page)
+
+
+def funds(ctx, account, environment):
+    return _read(ctx, account, environment, _pack_funds, opend_funds_page)

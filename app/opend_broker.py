@@ -5,7 +5,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import opend_accounts, opend_order_flow, opend_positions
+from . import opend_accounts, opend_order_flow, opend_portfolio
 from .broker_provider import ArchiveError, BrokerRejected, BrokerUncertain, TradeError, STOCK_SYMBOL, OPTION_SYMBOL, SYMBOL
 from .ledger import OPTION, SYMBOL as LEDGER_SYMBOL
 
@@ -75,7 +75,7 @@ class OpenDBroker:
     def positions(self, acc, env):
         ctx = self.ensure()
         if opend_accounts.supported(ctx, 'position_list_query'):
-            return opend_positions.positions(ctx, int(acc), env)
+            return opend_portfolio.positions(ctx, int(acc), env)
         return self.unpack(ctx.position_list_query(
             position_market='US', acc_id=int(acc), trd_env=env, refresh_cache=True))
 
@@ -97,7 +97,10 @@ class OpenDBroker:
         return fills
 
     def funds(self, acc, env):
-        return self.unpack(self.ensure().accinfo_query(acc_id=int(acc), trd_env=env, currency='USD'))
+        ctx = self.ensure()
+        if opend_accounts.supported(ctx, 'accinfo_query'):
+            return opend_portfolio.funds(ctx, int(acc), env)
+        return self.unpack(ctx.accinfo_query(acc_id=int(acc), trd_env=env, currency='USD'))
 
     def orders(self, acc, env, refresh=True):
         return self.unpack(self.ensure().order_list_query(

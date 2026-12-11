@@ -23,7 +23,7 @@ pub fn opend_positions_request(
 }
 
 // V1 retains the SDK's "N/A" for absent optional fields and emits null for non-finite numbers.
-fn number(row: &Bound<'_, PyDict>, key: &str, value: Option<f64>) -> PyResult<()> {
+pub(super) fn number(row: &Bound<'_, PyDict>, key: &str, value: Option<f64>) -> PyResult<()> {
     match value {
         None => row.set_item(key, "N/A"),
         Some(v) => row.set_item(key, v.is_finite().then_some(v)),

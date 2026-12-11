@@ -1,5 +1,6 @@
 //! Read-only OpenD protocol messages used by NAS Market.
 pub mod accounts;
+pub mod funds;
 pub mod history;
 pub mod kline;
 pub mod order_flow;

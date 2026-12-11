@@ -9,7 +9,7 @@ from types import ModuleType
 import unittest
 from unittest.mock import Mock, patch
 
-from app import opend_accounts, opend_positions
+from app import opend_accounts, opend_portfolio
 from app.broker_provider import BrokerRejected
 from app.opend_broker import OpenDBroker
 
@@ -21,7 +21,8 @@ def replay():
     from moomoo import OpenSecTradeContext
     from moomoo.common import utils
     from moomoo.common.constant import ProtoId
-    from moomoo.common.pb import Trd_GetAccList_pb2 as accounts, Trd_GetPositionList_pb2 as positions
+    from moomoo.common.pb import (Trd_GetAccList_pb2 as accounts, Trd_GetPositionList_pb2 as positions,
+                                  Trd_GetFunds_pb2 as funds)
 
     reference = OpenDBroker
     if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
@@ -53,6 +54,24 @@ def replay():
     full.s2c.positionList.add()
     error = positions.Response(retType=-91, retMsg='error'*175)
 
+    balances = funds.Response(retType=0)
+    totals = balances.s2c.funds
+    for field in totals.DESCRIPTOR.fields:
+        if field.type == field.TYPE_DOUBLE:
+            setattr(totals, field.name, 0.125 if field.number % 3 else float('inf'))
+    totals.riskLevel, totals.riskStatus, totals.isPdt, totals.pdtSeq = 3, 7, False, '0,1,2'
+    totals.dtStatus, totals.exposureLevel, totals.currency = 2, 5, 2
+    for i in range(1,11):
+        totals.cashInfoList.add(currency=i,cash=-i,availableBalance=i/2,netCashPower=i*5)
+    totals.cashInfoList.add(currency=2,cash=8,availableBalance=55)
+    for i in [1,2,3,4,8,6,15,111,112,900]:
+        totals.marketInfoList.add(trdMarket=i,assets=i*10)
+    totals.marketInfoList.add(trdMarket=2)
+    other = funds.Response(retType=0)
+    other.s2c.funds.isPdt = True
+    other.s2c.funds.pdtSeq = ''
+    other.s2c.funds.riskLevel = other.s2c.funds.dtStatus = other.s2c.funds.exposureLevel = 900
+
     class Context(OpenSecTradeContext):
         def __init__(self, native, account_reply, position_reply):
             self._OpenTradeContextBase__security_firm = 'FUTUINC'
@@ -61,7 +80,8 @@ def replay():
             self._OpenTradeContextBase__need_general_sec_acc = True
             self._OpenTradeContextBase__last_acc_list = []
             self.native = native
-            self.replies = {ProtoId.Trd_GetAccList:account_reply, ProtoId.Trd_GetPositionList:position_reply}
+            self.replies = {ProtoId.Trd_GetAccList:account_reply, ProtoId.Trd_GetPositionList:position_reply,
+                            ProtoId.Trd_GetFunds:position_reply}
             self.frames = []
 
         def get_sync_conn_id(self): return 12
@@ -69,7 +89,7 @@ def replay():
         def close(self, *args): pass
 
         def _get_sync_query_processor(self, pack, unpack):
-            assert (pack in (opend_accounts._pack, opend_positions._pack)) == self.native
+            assert (pack in (opend_accounts._pack, opend_portfolio._pack_positions, opend_portfolio._pack_funds)) == self.native
             def query(**kwargs):
                 status, detail, frame, proto, serial = pack(**kwargs)
                 self.frames.append((proto, serial, frame))
@@ -85,7 +105,8 @@ def replay():
                 supported.side_effect = None
                 supported.return_value = False
             try:
-                result = ('ok', broker.positions(str(acc), env))
+                fetch = broker.funds if isinstance(reply,funds.Response) else broker.positions
+                result = ('ok', fetch(str(acc), env))
             except BrokerRejected as error:
                 result = ('error', str(error))
         return json.dumps([result,ctx._OpenTradeContextBase__last_acc_list],ensure_ascii=False,allow_nan=False), ctx.frames
@@ -101,7 +122,8 @@ def replay():
                               ('REAL',0,authorized), ('SIMULATE',ids[1],authorized), ('OTHER',0,authorized),
                               ('REAL',0,accounts.Response(retType=0)), ('SIMULATE',0,accounts.Response(retType=0)),
                               ('REAL',ids[1],denied), ('REAL',2**66,authorized), ('REAL',-1,authorized)]:
-                        for reply in [full,positions.Response(retType=0),error]:
+                        for reply in [full,positions.Response(retType=0),error,balances,other,
+                                      funds.Response(retType=0),funds.Response(retType=-9,retMsg='离线')]:
                             args = (env,acc,ledger,reply)
                             old, new = run(False,*args), run(True,*args)
                             assert new == old, (env,acc,wire,encrypted,new,old)
@@ -111,18 +133,18 @@ def replay():
 
 class PositionsProtocolTests(unittest.TestCase):
     def test_missing_and_damaged_page(self):
-        self.assertEqual(opend_positions.opend_positions_page(b''), (-1,'',None))
-        self.assertEqual(opend_positions.opend_positions_page(bytes([8,0])), (0,'',[]))
+        self.assertEqual(opend_portfolio.opend_positions_page(b''), (-1,'',None))
+        self.assertEqual(opend_portfolio.opend_positions_page(bytes([8,0])), (0,'',[]))
         with self.assertRaises(ValueError):
-            opend_positions.opend_positions_page(bytes([8]))
+            opend_portfolio.opend_positions_page(bytes([8]))
 
     @unittest.skipUnless(importlib.util.find_spec('moomoo'), 'requires pinned SDK')
     def test_read_and_account_selection_against_sdk(self):
         env = {**os.environ, 'PYTHONPATH':os.pathsep.join(sys.path)}
         proc = subprocess.run([sys.executable,__file__,'replay'], env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode,0,proc.stderr)
-        self.assertIn('120 position replays',proc.stdout)
+        self.assertIn('280 portfolio replays',proc.stdout)
 
 
 if __name__ == '__main__' and 'replay' in sys.argv:
-    print(replay(), 'position replays')
+    print(replay(), 'portfolio replays')
