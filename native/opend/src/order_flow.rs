@@ -1,4 +1,4 @@
-//! Read-only Qot_GetOrderBook and Qot_GetTicker wire projections.
+//! Read-only order book, ticker and single-security market state wire projections.
 use crate::snapshot::{Header, Security};
 use prost::Message;
 
@@ -6,8 +6,10 @@ use prost::Message;
 struct Query {
     #[prost(message, required, tag = "1")]
     security: Security,
-    #[prost(int32, required, tag = "2")]
-    count: i32,
+    // Book and ticker queries require count. A singleton Qot_GetMarketState
+    // uses the same security/header encoding and omits count.
+    #[prost(int32, optional, tag = "2")]
+    count: Option<i32>,
     #[prost(message, optional, tag = "100")]
     header: Option<Header>,
 }
@@ -18,7 +20,7 @@ struct Request {
     query: Query,
 }
 
-pub fn request(security: Security, count: i32, firm: Option<i32>) -> Vec<u8> {
+pub fn request(security: Security, count: Option<i32>, firm: Option<i32>) -> Vec<u8> {
     Request {
         query: Query {
             security,
@@ -114,4 +116,17 @@ pub struct Tick {
     pub kind: Option<i32>,
     #[prost(double, optional, tag = "12")]
     pub fractional_volume: Option<f64>,
+}
+
+
+#[derive(Clone, PartialEq, Message)]
+pub struct MarketStates {
+    #[prost(message, repeated, tag = "1")]
+    pub items: Vec<MarketInfo>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct MarketInfo {
+    #[prost(int32, optional, tag = "3")]
+    pub state: Option<i32>,
 }

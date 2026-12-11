@@ -1,5 +1,4 @@
 """On-demand US book snapshots. No trading context, no overnight recording."""
-import math
 import os
 import threading
 import time
@@ -9,13 +8,8 @@ from zoneinfo import ZoneInfo
 from . import opend_order_flow
 from .market_flow import ticker_rows
 
-_native_levels = _native_subscribe = _native_idle = _native_ticks = _native_snapshot = None
-if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
-    try:
-        from nasmarket_scan_native import (depth_levels as _native_levels, depth_subscribe as _native_subscribe,
-                                           depth_idle as _native_idle, depth_ticks as _native_ticks, depth_snapshot as _native_snapshot)
-    except ImportError:
-        pass
+from nasmarket_scan_native import (depth_levels as levels, depth_subscribe, depth_idle,
+                                   depth_ticks, depth_snapshot, depth_project)
 
 
 def us_book_timestamp(value):
@@ -28,24 +22,6 @@ def us_book_timestamp(value):
         return dt.timestamp()
     except (ValueError, OSError, OverflowError):
         return None
-
-
-def levels(book):
-    if _native_levels is not None:
-        return _native_levels(book)
-    result = []
-    for key, side in [('Bid', 'buy'), ('Ask', 'sell')]:
-        grouped = {}
-        for row in book.get(key, [])[:60]:
-            try:
-                price, qty = float(row[0]), float(row[1])
-            except (TypeError, ValueError, IndexError):
-                continue
-            if not math.isfinite(price) or not math.isfinite(qty) or price <= 0 or qty <= 0:
-                continue
-            grouped[price] = grouped.get(price, 0) + qty
-        result.extend(dict(side=side, price=p, qty=q, amount=round(p*q, 2)) for p, q in grouped.items())
-    return result
 
 
 class DepthFeed:
@@ -77,15 +53,7 @@ class DepthFeed:
             ret, data = ctx.subscribe([symbol], [getattr(mm.SubType, self.subtype)], **options)
             if ret != mm.RET_OK:
                 raise ValueError('行情订阅失败：' + str(data)[:220])
-        if _native_subscribe is not None and type(self.subscriptions) is dict and type(symbol) is str:
-            _native_subscribe(self.subscriptions, symbol, now, open_subscription)
-        else:
-            if symbol not in self.subscriptions:
-                if len(self.subscriptions) >= 4:
-                    raise ValueError('最多同时订阅四只股票，关闭其他面板后约一分钟释放额度')
-                open_subscription()
-                self.subscriptions[symbol] = [now, now]
-            self.subscriptions[symbol][1] = now
+        depth_subscribe(self.subscriptions, symbol, now, open_subscription)
 
     def read_ticks(self, symbol):
         import moomoo as mm
@@ -93,11 +61,7 @@ class DepthFeed:
             now = time.monotonic()
             ctx = self.ensure()
             self.subscribe(ctx, symbol, now, mm)
-            if _native_ticks is not None:
-                return _native_ticks(self.cache, symbol, now, lambda: ticker_rows(ctx, symbol))
-            if symbol not in self.cache or now - self.cache[symbol][0] >= 0.8:
-                self.cache[symbol] = (now, ticker_rows(ctx, symbol))
-            return self.cache[symbol][1]
+            return depth_ticks(self.cache, symbol, now, lambda: ticker_rows(ctx, symbol))
 
     def read(self, symbol):
         import moomoo as mm
@@ -112,34 +76,16 @@ class DepthFeed:
                 return book
 
             def fetch_state():
+                if opend_order_flow.supported(ctx, symbol, 'get_market_state'):
+                    ret, state = opend_order_flow.state(ctx, symbol)
+                    return state if ret == mm.RET_OK and state is not None else 'UNKNOWN'
                 ret, data = ctx.get_market_state([symbol])
                 return str(data.iloc[0]['market_state']) if ret == mm.RET_OK and len(data) else 'UNKNOWN'
 
             def project(book, state):
-                return dict(symbol=symbol, levels=levels(book), market_state=state,
-                    active=state in {'MORNING','AFTERNOON','PRE_MARKET_BEGIN','AFTER_HOURS_BEGIN','OVERNIGHT'},
-                    read_at=time.time(), bid_count=len(book.get('Bid', [])), ask_count=len(book.get('Ask', [])),
-                    bid_at=us_book_timestamp(book.get('svr_recv_time_bid')),
-                    ask_at=us_book_timestamp(book.get('svr_recv_time_ask')),
-                    source_time_bid=book.get('svr_recv_time_bid') or None,
-                    source_time_ask=book.get('svr_recv_time_ask') or None)
+                return depth_project(symbol, book, state, time.time, us_book_timestamp)
 
-            if _native_snapshot is not None:
-                return _native_snapshot(self.cache, self.states, symbol, now, fetch, fetch_state, project)
-            if symbol in self.cache and now-self.cache[symbol][0] < 2:
-                return self.cache[symbol][1]
-            try:
-                book = fetch()
-                stamp, state = self.states.get(symbol, (0, 'UNKNOWN'))
-                if now-stamp > 10:
-                    state = fetch_state()
-                    self.states[symbol] = (now, state)
-                data = project(book, state)
-                self.cache[symbol] = (now, data)
-                return data
-            except Exception:
-                self.cache.pop(symbol, None)
-                raise
+            return depth_snapshot(self.cache, self.states, symbol, now, fetch, fetch_state, project)
 
     def cleanup(self):
         with self.lock:
@@ -147,8 +93,7 @@ class DepthFeed:
                 return
             import moomoo as mm
             now = time.monotonic()
-            idle = (_native_idle(self.subscriptions, now) if _native_idle is not None and type(self.subscriptions) is dict
-                    else [symbol for symbol,(start,used) in self.subscriptions.items() if now-start >= 65 and now-used >= 65])
+            idle = depth_idle(self.subscriptions, now)
             for symbol in idle:
                 ret, _ = self.ctx.unsubscribe([symbol], [getattr(mm.SubType, self.subtype)])
                 if ret == mm.RET_OK:

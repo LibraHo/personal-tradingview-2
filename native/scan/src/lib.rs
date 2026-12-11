@@ -628,6 +628,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(strategy::strategy_evaluate, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_order_flow::opend_state_page,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(depth::depth_project, module)?)?;
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;

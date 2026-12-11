@@ -3,21 +3,19 @@ import importlib.util
 import json
 import os
 import unittest
-from contextlib import ExitStack
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from app import market_data, market_flow
 
 
 def reference(module):
-    directory = os.getenv('NAS_MARKET_V1_REFERENCE')
+    directory = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
     if not directory:
-        return module
+        raise unittest.SkipTest('requires frozen quote adapter')
     name = module.__name__.split('.')[-1]
-    spec = importlib.util.spec_from_file_location('reference_' + name, Path(directory) / 'app' / (name + '.py'))
+    spec = importlib.util.spec_from_file_location('app._reference_' + name, Path(directory) / 'app' / (name + '.py'))
     legacy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(legacy)
     return legacy
@@ -28,7 +26,7 @@ def records(rows):
 
 
 @unittest.skipUnless(all((market_data._native_bar, market_data._native_snapshots, market_data._native_chips,
-                          market_flow._native_ticks, market_flow._native_options)), 'native quotes disabled')
+                          market_flow.project_ticks, market_flow.option_volumes)), 'native quotes disabled')
 class NativeQuoteReplay(unittest.TestCase):
     def compare(self, module, replay):
         def capture(target):
@@ -39,12 +37,7 @@ class NativeQuoteReplay(unittest.TestCase):
                 return (type(error).__name__, str(error))
         actual = capture(module)
         old = reference(module)
-        with ExitStack() as stack:
-            if old is module:
-                for name in vars(module):
-                    if name.startswith('_native_'):
-                        stack.enter_context(patch.object(module, name, None))
-            expected = capture(old)
+        expected = capture(old)
         self.assertEqual(expected, actual)
         return actual
 

@@ -60,15 +60,13 @@ pub fn depth_levels<'py>(
 #[pyfunction]
 pub fn depth_subscribe(
     py: Python<'_>,
-    subscriptions: &Bound<'_, PyDict>,
-    symbol: &str,
+    subscriptions: &Bound<'_, PyAny>,
+    symbol: &Bound<'_, PyAny>,
     now: f64,
     subscribe: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
-    if let Some(entry) = subscriptions.get_item(symbol)? {
-        entry.set_item(1, now)?;
-    } else {
-        if subscriptions.len() >= 4 {
+    if !subscriptions.contains(symbol)? {
+        if subscriptions.len()? >= 4 {
             return Err(PyValueError::new_err(
                 "最多同时订阅四只股票，关闭其他面板后约一分钟释放额度",
             ));
@@ -76,16 +74,17 @@ pub fn depth_subscribe(
         subscribe.call0()?;
         subscriptions.set_item(symbol, PyList::new(py, [now, now])?)?;
     }
-    Ok(())
+    subscriptions.get_item(symbol)?.set_item(1, now)
 }
 
 #[pyfunction]
-pub fn depth_idle(subscriptions: &Bound<'_, PyDict>, now: f64) -> PyResult<Vec<Py<PyAny>>> {
+pub fn depth_idle(subscriptions: &Bound<'_, PyAny>, now: f64) -> PyResult<Vec<Py<PyAny>>> {
     let mut idle = Vec::new();
-    for (symbol, pair) in subscriptions.iter() {
-        let [start, used]: [f64; 2] = pair.extract()?;
+    for entry in subscriptions.call_method0("items")?.try_iter()? {
+        let entry = entry?;
+        let [start, used]: [f64; 2] = entry.get_item(1)?.extract()?;
         if now - start >= 65. && now - used >= 65. {
-            idle.push(symbol.unbind());
+            idle.push(entry.get_item(0)?.unbind());
         }
     }
     Ok(idle)
@@ -152,4 +151,56 @@ pub fn depth_snapshot<'py>(
         }
     }
     result
+}
+
+#[pyfunction]
+pub fn depth_project<'py>(
+    py: Python<'py>,
+    symbol: &Bound<'py, PyAny>,
+    book: &Bound<'py, PyAny>,
+    state: &Bound<'py, PyAny>,
+    clock: &Bound<'py, PyAny>,
+    timestamp: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let result = PyDict::new(py);
+    result.set_item("symbol", symbol)?;
+    result.set_item("levels", depth_levels(py, book)?)?;
+    result.set_item("market_state", state)?;
+    state.hash()?;
+    let active = matches!(
+        state.extract::<String>().ok().as_deref(),
+        Some("MORNING" | "AFTERNOON" | "PRE_MARKET_BEGIN" | "AFTER_HOURS_BEGIN" | "OVERNIGHT")
+    );
+    result.set_item("active", active)?;
+    result.set_item("read_at", clock.call0()?)?;
+    for (side, key) in [("Bid", "bid_count"), ("Ask", "ask_count")] {
+        result.set_item(
+            key,
+            book.call_method1("get", (side, PyList::empty(py)))?.len()?,
+        )?;
+    }
+    for (field, key) in [
+        ("svr_recv_time_bid", "bid_at"),
+        ("svr_recv_time_ask", "ask_at"),
+    ] {
+        result.set_item(
+            key,
+            timestamp.call1((book.call_method1("get", (field,))?,))?,
+        )?;
+    }
+    for (field, key) in [
+        ("svr_recv_time_bid", "source_time_bid"),
+        ("svr_recv_time_ask", "source_time_ask"),
+    ] {
+        let value = book.call_method1("get", (field,))?;
+        result.set_item(
+            key,
+            if value.is_truthy()? {
+                value
+            } else {
+                py.None().into_bound(py)
+            },
+        )?;
+    }
+    Ok(result)
 }

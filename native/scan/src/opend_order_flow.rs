@@ -6,11 +6,12 @@ use pyo3::{
 };
 
 #[pyfunction]
+#[pyo3(signature=(market,code,count,firm))]
 pub fn opend_flow_request<'py>(
     py: Python<'py>,
     market: i32,
     code: String,
-    count: i32,
+    count: Option<i32>,
     firm: Option<i32>,
 ) -> Bound<'py, PyBytes> {
     PyBytes::new(
@@ -108,4 +109,24 @@ pub fn opend_ticker_page<'py>(
         out.append(row)?;
     }
     Ok((0, String::new(), out.into_any()))
+}
+
+#[pyfunction]
+pub fn opend_state_page<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    states: &Bound<'py, PyDict>,
+) -> PyResult<Reply<'py>> {
+    let page = match order_flow::decode::<order_flow::MarketStates>(data)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+    {
+        Ok(page) => page,
+        Err(detail) => return Ok((-1, detail, py.None().into_bound(py))),
+    };
+    // Both consumers request one symbol and use the first returned row.
+    let value = match page.items.first() {
+        Some(info) => label(py, states, info.state)?,
+        None => py.None().into_bound(py),
+    };
+    Ok((0, String::new(), value))
 }

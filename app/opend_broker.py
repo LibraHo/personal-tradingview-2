@@ -5,6 +5,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from . import opend_order_flow
 from .broker_provider import ArchiveError, BrokerRejected, BrokerUncertain, TradeError, STOCK_SYMBOL, OPTION_SYMBOL, SYMBOL
 from .ledger import OPTION, SYMBOL as LEDGER_SYMBOL
 
@@ -167,8 +168,14 @@ class OpenDBroker:
         if self.security_types[symbol] not in {'STOCK', 'ETF', 'OPTION'}:
             raise TradeError('仅支持美股股票、ETF 和标准股票/ETF 单腿期权')
         r['stock_type'] = self.security_types[symbol]
-        states = self.unpack(self.quote_ctx.get_market_state([symbol]))
-        r['market_state'] = states[0].get('market_state') if states else None
+        if opend_order_flow.supported(self.quote_ctx, symbol, 'get_market_state'):
+            ret, state = opend_order_flow.state(self.quote_ctx, symbol)
+            if ret:
+                raise BrokerRejected(str(state)[:600])
+            r['market_state'] = state
+        else:
+            states = self.unpack(self.quote_ctx.get_market_state([symbol]))
+            r['market_state'] = states[0].get('market_state') if states else None
         return {k: r.get(k) for k in ('code', 'name', 'last_price', 'update_time', 'stock_type', 'market_state',
             'option_valid', 'lot_size', 'option_contract_size', 'option_contract_multiplier',
             'option_type', 'stock_owner', 'strike_time', 'option_strike_price', 'bid_price', 'ask_price', 'option_standard_type')}

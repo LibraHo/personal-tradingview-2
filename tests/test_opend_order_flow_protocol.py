@@ -19,6 +19,8 @@ def replay():
     from moomoo.common import utils
     from moomoo.common.pb import Qot_GetOrderBook_pb2 as books, Qot_GetTicker_pb2 as trades
 
+    from moomoo.common.pb import Qot_GetMarketState_pb2 as states
+
     reference = market_flow
     root = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
     if root and (path := Path(root, 'app/market_flow.py')).exists():
@@ -33,6 +35,7 @@ def replay():
             _OpenQuoteContext__security_firm = SecurityFirm.NONE
             get_order_book = OpenQuoteContext.get_order_book
             get_rt_ticker = OpenQuoteContext.get_rt_ticker
+            get_market_state = OpenQuoteContext.get_market_state
 
             def get_sync_conn_id(self):
                 return 17
@@ -54,6 +57,13 @@ def replay():
             try:
                 if method == 'book':
                     value = opend_order_flow.book(ctx, symbol) if native else ctx.get_order_book(symbol, num=60)
+                elif method == 'state':
+                    if native:
+                        assert opend_order_flow.supported(ctx, symbol, 'get_market_state')
+                        value = opend_order_flow.state(ctx, symbol)
+                    else:
+                        code, data = ctx.get_market_state([symbol])
+                        value = (code, data) if code else (0, data.iloc[0]['market_state'] if len(data) else None)
                 elif native:
                     value = market_flow.ticker_rows(ctx, symbol)
                 else:
@@ -88,7 +98,11 @@ def replay():
     ticks.s2c.tickerList.add(price=7, hpVolume=float('nan'))
     ticks.s2c.tickerList.add(price=8, volume=1, turnover=float('inf'))
 
-    for method, pb, full in [('book', books, book), ('ticks', trades, ticks)]:
+    state = states.Response(retType=0)
+    info = state.s2c.marketInfoList.add(name='测试', marketState=5)
+    info.security.CopyFrom(book.s2c.security)
+    state.s2c.marketInfoList.add(marketState=-99)
+    for method, pb, full in [('book', books, book), ('ticks', trades, ticks), ('state', states, state)]:
         cases = [full, pb.Response(retType=0), pb.Response(), pb.Response(retType=-8, retMsg='无权限'*100)]
         if method == 'book':
             unknown = books.Response()
@@ -96,10 +110,20 @@ def replay():
             unknown.s2c.orderBookType, unknown.s2c.security.market = -13, -9
             unknown.s2c.ClearField('name')
             cases.append(unknown)
+        if method == 'state':
+            for state_id in (None, 0, -119, 1, 8, 13, 14, 15, 24):
+                msg = states.Response(retType=0)
+                info = msg.s2c.marketInfoList.add()
+                if state_id is not None:
+                    info.marketState = state_id
+                cases.append(msg)
         for symbol in ('US.BRK.B', 'HK.00700', 'SH.600000', 'invalid'):
             for response in cases:
                 assert read(method, symbol, response, True) == read(method, symbol, response, False), (method, symbol)
 
+    from moomoo.common.constant import MarketState
+    value, frames = read('state', 'US.BRK.B', state, True)
+    assert value == (0, MarketState.to_string2(5)) and frames[0][2].startswith(b'FT')
     value, frames = read('book', 'US.BRK.B', book, True)
     assert value[1]['Bid'][0] == (12.75, 2**62+1, 3, {2**63-1: 17, -9: -2})
     assert len(frames) == 1 and frames[0][2].startswith(b'FT')
@@ -122,6 +146,8 @@ class OrderFlowProtocolTests(unittest.TestCase):
         for project in (opend_order_flow._native_book, opend_order_flow._native_ticks):
             with self.assertRaises(ValueError):
                 project(b'\x08', {}, {})
+        with self.assertRaises(ValueError):
+            opend_order_flow._native_state(b'\x08', {})
 
 
 if __name__ == '__main__' and 'replay' in sys.argv:

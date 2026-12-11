@@ -5,6 +5,7 @@ import os
 import random
 import sys
 import unittest
+from collections import UserDict
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,15 +13,14 @@ from unittest.mock import patch
 from app import depth
 
 
-@unittest.skipUnless(depth._native_levels, 'requires native order-book adapter')
 class DepthParityTests(unittest.TestCase):
     def reference(self):
-        if folder:=os.getenv('NAS_MARKET_V1_REFERENCE'):
+        if folder:=os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'):
             spec=importlib.util.spec_from_file_location('app._v1_depth',Path(folder)/'app/depth.py')
             module=importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             return module
-        return depth
+        self.skipTest('requires frozen order-book adapter')
 
     def test_sdk_rows_numbers_group_order_and_error_contract(self):
         reference=self.reference()
@@ -29,8 +29,7 @@ class DepthParityTests(unittest.TestCase):
                ('1e308','1e308'), ('19',math.nan), (2**60,3), (-0.,1)]
         for _ in range(24):
             book={key:[rng.choice(items) for _ in range(rng.randrange(10,90))] for key in ('Bid','Ask')}
-            with patch.object(depth,'_native_levels',None):
-                expected=reference.levels(book)
+            expected=reference.levels(book)
             self.assertEqual(depth.levels(book),expected)
         with self.assertRaises(KeyError):
             depth.levels({'Bid':[{}]})
@@ -39,8 +38,9 @@ class DepthParityTests(unittest.TestCase):
         reference=self.reference()
         sdk=SimpleNamespace(RET_OK=0,SubType=SimpleNamespace(TICKER='TICKER',ORDER_BOOK='ORDER_BOOK'),
                             Session=SimpleNamespace(ALL='ALL',RTH='RTH'))
-        def run(module,subtype):
+        def run(module,subtype,mapping):
             feed=module.DepthFeed(subtype)
+            feed.subscriptions=mapping()
             calls=[]
             refusing={'subscribe':False,'unsubscribe':False}
             def subscribe(symbols,channels,**kwargs):
@@ -72,11 +72,11 @@ class DepthParityTests(unittest.TestCase):
                     stage()
             return calls,snapshots
         for subtype in ('ORDER_BOOK','TICKER'):
-            with patch.object(depth,'_native_idle',None),patch.object(depth,'_native_subscribe',None):
-                expected=run(reference,subtype)
-            actual=run(depth,subtype)
-            self.assertEqual(actual,expected)
-            self.assertEqual(actual[1][-1],([],False))
+            for mapping in (dict,UserDict):
+                expected=run(reference,subtype,mapping)
+                actual=run(depth,subtype,mapping)
+                self.assertEqual(actual,expected)
+                self.assertEqual(actual[1][-1],([],False))
 
     def test_book_state_and_tick_cache_boundaries_and_errors(self):
         reference=self.reference()
@@ -94,7 +94,7 @@ class DepthParityTests(unittest.TestCase):
             fail={'book':False,'tick':False}
             def order_book(*args,**kwargs):
                 counts.append('book')
-                return (1,'rejected') if fail['book'] else (0,{'Bid':[(1,2)]})
+                return (1,'rejected') if fail['book'] else (0,{'Bid':[(1,2)],'svr_recv_time_bid':'2026-11-01 01:30:00','svr_recv_time_ask':'N/A'})
             def state(*args):
                 counts.append('state')
                 return 0,Frame([{'market_state':'OVERNIGHT'}])
@@ -116,6 +116,5 @@ class DepthParityTests(unittest.TestCase):
                             except ValueError as e:result.append(str(e))
                         result.append((list(counts),list(feed.cache),list(flow.cache),dict(feed.states)))
             return result
-        with patch.object(depth,'_native_snapshot',None),patch.object(depth,'_native_ticks',None):
-            expected=run(reference)
+        expected=run(reference)
         self.assertEqual(run(depth),expected)
