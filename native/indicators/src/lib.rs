@@ -1,4 +1,5 @@
 //! Numerical routines shared by the browser chart and the scan service.
+pub mod bollinger;
 pub mod directional;
 pub mod extra;
 #[cfg(target_arch = "wasm32")]
@@ -242,6 +243,19 @@ mod browser {
                 );
                 output.as_ptr().cast()
             })
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn calculate_bollinger(period: f64, scale: f64) -> *const f64 {
+        POINTS.with_borrow(|points| {
+            let closes: Vec<_> = points
+                .iter()
+                .map(|p| (p.present != 0.0).then_some(p.value))
+                .collect();
+            let lines = bollinger::calculate(&closes, period, scale, SumMode::Browser, |v| v * v)
+                .expect("browser variance accepts all quote values");
+            crate::extra_browser::pack(lines)
         })
     }
 

@@ -85,3 +85,14 @@ for(const series of [[], [0,-0,0], [3,3,3,5,4,2,9], [NaN,1,Infinity,-Infinity], 
       assert.deepEqual(compute(bars,name,JSON.stringify({period,multiplier})),ref[name]);
   }
 }
+for (const prices of [[], [null], values, [1e308,-1e308], Array.from({length:512}, (_,i)=>Math.sin(i)*100+i/3)]) {
+  const bars=prices.map(close=>({open:close, high:close, low:close, close, volume:1}));
+  for (const period of [1,2,2.5,14,2000]) for (const scale of [-1.5,2]) {
+    const windows=prices.map((_,i)=>prices.slice(i-period+1,i+1));
+    const mid=windows.map((w,i)=>i<period-1||w.includes(null)?null:w.reduce((sum,x)=>sum+(x||0),0)/period);
+    const distances=windows.map((w,i)=>scale*Math.sqrt(w.reduce((sum,v)=>sum+(v-(mid[i]||0))**2,0)/period));
+    const upper=mid.map((m,i)=>i<period-1?null:(m||0)+distances[i]);
+    const lower=mid.map((m,i)=>i<period-1?null:(m||0)-distances[i]);
+    assert.deepEqual(compute(bars,'BOLL',JSON.stringify({period,stddev:scale})),{mid,upper,lower});
+  }
+}

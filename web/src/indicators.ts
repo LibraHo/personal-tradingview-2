@@ -1,4 +1,4 @@
-import {directional, ema, macd, rsi, sma} from './indicatorMath';
+import {bollinger, directional, ema, macd, rsi, sma} from './indicatorMath';
 import {capitalLines,isCapitalIndicator} from './capitalFlow';
 import {computeAdvanced} from './advancedIndicators';
 import {advancedCatalog} from './advancedCatalog';
@@ -25,7 +25,7 @@ export function compute(b:Bar[],name:string,params:string):Record<string,(number
   }
   if(name==='BBI'){const a=(p.periods||[3,6,12,24]).map((x:number)=>sma(c,Math.max(1,x))) as (number|null)[][];return {main:c.map((_,i)=>a.every(row=>row[i]!==null)?a.reduce((sum,row)=>sum+(row[i]||0),0)/a.length:null)}}
   if(name==='MACD')return macd(c,Number(p.fast)||12,Number(p.slow)||26,Number(p.signal)||9);
-  if(name==='BOLL'){const mid=sma(c,n),scale=Number(p.stddev)||2;return {mid,upper:c.map((_,i)=>i<n-1?null:(mid[i]||0)+scale*Math.sqrt(c.slice(i-n+1,i+1).reduce((a,x)=>a+(x-(mid[i]||0))**2,0)/n)),lower:c.map((_,i)=>i<n-1?null:(mid[i]||0)-scale*Math.sqrt(c.slice(i-n+1,i+1).reduce((a,x)=>a+(x-(mid[i]||0))**2,0)/n))}}
+  if(name==='BOLL')return bollinger(c,n,Number(p.stddev)||2);
   if(name==='RSI')return {main:rsi(c,n)};
   if(name==='VWAP'){let pv=0,vol=0,previous='';return {main:b.map(x=>{const key=p.reset==='never'?'all':p.reset==='day'?x.trade_date:x.session_date;if(key!==previous){pv=0;vol=0}previous=key;pv+=(x.high+x.low+x.close)/3*(x.volume ?? NaN);vol+=x.volume ?? NaN;return vol?pv/vol:null})}}
   if(name==='VOLUME')return {volume:v,average:sma(v,n)};

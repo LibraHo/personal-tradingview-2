@@ -102,6 +102,35 @@ fn rsi<'py>(
 }
 
 #[pyfunction]
+fn bollinger<'py>(
+    py: Python<'py>,
+    values: &Bound<'py, PyList>,
+    period: usize,
+    scale: f64,
+    compensated: bool,
+) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+    let Some(closes) = float_values(values) else {
+        return Ok(None);
+    };
+    if period == 0 || closes.iter().any(Option::is_none) {
+        return Ok(None);
+    }
+    let mode = if compensated {
+        SumMode::Compensated
+    } else {
+        SumMode::Plain
+    };
+    // CPython float_pow uses the platform libm pow function. A literal 2.0
+    // lets LLVM substitute multiplication, which differs for some doubles.
+    let lines = py.allow_threads(|| {
+        nas_market_indicators::bollinger::calculate(&closes, period as f64, scale, mode, |v| {
+            v.powf(std::hint::black_box(2.0))
+        })
+    });
+    lines.map(|lines| extra::pack(py, lines)).transpose()
+}
+
+#[pyfunction]
 fn smooth(
     py: Python<'_>,
     values: &Bound<'_, PyList>,
@@ -344,6 +373,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(macd, module)?)?;
     module.add_function(wrap_pyfunction!(rsi, module)?)?;
+    module.add_function(wrap_pyfunction!(bollinger, module)?)?;
     module.add_function(wrap_pyfunction!(sma, module)?)?;
     module.add_function(wrap_pyfunction!(compare_series, module)?)
 }

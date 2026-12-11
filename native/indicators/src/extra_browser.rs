@@ -44,7 +44,7 @@ pub extern "C" fn calculate_directional(dmi: bool, period: f64, multiplier: f64)
     })
 }
 
-fn pack(lines: Vec<extra::Line>) -> *const f64 {
+pub(super) fn pack(lines: Vec<extra::Line>) -> *const f64 {
     OUTPUT.with_borrow_mut(|out| {
         out.clear();
         for line in lines {

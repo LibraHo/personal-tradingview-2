@@ -99,7 +99,7 @@ pub fn directional<'py>(
     pack(py, lines).map(Some)
 }
 
-fn pack(py: Python<'_>, lines: Vec<extra::Line>) -> PyResult<Bound<'_, PyDict>> {
+pub(super) fn pack(py: Python<'_>, lines: Vec<extra::Line>) -> PyResult<Bound<'_, PyDict>> {
     let out = PyDict::new(py);
     for line in lines {
         let values = PyList::empty(py);

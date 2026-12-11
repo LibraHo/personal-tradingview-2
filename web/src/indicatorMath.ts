@@ -5,6 +5,7 @@ type Series = (number | null)[];
 interface Engine {
   memory: WebAssembly.Memory;
   reserve_points(count: number): number;
+  calculate_bollinger(period: number, multiplier: number): number;
   calculate_macd(fast: number, slow: number, signal: number): number;
   reserve_bars(count: number): number;
   calculate_directional(dmi: boolean, period: number, multiplier: number): number;
@@ -72,9 +73,19 @@ function barLines(bars: Ohlcv[], names: string[], run: (wasm: Engine) => number)
     input[i * 4 + 3] = bar.volume ?? NaN;
   });
   const result = run(wasm);
-  const view = new Float64Array(wasm.memory.buffer, result, bars.length * names.length * 2);
-  return Object.fromEntries(names.map((name, line) => [name, bars.map((_, i) => {
-    const offset = (line * bars.length + i) * 2;
+  return unpackLines(wasm, result, bars.length, names);
+}
+
+export function bollinger(values: Series, period: number, scale: number) {
+  const wasm = instance();
+  writeSeries(wasm, values);
+  return unpackLines(wasm, wasm.calculate_bollinger(period, scale), values.length, ['mid', 'upper', 'lower']);
+}
+
+function unpackLines(wasm: Engine, result: number, length: number, names: string[]) {
+  const view = new Float64Array(wasm.memory.buffer, result, length * names.length * 2);
+  return Object.fromEntries(names.map((name, line) => [name, Array.from({length}, (_, i) => {
+    const offset = (line * length + i) * 2;
     return view[offset + 1] ? view[offset] : null;
   })]));
 }

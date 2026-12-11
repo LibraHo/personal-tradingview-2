@@ -81,3 +81,31 @@ class NativeSmoothingTests(unittest.TestCase):
                     for line in actual:
                         exact = lambda seq: [(type(v), v.hex() if type(v) is float else v) for v in seq]
                         self.assertEqual(exact(actual[line]), exact(expected[line]), (name,n,line))
+
+    def test_bollinger_windows_match_v1_libm_rounding_and_overflow(self):
+        import os
+        import random
+        from pathlib import Path
+        from nasmarket_scan_native import bollinger
+        reference = indicators
+        if directory := os.getenv('NAS_MARKET_V1_REFERENCE'):
+            spec = importlib.util.spec_from_file_location('app._v1_bollinger', Path(directory)/'app/indicators.py')
+            reference = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(reference)
+        rng = random.Random(114)
+        for values in ([], [0., -0., 0.], [1., 1., -3., 7., 1.e15],
+                       [rng.uniform(-1e9, 1e9) for _ in range(512)], [2**61, 2**61+1]):
+            bars = [dict(open=v, close=v, high=v, low=v, volume=1.) for v in values]
+            for period in (1,2,14,2000):
+                params = dict(period=period,stddev=-1.5)
+                with patch.object(indicators, '_native_bollinger', None), patch.object(indicators, '_native_sma', None):
+                    expected = reference.calculate(bars,'BOLL',params)
+                with patch.object(indicators, '_native_bollinger', wraps=bollinger) as native:
+                    actual = indicators.calculate(bars,'BOLL',params)
+                    native.assert_called_once()
+                for name in ('mid','upper','lower'):
+                    bits = lambda seq: [None if v is None else v.hex() for v in seq]
+                    self.assertEqual(bits(actual[name]), bits(expected[name]))
+        extreme = [dict(open=v, close=v, high=v, low=v, volume=1.) for v in [1e200, -1e200]]
+        with patch.object(indicators, '_native_bollinger', bollinger), self.assertRaises(OverflowError):
+            indicators.calculate(extreme, 'BOLL', {'period':2})

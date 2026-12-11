@@ -14,12 +14,12 @@ from .tdx_indicators import calculate_tdx
 INPUTS = json.loads(Path(__file__).with_name('indicator_inputs.json').read_text(encoding='utf8'))
 FIELD_NAMES = {'volume': '成交量（股）', 'turnover': '成交额', 'chip_winner_95': '逐根历史 WINNER(0.95×收盘价)', 'chip_cost_85': '逐根历史 COST(85)'}
 
-_native_sma = None
+_native_sma = _native_bollinger = None
 if (os.getenv('NAS_MARKET_RUST_SMA') == '1'
         and sys.implementation.name == 'cpython'
         and sys.version_info[:2] in ((3, 11), (3, 12))):
     try:
-        from nasmarket_scan_native import sma as _native_sma
+        from nasmarket_scan_native import sma as _native_sma, bollinger as _native_bollinger
     except ImportError:
         pass
 
@@ -126,6 +126,10 @@ def calculate(bars, name, params=None, reset='session'):
         ag, al = ema(gains, n), ema(losses, n)
         return {'main': [100 if l == 0 else 100 - 100 / (1 + g / l) for g, l in zip(ag, al)]}
     if name == 'BOLL':
+        if _native_bollinger is not None and n < 2**53 and type(p.get('stddev', 2)) in (int, float):
+            result = _native_bollinger(close, n, float(p.get('stddev', 2)), sys.version_info[:2] == (3, 12))
+            if result is not None:
+                return result
         mid = sma(close, n)
         scale = float(p.get('stddev', 2))
         sd = [None if i < n - 1 else math.sqrt(sum((v - mid[i]) ** 2 for v in close[i-n+1:i+1]) / n) for i in range(len(close))]
