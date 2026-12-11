@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from .market_data import (CAPABILITIES, MarketRoutes, DisabledFeed, RoutedStreams, QuotePermissionError, market_of)
 from .broker_provider import broker_config
 from .indicators import calculate, check_inputs
-from nasmarket_scan_native import indicator_worker, market_access, public_entry_html
+from nasmarket_scan_native import indicator_worker, market_access, public_entry_html, chart_key, ChartStream, stream_bars, stream_publish, stream_notify
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
 from . import drawing_api, native_cache, scan_calendar
@@ -51,6 +51,7 @@ RETENTION_DAYS = max(1, int(os.getenv('CACHE_RETENTION_DAYS', '30')))
 DAILY_HISTORY_DAYS = max(1, int(os.getenv('DAILY_HISTORY_DAYS', '730')))
 DAILY_RETENTION_DAYS = max(DAILY_HISTORY_DAYS, int(os.getenv('DAILY_CACHE_RETENTION_DAYS', '1825')))
 SYMBOL_RE = re.compile(r'^(?:US\.[A-Z0-9.]{1,12}|(?:SH|SZ)\.(?:[0-9]{6}|(?:BK|LIST)[0-9]{1,10}))$')
+ARCHIVE_SYMBOL_RE = re.compile(r'(?:US\.[A-Z][A-Z0-9.\-]{0,15}(?:\d{6}[CP]\d{1,10})?|(?:SH|SZ)\.\d{8}|BJ\.\d{6})')
 LONG_PERIODS = {'1d','1w','1mo'}
 WEEKLY_HISTORY_DAYS = max(1,int(os.getenv('WEEKLY_HISTORY_DAYS','1825')))
 MONTHLY_HISTORY_DAYS = max(1,int(os.getenv('MONTHLY_HISTORY_DAYS','3650')))
@@ -120,17 +121,7 @@ def prune_cache():
 
 
 def validate(symbol, period, mode, *, fill_history=False):
-    symbol = symbol.upper()
-    # Archived instruments can include class shares and dated option contracts.
-    archived = fill_history and re.fullmatch(
-        r'(?:US\.[A-Z][A-Z0-9.\-]{0,15}(?:\d{6}[CP]\d{1,10})?|(?:SH|SZ)\.\d{8}|BJ\.\d{6})', symbol)
-    if not SYMBOL_RE.fullmatch(symbol) and not archived:
-        raise ValueError('股票代码应为 US.AAPL、SH.600519 或 SZ.000001 格式')
-    if period not in PERIODS or mode not in MODES:
-        raise ValueError('不支持的周期或时段')
-    if (period in LONG_PERIODS or not symbol.startswith('US.')) and mode != 'regular':
-        raise ValueError('A 股和日 / 周 / 月线请选择常规时段')
-    return symbol, period, mode
+    return chart_key(sys.modules[__name__], symbol, period, mode, fill_history)
 
 
 def session_fields(ts, symbol='US.AAPL'):
@@ -414,23 +405,13 @@ def scoped(function):
 @scoped
 async def publish(key, bars):
     feed = market_data.for_market(key[0], 'live')
-    if key[2] != 'all' and key[1] not in LONG_PERIODS:
-        offset = int(feed.time_label(*key[:2]) == 'end')
-        allowed = ('regular', 'pre', 'post') if key[2] == 'extended' else ('regular',)
-        bars = [bar for bar in bars if session_fields(bar['time'] - offset, key[0])[0] in allowed]
-    origin = feed.provider.source_id
-    bars = [{**bar, 'provider':origin} for bar in bars]
+    bars = stream_bars(feed, key, bars, LONG_PERIODS, session_fields)
     await asyncio.to_thread(save_bars, key, bars)
-    for bar in bars:
-        item = {'type': 'bar', 'series_revision': scope_for(*key[:2]), 'bar': row_to_bar(dict(symbol=key[0], period=key[1], mode=key[2], **bar))}
-        notify_stream(key, item)
+    stream_publish(sys.modules[__name__], key, bars)
 
 
 def notify_stream(key, item):
-    for queue in tuple(listeners.get(key, ())):
-        if queue.full():
-            queue.get_nowait()
-        queue.put_nowait(item)
+    stream_notify(listeners, key, item)
 
 
 def stream_connected(key):
@@ -1096,40 +1077,18 @@ def put_setting(key: str, setting: Setting):
 
 @app.websocket('/api/stream')
 async def stream(ws: WebSocket):
-    header = os.getenv('TRUSTED_USER_HEADER', '')
-    if header and not ws.headers.get(header):
-        await ws.close(code=1008)
-        return
+    session = ChartStream(sys.modules[__name__], ws, os.getenv('TRUSTED_USER_HEADER', ''))
     try:
-        key = validate(ws.query_params.get('symbol', ''), ws.query_params.get('period', ''), ws.query_params.get('mode', 'all'))
-    except ValueError:
-        await ws.close(code=1008)
-        return
-    await ws.accept()
-    meta = market_data.metadata(*key[:2])
-    if not meta['live_supported']:
-        await ws.send_json({'type': 'status', 'connected': False, **meta})
-        await ws.close(code=1000)
-        return
-    q = asyncio.Queue(maxsize=10)
-    listeners.setdefault(key, set()).add(q)
-    try:
-        await asyncio.to_thread(streams.subscribe, key)
-        await ws.send_json({'type': 'status', 'connected': True, **meta})
-        while True:
+        action = session.advance(None)
+        while action is not None:
             try:
-                await ws.send_json(await asyncio.wait_for(q.get(), timeout=25))
-            except asyncio.TimeoutError:
-                await ws.send_json({'type': 'heartbeat', 'connected': stream_connected(key)})
-    except WebSocketDisconnect:
-        pass
-    except QuotePermissionError as exc:
-        await ws.send_json({'type': 'error', 'code': 'permission_denied', 'message': str(exc), 'retry_after': 300})
-        await ws.close(code=1008)
-    except Exception as exc:
-        await ws.send_json({'type': 'error', 'message': str(exc)})
+                result = await action
+            except BaseException as error:
+                action = session.reject(error)
+            else:
+                action = session.advance(result)
     finally:
-        listeners.get(key, set()).discard(q)
+        session.release()
 
 
 drawing_store = drawing_api.install(app, connect_db, database_path=lambda: DB)
