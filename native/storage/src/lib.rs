@@ -110,4 +110,5 @@ pub use rusqlite::types::Value as SqlValue;
 pub mod review;
 pub mod review_write;
 
+pub mod notification_message;
 pub mod notifications;

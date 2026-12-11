@@ -176,3 +176,26 @@ class ReceiptParity(unittest.TestCase):
                     first.result(timeout=5)
                     send.assert_called_once()
                 self.assertEqual(state(obj)[0][0][1:3],('accepted',1))
+
+
+class NotificationMessageParity(unittest.TestCase):
+    def test_frozen_event_text_timestamps_links_and_unicode_truncation(self):
+        root = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not root:
+            self.skipTest('frozen notification source required')
+        with patch.dict(os.environ, NAS_MARKET_V1_REFERENCE=root):
+            old = reference()
+        stamps = [None, False, True, 0, -0.0000005, 0.9999995, 1700000000.9999998,
+                  -2208988800, 678000000, ' 1_700_000_000 ', 'nan', '未知', 2**120, 10**90, [], [0]]
+        for origin in ('', 'https://[::1]:9443/desk', 'http://example.invalid'):
+            with patch.dict(os.environ, PUBLIC_TRADING_URL=origin):
+                for symbol, period, mode in [('US.A B+~*','5m','all'),('SH.600000','5m','extended'),('US.'+'字😀'*90,'1d',None)]:
+                    for delayed, confirmed in [('delayed','confirmed'),('realtime','preview')]:
+                        for i, stamp in enumerate(stamps):
+                            event = dict(symbol=symbol, period=period, session_mode=mode, delivery_kind=delayed,
+                                         confirmation=confirmed, time=stamp, detected_at=stamps[~i], event_id=str(i),
+                                         monitor_name='复核' if i%2 else '',monitor_id='已有'+str(i),
+                                         name='界😀'*6200 if i==5 else ('标的' if i%3 else None))
+                            with self.subTest(origin=origin,symbol=symbol[:12],i=i):
+                                self.assertEqual(notifications.format_event(event), old.format_event(event))
+        self.assertEqual(notifications.format_event({}), old.format_event({}))

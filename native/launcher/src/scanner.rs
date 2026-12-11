@@ -271,6 +271,15 @@ fn quote(text: &str) -> String {
     result
 }
 
+pub(super) fn chart_url(symbol:&str,period:&str, mode:&str,origin:&str)->String {
+    let mut link=format!("{origin}/chart?symbol={}&period={}",quote(symbol),quote(period));
+    if symbol.starts_with("US.") && period.ends_with('m') && matches!(mode,"all"|"extended") {
+        link.push_str("&mode=");
+        link.push_str(mode);
+    }
+    link
+}
+
 fn project(cell: Value, cursor: i64, origin: &str) -> Option<String> {
     let raw = json_bytes(cell)?;
     let mut item: IndexMap<String, Box<RawValue>> = serde_json::from_slice(&raw).ok()?;
@@ -286,18 +295,8 @@ fn project(cell: Value, cursor: i64, origin: &str) -> Option<String> {
     let symbol = field("symbol")?;
     let period = field("period")?;
     if !symbol.is_empty() && !period.is_empty() {
-        let mut link = format!(
-            "{origin}/chart?symbol={}&period={}",
-            quote(&symbol),
-            quote(&period)
-        );
-        if symbol.starts_with("US.") && period.ends_with('m') {
-            let mode = field("session_mode")?;
-            if matches!(mode.as_str(), "all" | "extended") {
-                link.push_str("&mode=");
-                link.push_str(&mode);
-            }
-        }
+        let mode = if symbol.starts_with("US.") && period.ends_with('m') {field("session_mode")?} else {String::new()};
+        let link = chart_url(&symbol,&period,&mode,origin);
         item.insert(
             "chart_url".into(),
             serde_json::value::to_raw_value(&link).ok()?,

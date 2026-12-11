@@ -152,7 +152,7 @@ impl Action {
             }
         }
     }
-    pub fn run(self, path: &Path, bytes: &[u8]) -> rusqlite::Result<Option<Reply>> {
+    pub fn run(self, path: &Path, bytes: &[u8], origin: &str) -> rusqlite::Result<Option<Reply>> {
         let input = if matches!(self, Self::Save(_)) {
             let Some(input) = crate::notification_edits::parse(bytes) else {
                 return Ok(None);
@@ -195,6 +195,7 @@ impl Action {
                 &tx,
                 id.as_deref(),
                 input.expect("parsed save request"),
+                origin,
             )?,
             Self::Delete(id) => {
                 if tx.execute("DELETE FROM notification_channels WHERE id=?", [&id])? == 0 {
@@ -260,7 +261,7 @@ mod tests {
             workers.push(std::thread::spawn(move || {
                 gate.wait();
                 Action::Test("demo".into())
-                    .run(&file, &[])
+                    .run(&file, &[], "")
                     .unwrap()
                     .unwrap()
                     .code
@@ -279,7 +280,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             Action::Test("demo".into())
-                .run(&file, &[])
+                .run(&file, &[], "")
                 .unwrap()
                 .unwrap()
                 .code,
@@ -287,7 +288,7 @@ mod tests {
         );
         assert_eq!(
             Action::Delete("demo".into())
-                .run(&file, &[])
+                .run(&file, &[], "")
                 .unwrap()
                 .unwrap()
                 .code,
@@ -305,7 +306,7 @@ mod tests {
         );
         assert_eq!(
             Action::Test("demo".into())
-                .run(&file, &[])
+                .run(&file, &[], "")
                 .unwrap()
                 .unwrap()
                 .code,

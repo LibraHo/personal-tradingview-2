@@ -634,6 +634,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(
+        notifications::notification_message,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
         notifications::notification_recover,
         module
     )?)?;

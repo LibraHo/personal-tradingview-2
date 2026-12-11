@@ -1,6 +1,7 @@
 """Durable, channel-independent delivery of scanner events. No market subscriptions."""
 import asyncio
 from .entry_urls import event_chart_url
+from nasmarket_scan_native import notification_message
 import json
 import logging
 import os
@@ -71,25 +72,7 @@ def dispatch(secret, config, stored_message, event):
 
 
 def format_event(event):
-    confirmation = '收盘确认' if event.get('confirmation') == 'confirmed' else '盘中预览'
-    if event.get('delivery_kind') == 'delayed':
-        confirmation = '历史补发 · ' + confirmation
-    title = f"NAS Market · {event.get('symbol', '')} · {confirmation}"[:100]
-    def stamp(value):
-        try:
-            return datetime.fromtimestamp(float(value), ZoneInfo('Asia/Shanghai')).strftime('%Y-%m-%d %H:%M:%S')
-        except (TypeError, ValueError, OverflowError, OSError):
-            return str(value or '—')[:100]
-    body = (f"### {event.get('name') or event.get('symbol', '')}\n\n"
-            f"标的：{event.get('symbol', '')} · 周期：{event.get('period', '')}\n\n"
-            f"状态：{confirmation}\n\nK 线时间（北京时间）：{stamp(event.get('time'))}\n\n"
-            f"检测时间（北京时间）：{stamp(event.get('detected_at'))}\n\n"
-            f"监控：{event.get('monitor_name') or event.get('monitor_id', '')}\n\n"
-            f"事件：{event.get('event_id', '')}")
-    link = event_chart_url(event.get('symbol',''), event.get('period',''), event.get('session_mode'))
-    if link.startswith('https://'):
-        body += f'\n\n图表：{link}'
-    return {'title':title, 'body':body[:12000]}
+    return notification_message(event, event_chart_url)
 
 
 ROUTES_SCHEMA, CHANNEL_SCHEMA = Path(__file__).with_name('notification_schema.sql').read_text().split(';', 1)

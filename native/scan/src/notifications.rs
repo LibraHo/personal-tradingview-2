@@ -77,3 +77,82 @@ pub fn notification_collect(
         CollectError::Format(e) => e,
     })
 }
+
+#[pyfunction]
+pub fn notification_message<'py>(
+    py: Python<'py>,
+    event: &Bound<'py, PyAny>,
+    chart_url: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    use nas_market_storage::notification_message::{message, stamp, Notice};
+    use pyo3::{
+        exceptions::{PyOSError, PyOverflowError, PyTypeError},
+        types::{PyDict, PyFloat},
+    };
+    let get = |k| event.call_method1("get", (k, ""));
+    let text = |v: &Bound<'py, PyAny>| -> PyResult<String> {
+        v.call_method1("__format__", ("",))?.extract()
+    };
+    let preferred = |a, b| -> PyResult<String> {
+        let v = get(a)?;
+        if v.is_truthy()? {
+            text(&v)
+        } else {
+            text(&get(b)?)
+        }
+    };
+    let display_time = |k| -> PyResult<String> {
+        let v = event.call_method1("get", (k,))?;
+        let seconds = match py.get_type::<PyFloat>().call1((&v,)) {
+            Ok(n) => Some(n.extract()?),
+            Err(e)
+                if e.is_instance_of::<PyTypeError>(py)
+                    || e.is_instance_of::<PyValueError>(py)
+                    || e.is_instance_of::<PyOverflowError>(py)
+                    || e.is_instance_of::<PyOSError>(py) =>
+            {
+                None
+            }
+            Err(e) => return Err(e),
+        };
+        let formatted = stamp(seconds, "");
+        if !formatted.is_empty() {
+            return Ok(formatted);
+        }
+        let fallback = if v.is_truthy()? {
+            v.str()?.to_string()
+        } else {
+            "—".into()
+        };
+        Ok(stamp(None, &fallback))
+    };
+    let confirmed = get("confirmation")?.eq("confirmed")?;
+    let delayed = get("delivery_kind")?.eq("delayed")?;
+    let symbol = get("symbol")?;
+    let period = get("period")?;
+    let symbol_text = text(&symbol)?;
+    let name = preferred("name", "symbol")?;
+    let period_text = text(&period)?;
+    let candle = display_time("time")?;
+    let detected = display_time("detected_at")?;
+    let monitor = preferred("monitor_name", "monitor_id")?;
+    let event_id = text(&get("event_id")?)?;
+    let mode = event.call_method1("get", ("session_mode",))?;
+    let link: String = chart_url.call1((symbol, period, mode))?.extract()?;
+    let (title, body) = message(Notice {
+        symbol: &symbol_text,
+        name: &name,
+        period: &period_text,
+        confirmed,
+        delayed,
+        candle: &candle,
+        detected: &detected,
+        monitor: &monitor,
+        event: &event_id,
+        link: &link,
+    });
+    let out = PyDict::new(py);
+    out.set_item("title", title)?;
+    out.set_item("body", body)?;
+    Ok(out)
+}

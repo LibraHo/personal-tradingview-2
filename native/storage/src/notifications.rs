@@ -46,7 +46,7 @@ pub fn claim(db: &mut Connection, now: f64, day: &str) -> Result<Option<Delivery
     Ok(item)
 }
 
-fn subscribed(config: &Value, event: &Value, binding: Option<&str>, cursor: i64) -> Result<bool> {
+pub fn subscribed(config: &Value, event: &Value, binding: Option<&str>, cursor: i64) -> Result<bool> {
     if config["enabled"] != true {
         return Ok(false);
     }

@@ -88,9 +88,10 @@ impl OperatorAction {
         self,
         db: &std::path::Path,
         bytes: &[u8],
+        origin: &str,
     ) -> rusqlite::Result<Option<crate::http_reply::Reply>> {
         match self {
-            Self::Notification(action) => action.run(db, bytes),
+            Self::Notification(action) => action.run(db, bytes, origin),
             Self::Token(action) => Ok(action.run(db, bytes)),
         }
     }
@@ -524,7 +525,12 @@ impl Trade {
                         bytes = data.to_bytes();
                         *req.body_mut() = full(bytes.clone());
                     }
-                    match tokio::task::spawn_blocking(move || action.run(&database, &bytes)).await {
+                    let origin = self.public_origin.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        action.run(&database, &bytes, &origin)
+                    })
+                    .await
+                    {
                         Ok(Ok(Some(reply))) => {
                             let mut res = response(
                                 StatusCode::from_u16(reply.code).unwrap(),

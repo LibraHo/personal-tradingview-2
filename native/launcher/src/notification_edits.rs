@@ -134,6 +134,7 @@ pub(super) fn save(
     db: &Connection,
     id: Option<&str>,
     input: Input,
+    origin: &str,
 ) -> rusqlite::Result<Option<Reply>> {
     let invalid = |message| Ok(Some(Reply::detail(422, message)));
     let name = input
@@ -260,14 +261,14 @@ pub(super) fn save(
         r.get(0)
     })?;
     if expanded
-        && db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM scan_events WHERE cursor>? AND cursor<=?)",
-            params![cursor, latest],
-            |r| r.get::<_, bool>(0),
+        && !crate::notification_backlog::enqueue(
+            db,
+            id.expect("existing profile"),
+            cursor,
+            latest,
+            origin,
         )?
     {
-        // Older signals need the legacy message formatter. Roll back before
-        // replaying this operation with its original body on the worker.
         return Ok(None);
     }
     let ident = match id {
@@ -365,7 +366,7 @@ mod tests {
             "CREATE TABLE scan_events(cursor INTEGER); INSERT INTO scan_events VALUES(3)",
         )
         .unwrap();
-        let reply=Action::Save(None).run(&path,br#"{"name":"a","url":"https://fixture.invalid","headers":{"X-Demo":"private-fixture"}}"#)
+        let reply=Action::Save(None).run(&path,br#"{"name":"a","url":"https://fixture.invalid","headers":{"X-Demo":"private-fixture"}}"#,"")
             .unwrap().unwrap();
         assert_eq!(reply.code, 200);
         assert!(!reply.json.contains("private-fixture"));
@@ -390,7 +391,7 @@ mod tests {
         ] {
             assert_eq!(
                 Action::Save(Some(id.into()))
-                    .run(&path, body)
+                    .run(&path, body, "")
                     .unwrap()
                     .unwrap()
                     .code,

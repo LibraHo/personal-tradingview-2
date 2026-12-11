@@ -157,6 +157,21 @@ def compare_notifications(client, database, origin, cookie, csrf):
         outputs.append(('updated',res.text.replace(ident,'(id)'),state()))
     res=edit('PUT','/channels/missing',{'name':'未创建'},404)
     outputs.append(('missing',res.text))
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE notification_channels SET last_attempt=1e12 WHERE id=?',(ident,))
+    edit('PUT',suffix,{'name':'补发','enabled':True,'monitor_ids':['fixture'],'all_monitors':False,'confirmation':'preview'},200)
+    with sqlite3.connect(database) as db:
+        for number,monitor,confirmation in [(1,'fixture','preview'),(2,'unused','preview'),(3,'fixture','confirmed')]:
+            event={'event_id':'backlog-'+str(number),'monitor_id':monitor,'name':'试算','symbol':'US.S P~Y','period':'5m',
+                   'session_mode':'all','time':1700000000.9999998,'detected_at':-2208988800,
+                   'confirmation':confirmation,'delivery_kind':'delayed'}
+            db.execute('INSERT INTO scan_events(event_id,monitor_id,symbol,payload) VALUES(?,?,?,?)',
+                       (event['event_id'],monitor,event['symbol'],json.dumps(event)))
+    res=edit('PUT',suffix,{'name':'扩展','enabled':True,'all_monitors':True,'confirmation':'all'},200)
+    with sqlite3.connect(database) as db:
+        owed=db.execute("SELECT event_id,status,message FROM notification_outbox WHERE channel_id=? AND event_id LIKE 'backlog-%' ORDER BY event_id",(ident,)).fetchall()
+        assert [r[0] for r in owed]==['backlog-1']
+    outputs.append(('expanded',res.text.replace(ident,'(id)'),state(),owed))
     return outputs
 
 
