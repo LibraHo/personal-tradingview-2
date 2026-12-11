@@ -43,6 +43,46 @@ function checkTimeWeights(module) {
   }
 }
 
+function checkSeriesRanges(charts){
+ const series=charts.map(chart=>chart.addSeries(CandlestickSeries));
+ const support=charts.map(chart=>chart.addSeries(LineSeries,{},1));
+ const t=i=>1704067200+i*60;
+ const rows=Array.from({length:389},(_,i)=>({time:t(i),open:2+i%13,close:5+i%17,high:35+i%23,low:-3-i%5}));
+ const withGaps=rows.filter((_,i)=>i%4!==1);
+ const fields=series[0]._internal__series?
+  {source:'_internal__series',bars:'_internal_bars',extent:'_internal_minMaxOnRangeCached',min:'_internal_min',max:'_internal_max'}:
+  {source:'ae',bars:'Un',extent:'Eh',min:'Uh',max:'$h'};
+ const transitions=[
+  ()=>series.forEach(s=>s.setData(withGaps)),
+  ()=>support.forEach(s=>s.setData(rows.map(r=>({time:r.time,value:r.open})))),
+  ()=>series.forEach(s=>s.update({...rows[60],high:12345},true)),
+  ()=>series.forEach(s=>s.update({...rows.at(-1),time:t(400),low:-999})),
+  ()=>series.forEach(s=>s.pop(7)),
+  ()=>support.forEach((s,i)=>charts[i].removeSeries(s)),
+  ()=>series.forEach(s=>s.setData([]))
+ ];
+ try{
+  for(const [step,change] of transitions.entries()){
+   change();
+   for(const at of [-20,-1,0,1,1.25,17,30,31,32,63,181,300,388,389,400,410])
+    for(const mode of [-1,0,1]){
+     const [a,b]=series.map(s=>s.dataByIndex(at,mode));
+     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('series lookup '+JSON.stringify({step,at,mode,a,b}));
+    }
+   for(const [start,end] of [[-33,-1],[-1,0],[-10,600],[1,1],[9,4],[12,30],[30,31],[30,60],[31,65],[60,91],[143,283],[341,388],[390,420]])
+    for(const plots of [[0],[1],[2],[3],[0,2],[0,1,2,3],[]]){
+     const [a,b]=series.map(s=>{
+      const list=s[fields.source][fields.bars]();
+      const bounds=list[fields.extent](start,end,plots);
+      return bounds?[bounds[fields.min],bounds[fields.max]]:null;
+     });
+     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('series bounds '+JSON.stringify({step,start,end,plots,a,b}));
+    }
+  }
+  return transitions.length;
+ }finally{series.forEach((s,i)=>charts[i].removeSeries(s))}
+}
+
 async function checkTimeline(module,geometry){
  const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const options={width:512,height:160,layout:{attributionLogo:false}};
@@ -84,7 +124,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length;
+  return steps.length+checkSeriesRanges(charts);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
