@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
 
+import {checkedTicket,ticketBody,ticketCents as cents,optionStopValid} from './tradeTicket';
+
 type Row=Record<string,any>;
 export const isOptionCode=(code:string)=>/^US\.[A-Z][A-Z0-9.]{0,11}\d{6}[CP]\d{1,10}$/.test(code);
 const money=(v:any)=>v==null?'—':`$${Number(v).toFixed(2)}`;
-const cents=(v:number)=>Math.floor(v*100+1e-8)/100;
 const ratios=[['1/4','1/4 仓'],['1/3','1/3 仓'],['1/2','半仓'],['1','全仓']];
 
 export default function OptionsPanel({api,underlying,positions,quantities,canTrade,busy,quick,onOrder,onSaveQuantities,onSelectionChange,account,env}:
@@ -22,7 +23,7 @@ export default function OptionsPanel({api,underlying,positions,quantities,canTra
  const validQuote=quote?.code===code&&quote?.stock_type==='OPTION',multiplier=validQuote?Number(quote.option_contract_multiplier):0;
  const ready=canTrade&&!busy&&!loading&&!sizingLoading&&validQuote&&Number(limit)>0&&Number.isInteger(qty)&&qty>0&&(!fraction||!!sizing);
  const stopRequested=stopPrice.trim()!=='';
- const stopLimit=cents(Number(stopPrice)-Number(tolerance)),stopValid=Number.isFinite(Number(stopPrice))&&Number(stopPrice)>0&&Number(stopPrice)===cents(Number(stopPrice))&&(stopMode==='STOP'||(Number.isFinite(Number(tolerance))&&Number(tolerance)>=0&&Number(tolerance)===cents(Number(tolerance))&&stopLimit>0));
+ const stopLimit=cents(Number(stopPrice)-Number(tolerance)),stopValid=optionStopValid(Number(stopPrice),Number(tolerance),stopMode==='STOP');
  const invalidate=()=>{onSelectionChange()};
  const clear=()=>{sequence.current++;chainSequence.current++;stockSequence.current++;sizeSequence.current++;setDates([]);setExpiry('');setContracts([]);setCode('');setQuote(null);setLimit('');setStopPrice('');setFraction('');setSizing(null);setNearest(null);setError('');setLoading(false);setCatalogLoading(false);setSizingLoading(false)};
  useEffect(()=>{setStock(underlying);clear()},[underlying]);
@@ -64,9 +65,8 @@ export default function OptionsPanel({api,underlying,positions,quantities,canTra
   return()=>{cancelled=true;clearTimeout(timer)};
  },[fraction,account,env,code,side,limit,validQuote]);
  const send=(action:string,count:number,close=false)=>{
-  const body:Row={action:'PLACE',code,side:action,qty:count,price:Number(limit),order_type:'NORMAL',session:'RTH',time_in_force:'DAY',...(close?{close_position:true}:{})};
-  if(action==='BUY'&&stopRequested){if(!stopValid){setError('止损价须大于零且最多两位小数；容限不得导致卖出限价不大于零');return}if(env!=='REAL'){setError('模拟账户不支持止损，请清空止损价或切换实盘');return}body.protection={name:'期权快捷止损',percent:2.5,mode:stopMode,tolerance:Number(tolerance),trigger_price:Number(stopPrice)}}
-  onOrder(body);
+  const result=checkedTicket('option_ticket',{code,side:action,qty:count,limit,close,stopRequested,stopMode,tolerance,stopPrice,env});
+  if(result.body)onOrder(result.body);else setError(result.error);
  };
  const changeLimit=(value:string)=>{invalidate();setLimit(value)};
  return <section className="trade-card option-panel" aria-label="期权快捷交易"><fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>
@@ -89,7 +89,7 @@ export default function OptionsPanel({api,underlying,positions,quantities,canTra
   <details className="option-manual"><summary>固定张数快捷键</summary><div className="trade-row-actions">{quantities.map(n=><button key={n} onClick={()=>{invalidate();setFraction('');setQty(n)}}>{n} 张</button>)}<button onClick={()=>{setDraft(quantities.join(','));setEditing(!editing)}}>自定义张数快捷键</button></div>{editing&&<div className="trade-inline"><input aria-label="期权快捷张数" value={draft} onChange={e=>setDraft(e.target.value)}/><button onClick={async()=>{try{await onSaveQuantities(draft.split(',').map(Number));setEditing(false);setError('')}catch(e){setError(String(e instanceof Error?e.message:e))}}}>保存</button></div>}</details>
   </div><div className="option-stop-block"><div className="option-step"><span className="step-number">3</span><h3>止损保护 <small>可选 · 实盘</small></h3></div>
   <div className="trade-ticket-grid"><label>止损触发价<input aria-label="期权止损价" type="number" min="0.01" step="0.01" value={stopPrice} disabled={env!=='REAL'} onChange={e=>{invalidate();setStopPrice(e.target.value)}}/></label><label>止损方式<select aria-label="期权止损方式" value={stopMode} disabled={env!=='REAL'} onChange={e=>{invalidate();setStopMode(e.target.value)}}><option value="STOP_LIMIT">止损限价 · 可设容限</option><option value="STOP">止损市价 · 可能滑点</option></select></label>{stopMode==='STOP_LIMIT'&&<label>触发价以下容限（USD）<input aria-label="期权止损容限" type="number" min="0" step="0.01" value={tolerance} disabled={env!=='REAL'} onChange={e=>{invalidate();setTolerance(e.target.value)}}/></label>}</div>
-  <div className="trade-row-actions">{[2.5,5,10].map(pct=><button key={pct} disabled={env!=='REAL'||!(Number(side==='BUY'?limit:position?.cost_price)>0)} onClick={()=>{invalidate();setStopPrice(cents(Number(side==='BUY'?limit:position?.cost_price)*(1-pct/100)).toFixed(2))}}>-{pct}%</button>)}<button onClick={()=>{invalidate();setStopPrice('')}}>清空止损</button><button disabled={!canTrade||env!=='REAL'||!validQuote||!stopValid||qty<1||qty>available||loading||sizingLoading} onClick={()=>onOrder({action:'PLACE',code,side:'SELL',qty,order_type:stopMode,aux_price:Number(stopPrice),price:stopMode==='STOP_LIMIT'?stopLimit:0,session:'RTH',time_in_force:'DAY'})}>给已有持仓挂止损</button></div>
+  <div className="trade-row-actions">{[2.5,5,10].map(pct=><button key={pct} disabled={env!=='REAL'||!(Number(side==='BUY'?limit:position?.cost_price)>0)} onClick={()=>{invalidate();setStopPrice(cents(Number(side==='BUY'?limit:position?.cost_price)*(1-pct/100)).toFixed(2))}}>-{pct}%</button>)}<button onClick={()=>{invalidate();setStopPrice('')}}>清空止损</button><button disabled={!canTrade||env!=='REAL'||!validQuote||!stopValid||qty<1||qty>available||loading||sizingLoading} onClick={()=>onOrder(ticketBody('option_holding_stop',{code,qty,stopMode,stopPrice,tolerance}))}>给已有持仓挂止损</button></div>
   <p className="trade-small">{env!=='REAL'?'模拟账户不支持期权止损。':Number(stopPrice)>0?`触发 ${money(stopPrice)}${stopMode==='STOP_LIMIT'?` → 卖出限价 ${money(stopLimit)}`:' → 市价卖出'}；RTH / DAY。买入附带止损由 NAS 成交后补挂，存在未保护时间。`:'可输入固定触发价，或按买入限价 / 持仓成本快速填写比例。'}</p>
   </div></div>{stopRequested&&!stopValid&&<p role="alert" className="trade-error">止损价须大于零且最多两位小数；容限不得使卖出限价不大于零。请修正或明确清空止损。</p>}<div className="option-order-footer"><div><span>权利金估算 · 不含费用</span><strong>{validQuote&&multiplier>0&&Number(limit)>0?money(qty*Number(limit)*multiplier):'—'}</strong></div><div className="trade-row-actions"><button className={side==='BUY'?'trade-buy':'trade-sell'} disabled={!ready||(side==='SELL'&&available<qty)||(side==='BUY'&&stopRequested&&(!stopValid||env!=='REAL'))} onClick={()=>send(side,qty)}>{side==='BUY'?`买入 ${qty} 张${stopRequested?' ＋ 成交后止损':''}`:`卖出 ${qty} 张`}</button>{position&&<button className="trade-sell" disabled={!ready||Number(position.qty)!==available||available<1} onClick={()=>send('SELL',Number(position.qty),true)}>期权全部平仓</button>}</div></div>
   <details className="option-manual"><summary>交易与止损说明</summary><p className="trade-small">仅标准股票 / ETF 单腿期权，RTH / DAY。限价不保证成交，快照不等于可执行报价。止损市价可能滑点，止损限价跌穿限价可能无法成交。买入成交后止损约每 5 秒跟进，锁定、退出、重启或解锁到期会暂停；已受理券商订单按自身规则继续。组合单、指数、调整合约和裸卖暂不开放。不自动行权。</p></details>
