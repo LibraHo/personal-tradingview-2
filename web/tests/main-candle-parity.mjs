@@ -958,6 +958,56 @@ async function checkTimeline(module,geometry){
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 
+function checkTimeLabelCache(module){
+ const containers=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
+ const charts=[createChart(containers[0],{width:300,height:120}),createMarketChart(containers[1],module,{width:300,height:120})];
+ const hosts=charts.map(chart=>{
+  const api=chart.timeScale(),dev='_private__timeScale' in api;
+  const scale=dev?api._private__timeScale:api.ia,axis=dev?scale._private__horzScaleBehavior:scale.Pu;
+  const clear=()=>dev?scale._private__invalidateTickMarks():scale.vc();
+  let calls=0, action=null;
+  chart.applyOptions({timeScale:{timeVisible:true,tickMarkFormatter(original,type,locale){
+   const n=++calls;
+   const f=action;action=null;
+   if(f)f();
+   return locale+'|'+JSON.stringify(original)+'|'+type+'|'+n;
+  }}});
+  function format(time,weight,original=time){
+   const mark={time:axis.convertHorzItemToInternal(time),originalTime:original,index:0,weight};
+   return dev?scale._private__formatLabel(mark):scale.Fc(mark);
+  }
+  return {format,clear,calls:()=>calls,action(f){action=f}};
+ });
+ let comparisons=0;
+ function compare(run){
+  function capture(host){
+   try{return [run(host),host.calls()]}catch(e){return [String(e),host.calls()]}
+  }
+  const a=capture(hosts[0]),b=capture(hosts[1]);
+  if(JSON.stringify(a)!==JSON.stringify(b))throw Error('time label cache '+JSON.stringify([a,b]));
+  comparisons++;
+ }
+ try{
+  for(const weight of [10,50,70]){
+   for(let i=0;i<52;i++)compare(h=>h.format(1700000000+i,weight));
+   for(const i of [2,50,51,2,0,1,2,35,51])compare(h=>h.format(1700000000+i,weight,'new original'));
+  }
+  for(const stamp of [0,-0,0.0001,0.5,8640000000001,8640000000002])
+   compare(h=>h.format(stamp,20,Math.sign(stamp)));
+  for(const day of ['2024-02-29',{year:2024,month:2,day:29},1709164800])
+   compare(h=>h.format(day,60));
+  compare(h=>{h.action(()=>{throw Error('formatter interrupted')});return h.format(200,10)});
+  compare(h=>h.format(200,10));
+  compare(h=>{h.action(()=>h.format(202,10));return h.format(202,10)});
+  compare(h=>h.format(202,10));
+  compare(h=>{h.action(()=>{h.clear();h.format(203,10)});return h.format(203,10)});
+  compare(h=>h.format(203,10));
+  for(const h of hosts)h.clear();
+  compare(h=>h.format(203,10));
+ }finally{charts.forEach(c=>c.remove());containers.forEach(c=>c.remove())}
+ return comparisons;
+}
+
 function checkTickRegistries(module) {
  const containers = [0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const options = {width:300,height:180,timeScale:{uniformDistribution:true}};
@@ -1017,7 +1067,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
+  let comparisons=checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));

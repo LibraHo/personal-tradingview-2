@@ -83,6 +83,9 @@ type Engine={
  pane_line_positions(count:number):number;
  pane_line_stroke(grid:boolean,scale:number,width:number,previousWidth:number,length:number,style:number):number;
  pane_line_count():number;
+ time_label_lookup(id:number,weight:number,key:number):number;
+ time_label_insert(id:number,weight:number,key:number):number;
+ time_label_clear(id:number):void;
  tick_registry_create(uniform:boolean):number;
  tick_registry_destroy(id:number):void;
  tick_registry_uniform(id:number,uniform:boolean):void;

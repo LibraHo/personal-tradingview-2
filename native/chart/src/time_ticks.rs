@@ -177,6 +177,7 @@ struct Build {
 }
 #[derive(Default)]
 struct Registry {
+    labels: crate::time_label_cache::Labels,
     marks: Candidates,
     uniform: bool,
     cached: Option<Build>,
@@ -369,4 +370,17 @@ pub extern "C" fn time_badge(
         ];
         frame.as_ptr()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn time_label_lookup(id: usize, weight: f64, key: f64) -> i32 {
+    registry(id, |r| r.labels.lookup(weight, key))
+}
+#[no_mangle]
+pub extern "C" fn time_label_insert(id: usize, weight: f64, key: f64) -> i32 {
+    registry(id, |r| r.labels.insert(weight, key))
+}
+#[no_mangle]
+pub extern "C" fn time_label_clear(id: usize) {
+    registry(id, |r| r.labels = Default::default());
 }

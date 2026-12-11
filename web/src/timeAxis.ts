@@ -35,7 +35,7 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
   localization:{dateFormat:"dd MMM 'yy",...options.localization}});
  installTimeline(chart,module,axis,(time:Parameters<typeof axis.key>[0])=>Number(axis.key(time)),'_private__timeScale' in chart.timeScale());
  installChartSeries(chart,module,'_private__timeScale' in chart.timeScale());
- installTickSelection(chart,module);
+ installTickSelection(chart,module,axis);
  installPaneLines(chart,module);
  installMagnet(chart,module);
  return chart;
@@ -44,20 +44,38 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
 type Point={time:unknown;originalTime:unknown;timeWeight:number};
 type Tick={index:number;time:unknown;originalTime:unknown;weight:number};
 
-function installTickSelection(chart:IChartApi,module:WebAssembly.Module){
+function installTickSelection(chart:IChartApi,module:WebAssembly.Module,axis:IHorzScaleBehavior<Time>){
  const api=chart.timeScale(), dev='_private__timeScale' in api;
  const fields=dev?
   {scale:'_private__timeScale',ticks:'_private__tickMarks',uniform:'_private__uniformDistribution',
+   labels:'_private__formattedByWeight',format:'_private__formatLabel',localization:'_private__localizationOptions',
    configure:'_internal_setUniformDistribution',update:'_internal_setTimeScalePoints',build:'_internal_build'}:
-  {scale:'ia',ticks:'Ku',uniform:'Bu',configure:'Eu',update:'Au',build:'zu'};
- const host=api as unknown as Record<string,Record<string,Record<string,unknown>>>;
- const scale=host[fields.scale], previous=scale?.[fields.ticks];
+  {scale:'ia',ticks:'Ku',uniform:'Bu',labels:'Gu',format:'Fc',localization:'Do',configure:'Eu',update:'Au',build:'zu'};
+ const host=api as unknown as Record<string,Record<string,unknown>>;
+ const scale=host[fields.scale], previous=scale?.[fields.ticks] as Record<string,unknown>|undefined;
  if(version()!=='5.2.1'||typeof previous?.[fields.build]!=='function')throw Error('Unsupported time tick host '+version());
  const kernel=plotGeometry(module);
  installPaneLayout(chart,kernel,dev);
  installTimeAxisPainter(chart,kernel,dev);
  installPriceLabelLayout(chart,kernel,dev);
  const id=kernel.tick_registry_create(Boolean(previous[fields.uniform]));
+ // Keep locale callback results in the browser. Rust owns the 50-entry insertion order per weight.
+ let labels=new Map<number,ReturnType<typeof axis.formatTickmark>>();
+ let released=false;
+ scale[fields.labels]={clear(){
+  labels=new Map();
+  if(!released)kernel.time_label_clear(id);
+ }};
+ scale[fields.format]=(mark:Parameters<typeof axis.formatTickmark>[0])=>{
+  const key=axis.cacheKey(mark.time), active=labels;
+  const hit=kernel.time_label_lookup(id,mark.weight,key);
+  if(hit>0)return active.get(hit);
+  if(hit<0)active.delete(-hit);
+  const label=axis.formatTickmark(mark,scale[fields.localization] as Parameters<typeof axis.formatTickmark>[1]);
+  // Applying options inside a user formatter starts a new generation immediately.
+  if(!released&&active===labels)active.set(kernel.time_label_insert(id,mark.weight,key),label);
+  return label;
+ };
  // Retain the original time objects for localization and plugin callbacks.
  const records:Tick[]=[];
  let selected:Tick[]=[];
@@ -87,7 +105,6 @@ function installTickSelection(chart:IChartApi,module:WebAssembly.Module){
   }
  };
  const remove=chart.remove.bind(chart);
- let released=false;
  chart.remove=()=>{
   try{remove()}finally{if(!released){released=true;kernel.tick_registry_destroy(id)}}
  };
