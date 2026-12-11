@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+from http.client import HTTPSConnection
 import os
 from pathlib import Path
 import sqlite3
@@ -74,6 +75,29 @@ def check(launcher, kind, *, force_protocol=True):
                     except (URLError,TimeoutError):
                         if time.monotonic() >= deadline: raise
                         time.sleep(.1)
+                # Compare direct TLS responses with the private worker's security headers.
+                conn = HTTPSConnection('127.0.0.1',8443,context=tls,timeout=3)
+                try:
+                    policy = None
+                    for route,expected,content in (('/api/trade/auth',200,None),('/health',200,b'{"ok":true}'),('/',307,b'')):
+                        conn.request('GET',route)
+                        response = conn.getresponse()
+                        data = response.read()
+                        assert response.status==expected and (content is None or data==content)
+                        headers = tuple(response.getheader(k) for k in ('Cache-Control','X-Content-Type-Options',
+                                        'X-Frame-Options','Referrer-Policy','Content-Security-Policy'))
+                        if policy is None:
+                            policy=headers
+                            assert headers[:4]==('no-store','nosniff','DENY','no-referrer') and 'frame-ancestors' in headers[4]
+                        else:
+                            assert headers==policy
+                        if route=='/':
+                            assert response.getheader('Location')=='/trade'
+                    conn.request('GET','/health',body=b'0'*32769)
+                    response=conn.getresponse()
+                    assert response.status==413 and json.loads(response.read())=={'detail':'请求过大'}
+                finally:
+                    conn.close()
                 entry = get(chart+'/')
                 assert b'data-market-entry="public" data-lan-origin="https://example.test"' in entry
                 for path in ('/chart?symbol=US.SPY', '/trade', '/arbitrary-frontend-route'):

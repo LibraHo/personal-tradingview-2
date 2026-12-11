@@ -32,7 +32,7 @@ def chart_proxy(app, trusted_hosts):
     return forwarded
 
 
-def socket_peer(app, header):
+def socket_peer(app, header, secure=False):
     async def restored(scope, receive, send):
         if scope['type'] != 'lifespan':
             # The listener replaces this per-launch field on every proxied request.
@@ -43,6 +43,8 @@ def socket_peer(app, header):
             scope['headers'] = [(k, v) for k, v in scope['headers'] if k != header]
             scope['client'] = (peer, int(port))
             scope['server'] = (local, int(local_port))
+            if secure:
+                scope['scheme'] = 'wss' if scope['type'] == 'websocket' else 'https'
         return await app(scope, receive, send)
     return restored
 
@@ -64,25 +66,29 @@ def watchlist_sources(routes):
 
 async def serve(role, host, port):
     options = {}
-    if role == 'trade':
+    socket = os.getenv('NAS_MARKET_UPSTREAM_SOCKET')
+    secure = role == 'trade'
+    if secure:
         from .trade_api import app
-        options.update(ssl_cert=Path(os.getenv('TRADING_TLS_CERT','/tls/cert.pem')),
-                       ssl_key=Path(os.getenv('TRADING_TLS_KEY','/tls/key.pem')),
-                       ssl_protocol_min=SSLProtocols.tls12)
+        if not socket:
+            options.update(ssl_cert=Path(os.getenv('TRADING_TLS_CERT','/tls/cert.pem')),
+                           ssl_key=Path(os.getenv('TRADING_TLS_KEY','/tls/key.pem')),
+                           ssl_protocol_min=SSLProtocols.tls12)
     else:
         from .main import app
         app = chart_proxy(app, os.getenv('FORWARDED_ALLOW_IPS', '127.0.0.1'))
-        if socket := os.getenv('NAS_MARKET_UPSTREAM_SOCKET'):
+    if socket:
+        options['uds'] = Path(socket)
+        header = 'x-nas-market-peer-' + secrets.token_hex(16)
+        config = {'peer_header':header}
+        if not secure:
             from .entry_urls import https_origin
             from .main import DB, STATIC, market_data
-            options['uds'] = Path(socket)
-            # Publish canonical startup configuration before binding the private socket.
-            header = 'x-nas-market-peer-' + secrets.token_hex(16)
-            config = dict(index=str(STATIC.resolve() / 'index.html'), database=str(Path(DB).resolve()),
-                          lan_origin=https_origin('TRADING_URL'), public_origin=https_origin('PUBLIC_TRADING_URL'),
-                          peer_header=header, watch_sources=watchlist_sources(market_data))
-            options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')
-            app = socket_peer(app, header.encode('ascii'))
+            config.update(index=str(STATIC.resolve() / 'index.html'),database=str(Path(DB).resolve()),
+                          lan_origin=https_origin('TRADING_URL'),public_origin=https_origin('PUBLIC_TRADING_URL'),
+                          watch_sources=watchlist_sources(market_data))
+        options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')
+        app = socket_peer(app, header.encode('ascii'), secure)
 
     server = Server(app, address=host, port=port, interface=Interfaces.ASGI,
                     http=HTTPModes.http1, websockets=True, log_access=role=='chart', **options)

@@ -58,3 +58,13 @@ class ChartTransportTests(unittest.TestCase):
             lifespan = {'type':'lifespan'}
             self.assertIs(await wrapper(lifespan,None,None), lifespan)
         asyncio.run(run())
+
+    def test_trade_private_socket_preserves_secure_http_and_websocket_urls(self):
+        async def inspect(scope,receive,send):
+            return scope
+        wrapper = socket_peer(inspect,b'x-socket-peer',secure=True)
+        for mode,scheme in (('http','https'),('websocket','wss')):
+            headers = [(b'x-forwarded-proto',b'http'),(b'x-socket-peer',b'::1 56431 ::1 8443')]
+            scope = asyncio.run(wrapper(dict(type=mode,scheme='http',headers=headers),None,None))
+            self.assertEqual((scope['scheme'],scope['server'],scope['client']), (scheme,('::1',8443),('::1',56431)))
+            self.assertEqual(scope['headers'],headers[:1])

@@ -14,19 +14,23 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{atomic::Ordering, Arc};
 use std::{env, fs, io};
-use tokio::net::{TcpListener, TcpStream, UnixStream};
+use tokio::net::{TcpListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-type Body = UnsyncBoxBody<Bytes, hyper::Error>;
+pub(crate) type Body = UnsyncBoxBody<Bytes, hyper::Error>;
 
-fn full(data: impl Into<Bytes>) -> Body {
+pub(crate) fn full(data: impl Into<Bytes>) -> Body {
     Full::new(data.into())
         .map_err(|never| match never {})
         .boxed_unsync()
 }
 
-fn response(status: StatusCode, kind: &'static str, data: impl Into<Bytes>) -> Response<Body> {
+pub(crate) fn response(
+    status: StatusCode,
+    kind: &'static str,
+    data: impl Into<Bytes>,
+) -> Response<Body> {
     let mut res = Response::new(full(data));
     *res.status_mut() = status;
     res.headers_mut()
@@ -319,7 +323,7 @@ impl Chart {
     }
 }
 
-async fn proxy(
+pub(crate) async fn proxy(
     socket: &Path,
     header: &HeaderName,
     mut req: Request<Body>,
@@ -362,9 +366,14 @@ async fn proxy(
     Ok(res.map(BodyExt::boxed_unsync))
 }
 
+enum ListenerApp {
+    Market(Arc<Chart>),
+    Trade(crate::trade_http::Trade),
+}
+
 async fn connection(
-    client: TcpStream,
-    state: Arc<Chart>,
+    client: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    state: Arc<ListenerApp>,
     peer: SocketAddr,
     local: SocketAddr,
     mut shutdown: watch::Receiver<bool>,
@@ -374,7 +383,15 @@ async fn connection(
     builder
         .timer(TokioTimer::new())
         .max_buf_size(8192 + 4096 * 100);
-    let service = service_fn(move |req| state.clone().serve(req, peer, local));
+    let service = service_fn(move |req| {
+        let state = Arc::clone(&state);
+        async move {
+            match state.as_ref() {
+                ListenerApp::Market(chart) => chart.clone().serve(req, peer, local).await,
+                ListenerApp::Trade(trade) => Ok(trade.serve(req, peer, local).await),
+            }
+        }
+    });
     let conn = builder
         .serve_connection(TokioIo::new(client), service)
         .with_upgrades();
@@ -388,18 +405,37 @@ async fn connection(
     }
 }
 
-async fn listen() -> io::Result<u8> {
+async fn listen(trading: bool) -> io::Result<u8> {
     let socket = env::var_os("NAS_MARKET_UPSTREAM_SOCKET")
         .map(PathBuf::from)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing chart socket"))?;
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing private application socket",
+            )
+        })?;
     while !socket.exists() {
         if super::STOP.load(Ordering::Relaxed) {
             return Ok(0);
         }
         tokio::time::sleep(super::POLL).await;
     }
-    let chart = Arc::new(Chart::load(socket)?);
-    let listener = TcpListener::bind(("0.0.0.0", 8000)).await?;
+    let (app, tls, port) = if trading {
+        let tls = crate::trade_http::tls()?;
+        (
+            ListenerApp::Trade(crate::trade_http::Trade::load(socket)?),
+            Some(tls),
+            8443,
+        )
+    } else {
+        (
+            ListenerApp::Market(Arc::new(Chart::load(socket)?)),
+            None,
+            8000,
+        )
+    };
+    let app = Arc::new(app);
+    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let (stop, _) = watch::channel(false);
     let mut connections = JoinSet::new();
     let mut timer = tokio::time::interval(super::POLL);
@@ -408,7 +444,20 @@ async fn listen() -> io::Result<u8> {
             accepted = listener.accept() => {
                 let (client,peer) = accepted?;
                 let local = client.local_addr()?;
-                connections.spawn(connection(client, chart.clone(), peer, local, stop.subscribe()));
+                let app=Arc::clone(&app);
+                let mut shutdown=stop.subscribe();
+                let tls=tls.clone();
+                connections.spawn(async move {
+                    if let Some(tls)=tls {
+                        let stream=tokio::select! {
+                            stream=tls.accept(client) => stream,
+                            _=shutdown.changed() => return,
+                        };
+                        if let Ok(stream)=stream { connection(stream,app,peer,local,shutdown).await; }
+                    } else {
+                        connection(client,app,peer,local,shutdown).await;
+                    }
+                });
             }
             _ = timer.tick() => if super::STOP.load(Ordering::Relaxed) {break;},
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
@@ -420,12 +469,12 @@ async fn listen() -> io::Result<u8> {
     Ok(0)
 }
 
-pub fn run() -> io::Result<u8> {
+pub fn run(trading: bool) -> io::Result<u8> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?
-        .block_on(listen())
+        .block_on(listen(trading))
 }
 
 #[cfg(test)]
@@ -433,7 +482,7 @@ mod tests {
     use super::*;
     use hyper::client::conn::http1::SendRequest;
     use hyper::header::{COOKIE, SET_COOKIE};
-    use tokio::net::UnixListener;
+    use tokio::net::{TcpStream, UnixListener};
 
     async fn fixture(root: &Path) -> (SendRequest<Full<Bytes>>, watch::Sender<bool>, String) {
         let config = Config {
@@ -459,7 +508,13 @@ mod tests {
         let client = TcpStream::connect(local).await.unwrap();
         let (server, peer) = listener.accept().await.unwrap();
         let (stop, shutdown) = watch::channel(false);
-        tokio::spawn(connection(server, Arc::new(state), peer, local, shutdown));
+        tokio::spawn(connection(
+            server,
+            Arc::new(ListenerApp::Market(Arc::new(state))),
+            peer,
+            local,
+            shutdown,
+        ));
         let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(client))
             .await
             .unwrap();

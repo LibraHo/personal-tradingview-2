@@ -9,6 +9,7 @@ mod public_settings;
 mod scanner;
 mod scanner_jobs;
 mod scanner_tokens;
+mod trade_http;
 mod watchlists;
 use std::process::{Child, Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,16 +119,22 @@ fn launch(trading: bool) -> io::Result<u8> {
     watch_signals()?;
     let directory = tempfile::Builder::new().prefix("nas-market-").tempdir()?;
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
-    let socket = directory.path().join("chart.sock");
-    let mut chart = service(false);
-    chart.env("NAS_MARKET_UPSTREAM_SOCKET", &socket);
-    let mut listener = Command::new(env::current_exe()?);
-    listener
-        .arg("market-http")
-        .env("NAS_MARKET_UPSTREAM_SOCKET", &socket);
-    let mut commands = vec![chart, listener];
-    if trading {
-        commands.push(service(true));
+    let mut commands = Vec::new();
+    for (name, mode, secure) in [
+        ("chart.sock", "market-http", false),
+        ("trade.sock", "trade-https", true),
+    ] {
+        if secure && !trading {
+            continue;
+        }
+        let socket = directory.path().join(name);
+        let mut worker = service(secure);
+        worker.env("NAS_MARKET_UPSTREAM_SOCKET", &socket);
+        let mut listener = Command::new(env::current_exe()?);
+        listener
+            .arg(mode)
+            .env("NAS_MARKET_UPSTREAM_SOCKET", &socket);
+        commands.extend([worker, listener]);
     }
     supervise(commands, Duration::from_secs(25), !trading)
 }
@@ -141,7 +148,8 @@ fn main() -> ExitCode {
     let result = match mode.as_deref().and_then(|v| v.to_str()) {
         Some("chart") => launch(false),
         Some("combined") => launch(true),
-        Some("market-http") => watch_signals().and_then(|_| chart_http::run()),
+        Some("market-http") => watch_signals().and_then(|_| chart_http::run(false)),
+        Some("trade-https") => watch_signals().and_then(|_| chart_http::run(true)),
         _ => {
             eprintln!("usage: nas-market-run chart|combined");
             return ExitCode::from(2);
