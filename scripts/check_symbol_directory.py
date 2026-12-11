@@ -4,6 +4,7 @@ from contextlib import contextmanager, closing
 from hashlib import sha256
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sqlite3
 from statistics import median
@@ -46,12 +47,11 @@ def verify(reference, path):
     queries = ['',' ', 'sh.000001','000001','sz.159516','560780','半导体设ETF','半体备etf','设ETF','ETF',
                '行业精选2','行业','  华\t夏 ', 'etfETF','%','_','退市旧名','云端','B000', 'AAPL','US.NULL',
                'BeRkShIrE HAThaway','cloud equity','00009','12345','\x1c苹果\u3000','ß','ǰ']
-    baseline = reference or Path(__file__).resolve().parents[1]
-    spec = importlib.util.spec_from_file_location('reference_stock_search', baseline/'app/stock_search.py')
-    old = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(old)
-    if reference is None:
-        old.SymbolDirectory = None
+    old = None
+    if reference:
+        spec = importlib.util.spec_from_file_location('reference_stock_search', reference/'app/stock_search.py')
+        old = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
     bridge1,bridge2 = [SimpleNamespace(refreshing_directories={'symbol_directory.US','symbol_directory.SZ.ETF'}) for _ in range(2)]
     def replay(service,bridge,requests):
         return [service.search_directory(bridge,connect,q,limit=limit,market=m) for m,q,limit in requests]
@@ -63,12 +63,16 @@ def verify(reference, path):
                 db.executemany('INSERT INTO settings VALUES(?,?)',[(k,'9000000000') for k in native.DIRECTORIES])
                 db.execute("UPDATE symbol_names SET name='Cloud Equity Changed' WHERE symbol='US.AAPL'")
                 db.execute("UPDATE symbol_kinds SET kind='inactive' WHERE symbol='SH.560780'")
-        expected=replay(old,bridge1,requests)
         actual=replay(native,bridge2,requests)
-        for request,left,right in zip(requests,expected,actual):
-            assert left==right,(request,left,right)
+        if old:
+            expected=replay(old,bridge1,requests)
+            for request,left,right in zip(requests,expected,actual):
+                assert left==right,(request,left,right)
         digest.update(json.dumps(actual,sort_keys=True,ensure_ascii=False).encode())
     assert digest.hexdigest() == '21fd8097a5106176d82e9e7bf4d576ea52db3535c996d939bbbe1d37c0c07a0a'
+    print(f'{rows:,} rows, {2*len(requests)} responses, frozen V1 SHA-256 {digest.hexdigest()}')
+    if old is None:
+        return
     # Warm snapshots. Each timed request still checks its SQLite directory version and freshness.
     bench=[(m,q,12) for m in ('US','CN') for q in queries if q.strip()]
     durations=[[],[]]
@@ -79,14 +83,13 @@ def verify(reference, path):
             replay(service,bridge,bench)
             durations[j].append(1000*(perf_counter()-start))
     a,b=map(median,durations)
-    print(f'{rows:,} rows, {2*len(requests)} full responses matched, SHA-256 {digest.hexdigest()}')
-    label = 'V1' if reference else 'Python'
-    print(f'{len(bench)} warm searches per round, five-round median: {label} {a:.2f} ms, Rust {b:.2f} ms ({(1-b/a)*100:.1f}% less time)')
+    print(f'{len(bench)} warm searches per round, five-round median: V1 {a:.2f} ms, Rust {b:.2f} ms ({(1-b/a)*100:.1f}% less time)')
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--v1',type=Path,help='frozen V1 checkout; defaults to the Python reference with the V1 response digest')
+    parser.add_argument('--v1',type=Path,default=os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'),
+                        help='frozen V1 checkout for differential replay and timings; the frozen response digest is always verified')
     args=parser.parse_args()
     if native.SymbolDirectory is None:
         parser.error('install the Rust extension containing SymbolDirectory')

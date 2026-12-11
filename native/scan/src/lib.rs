@@ -80,6 +80,7 @@ mod strategy_monitor;
 mod strategy_order;
 mod strategy_store;
 mod symbol_search;
+mod symbol_snapshot;
 mod tdx;
 mod tencent_archive;
 mod trade_log;
@@ -716,6 +717,20 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(trade_sessions::trading_owner, module)?)?;
     module.add_function(wrap_pyfunction!(opening_range::opening_times, module)?)?;
     module.add_function(wrap_pyfunction!(opening_range::opening_bar, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        symbol_snapshot::directory_replace,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        symbol_snapshot::directory_sources,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(symbol_snapshot::directory_search, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        symbol_snapshot::directory_pending,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(symbol_snapshot::directory_cycle, module)?)?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
     module.add_class::<job_store::ScanJobSession>()?;

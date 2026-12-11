@@ -15,7 +15,7 @@ pub struct SymbolDirectory {
 #[pymethods]
 impl SymbolDirectory {
     #[new]
-    fn new(rows: Vec<Row>) -> Self {
+    pub(crate) fn new(rows: Vec<Row>) -> Self {
         Self { rows }
     }
 
