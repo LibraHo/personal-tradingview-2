@@ -38,3 +38,4 @@ pub fn quote_frame(
 }
 
 pub mod trade_lock;
+pub mod trading_quote;

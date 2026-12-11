@@ -57,6 +57,7 @@ mod opend_positions;
 mod opend_push;
 mod opend_quotes;
 mod opend_streams;
+mod opend_trade_quote;
 mod opening_range;
 mod order_commit;
 mod order_normalize;
@@ -488,6 +489,22 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_options::opend_expirations, module)?)?;
     module.add_function(wrap_pyfunction!(opend_options::opend_contracts, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::opend_option_book, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_quote::opend_ticket_quotes,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_quote::opend_security_type_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_quote::opend_security_type,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_quote::opend_ticket_quote,
+        module
+    )?)?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
     module.add_class::<scan_session_gate::ScanSessionGate>()?;
     module.add_function(wrap_pyfunction!(

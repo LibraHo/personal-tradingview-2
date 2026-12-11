@@ -5,13 +5,13 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import opend_accounts, opend_commands, opend_options, opend_order_flow, opend_portfolio
+from . import opend_accounts, opend_commands, opend_options, opend_portfolio, opend_trade_quote
 from .broker_provider import ArchiveError, BrokerRejected, BrokerUncertain, TradeError, STOCK_SYMBOL, OPTION_SYMBOL, SYMBOL
 from .ledger import OPTION, SYMBOL as LEDGER_SYMBOL
 
 from nasmarket_scan_native import (archive_fill as fill, archive_finite as finite,
                                    archive_instrument as instrument, archive_position as position,
-                                   broker_records as records, opend_option_book)
+                                   broker_records as records, opend_option_book, opend_ticket_quote)
 
 ET = ZoneInfo('America/New_York')
 _US_STOCK = re.compile(LEDGER_SYMBOL['US'])
@@ -162,41 +162,7 @@ class OpenDBroker:
     def quote(self, symbol):
         if not SYMBOL.fullmatch(symbol):
             raise TradeError('请输入美股股票、ETF 或期权合约代码')
-        self.ensure_quote()
-        rows = self.unpack(self.quote_ctx.get_market_snapshot([symbol]))
-        if not rows:
-            raise TradeError('没有行情数据')
-        r = rows[0]
-        if r.get('option_valid'):
-            self.security_types[symbol] = 'OPTION'
-            owner = str(r.get('stock_owner') or '')
-            if not STOCK_SYMBOL.fullmatch(owner):
-                raise TradeError('无法确认期权标的')
-            if owner not in self.security_types:
-                basic = self.unpack(self.quote_ctx.get_stock_basicinfo(market='US', code_list=[owner]))
-                self.security_types[owner] = basic[0].get('stock_type') if basic else None
-            if self.security_types[owner] not in {'STOCK', 'ETF'}:
-                raise TradeError('当前仅开放股票和 ETF 期权，不支持指数期权')
-            chain = self.option_chain(owner, str(r.get('strike_time') or ''))
-            contract = next((c for c in chain['contracts'] if c['code'] == symbol), {})
-            r['option_standard_type'] = contract.get('option_standard_type')
-        elif symbol not in self.security_types:
-            basic = self.unpack(self.quote_ctx.get_stock_basicinfo(market='US', code_list=[symbol]))
-            self.security_types[symbol] = basic[0].get('stock_type') if basic else None
-        if self.security_types[symbol] not in {'STOCK', 'ETF', 'OPTION'}:
-            raise TradeError('仅支持美股股票、ETF 和标准股票/ETF 单腿期权')
-        r['stock_type'] = self.security_types[symbol]
-        if opend_order_flow.supported(self.quote_ctx, symbol, 'get_market_state'):
-            ret, state = opend_order_flow.state(self.quote_ctx, symbol)
-            if ret:
-                raise BrokerRejected(str(state)[:600])
-            r['market_state'] = state
-        else:
-            states = self.unpack(self.quote_ctx.get_market_state([symbol]))
-            r['market_state'] = states[0].get('market_state') if states else None
-        return {k: r.get(k) for k in ('code', 'name', 'last_price', 'update_time', 'stock_type', 'market_state',
-            'option_valid', 'lot_size', 'option_contract_size', 'option_contract_multiplier',
-            'option_type', 'stock_owner', 'strike_time', 'option_strike_price', 'bid_price', 'ask_price', 'option_standard_type')}
+        return opend_ticket_quote(self, symbol, opend_trade_quote, STOCK_SYMBOL, TradeError)
 
     def place(self, order, remark):
         kwargs = dict(price=order.get('price', 0), qty=order['qty'], code=order['code'],
