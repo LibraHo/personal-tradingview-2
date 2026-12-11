@@ -1,0 +1,32 @@
+name: V1 parity
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements-dev.txt maturin==1.9.4
+      - run: |
+          maturin build --manifest-path native/scan/Cargo.toml --release --locked --interpreter python
+          python -m pip install native/scan/target/wheels/*.whl
+          cargo build --manifest-path native/cache/Cargo.toml --release --locked
+      - run: npm ci --no-audit --no-fund && npm run build
+        working-directory: web
+      - run: |
+          python scripts/check_v1_routes.py
+          python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
+          NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1 python -m unittest discover -s tests -v
+      - run: |
+          export PYTHONPATH="$PWD"
+          for test in web/test-*.mjs; do
+            if [ "$test" != web/test-load-ts.mjs ]; then node "$test"; fi
+          done
+      - run: docker build -t nas-market-v2 .

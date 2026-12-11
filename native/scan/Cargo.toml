@@ -1,0 +1,11 @@
+[package]
+name = "nasmarket-scan-native"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "nasmarket_scan_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "=0.25.1", features = ["extension-module"] }

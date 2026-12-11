@@ -1,0 +1,10 @@
+.main-mark-settings {margin:.5rem 0}
+.main-mark-settings summary {cursor:pointer;font-weight:600}
+.main-mark-settings p {font-size:.8rem;line-height:1.5;opacity:.8;margin:.45rem 0}
+.main-mark-grid,.main-mark-filters {display:grid;gap:.35rem}
+.main-mark-row {display:grid;grid-template-columns:minmax(4em,1fr) minmax(6em,auto) 2.5em;align-items:center;gap:.45rem}
+.main-mark-row input[type=color] {width:100%;height:1.9rem;padding:2px}
+.main-mark-filters {margin-top:.65rem}
+.main-mark-filters>div {display:flex;align-items:center;gap:.45rem}
+.main-mark-filters label {display:inline-flex;align-items:center;gap:.35rem}
+.main-mark-filters input[type=number] {width:5rem}

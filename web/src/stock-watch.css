@@ -1,0 +1,60 @@
+.stock-watch-dialog{
+  width:min(490px,calc(100vw - 24px));max-height:min(86dvh,760px);padding:0;
+  border:1px solid var(--theme-border,#314157);border-radius:16px;background:var(--theme-surface,#121e2d);
+  color:var(--theme-text,#e0eaf6);box-shadow:0 20px 65px #0005;font:inherit;
+}
+.stock-watch-dialog[open]{display:flex;flex-direction:column}
+.stock-watch-dialog::backdrop{background:#06102099}
+.stock-watch-dialog .watch-head,.stock-watch-dialog footer,.watch-heading,.watch-item-actions{display:flex;align-items:center}
+.stock-watch-dialog .watch-head{justify-content:space-between;padding:18px 22px 0;background:none;border:0;min-height:0;height:auto;position:static}
+.watch-heading{gap:9px}.watch-heading svg{color:var(--theme-link,#8cbaff)}
+.stock-watch-dialog h2{font-size:19px;line-height:1.25;margin:0;color:inherit}
+.stock-watch-dialog .watch-head button{display:grid;place-items:center;padding:5px;border:0;background:transparent;color:var(--theme-muted,#9baabc)}
+.watch-symbol{display:flex;gap:8px;align-items:baseline;margin:7px 22px 14px;font-size:13px}
+.watch-symbol span,.stock-watch-dialog small{color:var(--theme-muted,#9baabc);font-size:12px}
+.stock-watch-dialog nav{display:flex;padding:0 22px;gap:18px;border-bottom:1px solid var(--theme-border,#314157)}
+.stock-watch-dialog nav button{padding:8px 1px 10px;border:0;border-radius:0;border-bottom:2px solid transparent;background:none;color:var(--theme-muted,#9baabc)}
+.stock-watch-dialog nav button[aria-pressed=true]{color:var(--theme-link,#8cbaff);border-bottom-color:currentColor}
+.watch-body{overflow-y:auto;padding:20px 22px;display:grid;gap:16px;min-height:0}
+.watch-schedule{display:grid;gap:7px;min-width:0;margin:0;padding:4px 0 12px;border:0;border-bottom:1px solid var(--theme-border,#314157)}
+.watch-schedule legend{padding:0 0 7px;font-weight:650}.watch-schedule .monitor-sessions{border-top:0;padding:0}
+.watch-body .watch-schedule .scan-controls{display:flex;gap:8px 16px;align-items:start;flex-wrap:wrap}
+.watch-body .watch-schedule .scan-controls>label,.watch-body .watch-schedule .monitor-sessions>label{display:grid;gap:4px}
+.watch-schedule-summary{margin:0;font-size:12px;line-height:1.5;color:var(--theme-link,#8cbaff);font-variant-numeric:tabular-nums}
+.watch-fields,.watch-choices>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.watch-body label,.watch-custom{display:grid;gap:6px;min-width:0}
+.watch-body label,.watch-choices legend,.watch-options summary{font-size:13px}
+.watch-body select,.watch-body textarea,.watch-body input{width:100%;box-sizing:border-box;min-width:0;font:inherit}
+.watch-body textarea{padding:10px;resize:vertical;min-height:70px}
+.watch-choices{border:0;padding:0;margin:0;min-width:0}
+.watch-choices legend{padding:0 0 8px}
+.watch-choices button{display:flex;justify-content:space-between;align-items:center;text-align:left;padding:8px 12px;min-height:34px}
+.watch-choices button[aria-pressed=true]{background:var(--theme-accent-wash,#203857);border-color:var(--theme-link,#8cbaff);color:var(--theme-link,#8cbaff)}
+.watch-summary{border-left:3px solid var(--theme-link,#8cbaff);padding:8px 12px;margin:0;background:var(--theme-accent-wash,#203857);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.watch-summary p,.watch-summary ul{margin:6px 0}.watch-summary ul{padding-left:19px}
+.watch-generate{justify-self:start}.watch-options{border-top:1px solid var(--theme-border,#314157);padding-top:12px}
+.watch-options summary{cursor:pointer;color:var(--theme-muted,#9baabc)}.watch-options label{margin-top:10px}
+.watch-list-tools,.watch-item-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.watch-list-tools h3,.watch-item h4{margin:0;color:inherit}
+.watch-list-tools h3{font-size:15px}.watch-list-tools h3 small{font-weight:400;font-variant-numeric:tabular-nums}
+.watch-list-tools .watch-add{border-color:var(--theme-link,#8cbaff);color:var(--theme-link,#8cbaff)}
+.watch-add,.watch-item-actions button{display:inline-flex;align-items:center;gap:4px}
+.watch-feedback{margin:0;padding:8px 10px;border-inline-start:3px solid var(--theme-link,#8cbaff);font-size:13px}
+.watch-item{min-width:0;display:grid;gap:10px;padding:14px 0;border-top:1px solid var(--theme-border,#314157)}
+.watch-item-title h4{overflow-wrap:anywhere;font-size:15px}
+.watch-state{white-space:nowrap;border:1px solid var(--theme-border,#314157);border-radius:4px;padding:3px 7px;font-size:12px}
+.watch-state.active,.watch-outcome.success{color:var(--theme-link,#8cbaff)}.watch-state.paused{color:var(--theme-muted,#9baabc)}
+.watch-outcome.warning{color:var(--theme-warning,#d8a44f)}.watch-outcome.error,.watch-item-actions .watch-delete{color:var(--theme-danger,#d86565)}
+.watch-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:baseline;gap:5px 12px;margin:0;font-size:13px;line-height:1.5}
+.watch-facts dt,.watch-facts time{color:var(--theme-muted,#9baabc);font-size:12px}
+.watch-facts time{display:block;font-variant-numeric:tabular-nums}.watch-facts dd{margin:0;overflow-wrap:anywhere}
+.watch-item-actions{display:flex;gap:6px;flex-wrap:wrap}.watch-item-actions .watch-delete{margin-inline-start:auto}
+.watch-confirm{padding:12px;display:grid;gap:8px;border:1px solid var(--theme-border,#314157);border-inline-start:3px solid var(--theme-danger,#d86565);font-size:13px}
+.watch-confirm p{margin:0}.watch-confirm .watch-item-actions{justify-content:flex-end}.watch-confirm .watch-delete{margin-inline-start:0}
+.stock-watch-dialog footer{justify-content:space-between;gap:8px;padding:12px 22px;border-top:1px solid var(--theme-border,#314157)}
+.stock-watch-dialog .watch-start{background:var(--theme-link,#8cbaff);color:var(--theme-page,#0c1623);font-weight:650;border:0;padding:8px 18px}
+.stock-watch-dialog button:disabled{opacity:.55;cursor:default}.watch-error{color:var(--theme-warning,#e9b473);margin:0}
+@media(max-width:520px){.stock-watch-dialog{max-height:90dvh}.watch-body{padding:16px}.stock-watch-dialog .watch-head{padding:16px 16px 0}.watch-symbol{margin-inline:16px}.stock-watch-dialog nav,.stock-watch-dialog footer{padding-inline:16px}}
+
+
+.watch-state.ended{color:var(--theme-muted,#9eb0c6)}

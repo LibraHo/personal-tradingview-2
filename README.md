@@ -1,0 +1,45 @@
+# NAS Market V2
+
+V2 沿用 NAS Market 的 React 看盘和 HTTPS 交易入口，逐项迁移后端。首批 Rust 代码支持 SQLite 历史缓存读取、SMA 和扫描条件比较。
+
+- [架构、界面语言与迁移计划](docs/DESIGN.md)
+- [V1 → V2 接口对照](docs/ROUTES.md)
+- [扫描内核与云端基准](native/scan/README.md)
+- [V1 参考文档与操作说明](https://github.com/LibraHo/personal-tradingview-docker/tree/5f5afaa38c7dd43f97323f96c4aa56a508d37760/docs)
+
+## 本地只读看盘
+
+在仓库根目录执行以下命令。应用使用自己的数据目录。仓库随附与当前前端对应的静态文件，修改前端后可以重新构建。
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt -r requirements-dev.txt
+mkdir -p data
+export DB_PATH="$PWD/data/market.sqlite3"
+export MARKET_DATA_PROVIDER=disabled BROKER_PROVIDER=disabled
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8089
+```
+
+正式行情源、复权和历史缓存的 scope 必须一致。要对照现有数据，先用 SQLite backup 创建独立快照，再使用与快照相同的行情源配置。NAS 试运行使用独立 Compose 项目、数据目录和宿主端口。
+
+## Rust 历史读取
+
+Rust 服务用 Axum 和 rusqlite 在回环地址提供内部读取接口。Python 入口继续执行认证、参数规范化、范围选择、复权、行情刷新与响应标注。Rust 按相同的复合键和时间条件读取同一数据库，处理历史缓存和扫描共用的近期窗口。历史翻页、WebSocket 和写入继续由兼容实现处理。
+
+```bash
+cargo build --manifest-path native/cache/Cargo.toml --release --locked
+python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
+```
+
+日常启用时，先初始化 V2 数据库，在两个进程中设置同一绝对路径的 DB_PATH 和同一 NAS_MARKET_CACHE_PORT（例如 3101）。运行上面构建的 Rust 程序，再启动看盘服务。读取失败或数据库路径不匹配时，应用走原 SQLite 路径。取消端口变量并重启看盘服务即可回退。
+
+## 验收
+
+```bash
+python scripts/check_v1_routes.py
+python -m unittest discover -s tests -v
+(cd web && npm ci && npm run build)
+```
+
+CI 另行编译 Rust 扩展、运行前端测试和构建通用 Docker 镜像。随仓库发布的 NAS 镜像配方依赖 NAS 上的本地 OpenD 基础镜像。行情权限、交易账户和真实成交以 NAS 单独验收为准。

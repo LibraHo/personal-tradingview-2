@@ -44,3 +44,20 @@ V1 参照 LibraHo/personal-tradingview-docker 的提交 `5f5afaa38c7dd43f97323f9
 ## 首次验收范围
 
 以本仓库源码构建前端，启动只读看盘，验证 HTTP 首页、静态资源、SQLite 历史行情与运行时接口清单，并执行后端回归测试。用临时数据和禁用适配器检查云端应用；真实 OpenD 登录、交易权限和交易所行情需在 NAS 实测。
+
+## 已接入的 Rust 读取路径
+
+第一步将索引查询拆到回环地址上的 Axum 服务，原看盘入口保留 scope、鉴权与时段标注职责。Rust 通过只读 SQLite 连接按最近时间窗口取数，输出按时间升序排列。Python 入口在未配置端口或内部服务失败时回到兼容实现。check_history.py 会验证真实 HTTP 路由、Rust 路径实际被调用以及停进程后的回退。迁移台账当前将 GET /api/bars 的缓存读取标为部分 Rust，其余业务响应由兼容实现提供。
+
+## 验收定位
+
+| 功能 | V2 自动化验收入口 |
+|---|---|
+| 历史、工作区、主题和图表 | scripts/check_history.py、tests/test_theme_settings.py、web/test-chart-viewport.mjs |
+| 来源与时段 | tests/test_market_routes.py、tests/test_candle_labels.py、tests/test_hour_aggregation.py |
+| 指标和画线 | tests/test_python_indicator.py、tests/test_drawing_api.py、web/test-drawings.mjs |
+| 雷达、盘口和期权 | tests/test_radar.py、tests/test_depth.py、tests/test_options.py |
+| 扫描与通知 | tests/test_scan_api.py、tests/test_scan_jobs.py、tests/test_notifications.py |
+| 计划、策略和保护 | tests/test_strategies.py、tests/test_protection.py、web/test-trade-plans.mjs |
+| 账本、复盘和分析 | tests/test_ledger.py、tests/test_review.py、tests/test_analysis_jobs.py |
+| 交易、登录与外部客户端 | tests/test_trade_api.py、tests/test_opend_login_lifecycle.py、tests/test_openclaw_scan_client.py |

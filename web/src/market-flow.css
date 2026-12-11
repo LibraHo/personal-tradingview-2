@@ -1,0 +1,40 @@
+.market-flow button[aria-pressed="true"] {
+ background: var(--control-selected-background);
+ border-color: var(--control-selected-border);
+}
+.market-flow { container-type: inline-size; padding: clamp(12px, 2vw, 28px); min-width: 0; font-variant-numeric: tabular-nums; }
+.flow-heading, .flow-tabs { display: flex; align-items: center; gap: 8px; }
+.flow-heading { justify-content: space-between; margin-bottom: 18px; }
+.flow-heading span { font-size: 13px; color: var(--theme-muted, #93aac3); }
+.flow-heading h2 { margin: 4px 0 0; font-size: clamp(19px, 2.2vw, 26px); }
+.flow-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+@container (max-width: 680px) { .flow-columns { grid-template-columns: minmax(0, 1fr); } }
+.flow-card { min-width: 0; border: 1px solid var(--theme-border, #2d3c50); background: var(--theme-surface, #101c2a); border-radius: 8px; padding: 16px; }
+.flow-card h3 { margin: 0 0 14px; font-size: 16px; }
+.market-flow p { margin: 10px 0; font-size: 13px; overflow-wrap: anywhere; }
+.market-flow button, .market-flow select {
+ padding: var(--control-padding);
+ min-height: var(--control-height);
+ color: var(--control-foreground);
+ background: var(--control-background);
+ border: 1px solid var(--control-border);
+ border-radius: var(--control-radius);
+ font-size: var(--control-font-size);
+}
+.market-flow label { font-size: 13px; }
+.market-flow label + button { margin-left: 8px; }
+.market-flow-scroll { max-height: 55vh; overflow: auto; }
+.market-flow table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 13px; }
+.market-flow th, .market-flow td { text-align: center; padding: 6px 2px; }
+.market-flow thead th { position: sticky; top: 0; background: var(--theme-surface, #101c2a); }
+.market-flow tr { border-bottom: 1px solid var(--theme-border, #2d3c50); }
+.flow-buy { background: linear-gradient(to left,var(--theme-flow-buy, #168b7060) var(--fill),transparent var(--fill)); }
+.flow-sell { background: linear-gradient(to right,var(--theme-flow-sell, #d14f5660) var(--fill),transparent var(--fill)); }
+.flow-poc { background: var(--theme-accent-wash, #3da5ee30); }
+.flow-chart { display: block; width: 100%; height: auto; }
+
+.market-trade-buttons .flow-entry-detail { color: inherit; font: inherit; }
+@media (max-width: 700px) {
+ .flow-entry-detail { display: none; }
+ .chart-workspace .market-trade-strip .market-trade-buttons { column-gap: 3px; }
+}

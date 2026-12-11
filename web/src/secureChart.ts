@@ -1,0 +1,20 @@
+import {secureEntryOrigin} from './secureEntry';
+export const secureChart=location.pathname.replace(/\/$/,'')==='/chart' && document.documentElement.dataset.marketEntry!=='public';
+const entry=document.documentElement.dataset;
+export const tradingOrigin=secureEntryOrigin(location.href,entry.marketEntry!=='public',entry.lanOrigin,entry.publicOrigin);
+let csrf='';
+export function setChartCsrf(value:string){csrf=value}
+export function getChartCsrf(){return csrf}
+// Keep trade requests on their existing origin and authentication path.
+// Only the chart's API calls use the authenticated, read-only-service gateway.
+if(secureChart){
+ const originalFetch=window.fetch.bind(window);
+ window.fetch=(input:RequestInfo|URL,init?:RequestInit)=>{
+  if(typeof input==='string'&&input.startsWith('/api/')&&!input.startsWith('/api/trade/')){
+   const headers=new Headers(init?.headers);
+   if(init?.method&&!['GET','HEAD'].includes(init.method.toUpperCase()))headers.set('X-CSRF-Token',csrf);
+   return originalFetch('/api/market/'+input.slice(5),{...init,headers});
+  }
+  return originalFetch(input,init);
+ };
+}

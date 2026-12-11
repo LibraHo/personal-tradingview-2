@@ -1,0 +1,15 @@
+.env
+drawing-api-token.txt
+*.sqlite3
+*.sqlite3-*
+/data/
+/trade-data/
+/trade-tls/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+.DS_Store
+
+.venv/

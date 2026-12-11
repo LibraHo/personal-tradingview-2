@@ -1,0 +1,18 @@
+.capital-pane-readout{position:absolute;inset:4px 76px auto 8px;z-index:4;pointer-events:none}
+.chart-pane-scroll{position:relative;flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:var(--theme-muted,#71829b) transparent}
+.chart-workspace .chart-pane-scroll>.chart-canvas{position:relative;height:100%!important;width:100%}
+.chart-workspace .chart-card>.chart-head,.chart-workspace .chart-card>.candle-readout,.chart-workspace .chart-card>.chart-foot{flex-shrink:0}
+.indicator-pane-readout{position:absolute;inset:4px 72px auto 6px;z-index:4;pointer-events:none}
+.indicator-readout{width:fit-content;max-width:100%;display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;max-height:48px;overflow-y:auto;scrollbar-width:thin;pointer-events:auto;white-space:nowrap;padding:2px 4px;font-size:11px;line-height:1.45;font-variant-numeric:tabular-nums;background:var(--theme-chart,#0e1624);color:var(--theme-text-secondary,#b0bfd3)}
+.indicator-readout>*{flex:none}
+.indicator-readout span{display:inline-flex;align-items:center;gap:4px}
+.indicator-readout i{width:7px;height:3px;border-radius:1px}
+.indicator-readout b,.indicator-readout strong{color:var(--theme-text,#dfe8f5)}
+.capital-readout{display:flex;align-items:center;flex-wrap:wrap;gap:3px 12px;padding:2px 4px;font-size:11px;line-height:1.5;background:var(--theme-surface,#0e1624)}
+.chart-card.has-capital{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+.chart-card.has-capital>.chart-head{flex-shrink:0}
+.capital-readout strong{font-size:11px}.capital-readout>span,.capital-readout small{color:var(--theme-muted,#9aa9be)}
+.capital-readout .capital-current-price{color:#74a9ff;font-weight:600}
+.capital-readout [role=alert]{color:#ee9b73}.capital-readout small{flex-basis:100%}.capital-values{display:flex;gap:6px 12px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.capital-readout small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+@media(max-width:640px){.capital-pane-readout{inset:3px 70px auto 4px}.capital-readout{gap:2px 8px;padding:1px 2px}.capital-values{flex-basis:100%;gap:2px 8px}}
