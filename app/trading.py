@@ -30,6 +30,12 @@ except ImportError:
     _native_preview = _native_capacity = None
 
 
+try:
+    from nasmarket_scan_native import trade_commit as _native_commit, trade_reconcile as _native_reconcile
+except ImportError:
+    _native_commit = _native_reconcile = None
+
+
 ACTIVE = {'UNSUBMITTED', 'WAITING_SUBMIT', 'SUBMITTING', 'SUBMITTED', 'FILLED_PART',
           'CANCELLING_PART', 'CANCELLING_ALL', 'DISABLED'}
 TYPES = {'NORMAL', 'MARKET', 'STOP', 'STOP_LIMIT', 'TRAILING_STOP', 'TRAILING_STOP_LIMIT'}
@@ -388,7 +394,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
             self.check_capacity(order, existing)
         token = secrets.token_urlsafe(24)
         item = dict(owner=owner, expires=time.time() + 20, action=kind, order=order,
-                    original=existing, preview_id=token)
+                    original=existing.copy() if existing is not None else None, preview_id=token)
         self.previews[token] = item
         return {k: v for k, v in item.items() if k not in {'owner', 'original'}}
 
@@ -458,7 +464,37 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
                 db.execute("UPDATE operations SET state=?,result=? WHERE id=? AND state IN ('SENDING','UNKNOWN')",
                            (state, payload, op_id))
 
+    _pending_sql = "SELECT payload FROM operations WHERE state IN ('UNKNOWN','SENDING')"
+
+    def _check_pending_operations(self, store, check_pending):
+        if store is None:
+            with self.db() as db:
+                check_pending(row[0] for row in db.execute(self._pending_sql))
+        else:
+            check_pending(store.pending())
+
+    def _reserve_operation(self, store, owner, op_id, kind, order, payload, created, check_pending):
+        default_protection = all(name not in vars(self) and getattr(type(self), name) is getattr(ProtectionMixin, name)
+                                 for name in ('create_protection', 'save_protection'))
+        if store is not None and default_protection:
+            plan = self.protection_record(op_id, owner, order)
+            reserved = store.reserve(op_id, owner, kind, payload, created, check_pending,
+                                     json.dumps(plan) if plan is not None else None)
+        else:
+            with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                reserved = db.execute('SELECT 1 FROM operations WHERE id=?', (op_id,)).fetchone() is None
+                if reserved:
+                    check_pending(row[0] for row in db.execute(self._pending_sql))
+                    db.execute('INSERT INTO operations (id,owner,kind,payload,state,result,created) VALUES (?,?,?,?,?,?,?)',
+                               (op_id, owner, kind, payload, 'SENDING', None, created))
+                    self.create_protection(op_id, owner, order, db)
+        return reserved
+
     def commit(self, owner, preview_id, op_id, strategy_arm=None):
+        if _native_commit is not None and type(op_id) is str and type(owner) is str:
+            return _native_commit(self, owner, preview_id, op_id, strategy_arm, time.time,
+                                  TradeError, BrokerRejected, BrokerUncertain)
         if not re.fullmatch(r'[a-f0-9-]{32,36}', op_id):
             raise TradeError('操作编号无效')
         previous = self._previous_operation(op_id, owner)
@@ -470,7 +506,6 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         order, kind = preview['order'], preview['action']
         self.authorize(owner, order['acc_id'], order['env'])
         store = self._log_store() if type(owner) is str and type(op_id) is str else None
-        pending_sql = "SELECT payload FROM operations WHERE state IN ('UNKNOWN','SENDING')"
         def check_pending(payloads):
             blocked = False
             for raw in payloads:
@@ -480,11 +515,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
             if blocked:
                 raise TradeError('此账号有结果待核对的操作，请先核对流水，避免重复下单')
 
-        if store is None:
-            with self.db() as db:
-                check_pending(row[0] for row in db.execute(pending_sql))
-        else:
-            check_pending(store.pending())
+        self._check_pending_operations(store, check_pending)
         existing = None
         if kind != 'PLACE':
             existing = self.find_order(order['acc_id'], order['env'], order['order_id'])
@@ -509,21 +540,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         if strategy_arm is not None and (strategy_arm.get('cancelled') or strategy_arm['expires']<=time.time()):
             raise TradeError('策略授权已取消或到期，未提交')
         payload, created = json.dumps(order), time.time()
-        default_protection = all(name not in vars(self) and getattr(type(self), name) is getattr(ProtectionMixin, name)
-                                 for name in ('create_protection', 'save_protection'))
-        if store is not None and default_protection:
-            plan = self.protection_record(op_id, owner, order)
-            reserved = store.reserve(op_id, owner, kind, payload, created, check_pending,
-                                     json.dumps(plan) if plan is not None else None)
-        else:
-            with self.db() as db:
-                db.execute('BEGIN IMMEDIATE')
-                reserved = db.execute('SELECT 1 FROM operations WHERE id=?', (op_id,)).fetchone() is None
-                if reserved:
-                    check_pending(row[0] for row in db.execute(pending_sql))
-                    db.execute('INSERT INTO operations (id,owner,kind,payload,state,result,created) VALUES (?,?,?,?,?,?,?)',
-                               (op_id, owner, kind, payload, 'SENDING', None, created))
-                    self.create_protection(op_id, owner, order, db)
+        reserved = self._reserve_operation(store, owner, op_id, kind, order, payload, created, check_pending)
         if not reserved:
             return self._previous_operation(op_id, owner)
         self.previews.pop(preview_id, None)
@@ -540,6 +557,8 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         return self.operation(op_id)
 
     def reconcile(self, op_id):
+        if _native_reconcile is not None and type(op_id) is str:
+            return _native_reconcile(self, op_id, TradeError)
         op = self.operation(op_id)
         if not op:
             raise TradeError('找不到操作流水')

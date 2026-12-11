@@ -2,13 +2,13 @@
 //! gateway's configured adapter and its existing account/grant checks.
 use pyo3::{prelude::*, types::PyDict};
 
-fn denied(error: &Bound<'_, PyAny>, msg: &str) -> PyErr {
+pub(super) fn denied(error: &Bound<'_, PyAny>, msg: &str) -> PyErr {
     match error.call1((msg,)) {
         Ok(value) => PyErr::from_value(value),
         Err(e) => e,
     }
 }
-fn get<'py>(record: &Bound<'py, PyAny>, key: &str) -> PyResult<Bound<'py, PyAny>> {
+pub(super) fn get<'py>(record: &Bound<'py, PyAny>, key: &str) -> PyResult<Bound<'py, PyAny>> {
     record.call_method1("get", (key,))
 }
 
@@ -97,7 +97,13 @@ pub fn trade_preview<'py>(
     saved.set_item("expires", clock.call0()?.add(20)?)?;
     saved.set_item("action", action)?;
     saved.set_item("order", order)?;
-    saved.set_item("original", original)?;
+    // Brokers can reuse row dictionaries between reads. Keep the values the user previewed.
+    let snapshot = if original.is_none() {
+        original
+    } else {
+        original.call_method0("copy")?
+    };
+    saved.set_item("original", snapshot)?;
     saved.set_item("preview_id", &id)?;
     engine.getattr("previews")?.set_item(id, &saved)?;
     let result = saved.copy()?;
