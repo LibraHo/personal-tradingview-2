@@ -183,32 +183,17 @@ def _bar_context(symbol, period, scope, *, batch=False):
     return sources.partition('~')[0], adjustment, lru_cache(maxsize=None)(time_label) if batch else time_label
 
 
-def _decode_bar(d, include_observation, default_provider, adjustment, time_label):
-    extra = d.pop('extra_fields', None)
-    if extra:
-        fields = json.loads(extra)
-        observed=fields.pop('_observed_at', None)
-        if include_observation and observed is not None:
-            d['observed_at']=observed
-        if fields:
-            d['fields'] = fields
-    d.pop('scope', None)
-    d['adjustment'] = adjustment
-    d['provider'] = d.pop('origin', None) or d.get('provider') or default_provider
-    d['bar_label'] = time_label(d['provider'])
-    # An end-labelled 16:00 candle belongs to the session that just closed.
-    session_stamp = d['time'] - int(d['bar_label'] == 'end')
-    d['session'], d['calendar_date'], d['trade_date'] = session_fields(session_stamp, d['symbol'])
-    if d['period'] in LONG_PERIODS:
-        d['session'] = 'regular'
-    d['session_date'] = d['trade_date'] + ':' + d['session']
-    return d
+def _decode_rows(rows, include_observation, context):
+    if not isinstance(rows, list):
+        rows = list(rows)
+    return native_cache.decode_history(rows, include_observation, *context, session_fields,
+                                       scan_calendar.native_session_fields is not None)
 
 
 def row_to_bar(row, include_observation=False):
     d = dict(row)
     scope = d.get('scope') or scope_for(d['symbol'], d['period'])
-    return _decode_bar(d, include_observation, *_bar_context(d['symbol'], d['period'], scope))
+    return _decode_rows([d], include_observation, _bar_context(d['symbol'], d['period'], scope))[0]
 
 
 def _python_history_rows(scope, key, since, limit, before, through):
@@ -238,19 +223,22 @@ def _python_history_rows(scope, key, since, limit, before, through):
 
 def _read_cached_bars(key, since, limit=None, *, before=None, through=None, include_observation=False):
     scope = scope_for(*key[:2])
-    rows = None
     if native_cache.read_local is not None:
         try:
-            rows = native_cache.read_local(DB, scope, key, since, limit, before, through)
+            batch = native_cache.read_local(DB, scope, key, since, limit, before, through, batch=True)
         except (OSError, OverflowError, TypeError):
-            # Preserve sqlite3's handling of older databases and numeric inputs.
+            # sqlite3's parameter adapters also accept non-standard numeric objects.
             pass
-    if rows is None:
-        rows = _python_history_rows(scope, key, since, limit, before, through)
+        else:
+            if not batch:
+                return []
+            return batch.project(include_observation, *_bar_context(*key[:2], scope, batch=True),
+                                 session_fields, scan_calendar.native_session_fields is not None)
+    rows = _python_history_rows(scope, key, since, limit, before, through)
     if not rows:
         return []
     context = _bar_context(*key[:2], scope, batch=True)
-    return [_decode_bar(row, include_observation, *context) for row in rows]
+    return _decode_rows(rows, include_observation, context)
 
 
 def save_bars(key, bars):
@@ -283,7 +271,7 @@ def read_bars(key, days, limit, *, include_observation=False):
         rows = native_cache.read(DB, scope, key, since, limit)
         if rows is not None:
             context = _bar_context(*key[:2], scope, batch=True)
-            return [_decode_bar(row, include_observation, *context) for row in rows]
+            return _decode_rows(rows, include_observation, context)
     return _read_cached_bars(key, since, limit, include_observation=include_observation)
 
 

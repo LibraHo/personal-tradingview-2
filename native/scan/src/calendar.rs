@@ -171,6 +171,11 @@ pub(super) fn market_zone(us: bool) -> Tz {
 
 #[pyfunction]
 pub fn session_fields(stamp: i64, us: bool) -> Option<(&'static str, String, String)> {
+    let (session, day, trade_day) = session_parts(stamp, us)?;
+    Some((session, day.to_string(), trade_day.to_string()))
+}
+
+pub(crate) fn session_parts(stamp: i64, us: bool) -> Option<(&'static str, NaiveDate, NaiveDate)> {
     let dt = market_zone(us).timestamp_opt(stamp, 0).single()?;
     let day = dt.date_naive();
     if !(1..=9999).contains(&day.year()) {
@@ -191,7 +196,7 @@ pub fn session_fields(stamp: i64, us: bool) -> Option<(&'static str, String, Str
     if trade_day.year() > 9999 {
         return None;
     }
-    Some((name, day.to_string(), trade_day.to_string()))
+    Some((name, day, trade_day))
 }
 
 #[pyfunction]

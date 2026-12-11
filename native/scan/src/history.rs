@@ -61,7 +61,7 @@ pub fn bind_sqlite(py: Python<'_>) -> PyResult<()> {
 }
 
 #[pyfunction]
-#[pyo3(signature=(database, scope, key, since, limit=None, before=None, through=None))]
+#[pyo3(signature=(database, scope, key, since, limit=None, before=None, through=None, batch=false))]
 pub fn read_history<'py>(
     py: Python<'py>,
     database: PathBuf,
@@ -71,7 +71,8 @@ pub fn read_history<'py>(
     limit: Option<i64>,
     before: Option<i64>,
     through: Option<i64>,
-) -> PyResult<Bound<'py, PyList>> {
+    batch: bool,
+) -> PyResult<Bound<'py, PyAny>> {
     bind_sqlite(py)?;
     let window = match (limit, before, through) {
         (Some(limit), None, None) => Window::Recent { since, limit },
@@ -86,6 +87,13 @@ pub fn read_history<'py>(
     let table = py
         .allow_threads(|| history::read(&database, scope, &key.0, &key.1, &key.2, window))
         .map_err(|e| PyOSError::new_err(e.to_string()))?;
+    if batch {
+        return Ok(Bound::new(
+            py,
+            crate::history_projection::HistoryBatch { table: Some(table) },
+        )?
+        .into_any());
+    }
     let names: Vec<_> = table
         .columns
         .iter()
@@ -105,5 +113,5 @@ pub fn read_history<'py>(
         }
         rows.append(bar)?;
     }
-    Ok(rows)
+    Ok(rows.into_any())
 }

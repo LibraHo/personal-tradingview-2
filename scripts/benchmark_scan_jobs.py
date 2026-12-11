@@ -203,6 +203,8 @@ def compare(args, directory):
 
     invoke('seed', ROOT)
     modes = ['v1', 'python', 'native', 'inprocess', 'sessions'] + (['reader'] if args.reader else [])
+    if args.previous_v2:
+        modes = ['v1','previous-v2','sessions']
     if args.compare_batch:
         modes.append('prior-batch')
     if args.compare_decisions:
@@ -224,7 +226,10 @@ def compare(args, directory):
             for suffix in ('-wal', '-shm'):
                 Path(str(database) + suffix).unlink(missing_ok=True)
             shutil.copyfile(directory / 'snapshot.db', database)
-            run = json.loads(invoke(mode, args.v1.resolve() if mode == 'v1' else ROOT, verify=index == 0))
+            source = args.v1.resolve() if mode == 'v1' else ROOT
+            if mode == 'previous-v2':
+                source = args.previous_v2.resolve()
+            run = json.loads(invoke('sessions' if mode == 'previous-v2' else mode, source, verify=index == 0))
             if reference is None:
                 reference = run['results']
                 expected_decisions = run['decisions']
@@ -247,6 +252,7 @@ def compare(args, directory):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--v1', type=Path, help='clean checkout of the original V1 source')
+    parser.add_argument('--previous-v2', type=Path, help='compare the previous and current production readers with V1 using the installed compatible Rust extension')
     parser.add_argument('--reader', type=Path, help='also measure the Rust HTTP cache')
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--symbols', type=int, default=128)
