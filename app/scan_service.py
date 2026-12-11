@@ -3,7 +3,7 @@ import asyncio
 import hashlib
 import json
 import sqlite3
-from . import native_cache
+from . import monitor_sessions, native_cache
 import time
 import uuid
 from dataclasses import replace
@@ -65,6 +65,10 @@ def validate_schedule(schedule):
 
 
 def schedule_slot(schedule, now, upcoming=False):
+    if monitor_sessions._native_slot is not None and type(schedule) is dict:
+        slot = monitor_sessions._native_slot(schedule, now, upcoming)
+        if slot is not None:
+            return slot[0]
     zone = ZoneInfo(schedule['timezone'])
     local = datetime.fromtimestamp(now, zone)
     days = range(8) if upcoming else [0]

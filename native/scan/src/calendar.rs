@@ -54,23 +54,7 @@ type Times = (i64, i64, bool); // open, close, whether close is a calculated tim
 
 impl Session<'_> {
     fn zoned(&self, local: NaiveDateTime) -> Result<i64, Failure> {
-        // A datetime created by combining a trading date with a clock, or
-        // adding a timedelta, has fold=0 in Python. A duplicated time uses
-        // its earlier occurrence. A skipped time retains the pre-gap offset.
-        if let Some(dt) = self.zone.from_local_datetime(&local).earliest() {
-            return Ok(dt.timestamp());
-        }
-        let previous = local
-            .checked_sub_days(Days::new(1))
-            .ok_or(Failure::Unsupported)?;
-        let offset = self
-            .zone
-            .from_local_datetime(&previous)
-            .single()
-            .ok_or(Failure::Unsupported)?
-            .offset()
-            .fix();
-        Ok(local.and_utc().timestamp() - i64::from(offset.local_minus_utc()))
+        wall_timestamp(self.zone, local).ok_or(Failure::Unsupported)
     }
     fn last_day(&self, day: NaiveDate) -> Result<NaiveDate, Failure> {
         let (start, end) = match self.period {
@@ -164,6 +148,17 @@ impl Session<'_> {
             Err(error) => Err(error),
         }
     }
+}
+
+/// ZoneInfo uses the earlier occurrence of a repeated local time and the
+/// pre-transition offset when a wall time falls in a forward clock jump.
+pub(super) fn wall_timestamp(zone: Tz, local: NaiveDateTime) -> Option<i64> {
+    if let Some(dt) = zone.from_local_datetime(&local).earliest() {
+        return Some(dt.timestamp());
+    }
+    let previous = local.checked_sub_days(Days::new(1))?;
+    let offset = zone.from_local_datetime(&previous).single()?.offset().fix();
+    Some(local.and_utc().timestamp() - i64::from(offset.local_minus_utc()))
 }
 
 pub(super) fn market_zone(us: bool) -> Tz {

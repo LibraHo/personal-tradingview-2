@@ -1,8 +1,17 @@
 """Intersect recurring monitor windows with the exchange calendar. Timestamps are UTC seconds."""
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
+import os
 import re
 from zoneinfo import ZoneInfo
+
+_native_windows = _native_slot = _native_fixed = None
+if os.getenv('NAS_MARKET_RUST_SESSIONS', '1') != '0':
+    try:
+        from nasmarket_scan_native import (monitor_windows as _native_windows, monitor_slot as _native_slot,
+                                           monitor_fixed as _native_fixed)
+    except ImportError:
+        pass
 
 ZONES = {'CN': ZoneInfo('Asia/Shanghai'), 'US': ZoneInfo('America/New_York')}
 DEFAULTS = {'CN': [(570,690),(780,900)], 'US': [(570,960)]}
@@ -100,6 +109,10 @@ def market_segments(market, kind):
 
 def windows_for(monitor, market, now, kind, previous_close=False):
     """Intersect the operator's local intervals with an actual (possibly shortened) session."""
+    if _native_windows is not None and type(monitor) is dict and (kind is None or type(kind) is str):
+        spans = _native_windows(monitor, market, now, kind, previous_close, False, False)
+        if spans is not None:
+            return [SessionWindow(*span) for span in spans]
     zone = ZONES[market]
     local = datetime.fromtimestamp(now-60 if previous_close else now,zone)
     # The US overnight session opens on the evening before the exchange trade date.
@@ -146,6 +159,10 @@ def windows_for(monitor, market, now, kind, previous_close=False):
 
 
 def active_session(monitor,market,now,kind,close_slot=False,previous_close=False):
+    if _native_windows is not None and type(monitor) is dict and (kind is None or type(kind) is str):
+        spans = _native_windows(monitor, market, now, kind, previous_close, close_slot, True)
+        if spans is not None:
+            return SessionWindow(*spans[0]) if spans else None
     spans=windows_for(monitor,market,now,kind,previous_close)
     if close_slot:
         # At a shared boundary select the completed bar's session before the next session.
@@ -156,6 +173,10 @@ def active_session(monitor,market,now,kind,close_slot=False,previous_close=False
 
 
 def fixed_now(monitor,market,now,kind):
+    if _native_fixed is not None and type(monitor) is dict and (kind is None or type(kind) is str):
+        match = _native_fixed(monitor, market, now, kind)
+        if match is not None:
+            return match
     schedule=monitor.get('schedule')
     if not schedule:return False
     clock=datetime.fromtimestamp(now,ZoneInfo(schedule['timezone']))
