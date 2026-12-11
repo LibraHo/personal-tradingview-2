@@ -13,6 +13,9 @@ use std::path::Path;
 enum Operation {
     Plans,
     Watchlists,
+    Tokens,
+    Issue,
+    Revoke(String),
     Plan(String),
     Delete(String),
     Events,
@@ -37,6 +40,8 @@ impl Route {
             .decode_utf8()
             .ok()?;
         let operation = match (method, suffix.as_ref()) {
+            (&Method::GET, "tokens") if api => Operation::Tokens,
+            (&Method::POST, "tokens") if api => Operation::Issue,
             (&Method::GET, "watchlists") => Operation::Watchlists,
             (&Method::GET, "plans") => Operation::Plans,
             (&Method::GET, "events") => Operation::Events,
@@ -50,6 +55,7 @@ impl Route {
                     (&Method::GET, "plans") => Operation::Plan(id.to_owned()),
                     (&Method::DELETE, "plans") => Operation::Delete(id.to_owned()),
                     (&Method::GET, "jobs") => Operation::Job(id.to_owned()),
+                    (&Method::DELETE, "tokens") if api => Operation::Revoke(id.to_owned()),
                     (&Method::GET, "requests") if api => Operation::Receipt(id.to_owned()),
                     _ => return None,
                 }
@@ -60,6 +66,17 @@ impl Route {
         Some(Self { operation, scope })
     }
 
+    pub fn needs_body(&self) -> bool {
+        matches!(self.operation, Operation::Issue)
+    }
+
+    fn writes(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::Delete(_) | Operation::Issue | Operation::Revoke(_)
+        )
+    }
+
     pub fn handle(
         &self,
         path: &Path,
@@ -67,7 +84,16 @@ impl Route {
         query: &str,
         origin: &str,
         sources: &crate::watchlists::Sources,
+        body: Option<&[u8]>,
     ) -> Option<Result<Reply, rusqlite::Error>> {
+        // FastAPI decodes JSON syntax before dependencies. Delegate unusual
+        // encodings and schema errors with the original body intact.
+        let object = if self.needs_body() {
+            let text = stored(Value::Blob(body?.to_vec()), false)?;
+            Some(serde_json::from_str::<IndexMap<String, Box<RawValue>>>(&text).ok()?)
+        } else {
+            None
+        };
         let token = credential
             .and_then(|v| v.split_once(' '))
             .filter(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer") && !token.is_empty())
@@ -81,7 +107,7 @@ impl Route {
         let result = (|| -> rusqlite::Result<Option<Reply>> {
             let mut db = nas_market_storage::open_wal(path)?;
             // A deletion and its scope check see the same row state.
-            let behavior = if matches!(self.operation, Operation::Delete(_)) {
+            let behavior = if self.writes() {
                 rusqlite::TransactionBehavior::Immediate
             } else {
                 rusqlite::TransactionBehavior::Deferred
@@ -95,6 +121,17 @@ impl Route {
                 }
             }
             let reply = match &self.operation {
+                Operation::Tokens => crate::scanner_tokens::list(&tx)?,
+                Operation::Issue => {
+                    crate::scanner_tokens::issue(&tx, object.as_ref().expect("token body decoded"))?
+                }
+                Operation::Revoke(id) => {
+                    tx.execute("UPDATE scan_tokens SET revoked=1 WHERE id=?", [id])?;
+                    Some(Reply {
+                        code: 200,
+                        json: r#"{"ok":true}"#.into(),
+                    })
+                }
                 Operation::Plans => {
                     let mut stmt =
                         tx.prepare("SELECT payload FROM scan_plans ORDER BY updated DESC")?;
@@ -139,7 +176,7 @@ impl Route {
         })();
         // A legacy SQLite decoder can report a more specific read error. Writes
         // are never replayed after a DB or commit failure.
-        if result.is_err() && !matches!(self.operation, Operation::Delete(_)) {
+        if result.is_err() && !self.writes() {
             return None;
         }
         result.transpose()

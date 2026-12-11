@@ -8,6 +8,7 @@ mod legacy_json;
 mod public_settings;
 mod scanner;
 mod scanner_jobs;
+mod scanner_tokens;
 mod watchlists;
 use std::process::{Child, Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};

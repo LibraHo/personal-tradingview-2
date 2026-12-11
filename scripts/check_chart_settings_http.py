@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import sqlite3
 import struct
 import subprocess
@@ -105,6 +106,7 @@ def check(reference):
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_tokens(old,new,Path(original.DB),db_path)
                 old.close()
                 print(f'{comparisons} frozen V1 HTTP responses matched, including {len(numbers)} binary64 values per setting')
             finally:
@@ -258,6 +260,53 @@ def compare_watchlists(old, new, legacy, database, trusted):
                 for name in HEADERS:
                     assert a.headers.get(name)==b.headers.get(name),(path,name)
                 count += 1
+    return count
+
+
+def compare_tokens(old, new, legacy, database):
+    root = '/api/v1/tokens'
+    admin = {'Authorization':'Bearer fixture-admin'}
+    count = 0
+
+    def compare(method, path, headers, raw=None):
+        nonlocal count
+        a,b = (client.request(method,path,headers=headers,content=raw) for client in (old,new))
+        assert (a.status_code,a.content)==(b.status_code,b.content),(method,path,a.status_code,b.status_code)
+        for key in (*HEADERS,'www-authenticate'):
+            assert a.headers.get(key)==b.headers.get(key),(path,key)
+        count += 1
+
+    for headers in ({}, {'Authorization':'Bearer fixture-reader'}, {'Authorization':'Bearer fixture-missing'},admin):
+        compare('GET',root,headers)
+        compare('DELETE',root+'/missing',headers)
+        for raw in (b'null',b'{',b'[]',b'{"scopes":[]}',b'{"scopes":"read"}',b'{"scopes":["bad"]}',
+                    b'{"scopes":[1]}', b'{"unused":'+b'9'*4301+b'}'):
+            compare('POST',root,dict(headers,**{'content-type':'application/json'}),raw)
+    for body, name, grants in (({},'API',['read']),({'name':'四😀'*80,'scopes':['manage','read','manage']},'四😀'*50,['manage','read']),
+            ({'name':123,'scopes':['tokens','review:read']},'123',['tokens','review:read'])):
+        keys = []
+        for client, db_path in ((old,legacy),(new,database)):
+            created = client.post(root,headers=admin,json=body)
+            assert created.status_code==200
+            issued = created.json()
+            assert list(issued)==['id','token','scopes'] and issued['scopes']==grants
+            assert re.fullmatch('[0-9a-f]{32}',issued['id']) and re.fullmatch('[a-zA-Z0-9_-]{54}',issued['token'])
+            with sqlite3.connect(db_path) as db:
+                stored = db.execute('SELECT name,scopes,digest,created,revoked FROM scan_tokens WHERE id=?',(issued['id'],)).fetchone()
+                assert stored[:3]==(name,json.dumps(grants),hashlib.sha256(issued['token'].encode()).hexdigest())
+                assert abs(stored[3]-time.time()) < 30 and stored[4]==0
+            token = {'Authorization':'Bearer '+issued['token']}
+            assert client.get('/api/v1/plans',headers=token).status_code==(200 if 'read' in grants else 403)
+            inventory = client.get(root,headers=admin)
+            assert issued['token'] not in inventory.text and stored[2] not in inventory.text
+            for _ in range(2):
+                assert client.delete(root+'/'+issued['id'],headers=admin).json()=={'ok':True}
+            assert client.get('/api/v1/plans',headers=token).status_code==401
+            keys.append((db_path,issued['id']))
+        # IDs, secrets and issuance clocks are intentionally independent in each service.
+        for path,ident in keys:
+            with sqlite3.connect(path) as db:
+                db.execute('DELETE FROM scan_tokens WHERE id=?',(ident,))
     return count
 
 

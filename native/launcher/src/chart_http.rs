@@ -34,6 +34,24 @@ fn response(status: StatusCode, kind: &'static str, data: impl Into<Bytes>) -> R
     res
 }
 
+fn small_json(req: &Request<Body>) -> bool {
+    let can_read = req
+        .body()
+        .size_hint()
+        .exact()
+        .is_some_and(|size| size <= 131_072);
+    let json = req.headers().get(CONTENT_TYPE).map_or(true, |v| {
+        v.to_str().ok().is_some_and(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+        })
+    });
+    can_read && json
+}
+
 #[derive(serde::Deserialize)]
 struct Config {
     index: PathBuf,
@@ -145,21 +163,7 @@ impl Chart {
         key: String,
         kind: Key,
     ) -> Result<Response<Body>, Request<Body>> {
-        let can_read = req
-            .body()
-            .size_hint()
-            .exact()
-            .is_some_and(|size| size <= 131_072);
-        let json = req.headers().get(CONTENT_TYPE).map_or(true, |v| {
-            v.to_str().ok().is_some_and(|v| {
-                v.split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .eq_ignore_ascii_case("application/json")
-            })
-        });
-        if !can_read || !json || kind == Key::Workspace {
+        if !small_json(&req) || kind == Key::Workspace {
             return Err(req);
         }
         let (parts, data) = req.into_parts();
@@ -204,7 +208,8 @@ impl Chart {
             .strip_prefix("/api/settings/")
             .and_then(|key| Some((key.to_owned(), nas_market_settings::key_kind(key)?)));
         let entry = matches!(path, "/" | "/chart" | "/trade");
-        let scanner = scanner::Route::parse(req.method(), path);
+        let scanner = scanner::Route::parse(req.method(), path)
+            .filter(|route| !route.needs_body() || small_json(&req));
         if !req.headers().contains_key(UPGRADE)
             && (scanner.is_some()
                 || (setting.is_some() || entry)
@@ -227,6 +232,21 @@ impl Chart {
                             .map(char::from)
                             .collect::<String>()
                     });
+                    let body = if route.needs_body() {
+                        let incoming = std::mem::replace(req.body_mut(), full(Bytes::new()));
+                        let Ok(body) = incoming.collect().await else {
+                            return Ok(response(
+                                StatusCode::BAD_REQUEST,
+                                "application/json",
+                                r#"{"detail":"There was an error parsing the body"}"#,
+                            ));
+                        };
+                        let bytes = body.to_bytes();
+                        *req.body_mut() = full(bytes.clone());
+                        Some(bytes)
+                    } else {
+                        None
+                    };
                     let query = req.uri().query().unwrap_or("").to_owned();
                     match tokio::task::spawn_blocking(move || {
                         route.handle(
@@ -235,6 +255,7 @@ impl Chart {
                             &query,
                             &chart.config.public_origin,
                             &chart.config.watch_sources,
+                            body.as_deref(),
                         )
                     })
                     .await
@@ -562,6 +583,45 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(cell, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn scoped_credential_lifecycle_with_no_upstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        db.execute_batch("CREATE TABLE scan_tokens(id TEXT PRIMARY KEY, digest TEXT UNIQUE, name TEXT, scopes TEXT, created REAL, revoked INTEGER DEFAULT 0)").unwrap();
+        db.execute(
+            "INSERT INTO scan_tokens VALUES('operator',?,'test','[\"tokens\"]',0,0)",
+            [nas_market_trading::gateway::owner("operator")],
+        )
+        .unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        let issue = Request::post("/api/v1/tokens")
+            .header("authorization", "Bearer operator")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from_static(br#"{"scopes":["tokens"]}"#)))
+            .unwrap();
+        let res = client.send_request(issue).await.unwrap();
+        assert_eq!(res.status(), 200);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+        let credential = format!("Bearer {}", body["token"].as_str().unwrap());
+        let path = format!("/api/v1/tokens/{}", body["id"].as_str().unwrap());
+        for (method, path, status) in [
+            (Method::GET, "/api/v1/tokens", 200),
+            (Method::DELETE, &path, 200),
+            (Method::GET, "/api/v1/tokens", 401),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", &credential)
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let res = client.send_request(request).await.unwrap();
+            assert_eq!(res.status(), status);
+            let _ = res.collect().await.unwrap();
         }
     }
 
