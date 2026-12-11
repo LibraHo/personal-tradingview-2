@@ -4,6 +4,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 mod api_inventory;
 mod chart_http;
+mod drawing_routes;
 mod drawing_value;
 mod drawing_workspace;
 mod http_reply;

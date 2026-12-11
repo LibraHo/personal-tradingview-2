@@ -31,6 +31,7 @@ def check(reference):
         db_path = root / 'market.sqlite3'
         os.environ.update(DB_PATH=str(db_path), TRADING_DATA_DIR=str(root/'trade'),
                           MARKET_DATA_PROVIDER='disabled', BROKER_PROVIDER='disabled', MARKET_DATA_ROUTES='{}',
+                          DRAWING_API_TOKEN='offline-drawing-token-fixture-for-cloud',
                           TRUSTED_USER_HEADER='X-Cloud-Operator', DEFAULT_SYMBOLS='US.SPY,,SH.600000',
                           TRADING_URL='https://[::1]:9443/path', PUBLIC_TRADING_URL='https://ExAmple.test:443/')
         from app import main as original
@@ -104,6 +105,7 @@ def check(reference):
                         compare('/api/settings/'+path+query)
                 comparisons += compare_writes(root, db_path, old, new, original, trusted)
                 comparisons += compare_workspaces(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_drawings(old,new,Path(original.DB),db_path)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
@@ -246,6 +248,87 @@ def compare_workspaces(old, new, legacy, database, trusted):
     seed('broken','corrupt')
     check('GET','?drawings_only=true')
     check('PUT',payload={'value':{}})
+    return count
+
+
+def compare_drawings(old, new, legacy, database):
+    root = '/api/drawings/'
+    auth = {'Authorization':'Bearer '+os.environ['DRAWING_API_TOKEN']}
+    count = 0
+
+    def seed(workspace, revision):
+        for path in (legacy,database):
+            with sqlite3.connect(path) as db:
+                db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('workspace',json.dumps(workspace)))
+                db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('drawing_revision',str(revision)))
+
+    def check(method, route, body=None, headers=None, status=None):
+        nonlocal count
+        h = {'content-type':'application/json', **(auth if headers is None else headers)}
+        wire = json.dumps(body,ensure_ascii=False).encode() if body is not None and not isinstance(body,bytes) else body
+        a,b = (c.request(method,root+route,headers=h,content=wire) for c in (old,new))
+        assert (a.status_code,a.content)==(b.status_code,b.content),(method,route,a.status_code,b.status_code,a.content[:160],b.content[:160])
+        assert status is None or status==a.status_code,(method,route,status,a.status_code)
+        for name in (*HEADERS,'www-authenticate'):
+            assert a.headers.get(name)==b.headers.get(name),(method,route,name)
+        with sqlite3.connect(legacy) as first, sqlite3.connect(database) as second:
+            sql = "SELECT key,value FROM settings WHERE key IN ('drawing_revision','workspace') ORDER BY key"
+            assert first.execute(sql).fetchall()==second.execute(sql).fetchall(),(method,route,'rows')
+        count += 1
+        return a.json()
+
+    seed({'layout':1,'drawings':{'odd':[3], 'US.SPY:1m':[3]},
+          'drawingsHidden':{'old':True},'private':{'_sa_old':0},'notes':'画线'},0)
+    for headers in ({},{'X-Cloud-Operator':'user'},{'Authorization':'bearer '+os.environ['DRAWING_API_TOKEN']},auth):
+        check('GET','capabilities',headers=headers)
+        check('GET','objects',headers=headers)
+        check('POST','objects',b'x'*32769,headers=headers)
+    for query in ('?symbol=US.SPY','?symbol=','?symbol=SH.１２３４５６','?symbol=US.ABCDEFGHIJKLM',
+                  '?symbol=US.SPY&symbol=SH.600000','?period=1d','?period=3m','?symbol=SZ.BK10&period=120m'):
+        check('GET','objects'+query)
+    base = {'symbol':'US.SPY','period':'5m','kind':'horizontal','id':'cloud.test'}
+    points = [{'time':1,'price':2},{'time':2,'price':2}]
+    q = '?symbol=US.SPY&period=5m&kind=horizontal'
+    obj = {**base,'price':2**54+1,'timeframeScope':'all'}
+    check('POST','objects',obj,status=201)
+    check('POST','objects',obj,status=200)
+    check('POST','objects',{**obj,'price':2**54},status=409)
+    check('POST','objects',obj,{**auth,'If-Match':'"0"'},status=409)
+    for changes in ({'price':False},{'lineStyle':True},{'color':'red'},{'id':' '},{'kind':3},
+                    {'timeframeScope':None},{'unknown':3},{'symbol':'HK.001'},{'period':'3m'}):
+        check('POST','objects',{**obj,**changes},status=422)
+    for route,change in [('objects/cloud.test'+q,{'id':'new'}),
+                         ('objects/cloud.test'+q,{'lineWidth':2.0}),('objects/missing'+q,{}),
+                         ('objects/cloud.test?symbol=US.SPY',{}),('objects/cloud.test'+q,None)]:
+        check('PATCH',route,change)
+    check('PATCH','objects/cloud.test'+q,{'color':'#ABCdef'},{**auth,'If-Match':'"1"'},200)
+    check('GET','objects?period=30m')
+    for kind,extra in [('trend',{'points':points,'extend':'both'}),('fib',{'points':points,'levels':[1.0,1,0.618],
+                            'levelColors':{'０.５':'#fFeEcc','0_1':'#000000'}}),('measure',{'points':points,'axis':'horizontal'})]:
+        check('POST','objects',{**base,**extra,'kind':kind},status=201)
+    for kind,extra in [('fib',{'points':points,'levelColors':{'nan':'#ffffff'}}),
+                       ('fib',{'points':points,'levels':[0]*33}),('measure',{'points':points,'axis':'vertical'}),
+                       ('trend',{'points':points,'extend':'bad'})]:
+        check('POST','objects',{**base,**extra,'kind':kind},status=422)
+    visibility = {'symbol':'US.SPY','period':'1m','hidden':True}
+    for body in (visibility,{**visibility,'hidden':1},{**visibility,'extra':0},visibility):
+        check('PUT','visibility',body)
+    check('PUT','visibility',visibility,{**auth,'If-Match':'1'},409)
+    check('DELETE','objects/cloud.test'+q,headers={**auth,'If-Match':'stale'},status=409)
+    check('DELETE','objects/cloud.test'+q,status=200)
+    check('DELETE','objects/cloud.test'+q,status=404)
+    check('GET','objects')
+    seed({'drawings':{'US.SPY:5m':list(range(1,101))}},100)
+    check('POST','objects',obj,status=409)
+    seed({'notes':'界'*34000},0)
+    check('POST','objects',obj,status=413)
+    seed({},0)
+    for client,path in ((old,legacy),(new,database)):
+        res = client.post(root+'objects',headers=auth,json={'symbol':'SH.600000','period':'1d','kind':'horizontal','price':3})
+        assert res.status_code==201 and re.fullmatch('agent-[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}',res.json()['object']['id'])
+        with sqlite3.connect(path) as db:
+            value=json.loads(db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()[0])
+            assert value['markets']['CN']['drawings']['SH.600000:1d']==[res.json()['object']]
     return count
 
 

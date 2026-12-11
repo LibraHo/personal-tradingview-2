@@ -102,6 +102,7 @@ def replay(client, volume, database):
         return res.status_code
 
     request('auth',method='GET')
+    request('drawing-token',method='GET')
     for raw in (b'{}',b'null',b'[]',b'{',b'{"password":false}',b'{"password":"private","extra":"private"}'):
         request('setup',raw=raw)
     request('login',{'password':password})
@@ -110,6 +111,8 @@ def replay(client, volume, database):
     request('setup',{'password':password,'setup_code':code},headers={'Origin':'https://foreign.test'})
     assert request('setup',{'password':password,'setup_code':code})==200
     request('auth',method='GET')
+    request('drawing-token',method='GET')
+    request('drawing-token',method='GET',headers={'Host':'desk.example:8443'})
     outputs.extend(compare_operator_tokens(client,database,origin,cookie,csrf))
     request('setup',{'password':password,'setup_code':code})
     request('login',{'password':'x'*257})
@@ -135,7 +138,7 @@ def check(reference):
         root=Path(temp)
         sys.path.insert(0,str(reference.resolve()))
         os.environ.update(TRADING_DATA_DIR=str(root/'v1'),DB_PATH=str(root/'v1.sqlite'),BROKER_PROVIDER='disabled',
-                          MARKET_DATA_PROVIDER='disabled', MARKET_DATA_ROUTES='{}')
+                          MARKET_DATA_PROVIDER='disabled', MARKET_DATA_ROUTES='{}', DRAWING_API_TOKEN='offline-drawing-token-fixture-for-cloud')
         from app import trade_api
         assert Path(trade_api.__file__).resolve().is_relative_to(reference.resolve())
         with TestClient(trade_api.app,base_url='https://127.0.0.1:8443') as client:

@@ -246,6 +246,31 @@ impl Trade {
                     .insert(LOCATION, HeaderValue::from_static("/trade"));
                 res
             }
+            "/api/trade/drawing-token"
+                if matches!(access, Access::Session(_))
+                    && !host.is_empty()
+                    && !headers.contains_key("x-forwarded-proto") =>
+            {
+                let database = env::var_os("DB_PATH")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| "/data/market.sqlite3".into());
+                #[derive(serde::Serialize)]
+                struct DrawingToken {
+                    token: String,
+                    base_url: String,
+                    scope: &'static str,
+                }
+                let data = DrawingToken {
+                    token: crate::drawing_routes::token(&database)?,
+                    base_url: format!("https://{host}"),
+                    scope: "drawings_only",
+                };
+                response(
+                    StatusCode::OK,
+                    "application/json",
+                    serde_json::to_vec(&data)?,
+                )
+            }
             "/api/trade/auth" => {
                 #[derive(serde::Serialize)]
                 struct Auth {

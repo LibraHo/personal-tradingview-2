@@ -61,6 +61,16 @@ impl Value {
     pub fn integer(v: u32) -> Self {
         Self::Number(serde_json::value::to_raw_value(&v).expect("u32 is JSON"))
     }
+    pub fn map_mut(&mut self) -> Option<&mut Object> {
+        if let Self::Object(v) = self {
+            Some(v)
+        } else {
+            None
+        }
+    }
+    pub fn field_mut(&mut self, k: &str) -> Option<&mut Self> {
+        self.map_mut()?.get_mut(k)
+    }
     pub fn map(&self) -> Option<&Object> {
         if let Self::Object(v) = self {
             Some(v)

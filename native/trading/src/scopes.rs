@@ -6,11 +6,9 @@ pub const ALLOWED: [&str; 5] = ["read", "manage", "tokens", "review:read", "revi
 
 pub fn issue() -> io::Result<(String, String, String)> {
     let token = URL_SAFE_NO_PAD.encode(crate::random::<40>()?);
-    let mut id = crate::random::<16>()?;
-    id[6] = (id[6] & 0x0f) | 0x40;
-    id[8] = (id[8] & 0x3f) | 0x80;
+    let id = crate::uuid_hex()?;
     let digest = crate::gateway::owner(&token);
-    Ok((hex::encode(id), token, digest))
+    Ok((id, token, digest))
 }
 
 pub fn required(method: &str, path: &str, review: bool) -> &'static str {

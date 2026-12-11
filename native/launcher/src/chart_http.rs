@@ -245,6 +245,16 @@ impl Chart {
                 _ => {}
             }
         }
+        if !req.headers().contains_key(UPGRADE) {
+            if let Some(route) = crate::drawing_routes::Route::parse(req.method(), path) {
+                if matches!(self.access(&req), Some(Access::Drawing)) {
+                    if let Some(res) = route.serve(&self.config.database, &mut req).await {
+                        return Ok(res);
+                    }
+                }
+            }
+        }
+        let path = req.uri().path();
         let setting = path
             .strip_prefix("/api/settings/")
             .and_then(|key| Some((key.to_owned(), nas_market_settings::key_kind(key)?)));
@@ -741,6 +751,85 @@ mod tests {
         assert_eq!(
             body["value"]["markets"]["US"]["drawings"]["US.SPY:1m"][0]["id"],
             "horizontal-US.SPY:1m-0"
+        );
+    }
+
+    #[tokio::test]
+    async fn drawing_clients_share_the_browser_revision_without_a_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        db.execute(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY,value TEXT)",
+            [],
+        )
+        .unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        let token = crate::drawing_routes::token(&dir.path().join("market.db")).unwrap();
+        let auth = format!("Bearer {token}");
+        for (method, path, body, rev, status) in [
+            (
+                "POST",
+                "objects",
+                r#"{"kind":"horizontal","symbol":"US.SPY","period":"5m","id":"test","price":3}"#,
+                "0",
+                201,
+            ),
+            (
+                "PATCH",
+                "objects/test?kind=horizontal&symbol=US.SPY&period=5m",
+                r#"{"visible":false}"#,
+                "0",
+                409,
+            ),
+            (
+                "PATCH",
+                "objects/test?kind=horizontal&symbol=US.SPY&period=5m",
+                r#"{"visible":false}"#,
+                "1",
+                200,
+            ),
+            (
+                "PUT",
+                "visibility",
+                r#"{"symbol":"US.SPY","period":"5m","hidden":true}"#,
+                "2",
+                200,
+            ),
+            ("GET", "objects?symbol=US.SPY", "", "", 200),
+            (
+                "DELETE",
+                "objects/test?kind=horizontal&symbol=US.SPY&period=5m",
+                "",
+                "3",
+                200,
+            ),
+        ] {
+            let req = Request::builder()
+                .method(method)
+                .uri(format!("/api/drawings/{path}"))
+                .header("content-type", "application/json")
+                .header("authorization", auth.as_str())
+                .header("if-match", rev)
+                .body(Full::new(Bytes::from(body)))
+                .unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), status, "{method} {path}");
+            let data: serde_json::Value =
+                serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            if method == "GET" {
+                assert_eq!(data["objects"][0]["visible"], false);
+                assert_eq!(data["visibility"]["US"]["US.SPY:5m"], true);
+                assert_eq!(data["revision"], 3);
+            }
+        }
+        let req = Request::get("/api/settings/workspace?drawings_only=true&since=4")
+            .header("x-user", "operator")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let res = client.send_request(req).await.unwrap();
+        assert_eq!(
+            res.collect().await.unwrap().to_bytes(),
+            r#"{"drawing_revision":4,"changed":false}"#
         );
     }
 

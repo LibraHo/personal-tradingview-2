@@ -55,6 +55,13 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
     Ok(data)
 }
 
+pub fn uuid_hex() -> io::Result<String> {
+    let mut id = crate::random::<16>()?;
+    id[6] = (id[6] & 0x0f) | 0x40;
+    id[8] = (id[8] & 0x3f) | 0x80;
+    Ok(hex::encode(id))
+}
+
 fn digest(password: &str, salt: &[u8]) -> String {
     let mut derived = [0u8; 32];
     pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, 600_000, &mut derived);
@@ -99,7 +106,11 @@ impl Credentials {
         Ok(store)
     }
 
-    pub fn existing(root:&Path) -> Self { Self {root:root.to_owned()} }
+    pub fn existing(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+        }
+    }
 
     pub fn setup_required(&self) -> io::Result<bool> {
         Self::setup_required_at(&self.root)
