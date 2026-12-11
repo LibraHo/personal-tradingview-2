@@ -37,6 +37,9 @@ interface Engine {
   six_votes(size:number):number;
   six_signals(rows:number,size:number,enter:number,leave:number,live:boolean):number;
   calculate_directional(dmi: boolean, period: number, multiplier: number): number;
+  msigm8_lines(fast: number, slow: number, signal: number, valid: number, buffer: number): number;
+  msigm8_signals(valid: number, buffer: number): number;
+  msigm8_histogram(n: number): number;
   advanced_params(): number;
   advanced_opens(count: number): number;
   calculate_advanced(operation: number): number;
@@ -88,6 +91,23 @@ type Ohlcv = {close: number; high: number; low: number; volume: number | null};
 
 export function extraLines(bars: Ohlcv[], operation: number, names: string[], period: number, k: number, d: number) {
   return barLines(bars, names, wasm => wasm.calculate_extra(operation, period, k, d));
+}
+
+const msigm8Names = ['SELL_TURN','BUY_TURN','SELL_LEVEL','BUY_LEVEL','SELL_AGE','BUY_AGE',
+  'SELL_SIGNAL','BUY_SIGNAL','SELL_START','BUY_START','SELL_MARKER','BUY_MARKER','BUY','SELL'];
+
+export function msigm8Signals(bars: Ohlcv[], histogram: number[], validBars: number, bufferRate: number) {
+  return barLines(bars, msigm8Names, wasm => {
+    const ptr = wasm.msigm8_histogram(bars.length);
+    const data = new Float64Array(wasm.memory.buffer, ptr, bars.length);
+    bars.forEach((_, i) => { data[i] = histogram[i] });
+    return wasm.msigm8_signals(validBars, bufferRate);
+  });
+}
+
+export function computeMSIGM8(bars: Ohlcv[], p: Record<string, number>) {
+  return barLines(bars, ['DIF','DEA','MACDH',...msigm8Names],
+    wasm => wasm.msigm8_lines(p.fast,p.slow,p.signal,p.validBars,p.bufferRate));
 }
 
 const advancedFields = ['period','fast','slow','signal','smoothK','smoothD','rsiPeriod','atrPeriod',

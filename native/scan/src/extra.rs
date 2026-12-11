@@ -147,6 +147,41 @@ pub fn advanced_indicator<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature=(rows, fast, slow, signal, valid, buffer, histogram=None))]
+pub fn msigm8<'py>(
+    py: Python<'py>,
+    rows: &Bound<'py, PyList>,
+    fast: usize,
+    slow: usize,
+    signal: usize,
+    valid: usize,
+    buffer: f64,
+    histogram: Option<&Bound<'py, PyList>>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Some(bars) = read_bars(rows, false, false)? else {
+        return Ok(None);
+    };
+    let result = if let Some(histogram) = histogram {
+        if histogram.len() != bars.len() {
+            return Ok(None);
+        }
+        let mut hist = Vec::with_capacity(bars.len());
+        for item in histogram {
+            let Ok(v) = item.downcast_exact::<PyFloat>() else {
+                return Ok(None);
+            };
+            hist.push(v.value());
+        }
+        py.allow_threads(|| nas_market_indicators::msigm8::signals(&bars, &hist, valid, buffer))
+    } else {
+        py.allow_threads(|| {
+            nas_market_indicators::msigm8::calculate(&bars, fast, slow, signal, valid, buffer)
+        })
+    };
+    result.map(|lines| pack(py, lines)).transpose()
+}
+
+#[pyfunction]
 pub fn directional<'py>(
     py: Python<'py>,
     rows: &Bound<'py, PyList>,

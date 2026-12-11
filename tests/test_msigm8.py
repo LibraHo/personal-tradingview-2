@@ -115,3 +115,33 @@ class MSIGM8Tests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MSIGM8NativeParity(unittest.TestCase):
+    def test_full_lines_and_independent_histogram_match_frozen_v1(self):
+        import importlib
+        import json
+        import math
+        from unittest.mock import patch
+        from app import msigm8
+        from test_order_preview_parity import legacy
+        old = importlib.import_module(legacy().__package__ + '.msigm8')
+        if msigm8.native_msigm8 is None:
+            self.skipTest('requires native MSIGM8')
+        native = msigm8.native_msigm8
+        for size in (0, 1, 2, 16, 157):
+            for flat in (True, False):
+                def bar(i):
+                    close = 1.0 if flat else math.cos(i*.19)*13+i%3
+                    return dict(close=close, high=close+.4, low=close-.8)
+                bars = [bar(i) for i in range(size)]
+                hist = [math.sin(i*1.83) for i in range(size)]
+                for valid, buffer in [(1, 0), (8, .0003), (15, .01)]:
+                    params = dict(old.DEFAULTS, validBars=valid, bufferRate=buffer)
+                    with self.subTest(size=size, flat=flat, valid=valid):
+                        with patch.object(msigm8, 'native_msigm8', wraps=native) as engine:
+                            got = msigm8.calculate_msigm8(bars,params)
+                            signals = msigm8.signals_from_histogram(bars,hist,valid,buffer)
+                            self.assertEqual(engine.call_count, 2)
+                        self.assertEqual(json.dumps(got),json.dumps(old.calculate_msigm8(bars,params)))
+                        self.assertEqual(json.dumps(signals),json.dumps(old.signals_from_histogram(bars,hist,valid,buffer)))

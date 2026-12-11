@@ -526,6 +526,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_boundary, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_lines, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_signals, module)?)?;
+    module.add_function(wrap_pyfunction!(extra::msigm8, module)?)?;
     module.add_function(wrap_pyfunction!(extra::advanced_indicator, module)?)?;
     module.add_function(wrap_pyfunction!(extra::extra_indicator, module)?)?;
     module.add_function(wrap_pyfunction!(extra::directional, module)?)?;

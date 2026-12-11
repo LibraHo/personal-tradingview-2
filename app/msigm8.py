@@ -3,10 +3,18 @@
 DRAWLINE starts at the preceding pivot candle, once the turn is known.
 BUY/SELL preserve the unfiltered *_TRIGGER outputs in the supplied formula.
 """
+from .indicator_math import native_msigm8
+
 DEFAULTS = dict(fast=12, slow=26, signal=9, validBars=8, bufferRate=.0003)
 
 
 def signals_from_histogram(bars, histogram, valid_bars, buffer_rate):
+    if (native_msigm8 is not None and type(bars) is list and type(histogram) is list
+            and type(valid_bars) is int and 0 < valid_bars <= 2000 and type(buffer_rate) in (float, int)
+            and 0 <= buffer_rate <= 1):
+        result = native_msigm8(bars, 1, 1, 1, valid_bars, buffer_rate, histogram)
+        if result is not None:
+            return result
     names = ('SELL_TURN', 'BUY_TURN', 'SELL_LEVEL', 'BUY_LEVEL', 'SELL_AGE', 'BUY_AGE',
              'SELL_SIGNAL', 'BUY_SIGNAL', 'SELL_START', 'BUY_START',
              'SELL_MARKER', 'BUY_MARKER', 'BUY', 'SELL')
@@ -46,6 +54,10 @@ def signals_from_histogram(bars, histogram, valid_bars, buffer_rate):
 
 
 def calculate_msigm8(bars, p):
+    if native_msigm8 is not None and type(bars) is list:
+        result = native_msigm8(bars, p['fast'], p['slow'], p['signal'], p['validBars'], p['bufferRate'])
+        if result is not None:
+            return result
     def ema(values, n):
         last = None
         out = []

@@ -30,3 +30,29 @@ assert.equal(shapes.markers[0].price,102+(102-99.96)*.25);
 assert.equal(indicatorPane({name:'MSIGM8',pane:'separate'}),'main');
 assert.equal(advancedCatalog.MSIGM8.label,'MACD突破');
 console.log('MACD突破: 12 parity cases, no future signals, finite pivot lines, exact marker prices, colours and main-pane registration passed');
+
+const {loadFrozenTS} = await import('./test-load-ts.mjs');
+const {createHash} = await import('node:crypto');
+const reference = process.env.NAS_MARKET_V1_REFERENCE;
+const old = reference && await loadFrozenTS(reference, 'msigm8');
+const {computeMSIGM8} = await import(moduleUrl('msigm8'));
+const hash = createHash('sha256');
+let comparisons = 0;
+for (const size of [0,1,2,16,157]) for (const flat of [true,false]) {
+ const data = Array.from({length:size}, (_,i) => {
+  const close = flat ? 1 : Math.cos(i*.19)*13+i%3;
+  return {close,high:close+.4,low:close-.8};
+ });
+ const hist = data.map((_,i) => Math.sin(i*1.83));
+ for (const [valid,buffer] of [[1,0],[8,.0003],[15,.01]]) {
+  const p = {fast:12,slow:26,signal:9,validBars:valid,bufferRate:buffer};
+  for (const [method,args] of [['computeMSIGM8',[data,p]],['msigm8Signals',[data,hist,valid,buffer]]]) {
+   const actual = ({computeMSIGM8,msigm8Signals})[method](...args);
+   if(old) assert.deepEqual(actual,old[method](...args));
+   hash.update(JSON.stringify(actual)); comparisons++;
+  }
+ }
+}
+const checksum = hash.digest('hex');
+assert.equal(checksum, 'c56d5d1ba37266a2cb0191e1f4962c03840255796cee75be1eb80ccf7fead4cd');
+console.log(comparisons, 'V1 MACD breakout comparisons', checksum);

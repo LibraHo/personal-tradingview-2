@@ -1,10 +1,11 @@
 """Native moving averages for ordinary quote series, with V1 numeric compatibility."""
 import os
 
-native_advanced = _native_smooth = native_macd = native_rsi = native_directional = native_nine_turn = native_aroon = None
+native_msigm8 = native_advanced = _native_smooth = native_macd = native_rsi = native_directional = native_nine_turn = native_aroon = None
 if os.getenv('NAS_MARKET_RUST_SMA') == '1':
     try:
         from nasmarket_scan_native import smooth as _native_smooth, macd as native_macd, rsi as native_rsi
+        from nasmarket_scan_native import msigm8 as native_msigm8
         from nasmarket_scan_native import advanced_indicator as native_advanced, directional as native_directional
         from nasmarket_scan_native import nine_turn as native_nine_turn, aroon as native_aroon
     except ImportError:

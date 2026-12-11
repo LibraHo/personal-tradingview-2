@@ -11,6 +11,7 @@ thread_local! {
 
 thread_local! {
     static ADVANCED_PARAMS: RefCell<[f64; 13]> = const { RefCell::new([1.; 13]) };
+    static HISTOGRAM: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     static OPENS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -24,6 +25,40 @@ pub extern "C" fn advanced_opens(count: usize) -> *mut f64 {
     OPENS.with_borrow_mut(|v| {
         v.resize(count, 0.);
         v.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn msigm8_histogram(n: usize) -> *mut f64 {
+    HISTOGRAM.with_borrow_mut(|v| {
+        v.resize(n, 0.);
+        v.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn msigm8_lines(
+    fast: usize,
+    slow: usize,
+    signal: usize,
+    valid: usize,
+    buffer: f64,
+) -> *const f64 {
+    BARS.with_borrow(|bars| {
+        crate::msigm8::calculate(bars, fast, slow, signal, valid, buffer)
+            .map(pack)
+            .unwrap_or(std::ptr::null())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn msigm8_signals(valid: usize, buffer: f64) -> *const f64 {
+    BARS.with_borrow(|bars| {
+        HISTOGRAM.with_borrow(|hist| {
+            crate::msigm8::signals(bars, hist, valid, buffer)
+                .map(pack)
+                .unwrap_or(std::ptr::null())
+        })
     })
 }
 
