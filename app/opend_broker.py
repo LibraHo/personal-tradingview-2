@@ -89,11 +89,19 @@ class OpenDBroker:
         until = local_now.strftime('%Y-%m-%d %H:%M:%S') if end == local_now.date() else f'{next_day} 00:00:00'
         query = dict(acc_id=int(account), trd_env='REAL', deal_market='US')
         ctx = self.ensure()
-        history = ctx.history_deal_list_query(**query, start=f'{start} 00:00:00', end=until)
-        fills = [fill(row) for row in reversed(self.unpack(history))
+        since = f'{start} 00:00:00'
+        if opend_accounts.supported(ctx, 'history_deal_list_query'):
+            history = opend_portfolio.fills(ctx, int(account), 'REAL', (since, until))
+        else:
+            history = self.unpack(ctx.history_deal_list_query(**query, start=since, end=until))
+        fills = [fill(row) for row in reversed(history)
                  if str(row.get('create_time', ''))[:10] != next_day.isoformat()]
         if end == local_now.date():
-            fills.extend(fill(row) for row in self.unpack(ctx.deal_list_query(**query, refresh_cache=True)))
+            if opend_accounts.supported(ctx, 'deal_list_query'):
+                today = opend_portfolio.fills(ctx, int(account), 'REAL')
+            else:
+                today = self.unpack(ctx.deal_list_query(**query, refresh_cache=True))
+            fills.extend(fill(row) for row in today)
         return fills
 
     def funds(self, acc, env):

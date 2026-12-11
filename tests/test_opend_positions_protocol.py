@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from app import opend_accounts, opend_portfolio
-from app.broker_provider import BrokerRejected
+from app.broker_provider import ArchiveError, BrokerRejected
 from app.opend_broker import OpenDBroker
 
 
@@ -18,11 +18,14 @@ def replay():
     log = ModuleType('moomoo.common.ft_logger')
     log.logger, log.FTLog = Mock(), Mock()
     sys.modules[log.__name__] = log
+    from datetime import date, datetime, timezone
     from moomoo import OpenSecTradeContext
     from moomoo.common import utils
     from moomoo.common.constant import ProtoId
     from moomoo.common.pb import (Trd_GetAccList_pb2 as accounts, Trd_GetPositionList_pb2 as positions,
                                   Trd_GetFunds_pb2 as funds, Trd_GetOrderList_pb2 as orders, Trd_GetMaxTrdQtys_pb2 as capacity)
+
+    from moomoo.common.pb import Trd_GetOrderFillList_pb2 as today, Trd_GetHistoryOrderFillList_pb2 as history
 
     reference = OpenDBroker
     if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
@@ -100,6 +103,26 @@ def replay():
     limits.maxSellShort, limits.session = 0.75, 4
     limits.shortRequiredIM, limits.longRequiredIM = -0.25, 98.125
 
+    deal_pages = []
+    for kind in (today,history):
+        page = kind.Response(retType=0)
+        for i in range(10):
+            fill = page.s2c.orderFillList.add(fillID=2**64-i-1, code='SPY', secMarket=2, name='样本',
+                                               qty=0.5, price=320.25, createTime='2026-10-15 15:50:00.25')
+            if i:
+                fill.trdSide, fill.trdMarket, fill.jpAccType = i,i,i
+                fill.orderIDEx,fill.counterBrokerID,fill.counterBrokerName = str(2**63+i),i,'经纪'
+                fill.status = i-1
+            if i==8:
+                fill.price, fill.qty = float('nan'),float('inf')
+            if i==9:
+                fill.secMarket, fill.price = 31,-0.
+        deal_pages.extend([page,kind.Response(retType=0),kind.Response(retType=-1,retMsg='成交读取失败')])
+    valid_today,valid_history = today.Response(retType=0),history.Response(retType=0)
+    for page in (valid_today,valid_history):
+        for i, stamp in enumerate(('2026-10-14 23:59:59.999','2026-10-15 00:00:00','2026-10-16 00:00:00')):
+            page.s2c.orderFillList.add(fillID=2**63+3+i, code='SPY',secMarket=2,
+                 qty=i+1.0,price=321.25,createTime=stamp,trdMarket=2,trdSide=1,status=(i+1)%3)
     class Context(OpenSecTradeContext):
         def __init__(self, native, account_reply, position_reply):
             self._OpenTradeContextBase__security_firm = 'FUTUINC'
@@ -109,6 +132,7 @@ def replay():
             self._OpenTradeContextBase__last_acc_list = []
             self.native = native
             self.replies = {ProtoId.Trd_GetAccList:account_reply, ProtoId.Trd_GetPositionList:position_reply,
+                            ProtoId.Trd_GetOrderFillList:position_reply, ProtoId.Trd_GetHistoryOrderFillList:position_reply,
                             ProtoId.Trd_GetFunds:position_reply, ProtoId.Trd_GetOrderList:position_reply, ProtoId.Trd_GetMaxTrdQtys:position_reply}
             self.frames = []
 
@@ -117,7 +141,7 @@ def replay():
         def close(self, *args): pass
 
         def _get_sync_query_processor(self, pack, unpack):
-            assert (pack in (opend_accounts._pack, opend_portfolio._pack_positions, opend_portfolio._pack_funds, opend_portfolio._pack_orders, opend_portfolio._pack_capacity)) == self.native
+            assert (pack in (opend_accounts._pack, opend_portfolio._pack_positions, opend_portfolio._pack_fills, opend_portfolio._pack_funds, opend_portfolio._pack_orders, opend_portfolio._pack_capacity)) == self.native
             def query(**kwargs):
                 status, detail, frame, proto, serial = pack(**kwargs)
                 self.frames.append((proto, serial, frame))
@@ -126,6 +150,8 @@ def replay():
 
     def run(native, env, acc, accs, reply, refresh=True, ticket=None):
         ctx = Context(native, accs, reply)
+        if isinstance(reply, tuple):
+            ctx.replies[ProtoId.Trd_GetHistoryOrderFillList],ctx.replies[ProtoId.Trd_GetOrderFillList],end = reply
         broker = (OpenDBroker if native else reference)()
         broker.ctx = ctx
         with patch.object(opend_accounts, 'supported', wraps=opend_accounts.supported) as supported:
@@ -138,12 +164,22 @@ def replay():
                     symbol,kind,session,order_id=ticket
                     order={'acc_id':str(acc),'env':env,'code':symbol,'order_type':kind,'session':session,'reference_price':123.75}
                     data=broker.capacity(order,order_id)
+                elif isinstance(reply,tuple):
+                    data=broker.archive_fills(str(acc),date(2026,10,14),end,datetime(2026,10,15,20,0,tzinfo=timezone.utc))
+                elif isinstance(reply,(today.Response,history.Response)):
+                    interval=('2026-10-01 00:00:00','2026-10-16 00:00:00') if isinstance(reply,history.Response) else None
+                    if native:
+                        data=opend_portfolio.fills(ctx,acc,env,interval)
+                    elif interval:
+                        data=broker.unpack(ctx.history_deal_list_query(acc_id=acc,trd_env=env,deal_market='US',start=interval[0],end=interval[1]))
+                    else:
+                        data=broker.unpack(ctx.deal_list_query(acc_id=acc,trd_env=env,deal_market='US',refresh_cache=True))
                 elif isinstance(reply,orders.Response):
                     data=broker.orders(str(acc),env,refresh)
                 else:
                     data=fetch(str(acc),env)
                 result=('ok',data)
-            except BrokerRejected as error:
+            except (BrokerRejected,ArchiveError) as error:
                 result = ('error', str(error))
         return json.dumps([result,ctx._OpenTradeContextBase__last_acc_list],ensure_ascii=False,allow_nan=False,default=vars), ctx.frames
 
@@ -158,6 +194,12 @@ def replay():
                               ('REAL',0,authorized), ('SIMULATE',ids[1],authorized), ('OTHER',0,authorized),
                               ('REAL',0,accounts.Response(retType=0)), ('SIMULATE',0,accounts.Response(retType=0)),
                               ('REAL',ids[1],denied), ('REAL',2**66,authorized), ('REAL',-1,authorized)]:
+                        for reply in [*deal_pages,(valid_history,valid_today,date(2026,10,15)),
+                                      (valid_history,valid_today,date(2026,10,14))]:
+                            args=(env,acc,ledger,reply)
+                            old,new=run(False,*args),run(True,*args)
+                            assert new==old,(env,acc,wire,encrypted,old,new)
+                            comparisons+=1
                         for reply in [full,positions.Response(retType=0),error,balances,other,
                                       funds.Response(retType=0),funds.Response(retType=-9,retMsg='离线')]:
                             args = (env,acc,ledger,reply)
@@ -193,7 +235,7 @@ class PositionsProtocolTests(unittest.TestCase):
         env = {**os.environ, 'PYTHONPATH':os.pathsep.join(sys.path)}
         proc = subprocess.run([sys.executable,__file__,'replay'], env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode,0,proc.stderr)
-        self.assertIn('1120 portfolio replays',proc.stdout)
+        self.assertIn('1440 portfolio replays',proc.stdout)
 
 
 if __name__ == '__main__' and 'replay' in sys.argv:

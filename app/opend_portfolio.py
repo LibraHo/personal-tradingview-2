@@ -1,5 +1,6 @@
 """Read positions, orders and buying power and USD account balances on the authorized OpenD connection."""
 from nasmarket_scan_native import (opend_capacity_page, opend_capacity_request,
+                                   opend_fills_page, opend_fills_request,
                                    opend_funds_page, opend_funds_request,
                                    opend_orders_page, opend_orders_request,
                                    opend_positions_page, opend_positions_request)
@@ -14,6 +15,30 @@ def _pack_positions(*, environment, account, market, conn_id):
     from moomoo.common.pb.Trd_GetPositionList_pb2 import Request
     body = opend_positions_request(TrdEnv.to_number(environment)[1], account, TrdMarket.to_number(market)[1])
     return pack_quote(body, Request, ProtoId.Trd_GetPositionList, conn_id)
+
+
+def _pack_fills(*, environment, account, market, interval, conn_id):
+    from moomoo.common.constant import ProtoId, TrdEnv, TrdMarket
+    if interval is None:
+        from moomoo.common.pb.Trd_GetOrderFillList_pb2 import Request
+        proto = ProtoId.Trd_GetOrderFillList
+    else:
+        from moomoo.common.pb.Trd_GetHistoryOrderFillList_pb2 import Request
+        proto = ProtoId.Trd_GetHistoryOrderFillList
+    body = opend_fills_request(TrdEnv.to_number(environment)[1], account, TrdMarket.to_number(market)[1], interval)
+    return pack_quote(body, Request, proto, conn_id)
+
+
+def fills(ctx, account, environment, interval=None):
+    account, market = opend_accounts.authorized(ctx, account, environment)
+    if interval is not None:
+        from moomoo.common.utils import normalize_start_end_date
+        status, detail, first, last = normalize_start_end_date(*interval, 90)
+        if status:
+            raise BrokerRejected(str(detail)[:600])
+        interval = first or '', last or ''
+    return _query(ctx, account, environment, market, _pack_fills,
+                  lambda raw: opend_fills_page(raw, interval is not None), interval=interval)
 
 
 def _pack_funds(*, environment, account, market, conn_id):

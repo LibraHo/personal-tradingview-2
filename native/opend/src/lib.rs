@@ -2,6 +2,7 @@
 pub mod accounts;
 pub mod capacity;
 pub mod commands;
+pub mod fills;
 pub mod funds;
 pub mod history;
 pub mod kline;
