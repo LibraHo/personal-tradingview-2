@@ -89,10 +89,10 @@ impl Route {
     }
 
     pub fn needs_body(&self) -> bool {
-        matches!(
-            self.operation,
-            Operation::Issue | Operation::ScopePreview | Operation::ReviewEdit(_)
-        )
+        match &self.operation {
+            Operation::ReviewEdit(edit) => edit.needs_body(),
+            op => matches!(op, Operation::Issue | Operation::ScopePreview),
+        }
     }
 
     fn writes(&self) -> bool {

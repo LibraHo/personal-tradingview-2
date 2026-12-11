@@ -109,6 +109,7 @@ def check(reference):
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_ledger(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_ledger_edits(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review_edits(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
@@ -487,6 +488,58 @@ def compare_ledger(old,new,legacy,database,trusted):
             check(root+path+('&' if '?' in path else '?')+'market=US',auth)
         check(root+'ledger/book?market=CN&symbol=BJ.430047',auth)
         check(root+'ledger/book?market=US',{})
+    return count
+
+
+def compare_ledger_edits(old,new,legacy,database,trusted):
+    writer={'Authorization':'Bearer ledger-fixture-write'}
+    plan,manual,broker='a'*32,'b'*32,'c'*32
+    unused='d'*32
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            db.execute('INSERT OR REPLACE INTO scan_tokens VALUES(?,?,?,?,0,0)',('ledger-edit',
+                       hashlib.sha256(b'ledger-fixture-write').hexdigest(),'fixture','["review:write"]'))
+            row=json.loads(db.execute('SELECT value FROM ledger_fills WHERE id=?',(manual,)).fetchone()[0])
+            row.update(revision=1,review=None,plan_id=None,plan_snapshot=None,broker_status='OK')
+            db.execute('UPDATE ledger_fills SET value=? WHERE id=?',(json.dumps(row),manual))
+            peer={**row,'id':broker,'broker_id':'receipt','source':'opend'}
+            db.execute('INSERT INTO ledger_fills VALUES(?,?,?,?,?,?,?,?,NULL)',(broker,'US',peer['account'],peer['symbol'],peer['code'],peer['at'],'receipt',json.dumps(peer)))
+            doc={'market':'CN','symbol':'SH.600000','revision':1,'id':unused,'status':'active','updated_at':row['at'],'side':'BUY'}
+            db.execute('INSERT INTO ledger_plans VALUES(?,?,?,?,?,?)',('CN',unused,doc['symbol'],1,row['at'],json.dumps(doc)))
+    count=0
+    def check(method,route,body,headers,market='US',status=None):
+        nonlocal count
+        a,b=(client.request(method,route+'?market='+market,json=body,headers=headers) for client in (old,new))
+        assert (a.status_code,a.json())==(b.status_code,b.json()),(method,route,a.status_code,b.status_code,a.text[:250],b.text[:250])
+        assert status is None or status==a.status_code,(route,status,a.status_code,a.text[:180])
+        for key in (*HEADERS,'www-authenticate'):
+            assert a.headers.get(key)==b.headers.get(key),(route,key)
+        with sqlite3.connect(legacy) as first, sqlite3.connect(database) as second:
+            for table in ('ledger_fills','ledger_plans','ledger_requests','review_ledger_refs'):
+                sql=f'SELECT * FROM {table} ORDER BY rowid'
+                assert first.execute(sql).fetchall()==second.execute(sql).fetchall(),(method,route,table)
+        count+=1
+    desk='/api/review/ledger/'
+    api='/api/v1/review/ledger/'
+    link='plans/'+plan+'/fills/'+manual
+    note='fills/'+manual+'/review'
+    record={'revision':4,'execution':' 按计划 ','quality':' 清楚 ','note':'  继续观察  '}
+    check('DELETE',desk+'plans/'+unused,None,dict(trusted,Origin='https://external.test'),'CN',403)
+    check('DELETE',api+'plans/'+unused,None,{'Authorization':'Bearer review-fixture-reader'},'CN',403)
+    check('DELETE',desk+'plans/'+unused,None,trusted,'CN',200)
+    check('DELETE',api+'plans/'+unused,None,writer,'CN',404)
+    check('PUT',desk+link,{'revision':1},trusted,status=200)
+    check('PUT',api+link,{'revision':1},writer,status=409)
+    check('DELETE',api+link,{'revision':2},writer,status=200)
+    check('DELETE',desk+link,{'revision':3},trusted,status=409)
+    check('PUT',api+link,{'revision':3},writer,status=200)
+    check('PUT',api+note,{**record,'group_ids':[broker],'group_revisions':{broker:1}},writer,status=200)
+    check('PUT',desk+note,record,trusted,status=409)
+    check('PUT',desk+note,{**record,'revision':5,'group_ids':[],'group_revisions':{broker:1}},trusted,status=409)
+    check('PUT',desk+note,{**record,'revision':5,'group_ids':[],'group_revisions':{broker:2}},trusted,status=200)
+    check('POST',api+'reconcile',{'manual_id':'missing','broker_fill_id':broker},writer,status=404)
+    check('POST',desk+'reconcile',{'manual_id':manual,'opend_id':broker},trusted)
+    check('DELETE',api+'plans/'+plan,None,writer,status=409)
     return count
 
 

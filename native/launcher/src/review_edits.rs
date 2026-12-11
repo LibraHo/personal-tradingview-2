@@ -14,6 +14,7 @@ use std::{
 };
 
 pub enum Edit {
+    Ledger(crate::ledger_edits::Edit),
     Rule(Option<String>),
     Entry {
         day: String,
@@ -23,7 +24,16 @@ pub enum Edit {
     },
 }
 impl Edit {
+    pub fn needs_body(&self) -> bool {
+        match self {
+            Self::Ledger(e) => e.needs_body(),
+            _ => true,
+        }
+    }
     pub fn parse(method: &Method, path: &str, agent: bool) -> Option<Self> {
+        if let Some(edit) = crate::ledger_edits::Edit::parse(method, path) {
+            return Some(Self::Ledger(edit));
+        }
         if method == Method::POST && path == "rules" {
             return Some(Self::Rule(None));
         }
@@ -171,8 +181,12 @@ impl Edit {
         if !matches!(market, "US" | "CN") {
             return None;
         }
+        if let Self::Ledger(edit) = self {
+            return edit.run(path, db, market, body);
+        }
         let body: Fields = serde_json::from_slice(body).ok()?;
         match self {
+            Self::Ledger(_) => unreachable!(),
             Self::Rule(id) => {
                 let title = bounded(body.get("title")?, 1, 120)?.trim_matches(|c: char| {
                     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
