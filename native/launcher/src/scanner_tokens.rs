@@ -7,30 +7,43 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn list(db: &Connection) -> rusqlite::Result<Option<Reply>> {
-    // This contract exposes the stored scopes text. The HTTPS management
-    // inventory has a separate representation for the operator UI.
+pub fn list(db: &Connection, operator: bool) -> rusqlite::Result<Option<Reply>> {
     #[derive(Serialize)]
     struct Token {
         id: String,
         name: String,
-        scopes: String,
+        scopes: Box<RawValue>,
         created: f64,
         revoked: i64,
     }
-    let mut stmt = db.prepare("SELECT id,name,scopes,created,revoked FROM scan_tokens")?;
-    let rows = stmt.query_map([], |r| {
-        Ok(Token {
-            id: r.get(0)?,
-            name: r.get(1)?,
-            scopes: r.get(2)?,
-            created: r.get(3)?,
-            revoked: r.get(4)?,
-        })
-    })?;
+    let columns = "SELECT id,name,scopes,created,revoked FROM scan_tokens";
+    let sql = if operator {
+        format!("{columns} ORDER BY created DESC")
+    } else {
+        columns.to_owned()
+    };
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query([])?;
     let mut items = Vec::new();
-    for row in rows {
-        let row = row?;
+    while let Some(record) = rows.next()? {
+        let scope_cell: Value = record.get(2)?;
+        let encoded = if operator {
+            stored(scope_cell, true)
+        } else if let Value::Text(s) = scope_cell {
+            serde_json::to_string(&s).ok()
+        } else {
+            None
+        };
+        let Some(scopes) = encoded.and_then(|v| RawValue::from_string(v).ok()) else {
+            return Ok(None);
+        };
+        let row = Token {
+            id: record.get(0)?,
+            name: record.get(1)?,
+            scopes,
+            created: record.get(3)?,
+            revoked: record.get(4)?,
+        };
         if !row.created.is_finite() {
             return Ok(None);
         }

@@ -119,7 +119,7 @@ async def serve(role, host, port):
             upstream = os.getenv('MARKET_INTERNAL_URL', 'http://market:8000').rstrip('/')
             config['market_loopback'] = (upstream == 'http://127.0.0.1:8000'
                                          and ('http' not in getproxies() or proxy_bypass('127.0.0.1:8000')))
-            config.update(credential_root=str(ROOT.resolve()), index=str(Path(__file__).resolve().parent / 'static' / 'index.html'))
+            config.update(credential_root=str(ROOT.resolve()), database=os.getenv('DB_PATH', '/data/market.sqlite3'), index=str(Path(__file__).resolve().parent / 'static' / 'index.html'))
         else:
             from .main import DB, STATIC, market_data
             config.update(index=str(STATIC.resolve() / 'index.html'),database=str(Path(DB).resolve()),

@@ -114,6 +114,7 @@ pub struct Trade {
     index: PathBuf,
     js_mime: String,
     market_loopback: bool,
+    database: Option<PathBuf>,
     upstream_user_agent: HeaderValue,
     sessions: SharedSessions,
     auth_gate: tokio::sync::Mutex<()>,
@@ -132,6 +133,7 @@ impl Trade {
             js_mime: String,
             #[serde(default)]
             market_loopback: bool,
+            database: Option<PathBuf>,
             upstream_user_agent: Option<String>,
         }
         let config: Config = serde_json::from_slice(&fs::read(socket.with_extension("json"))?)?;
@@ -148,6 +150,10 @@ impl Trade {
             index: config.index,
             js_mime: config.js_mime,
             market_loopback: config.market_loopback,
+            database: config.database.filter(|p| {
+                p.to_str()
+                    .is_some_and(|s| !s.starts_with("file:") && !s.contains(['?', '#']))
+            }),
             upstream_user_agent: HeaderValue::from_str(
                 config
                     .upstream_user_agent
@@ -427,6 +433,38 @@ impl Trade {
             {
                 let target = SocketAddr::from(([127, 0, 0, 1], 8000));
                 return route.send(target, &self.upstream_user_agent, req).await;
+            }
+        }
+        if admitted {
+            if let (Some(action), Some(database)) = (
+                crate::operator_tokens::Action::parse(req.method(), req.uri().path()),
+                self.database.clone(),
+            ) {
+                let mut bytes = bytes::Bytes::new();
+                let create = matches!(action, crate::operator_tokens::Action::Create);
+                if !create || crate::chart_http::small_json(&req) {
+                    if create {
+                        let body = std::mem::replace(req.body_mut(), full(""));
+                        let Ok(data) = body.collect().await else {
+                            return secure_error(422, "请求字段或格式不正确");
+                        };
+                        bytes = data.to_bytes();
+                        *req.body_mut() = full(bytes.clone());
+                    }
+                    match tokio::task::spawn_blocking(move || action.run(&database, &bytes)).await {
+                        Ok(Some(reply)) => {
+                            let mut res = response(
+                                StatusCode::from_u16(reply.code).unwrap(),
+                                "application/json",
+                                reply.json,
+                            );
+                            secure_headers(&mut res);
+                            return res;
+                        }
+                        Ok(None) => {}
+                        Err(_) => return internal_error(),
+                    }
+                }
             }
         }
         let auth_path = percent_encoding::percent_decode_str(req.uri().path())

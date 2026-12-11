@@ -128,7 +128,7 @@ impl Route {
                     object.as_ref().expect("preview body decoded"),
                     sources,
                 )?,
-                Operation::Tokens => crate::scanner_tokens::list(&tx)?,
+                Operation::Tokens => crate::scanner_tokens::list(&tx, false)?,
                 Operation::Issue => {
                     crate::scanner_tokens::issue(&tx, object.as_ref().expect("token body decoded"))?
                 }
