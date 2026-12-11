@@ -1,15 +1,16 @@
 import {chartSignalMarkers} from './chartSignalMarkers';
-import {CandlestickSeries,HistogramSeries,LineSeries,LineStyle,type IChartApi,type ISeriesApi,type SeriesMarker,type Time,type UTCTimestamp} from 'lightweight-charts';
+import {addMainCandles} from './mainCandleSeries';
+import {HistogramSeries,LineSeries,LineStyle,type IChartApi,type ISeriesApi,type SeriesMarker,type Time,type UTCTimestamp} from 'lightweight-charts';
 import {tdxCatalog} from './tdxIndicators';
 import type {Bar,Indicator} from './indicators';
 
 export const resonanceColors={below:'#269d87',neutral:'#8795a8',strong:'#d5a746',buy:'#ff5269'};
 
 /** Render only declared visual lines; boolean scan outputs must not distort price axes. */
-export function drawTdx(chart:IChartApi,bars:Bar[],ind:Indicator,values:Record<string,(number|null)[]>,pane:number,series:ISeriesApi<any>[],markers:SeriesMarker<Time>[],cleanup:(()=>void)[]=[]){
+export function drawTdx(chart:IChartApi,engine:WebAssembly.Module,bars:Bar[],ind:Indicator,values:Record<string,(number|null)[]>,pane:number,series:ISeriesApi<any>[],markers:SeriesMarker<Time>[],cleanup:(()=>void)[]=[]){
  const item=tdxCatalog[ind.name];if(!item)return false;
  if(ind.name==='FULAI'){
-  const s=chart.addSeries(CandlestickSeries,{lastValueVisible:false,priceLineVisible:false,wickVisible:false,borderVisible:false,title:'福来K线提示'},pane);
+  const s=addMainCandles(chart,engine,{lastValueVisible:false,priceLineVisible:false,wickVisible:false,borderVisible:false,title:'福来K线提示'},pane);
   const colors:Record<string,string>={'1':'#ef5350','-1':'#26a69a','-2':'#2685bb','3':'#ff7777','4':'#e040fb','5':'#eeee33'};
   s.setData(bars.map((b,i)=>{const color=colors[String(values['K线状态'][i])],time=b.time as UTCTimestamp;return color?{time,open:b.open,close:b.close,high:b.high,low:b.low,color,wickColor:color,borderColor:color}:{time}}));series.push(s);
  }

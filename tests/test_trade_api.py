@@ -36,6 +36,13 @@ class TradeApiTests(unittest.TestCase):
         self.headers = {**self.origin, 'X-CSRF-Token': r.json()['csrf']}
         return r
 
+    def test_secure_chart_can_compile_same_origin_wasm(self):
+        page = self.client.get('/trade')
+        self.assertEqual(page.status_code, 200)
+        policy = page.headers['Content-Security-Policy'].split('; ')
+        self.assertIn("script-src 'self' 'wasm-unsafe-eval'", policy)
+        self.assertIn("connect-src 'self'", policy)
+
     def test_configured_proxy_origin_supports_login_with_rewritten_host(self):
         with patch.dict(os.environ, {'PUBLIC_TRADING_URL':'https://quotes.example.test:10443/trade'}):
             self.origin={'Origin':'https://quotes.example.test:10443'}

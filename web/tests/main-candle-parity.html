@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>主图蜡烛对照</title>
+<script type="module">
+import {compareCharts} from './main-candle-parity.mjs';
+try {
+  const count = await compareCharts();
+  document.body.dataset.result = String(count);
+} catch (error) {
+  document.body.dataset.error = String(error);
+}
+</script>
+<body></body>

@@ -11,7 +11,7 @@ type Engine = {
 };
 
 let compiled:Promise<WebAssembly.Module>|undefined;
-function loadEngine() {
+export function loadEngine() {
   compiled ??= fetch(moduleUrl).then(async response => {
     if (!response.ok) throw Error('K 线引擎加载失败');
     return WebAssembly.compile(await response.arrayBuffer());

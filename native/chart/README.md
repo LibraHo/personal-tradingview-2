@@ -1,6 +1,6 @@
 # NAS Market 图表库
 
-独立 Rust crate，编译为 WebAssembly。当前调用方为交易账本的成交日图。Rust 管理 OHLC、可见范围、价格变换、刻度、蜡烛和十字光标。浏览器绑定负责 Canvas、交易所时区文本和指针事件。每张图独享一个 WASM 实例。主看盘图的迁移范围见 [设计文档](../../docs/DESIGN.md)。
+独立 Rust crate，编译为 WebAssembly。当前调用方包括交易账本的成交日图、看盘主图和蜡烛着色叠加层。Rust 管理 OHLC、可见范围、价格变换、刻度、蜡烛和十字光标。浏览器绑定负责 Canvas、交易所时区文本和指针事件。每张图独享一个 WASM 实例。看盘主图使用宿主的坐标轴和窗格，Rust 在位图坐标下绘制实体、边框与影线。主看盘图的迁移范围见 [设计文档](../../docs/DESIGN.md)。
 
 在仓库根目录重建嵌入前端的引擎：
 
@@ -11,3 +11,6 @@ cp native/chart/target/wasm32-unknown-unknown/release/nas_market_chart.wasm web/
 node web/test-rust-candles.mjs
 (cd web && npm run build)
 ```
+
+
+在安装前端依赖和 Chromium 或 Google Chrome 的云环境运行 `python scripts/check_main_candles.py`。脚本用同一浏览器并排创建旧版蜡烛序列和 Rust 序列，在 1×、2× 像素比下逐像素比较整图，并核对指定 K 线的时间和价格坐标。独立图表库的位图规则沿用 Lightweight Charts 5.2.1 的蜡烛宽度与像素对齐约定。许可证见 [Apache 2.0](LICENSE-lightweight-charts)。

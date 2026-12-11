@@ -1,3 +1,5 @@
+import {addMainCandles} from './mainCandleSeries';
+import {loadEngine} from './rustCandleChart';
 import MainMarkSettings from './MainMarkSettings';
 import {mainMarks,markDefinitions} from './mainMarks';
 import CapitalReadout from './CapitalReadout';
@@ -28,7 +30,7 @@ import{trendExtension,drawingTimeCoordinate}from'./TrendExtensions';
 import{drawingTimeAtX,moveTrendEndpoint,hitTestTrendEndpoint,type TimeSample}from'./trendGeometry';
 import type{PointerEvent as ReactPointerEvent}from'react';
 import{backfillHistory,marketDateWindow}from'./historyTools';
-import{type SeriesMarker,createChart,CandlestickSeries,HistogramSeries,LineSeries,CrosshairMode,TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
+import{type SeriesMarker,createChart,HistogramSeries,LineSeries,CrosshairMode,TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
 import './analysis-tool.css';
 import{Activity,BookOpen,Sparkles,Plus,Settings2,Trash2,Save,LayoutGrid,Wifi,WifiOff,RotateCw,Star}from'lucide-react';
 import {inputIssue} from './indicatorInputs';
@@ -217,7 +219,7 @@ const etFull=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'
 const cnClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const cnDay=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'});
 const cnFull=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-const chartGroup=new Map<number,{chart:IChartApi;candle:ISeriesApi<'Candlestick'>;ready:boolean;suppressSyncUntil:number;showFreeCrosshair:(x:number|null)=>void;freeCrosshair:HTMLDivElement}>();
+const chartGroup=new Map<number,{chart:IChartApi;candle:ReturnType<typeof addMainCandles>;ready:boolean;suppressSyncUntil:number;showFreeCrosshair:(x:number|null)=>void;freeCrosshair:HTMLDivElement}>();
 let syncingCharts=false;
 type DrawingCopy =
  | {kind:'horizontal';item:HorizontalDrawing}
@@ -226,7 +228,19 @@ type DrawingCopy =
  | {kind:'measure';item:MeasureDrawing};
 type DrawingClipboard={symbol:string;copy:DrawingCopy;count:number}|null;
 
-function ChartPane({snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,drawingClipboard,setDrawingClipboard,streamHost,onAnalysis,index,tile,mode,appearance,snapCrosshairTime,indicators,onIndicatorToggle,active,onActivate,drawings,onDraw:commitHorizontal,trends,onTrend:commitTrends,fibos,onFibos:commitFibos,measures,onMeasures,drawingsHidden,onDrawingsHidden,version,stockName,depthHost}:{snapshot?:StockQuote;cachedQuote:boolean;onWatch:(tile:Tile)=>void;onBasis:(basis?:'none')=>void;onFillHistory:(target?:FillChartTarget)=>void;dateHost:HTMLDivElement|null;drawingClipboard:DrawingClipboard;setDrawingClipboard:(clip:DrawingClipboard)=>void;streamHost:HTMLSpanElement|null;onAnalysis:(tile:Tile,mode:Mode)=>void;index:number;tile:Tile;mode:Mode;appearance:CandleAppearance;snapCrosshairTime:boolean;indicators:Indicator[];onIndicatorToggle:(id:string,visible:boolean)=>void;active:boolean;onActivate:()=>void;drawings:HorizontalDrawing[];onDraw:(v:HorizontalDrawing[])=>void;trends:TrendDrawing[];onTrend:(v:TrendDrawing[])=>void;fibos:FibDrawing[];onFibos:(v:FibDrawing[])=>void;measures:MeasureDrawing[];onMeasures:(v:MeasureDrawing[])=>void;drawingsHidden:boolean;onDrawingsHidden:(value:boolean)=>void;version:number;stockName?:string;depthHost:HTMLDivElement|null}){
+function ChartPane(props:Omit<Parameters<typeof LoadedChartPane>[0],'chartEngine'>){
+ const [engine,setEngine]=useState<WebAssembly.Module|null>(null);
+ const [failed,setFailed]=useState(false),[attempt,retry]=useState(0);
+ useEffect(()=>{
+  let active=true;
+  loadEngine().then(module=>{if(active)setEngine(module)},()=>{if(active)setFailed(true)});
+  return()=>{active=false};
+ },[attempt]);
+ if(engine)return <LoadedChartPane {...props} chartEngine={engine}/>;
+ return <div role="status">{failed?<><span>K 线引擎加载失败</span> <button onClick={()=>{setFailed(false);retry(n=>n+1)}}>重试</button></>:'正在加载 K 线引擎…'}</div>;
+}
+
+function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,drawingClipboard,setDrawingClipboard,streamHost,onAnalysis,index,tile,mode,appearance,snapCrosshairTime,indicators,onIndicatorToggle,active,onActivate,drawings,onDraw:commitHorizontal,trends,onTrend:commitTrends,fibos,onFibos:commitFibos,measures,onMeasures,drawingsHidden,onDrawingsHidden,version,stockName,depthHost}:{chartEngine:WebAssembly.Module;snapshot?:StockQuote;cachedQuote:boolean;onWatch:(tile:Tile)=>void;onBasis:(basis?:'none')=>void;onFillHistory:(target?:FillChartTarget)=>void;dateHost:HTMLDivElement|null;drawingClipboard:DrawingClipboard;setDrawingClipboard:(clip:DrawingClipboard)=>void;streamHost:HTMLSpanElement|null;onAnalysis:(tile:Tile,mode:Mode)=>void;index:number;tile:Tile;mode:Mode;appearance:CandleAppearance;snapCrosshairTime:boolean;indicators:Indicator[];onIndicatorToggle:(id:string,visible:boolean)=>void;active:boolean;onActivate:()=>void;drawings:HorizontalDrawing[];onDraw:(v:HorizontalDrawing[])=>void;trends:TrendDrawing[];onTrend:(v:TrendDrawing[])=>void;fibos:FibDrawing[];onFibos:(v:FibDrawing[])=>void;measures:MeasureDrawing[];onMeasures:(v:MeasureDrawing[])=>void;drawingsHidden:boolean;onDrawingsHidden:(value:boolean)=>void;version:number;stockName?:string;depthHost:HTMLDivElement|null}){
  const theme=useTheme();
  const [depthLines,setDepthLines]=useState<DepthLevel[]>([]);
  const [hoverTime,setHoverTime]=useState<number|'outside-grid'|null>(null);
@@ -242,7 +256,7 @@ function ChartPane({snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,
  const [showExtremes,setShowExtremes]=useState(()=>{try{return localStorage.getItem('chart-visible-extremes')!=='off'}catch{return true}});
 
  const updateViewport=useRef<(range:any)=>void>(()=>{});
- const box=useRef<HTMLDivElement>(null),chartRef=useRef<IChartApi|null>(null),candleRef=useRef<ISeriesApi<'Candlestick'>|null>(null),fittedKey=useRef('');
+ const box=useRef<HTMLDivElement>(null),chartRef=useRef<IChartApi|null>(null),candleRef=useRef<ReturnType<typeof addMainCandles>|null>(null),fittedKey=useRef('');
  type DragState={id:string;index:number;pointerId:number;original:TrendDrawing;draft:TrendDrawing;samples:TimeSample[];step:number;spacing:number;scroll:any;scale:any;autoScale:boolean;start:{x:number;y:number};moved:boolean};
  const trendVisuals=useRef(new Map<string,ReturnType<typeof trendExtension>>()),dragState=useRef<DragState|null>(null),cancelDrag=useRef<()=>void>(()=>{}),suppressDrawingClick=useRef(0);
  const [draggingTrend,setDraggingTrend]=useState(false),[hoveredHandle,setHoveredHandle]=useState(false);
@@ -441,7 +455,7 @@ function ChartPane({snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,
   },delay);
   return()=>{stopped=true;clearTimeout(timer);controller.abort()};
  },[key,loadedKey,pythonIndicators,pythonCodeKey,pythonFingerprint]);
- useEffect(()=>{if(!box.current)return;const chart=createChart(box.current,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const candle=chart.addSeries(CandlestickSeries,candleSeriesOptions(appearance));candleRef.current=candle;const freeCrosshair=document.createElement('div');
+ useEffect(()=>{if(!box.current)return;const chart=createChart(box.current,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const candle=addMainCandles(chart,chartEngine,candleSeriesOptions(appearance));candleRef.current=candle;const freeCrosshair=document.createElement('div');
   freeCrosshair.className='chart-free-crosshair';
   freeCrosshair.hidden=true;
   freeCrosshair.setAttribute('aria-hidden','true');
@@ -561,7 +575,7 @@ function ChartPane({snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,
     }
     if(ind.name==='KDJ_CANDLE')continue;
    }
-   if(drawTdx(chart,filtered,ind,values,target,series,signalMarkers,tdxCleanup))continue;
+   if(drawTdx(chart,chartEngine,filtered,ind,values,target,series,signalMarkers,tdxCleanup))continue;
    if(ind.name==='NINE'){
     for(const side of ['上涨计数','下跌计数'] as const){
      const color=selectedColor(ind.colors,side,indicatorDefaultColor('NINE',side));
@@ -623,7 +637,7 @@ function ChartPane({snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,
     series.push(s)})
   }
   if(tinted.size){
-   const overlay=chart.addSeries(CandlestickSeries,{lastValueVisible:false,priceLineVisible:false,wickVisible:appearance.showWicks,autoscaleInfoProvider:()=>null},0);
+   const overlay=addMainCandles(chart,chartEngine,{lastValueVisible:false,priceLineVisible:false,wickVisible:appearance.showWicks,autoscaleInfoProvider:()=>null},0);
    overlay.setData(filtered.flatMap((bar,i)=>{
     const color=tinted.get(i);
     return color?[{time:toTime(bar.time),open:bar.open,high:bar.high,low:bar.low,close:bar.close,color,wickColor:color,borderColor:color}]:[];
