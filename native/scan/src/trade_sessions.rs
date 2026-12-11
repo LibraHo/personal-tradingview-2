@@ -73,3 +73,35 @@ impl TradingSessions {
         }
     }
 }
+
+#[pyfunction]
+pub fn chart_forward(
+    group: &str,
+    method: &str,
+    path: &str,
+) -> Option<(
+    &'static str,
+    usize,
+    u32,
+    &'static str,
+    bool,
+    &'static str,
+    bool,
+)> {
+    nas_market_trading::chart_proxy::route(group, method, path).map(|p| {
+        (
+            p.prefix,
+            p.max_bytes,
+            p.timeout,
+            p.offline,
+            p.authorization,
+            p.optional_header,
+            p.challenge,
+        )
+    })
+}
+
+#[pyfunction]
+pub fn chart_review_day(day: &str) -> bool {
+    nas_market_trading::chart_proxy::review_day(day)
+}
