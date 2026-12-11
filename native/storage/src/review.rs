@@ -126,7 +126,7 @@ pub(super) fn read_json(raw: ValueRef<'_>) -> Option<Value> {
     }
 }
 
-pub(super) fn annotate(mut entry: Value) -> Option<Value> {
+pub fn annotate(mut entry: Value) -> Option<Value> {
     let market = entry.get("market")?.as_str()?;
     if !matches!(market, "US" | "CN") {
         return None;

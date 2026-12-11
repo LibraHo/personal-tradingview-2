@@ -12,6 +12,7 @@ use std::path::Path;
 
 enum Operation {
     Review(crate::review_routes::Route),
+    ReviewEdit(crate::review_edits::Edit),
     Plans,
     Watchlists,
     ScopePreview,
@@ -33,22 +34,23 @@ pub struct Route {
 
 impl Route {
     pub fn parse(method: &Method, path: &str) -> Option<Self> {
-        if method == Method::GET {
-            let review = path
-                .strip_prefix("/api/v1/review/")
-                .map(|s| (true, s))
-                .or_else(|| path.strip_prefix("/api/review/").map(|s| (false, s)));
-            if let Some((agent, suffix)) = review {
-                let suffix = percent_encoding::percent_decode_str(suffix)
-                    .decode_utf8()
-                    .ok()?;
-                return Some(Self {
-                    operation: Operation::Review(crate::review_routes::Route::parse(
-                        &suffix, agent,
-                    )?),
-                    scope: agent.then_some("review:read"),
-                });
-            }
+        let review = path
+            .strip_prefix("/api/v1/review/")
+            .map(|s| (true, s))
+            .or_else(|| path.strip_prefix("/api/review/").map(|s| (false, s)));
+        if let Some((agent, raw)) = review {
+            let suffix = percent_encoding::percent_decode_str(raw)
+                .decode_utf8()
+                .ok()?;
+            let operation = if method == Method::GET {
+                Operation::Review(crate::review_routes::Route::parse(&suffix, agent)?)
+            } else {
+                Operation::ReviewEdit(crate::review_edits::Edit::parse(method, &suffix, agent)?)
+            };
+            return Some(Self {
+                operation,
+                scope: agent.then(|| scopes::required(method.as_str(), path, true)),
+            });
         }
         let (api, suffix) = if let Some(p) = path.strip_prefix("/api/v1/") {
             (true, p)
@@ -87,7 +89,10 @@ impl Route {
     }
 
     pub fn needs_body(&self) -> bool {
-        matches!(self.operation, Operation::Issue | Operation::ScopePreview)
+        matches!(
+            self.operation,
+            Operation::Issue | Operation::ScopePreview | Operation::ReviewEdit(_)
+        )
     }
 
     fn writes(&self) -> bool {
@@ -141,6 +146,12 @@ impl Route {
                 }
             }
             let reply = match &self.operation {
+                Operation::ReviewEdit(edit) => {
+                    tx.commit()?;
+                    return edit
+                        .run(path, &mut db, query, body.unwrap_or_default())
+                        .unwrap_or(Ok(None));
+                }
                 Operation::Review(route) => {
                     tx.commit()?;
                     return route.read(path, &mut db, query);

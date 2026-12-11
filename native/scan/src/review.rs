@@ -463,3 +463,8 @@ pub fn ledger_archive(
 pub fn review_schema() -> (&'static str, Vec<&'static str>) {
     (review::SCHEMA, review::DEFAULT_RULES.to_vec())
 }
+
+#[pyfunction]
+pub fn ledger_schema() -> Vec<&'static str> {
+    nas_market_storage::ledger::schema_statements().collect()
+}

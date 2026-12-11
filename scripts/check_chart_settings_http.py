@@ -108,6 +108,7 @@ def check(reference):
                 comparisons += compare_drawings(old,new,Path(original.DB),db_path)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_review_edits(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_jobs(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_watchlists(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_tokens(old,new,Path(original.DB),db_path)
@@ -354,7 +355,7 @@ def compare_scanner(old,new,legacy,database,trusted):
                 db.execute('INSERT INTO scan_events(cursor,event_id,monitor_id,symbol,payload) VALUES(?,?,?,?,?)',
                            (i+17,'evt-'+str(i),'mon-'+plan,symbol,json.dumps(payload)))
             # Plan deletion preserves the monitor snapshot in both databases.
-            db.execute("INSERT INTO scan_monitors VALUES('keep-monitor','{}',0)")
+            db.execute("INSERT INTO scan_monitors VALUES('keep-monitor',?,0)", (json.dumps({"id":"keep-monitor","enabled":False}),))
     count=0
     def check(method,path,headers):
         nonlocal count
@@ -382,7 +383,7 @@ def compare_scanner(old,new,legacy,database,trusted):
         for path in (legacy,database):
             with sqlite3.connect(path) as db:
                 assert not db.execute("SELECT 1 FROM scan_plans WHERE id='alpha'").fetchone()
-                assert db.execute("SELECT payload FROM scan_monitors WHERE id='keep-monitor'").fetchone()==('{}',)
+                assert db.execute("SELECT payload FROM scan_monitors WHERE id='keep-monitor'").fetchone()==(json.dumps({"id":"keep-monitor","enabled":False}),)
                 db.execute("INSERT INTO scan_plans VALUES('alpha',1,'{}',0)")
     return count
 
@@ -435,6 +436,82 @@ def compare_review(old,new,legacy,database,trusted):
             compare(prefix+path+('&' if '?' in path else '?')+'market='+market,auth)
     for path in ('days','days?market=xx','dashboard?day=bad','rules?market=','weeks/2024-02-29'):
         compare(prefix+path,auth)
+    return count
+
+
+def compare_review_edits(old,new,legacy,database,trusted):
+    write={'Authorization':'Bearer review-fixture-writer'}
+    read={'Authorization':'Bearer review-fixture-reader'}
+    for path in (legacy,database):
+        with sqlite3.connect(path) as db:
+            db.execute('INSERT OR REPLACE INTO scan_tokens VALUES(?,?,?,?,0,0)',('review-edit',
+                       hashlib.sha256(b'review-fixture-writer').hexdigest(),'fixture','["review:write"]'))
+    count=0
+    def without_clock(data):
+        if isinstance(data,dict) and 'updated' in data:
+            assert abs(data['updated']-time.time())<60
+            data={**data,'updated':0}
+        return data
+    def check(method,path,body,headers,status=None):
+        nonlocal count
+        a,b=(c.request(method,path,json=body,headers=headers) for c in (old,new))
+        assert (a.status_code,without_clock(a.json()))==(b.status_code,without_clock(b.json())),(method,path,a.status_code,b.status_code,a.text[:180],b.text[:180])
+        assert status is None or status==a.status_code,(method,path,status,a.status_code,a.text[:180])
+        for name in ('content-type','cache-control','www-authenticate'):
+            assert a.headers.get(name)==b.headers.get(name)
+        count+=1
+        return a
+    def rows(path):
+        with sqlite3.connect(path) as db:
+            entries=[(k,without_clock(json.loads(value))) for table,k in [('review_days','day'),('review_weeks','week')]
+                     for value, in db.execute(f"SELECT value FROM {table} WHERE market='US' AND {k} BETWEEN '2026-10-01' AND '2026-10-31' ORDER BY {k}")]
+            refs=db.execute("SELECT * FROM review_ledger_refs WHERE day LIKE '2026-10%' ORDER BY market,journal_kind,day,kind,record_id").fetchall()
+            return entries,refs
+    def same_state():
+        assert rows(legacy)==rows(database)
+    for root,identity in [('/api/review/',trusted),('/api/v1/review/',write)]:
+        rule=root+'rules/us-default-1?market=US'
+        check('PUT',rule,{},identity,422)
+        if root=='/api/review/':
+            check('PUT',rule,{},dict(trusted,Origin='https://foreign.test'),403)
+        else:
+            check('PUT',rule,{},read,403)
+        check('PUT',rule,{'revision':19,'active':False,'title':' 复盘 '},identity,409)
+        check('PUT',root+'rules/missing?market=CN',{'revision':1,'active':True,'title':'复盘'},identity,404)
+        check('POST',root+'rules?market=CN',{'title':'   '},identity,422)
+        check('POST',root+'rules?market=CN',{'title':'下单前写好交易计划'},identity,409)
+    rule='/api/review/rules/us-default-1?market=US'
+    check('PUT',rule,{'title':' 快捷规则 ','active':True,'revision':1},trusted,200)
+    check('PUT',rule,{'title':'旧标签页','active':True,'revision':1},trusted,409)
+    path='days/2026-10-15?market=US'
+    entry={'traded':True,'violations':['us-default-1'],'symbols':[{'symbol':'us.spy','name':' 标普 '}],
+           'lesson':'[[US.SPY|标普]] 和 [[US.MSFT]]','reason':'复核','plan':'检查风险'}
+    check('PUT','/api/review/'+path,entry,trusted,200)
+    same_state()
+    for change in ({'revision':0,'plan':'stale'}, {'revision':1}, {'revision':1,'extra':False},
+                   {'revision':1,'symbols':[{'symbol':'SZ.000001'}]}, {'revision':1,'violations':['missing']},
+                   {'revision':1,'symbols':[{'symbol':'US.SPY'},{'symbol':'us.spy'}]}):
+        check('PATCH','/api/v1/review/'+path,change,write)
+        same_state()
+    check('PATCH','/api/v1/review/'+path,{'revision':1,'lesson':'新记录','traded':False},write,200)
+    check('PUT','/api/v1/review/'+path,{'revision':2,**entry},write,200)
+    same_state()
+    check('PATCH','/api/v1/review/days/2026-10-17?market=US',{'revision':0,'reason':'新增'},write,200)
+    week='weeks/2026-10-15?market=US'
+    check('PUT','/api/review/'+week,{'focus_rule_id':'cn-default-0'},trusted,422)
+    check('PUT','/api/review/'+week,{'focus_rule_id':'us-default-1','summary':'小结'},trusted,200)
+    check('PUT','/api/v1/review/'+week,{'revision':1,'action':'复核'},write,200)
+    same_state()
+    for root,headers in [('/api/review/',trusted),('/api/v1/review/',write)]:
+        for record in ('days','weeks'):
+            check('PUT',root+record+'/2025-02-29?market=CN',{'revision':0,**({'traded':True} if record=='days' else {})},headers,422)
+    for client,db_path in ((old,legacy),(new,database)):
+        issued=client.post('/api/v1/review/rules?market=US',headers=write,json={'title':' 自定义 '})
+        record=issued.json()
+        assert issued.status_code==200 and re.fullmatch('[0-9a-f]{32}',record['id'])
+        assert record['title']=='自定义' and record['revision']==1 and record['active'] and abs(time.time()-record['created'])<60
+        with sqlite3.connect(db_path) as db:
+            assert db.execute('SELECT title,market FROM review_rules WHERE id=?',(record['id'],)).fetchone()==('自定义','US')
     return count
 
 

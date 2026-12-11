@@ -194,7 +194,10 @@ pub fn book(db: &Connection, page: Page<'_>) -> Result<Option<Value>> {
     let mut rows = stmt.query([page.market])?;
     while let Some(row) = rows.next()? {
         let mut account = serde_json::Map::new();
-        for (i, key) in ["account", "as_of", "complete", "source"].iter().enumerate() {
+        for (i, key) in ["account", "as_of", "complete", "source"]
+            .iter()
+            .enumerate()
+        {
             let Some(mut value) = sqlite_value(row.get_ref(i)?) else {
                 return Ok(None);
             };
@@ -386,4 +389,19 @@ pub fn detail(
             }
         }
     }
+}
+
+pub fn schema_statements() -> impl Iterator<Item = &'static str> {
+    include_str!("ledger_schema.sql")
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+pub fn ensure_schema(db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='plan_fill_runs_symbol')", [], |r|r.get::<_,bool>(0))?{return Ok(())}
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    for sql in schema_statements() {
+        tx.execute(sql, [])?;
+    }
+    tx.commit()
 }

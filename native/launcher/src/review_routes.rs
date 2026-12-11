@@ -38,11 +38,22 @@ impl Route {
         })
     }
 }
-fn date(value: &str) -> Result<NaiveDate, Reply> {
+pub(super) fn date(value: &str) -> Result<NaiveDate, Reply> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .ok()
         .filter(|d| (2000..=2099).contains(&d.year()) && d.to_string() == value)
         .ok_or_else(|| Reply::detail(422, "日期须为 2000 至 2099 年间有效的 YYYY-MM-DD"))
+}
+pub(super) fn monday(day: NaiveDate) -> NaiveDate {
+    day - Duration::days(day.weekday().num_days_from_monday().into())
+}
+pub(super) fn json_reply(data: &Value) -> Reply {
+    let raw = serde_json::value::to_raw_value(data).expect("JSON value");
+    let mut json = String::new();
+    if legacy_json::encode(&raw, &mut json, 0, Encoding::SettingResponse).is_none() {
+        json = raw.get().to_owned()
+    }
+    Reply { code: 200, json }
 }
 enum Query<'a> {
     Rules(Option<bool>),
@@ -164,7 +175,7 @@ impl Route {
                 }
             }
             Query::Dashboard { day, week_only } => {
-                let monday = day - Duration::days(day.weekday().num_days_from_monday().into());
+                let monday = monday(day);
                 let month = day.with_day(1).unwrap();
                 let end_month =
                     (month + Duration::days(32)).with_day(1).unwrap() - Duration::days(1);
@@ -199,11 +210,6 @@ impl Route {
                 })
             }
         };
-        Ok(data.and_then(|value: Value| {
-            let raw = serde_json::value::to_raw_value(&value).ok()?;
-            let mut json = String::new();
-            legacy_json::encode(&raw, &mut json, 0, Encoding::SettingResponse)?;
-            Some(Reply { code: 200, json })
-        }))
+        Ok(data.map(|v| json_reply(&v)))
     }
 }

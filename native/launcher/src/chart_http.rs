@@ -143,7 +143,8 @@ impl Chart {
             req.method(),
             &Method::GET | &Method::HEAD | &Method::OPTIONS
         ) && (req.uri().path() == "/api/settings/theme"
-            || req.uri().path().starts_with("/api/scanner/"))
+            || req.uri().path().starts_with("/api/scanner/")
+            || req.uri().path().starts_with("/api/review/"))
             && !origin.is_empty()
             && !matches!(site, "same-origin" | "cross-site")
         {
@@ -883,6 +884,50 @@ mod tests {
             }
             if code == 200 && path.contains("rules") {
                 assert_eq!(body["items"].as_array().unwrap().len(), 6)
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn two_review_clients_cannot_overwrite_the_same_revision_without_a_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("market.db");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE scan_tokens(id TEXT PRIMARY KEY,digest TEXT,scopes TEXT,revoked INTEGER)",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO scan_tokens VALUES ('writer',?,'[\"review:write\"]',0)",
+            [nas_market_trading::gateway::owner("fixture")],
+        )
+        .unwrap();
+        let (mut browser, _stop, _) = fixture(dir.path()).await;
+        let put = Request::put("/api/review/days/2026-10-15?market=US")
+            .header("x-user", "desk")
+            .header("origin", "http://desk")
+            .header("host", "desk")
+            .header("content-type", "application/json")
+            .body(Full::new(Bytes::from_static(
+                br#"{"traded":true,"lesson":"[[US.SPY]]"}"#,
+            )))
+            .unwrap();
+        assert_eq!(browser.send_request(put).await.unwrap().status(), 200);
+        for (revision, status) in [(0, 409), (1, 200), (1, 409)] {
+            let patch = Request::patch("/api/v1/review/days/2026-10-15?market=US")
+                .header("authorization", "Bearer fixture")
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(format!(
+                    r#"{{"revision":{revision},"plan":"check"}}"#
+                ))))
+                .unwrap();
+            let res = browser.send_request(patch).await.unwrap();
+            assert_eq!(res.status(), status);
+            if status == 200 {
+                let data: serde_json::Value =
+                    serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+                assert_eq!(data["mentioned_symbols"][0]["symbol"], "US.SPY");
+                assert_eq!(data["revision"], 2);
             }
         }
     }

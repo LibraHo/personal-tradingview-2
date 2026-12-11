@@ -13,6 +13,7 @@ mod market_forward;
 mod market_stream;
 mod operator_tokens;
 mod public_settings;
+mod review_edits;
 mod review_routes;
 mod scanner;
 mod scanner_jobs;
