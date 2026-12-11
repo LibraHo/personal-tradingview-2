@@ -390,6 +390,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(aroon, module)?)?;
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
+    module.add_function(wrap_pyfunction!(settings::get_public_setting, module)?)?;
+    module.add_function(wrap_pyfunction!(settings::put_public_setting, module)?)?;
     module.add_function(wrap_pyfunction!(settings::drawing_workspace, module)?)?;
     module.add_function(wrap_pyfunction!(strategy::strategy_closed, module)?)?;
     module.add_function(wrap_pyfunction!(strategy::strategy_signal, module)?)?;

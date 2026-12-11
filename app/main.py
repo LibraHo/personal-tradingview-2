@@ -40,14 +40,8 @@ ET = ZoneInfo('America/New_York')
 CN_TZ = ZoneInfo('Asia/Shanghai')
 DB = os.getenv('DB_PATH', '/data/market.sqlite3')
 
-_native_setting = None
-if os.getenv('NAS_MARKET_RUST_SETTINGS', '1') != '0':
-    try:
-        from nasmarket_scan_native import bind_sqlite, setting
-        bind_sqlite()
-        _native_setting = setting
-    except (ImportError, OSError):
-        pass
+from nasmarket_scan_native import get_public_setting, put_public_setting, setting as _native_setting
+
 MAX_STREAMS = int(os.getenv('MAX_ACTIVE_STREAMS', '32'))
 REFRESH = int(os.getenv('HISTORY_REFRESH_SECONDS', '120'))
 DEFAULT_DAYS = int(os.getenv('HISTORY_DAYS', '5'))
@@ -1147,59 +1141,17 @@ async def import_watchlists(market: str | None = None):
 
 
 def public_setting(key, payload=None, initialize=False):
-    if _native_setting is not None:
-        return _native_setting(DB, key, payload, initialize)
-    with connect_db() as db:
-        if payload is not None:
-            sql = ('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)' if initialize else
-                   'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
-            db.execute(sql, (key, payload))
-        row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
-        return row['value'] if row else None
+    return _native_setting(DB, key, payload, initialize)
 
 
 @app.get('/api/settings/{key}')
 def get_setting(key: str, drawings_only: bool = False, since: int = -1):
-    if key not in ('workspace', 'templates', 'theme') and not re.fullmatch(r'depth-US\.[A-Z][A-Z0-9.]{0,11}', key):
-        raise HTTPException(404)
-    if key == 'workspace':
-        return drawing_store.get(drawings_only, since)
-    stored = public_setting(key)
-    if key == 'theme':
-        return JSONResponse({'value': json.loads(stored) if stored is not None else None},
-                            headers={'Cache-Control': 'no-store'})
-    return {'value': json.loads(stored) if stored is not None else {}}
+    return get_public_setting(DB, key, drawings_only, since, drawing_store)
 
 
 @app.put('/api/settings/{key}')
 def put_setting(key: str, setting: Setting):
-    if key not in ('workspace', 'templates', 'theme') and not re.fullmatch(r'depth-US\.[A-Z][A-Z0-9.]{0,11}', key):
-        raise HTTPException(404)
-    if key == 'theme':
-        if setting.value not in ('dark', 'light'):
-            raise HTTPException(422, '主题须为 dark 或 light')
-        stored = public_setting(key, json.dumps(setting.value), setting.initialize)
-        return {'value': json.loads(stored)}
-    if key == 'workspace':
-        if not isinstance(setting.value, dict):
-            raise HTTPException(422, '工作区应为对象')
-        return drawing_store.save_browser(setting.value, setting.drawing_revision)
-    if key.startswith('depth-'):
-        v = setting.value
-        if not isinstance(v, dict) or not isinstance(v.get('enabled'), bool) or not isinstance(v.get('cached'), bool):
-            raise HTTPException(400, '盘口设置格式不正确')
-        for field in ('amount', 'qty'):
-            n = v.get(field)
-            if isinstance(n, bool) or not isinstance(n, (float, int)) or not math.isfinite(n) or not 0 <= n <= 1e12:
-                raise HTTPException(400, '盘口金额和股数须为有效非负数')
-        if isinstance(v.get('count'), bool) or v.get('count') not in {1, 2, 3, 5, 8}:
-            raise HTTPException(400, '盘口每边条数不正确')
-        setting.value = {field: v[field] for field in ('enabled','cached','amount','qty','count')}
-    payload = json.dumps(setting.value)
-    if len(payload) > 100_000:
-        raise HTTPException(413, '设置过大')
-    public_setting(key, payload)
-    return {'ok': True}
+    return put_public_setting(DB, key, setting, drawing_store)
 
 
 @app.websocket('/api/stream')
