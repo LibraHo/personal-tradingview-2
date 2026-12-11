@@ -1,4 +1,4 @@
-"""Packet adapter for read-only Rust quote messages on the SDK connection."""
+"""Packet adapter for Rust OpenD messages on the SDK connection."""
 import os
 
 _native_frame = _native_snapshot_request = None
@@ -10,12 +10,12 @@ if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
         pass
 
 
-def pack_quote(body, request_type, protocol, conn_id):
+def pack_quote(body, request_type, protocol, conn_id, serial=0):
     from moomoo.common import utils
     if _native_frame is None or utils.SysConfig.get_proto_fmt() != utils.ProtoFMT.Protobuf:
-        return utils.pack_pb_req(request_type.FromString(body), protocol, conn_id)
+        return utils.pack_pb_req(request_type.FromString(body), protocol, conn_id, serial)
 
-    serial = utils.get_unique_id32()
+    serial = serial or utils.get_unique_id32()
     transmitted = body
     if utils.FutuConnMng.is_conn_encrypt(conn_id):
         try:

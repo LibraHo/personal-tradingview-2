@@ -5,7 +5,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import opend_accounts, opend_order_flow, opend_portfolio
+from . import opend_accounts, opend_commands, opend_order_flow, opend_portfolio
 from .broker_provider import ArchiveError, BrokerRejected, BrokerUncertain, TradeError, STOCK_SYMBOL, OPTION_SYMBOL, SYMBOL
 from .ledger import OPTION, SYMBOL as LEDGER_SYMBOL
 
@@ -218,7 +218,10 @@ class OpenDBroker:
             for key in ('aux_price', 'trail_type', 'trail_value', 'trail_spread'):
                 if key in order:
                     kwargs[key] = order[key]
-        ret, data = self.ensure().modify_order(**kwargs)
+        ctx = self.ensure()
+        if opend_accounts.supported(ctx, 'modify_order'):
+            return opend_commands.modify(ctx, kwargs, cancel)
+        ret, data = ctx.modify_order(**kwargs)
         if ret != 0:
             raise BrokerUncertain(str(data)[:400])
         return records(data)

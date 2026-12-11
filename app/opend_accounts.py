@@ -54,3 +54,17 @@ def select(ctx, account, environment):
     firm = get_string_by_securityFirm(ctx._OpenTradeContextBase__security_firm)
     raise BrokerRejected((f'No available {kind} accounts with US market authority in {firm}, please check '
                           f"the input parameters 'security_firm' and 'filter_trdmarket' of {type(ctx).__name__}.")[:600])
+
+
+def authorized(ctx, account, environment):
+    # Account selection may refresh the SDK cache and update its active firm.
+    # Use the context's authorized market when constructing the trade header.
+    status, detail = ctx._check_trd_env(environment)
+    if status:
+        raise BrokerRejected(str(detail)[:600])
+    if supported(ctx):
+        return select(ctx, account, environment)
+    status, detail, account, markets = ctx._check_acc_id_and_acc_index(environment, account, 0)
+    if status:
+        raise BrokerRejected(str(detail)[:600])
+    return account, markets[0]

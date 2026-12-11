@@ -44,20 +44,6 @@ def _pack_capacity(*, environment, account, market, security_market, order, code
     return pack_quote(body, Request, ProtoId.Trd_GetMaxTrdQtys, conn_id)
 
 
-def _select(ctx, account, environment):
-    # Account selection may refresh the SDK cache and update its active firm.
-    # Use the context's authorized market when constructing the trade header.
-    status, detail = ctx._check_trd_env(environment)
-    if status:
-        raise BrokerRejected(str(detail)[:600])
-    if opend_accounts.supported(ctx):
-        return opend_accounts.select(ctx, account, environment)
-    status, detail, account, markets = ctx._check_acc_id_and_acc_index(environment, account, 0)
-    if status:
-        raise BrokerRejected(str(detail)[:600])
-    return account, markets[0]
-
-
 def _query(ctx, account, environment, market, pack, decode, **options):
     query = ctx._get_sync_query_processor(pack, lambda pb: decode(pb.SerializePartialToString()))
     status, detail, rows = query(account=account, environment=environment, market=market,
@@ -68,17 +54,17 @@ def _query(ctx, account, environment, market, pack, decode, **options):
 
 
 def positions(ctx, account, environment):
-    account, market = _select(ctx, account, environment)
+    account, market = opend_accounts.authorized(ctx, account, environment)
     return _query(ctx, account, environment, market, _pack_positions, opend_positions_page)
 
 
 def funds(ctx, account, environment):
-    account, market = _select(ctx, account, environment)
+    account, market = opend_accounts.authorized(ctx, account, environment)
     return _query(ctx, account, environment, market, _pack_funds, opend_funds_page)
 
 
 def orders(ctx, account, environment, refresh):
-    account, market = _select(ctx, account, environment)
+    account, market = opend_accounts.authorized(ctx, account, environment)
     # The SDK checks the selected account again immediately before listing orders.
     status, detail = ctx._check_trd_env(environment)
     if status:
@@ -91,7 +77,7 @@ def orders(ctx, account, environment, refresh):
 
 def capacity(ctx, order, order_id):
     environment = order['env']
-    account, _ = _select(ctx, int(order['acc_id']), environment)
+    account, _ = opend_accounts.authorized(ctx, int(order['acc_id']), environment)
     status, detail = ctx._split_stock_code(order['code'])
     if status:
         raise BrokerRejected(str(detail)[:600])
