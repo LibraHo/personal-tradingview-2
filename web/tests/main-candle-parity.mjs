@@ -596,6 +596,52 @@ async function checkBulkSeries(charts){
  return count;
 }
 
+function checkPaneHover(charts){
+ const dev='_private__chartWidget' in charts[0];
+ const f=dev?{widget:'_private__chartWidget',panes:'_private__paneWidgets',state:'_private__state',
+  hit:'_internal_hitTest',ordered:'_internal_orderedSources',primitive:'_internal_primitiveHitTest',views:'_internal_paneViews',
+  renderer:'_internal_renderer',priority:'_internal_priority',distance:'_internal_distance',kind:'_internal_itemType',
+  source:'_internal_source',view:'_internal_view',object:'_internal_object',id:'_internal_externalId',data:'_internal_hitTestData',cursor:'_internal_cursorStyle'}:
+  {widget:'hv',panes:'nM',state:'Jm',hit:'Qs',ordered:'Dt',primitive:'il',views:'jn',renderer:'Tt',priority:'se',
+   distance:'ne',kind:'ee',source:'uu',view:'xu',object:'bu',id:'te',data:'ie',cursor:'gu'};
+ const widgets=charts.map(c=>c[f.widget][f.panes][0]);
+ let count=0;
+ for(const z of ['top','normal','bottom',undefined])for(const owner of [0,1,2])for(const background of [true,false]){
+  for(const style of ['point','closer','tie','miss','reenter']){
+   const runs=widgets.map(w=>{
+    const log=[];
+    const src=i=>({id:i,[f.primitive]:(x,y)=>{
+      log.push(['primitive',i,x,y]);
+      return i!==owner?[]:[{zOrder:z,distance:4,externalId:'behind'},
+       {zOrder:z,itemType:'marker',distance:90,externalId:'front',cursorStyle:'grab',isBackground:background}];
+    },[f.views]:()=>[0,1,2].map(j=>{
+      const value=style==='miss'?null:{[f.priority]:style==='point'&&j===1?2:0,
+        [f.distance]:style==='closer'?3-i+j:j===2?NaN:1,[f.kind]:'path',[f.id]:i+'-'+j,[f.data]:j};
+      return {id:j,[f.hit]:(x,y)=>{log.push(['view',i,j,x,y]);return j===0?null:value},
+       [f.renderer]:()=>({[f.hit]:()=>{log.push(['renderer',i,j]);return value}})};
+    })});
+    const old=w[f.state],pane=src(0);pane[f.ordered]=()=>[src(1),src(2)];
+    if(style==='reenter'){
+     const before=pane[f.primitive];
+     pane[f.primitive]=(...args)=>{
+      const saved=w[f.state];w[f.state]={[f.ordered]:()=>[]};
+      try{log.push(['nested',w[f.hit](30,40)])}finally{w[f.state]=saved}
+      return before(...args);
+     };
+    }
+    w[f.state]=pane;
+    try{
+     const hit=w[f.hit](10,20);
+     return [log,hit&&[hit[f.source].id,hit[f.view]?.id,hit[f.object][f.id],hit[f.object][f.data],hit[f.kind],hit[f.cursor]]];
+    }finally{w[f.state]=old}
+   });
+   if(JSON.stringify(runs[0])!==JSON.stringify(runs[1]))throw Error('pane hit '+JSON.stringify([z,owner,background,style,runs]));
+   count++;
+  }
+ }
+ return count;
+}
+
 async function checkWidgetLifecycle(charts,plotGeometryForCapture){
  const dev='_private__chartWidget' in charts[0],widgets=charts.map(c=>c[dev?'_private__chartWidget':'hv']);
  const f=dev?{traverse:'_private__traverseLayout',panes:'_private__paneWidgets',seps:'_private__paneSeparators',
@@ -715,7 +761,7 @@ async function checkTimeline(module,geometry){
     if(JSON.stringify(a)!==JSON.stringify(b))throw Error('timeline pointer '+name+' '+JSON.stringify({x,a,b}));
    }
   }
-  return steps.length+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesRanges(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

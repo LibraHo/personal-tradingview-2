@@ -1,3 +1,4 @@
+import {paneHover} from './paneHover';
 import {bindPaneTracking} from './paneTracking';
 import type {plotGeometry} from './plotGeometry';
 
@@ -51,9 +52,13 @@ function momentum(kernel:Kernel, spacing:number, fields:typeof development) {
 export function paneScrollBinder(kernel:Kernel,dev:boolean){
  const f=dev?development:production;
  const bound=new WeakSet<Widget>();
+ const hover=paneHover(kernel,dev);
+ let modelBound=false;
  return (widget:Widget)=>{
   if(bound.has(widget))return;
   bound.add(widget);
+  if(!modelBound){hover.bindModel(widget[f.model]());modelBound=true}
+  hover.bindWidget(widget);
   bindPaneTracking(widget,kernel,dev);
   let stage=0, x=0, y=0, at=0;
   let motion:ReturnType<typeof momentum>|null=null;

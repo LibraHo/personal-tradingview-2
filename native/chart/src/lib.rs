@@ -217,3 +217,4 @@ mod pane_widgets;
 mod screenshot;
 
 mod series;
+mod hover;
