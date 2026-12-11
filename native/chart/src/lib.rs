@@ -177,8 +177,8 @@ mod browser {
 mod projected;
 
 mod autoscale;
-mod timeline;
 mod time_merge;
+mod timeline;
 mod viewport;
 
 #[cfg(target_arch = "wasm32")]
@@ -194,13 +194,14 @@ mod histogram;
 
 mod line;
 
-mod signal_labels;
 mod markers;
+mod signal_labels;
 
 mod links;
 
 mod magnet;
 mod pane_lines;
+mod price_axis_paint;
 mod price_ticks;
 mod time_ticks;
 

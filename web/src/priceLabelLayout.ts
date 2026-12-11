@@ -1,3 +1,4 @@
+import {installPriceAxisPainter} from './priceAxisPainter';
 import type {IChartApi} from 'lightweight-charts';
 import type {plotGeometry} from './plotGeometry';
 
@@ -42,6 +43,7 @@ export function installPriceLabelLayout(chart:IChartApi,kernel:ReturnType<typeof
     if(y!==v[f.render]())v[f.set](y);
    });
   };
+  installPriceAxisPainter(axis,kernel,dev);
   axis[f.fix]=align;
   attached.add(axis);
  }

@@ -909,6 +909,15 @@ export async function compareCharts() {
       await check('price line labels '+[alignLabels,invertScale],negative[22]);
     }
     series.forEach((s,i)=>lines[i].forEach(line=>s.removePriceLine(line)));
+    const leftSeries=charts.map((c,i)=>i?addIndicatorPlot(c,module,false,{priceScaleId:'left',priceFormat:{type:'price',precision:4,minMove:.0001}},0):
+      c.addSeries(LineSeries,{priceScaleId:'left',priceFormat:{type:'price',precision:4,minMove:.0001}}));
+    leftSeries.forEach(s=>s.setData(negative.map(row=>({time:row.time,value:row.close/100}))));
+    for(const [border,ticks,font] of [[true,true,10],[true,false,14],[false,true,18],[false,false,12]]) {
+      for(const c of charts)c.applyOptions({leftPriceScale:{visible:true,ticksVisible:ticks,borderVisible:border,borderColor:'#f5b142',textColor:'#8962ac'},
+        rightPriceScale:{ticksVisible:border,borderVisible:ticks,borderColor:'#1bca9d',textColor:'#008577'},
+        layout:{fontSize:font},localization:{priceFormatter:value=>'价 '+value.toFixed(4)}});
+      await check('paint left and right price axes '+[border,ticks,font],negative[22]);
+    }
     return comparisons;
   } finally {unbindPinch();unbindDrag();unbind();charts.forEach(c=>c.remove())}
 }

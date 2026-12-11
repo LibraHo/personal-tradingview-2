@@ -17,6 +17,10 @@ type Engine={
  align_price_labels(center:number,height:number):void;
  signal_labels(count:number):number;
  select_signal_labels(width:number,focus:number):number;
+ price_axis_frame(count:number):number;
+ price_axis_border(left:boolean,width:number,size:number,ratio:number):void;
+ price_axis_strokes(left:boolean,width:number,length:number,rx:number,ry:number):void;
+ price_axis_text(left:boolean,width:number,length:number,padding:number):void;
  price_tick_span(base:number,initial:number,target:number):number;
  price_ticks_begin(high:number,low:number,span:number,minY:number,maxY:number,separation:number):void;
  price_tick_value():number;
