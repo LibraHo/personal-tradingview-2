@@ -194,5 +194,6 @@ mod signal_labels;
 
 mod links;
 
+mod magnet;
 mod pane_lines;
 mod time_ticks;

@@ -1,3 +1,4 @@
+import {registerMagnetSource} from './crosshairMagnet';
 import {
   CandlestickSeries, customSeriesDefaultOptions, type CandlestickData, type CandlestickStyleOptions,
   type CustomSeriesOptions, type IChartApi, type ICustomSeriesPaneView, type ICustomSeriesPaneRenderer,
@@ -106,5 +107,5 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
     renderer:()=>renderer,
   };
   const series=chart.addCustomSeries(view,appearance,pane);
-  return series;
+  return registerMagnetSource(series,'candles');
 }

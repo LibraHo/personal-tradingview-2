@@ -102,6 +102,27 @@ export async function compareCharts() {
       times=[...rows.map(r=>r.time),blank.time];
       series.forEach(s=>s.setData([...rows,blank]));
       charts.forEach(c=>c.timeScale().fitContent());
+      for(const chart of charts)chart.applyOptions({crosshair:{mode:3}});
+      const probe=rows[36];
+      await check(step+' magnet initial pane',probe);
+      for(const key of ['open','high','low','close']){
+        charts.forEach((c,i)=>c.setCrosshairPosition(probe[key],probe.time,series[i]));
+        await check(step+' OHLC magnet '+key,probe);
+      }
+      const otherOptions={priceScaleId:'left',priceLineVisible:false,lastValueVisible:false};
+      const rivals=[charts[0].addSeries(LineSeries,otherOptions),addIndicatorPlot(charts[1],module,false,otherOptions,0)];
+      rivals.forEach(series=>series.setData(rows.map(r=>({time:r.time,value:r.open*10+5}))));
+      for(const visible of [true,false]){
+        rivals.forEach(series=>series.applyOptions({visible}));
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        for(const chart of charts){
+          const x=chart.timeScale().timeToCoordinate(probe.time);
+          mouse(chart,'mousemove',x,123);
+        }
+        await check(step+' live mouse OHLC magnet rival visible '+visible,probe);
+      }
+      charts.forEach((c,i)=>c.removeSeries(rivals[i]));
+      charts.forEach(c=>{c.clearCrosshairPosition();c.applyOptions({crosshair:{mode:1}})});
       for(const style of ['solid','border','hollow']) {
         for(const s of series) {
           s.applyOptions({borderVisible:style!=='solid',wickVisible:style!=='border',wickUpColor:'#45caa6',wickDownColor:'#cc6600'});
@@ -178,6 +199,12 @@ export async function compareCharts() {
         await check(step+' histogram one-sided '+sign,rows[37]);
         charts.forEach(c=>c.clearCrosshairPosition());
       }
+      charts.forEach(c=>c.applyOptions({crosshair:{mode:3}}));
+      for(const price of [0,14,30]){
+        charts.forEach((c,i)=>c.setCrosshairPosition(price,rows[37].time,histograms[i]));
+        await check(step+' histogram OHLC magnet '+price,rows[37]);
+      }
+      charts.forEach(c=>{c.clearCrosshairPosition();c.applyOptions({crosshair:{mode:1}})});
       histograms.forEach(h=>h.setData([]));
       await check(step+' empty histogram',rows[37]);
       charts.forEach((c,i)=>c.removeSeries(histograms[i]));

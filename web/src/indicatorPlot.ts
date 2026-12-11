@@ -1,3 +1,4 @@
+import {registerMagnetSource} from './crosshairMagnet';
 import {
  HistogramSeries,customSeriesDefaultOptions,type IChartApi,type ISeriesApi,type ICustomSeriesPaneView,
  type CustomSeriesOptions,type HistogramStyleOptions,type HistogramData,type WhitespaceData,type Time,
@@ -53,5 +54,5 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
    });
   }}),
  };
- return chart.addCustomSeries(view,options,pane);
+ return registerMagnetSource(chart.addCustomSeries(view,options,pane),'histogram');
 }

@@ -2,6 +2,8 @@ type Engine={
  memory:WebAssembly.Memory;
  signal_labels(count:number):number;
  select_signal_labels(width:number,focus:number):number;
+ magnet_positions(count:number):number;
+ magnet_nearest(y:number):number;
  pane_line_positions(count:number):number;
  pane_line_stroke(grid:boolean,scale:number,width:number,previousWidth:number,length:number,style:number):number;
  pane_line_count():number;

@@ -1,3 +1,4 @@
+import {installMagnet} from './crosshairMagnet';
 import {version,createChartEx,defaultHorzScaleBehavior,type ChartOptions,type DeepPartial,type IChartApi,type Time,type TickMarkWeightValue} from 'lightweight-charts';
 import {installPaneLines} from './paneLines';
 import {plotGeometry} from './plotGeometry';
@@ -27,6 +28,7 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
   localization:{dateFormat:"dd MMM 'yy",...options.localization}});
  installTickSelection(chart,module);
  installPaneLines(chart,module);
+ installMagnet(chart,module);
  return chart;
 }
 
