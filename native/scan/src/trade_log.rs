@@ -1,6 +1,7 @@
 use crate::{history::bind_sqlite, history_write::sqlite_error, job_store::cell};
 use nas_market_storage::trade_log as store;
 use pyo3::{
+    exceptions::PyValueError,
     prelude::*,
     types::{PyDict, PyList},
 };
@@ -57,6 +58,67 @@ impl TradeLog {
             path,
             database_error,
         })
+    }
+
+    fn initialize(&self, py: Python<'_>, source: &str) -> PyResult<()> {
+        let mismatch = py
+            .allow_threads(|| store::initialize(&self.path, source))
+            .map_err(|e| sqlite_error(self.database_error.bind(py), e))?;
+        match mismatch {
+            Some(message) => Err(PyValueError::new_err(message)),
+            None => Ok(()),
+        }
+    }
+
+    fn pending<'py>(&self, py: Python<'py>) -> PyResult<Vec<Py<PyAny>>> {
+        let rows = py
+            .allow_threads(|| store::pending_payloads(&self.path))
+            .map_err(|e| sqlite_error(self.database_error.bind(py), e))?;
+        rows.into_iter().map(|v| cell(py, v)).collect()
+    }
+
+    #[pyo3(signature=(id,owner,kind,payload,created,check,protection=None))]
+    fn reserve(
+        &self,
+        py: Python<'_>,
+        id: &str,
+        owner: &str,
+        kind: &str,
+        payload: &str,
+        created: f64,
+        check: Py<PyAny>,
+        protection: Option<&str>,
+    ) -> PyResult<bool> {
+        let op = store::Reservation {
+            id,
+            owner,
+            kind,
+            payload,
+            created,
+            protection,
+        };
+        py.allow_threads(|| {
+            store::reserve(&self.path, op, |rows| {
+                if rows.is_empty() {
+                    return Ok(());
+                }
+                Python::with_gil(|py| {
+                    let payloads = rows
+                        .into_iter()
+                        .map(|v| cell(py, v))
+                        .collect::<PyResult<Vec<_>>>()?;
+                    check.call1(py, (payloads,))?;
+                    Ok(())
+                })
+            })
+        })
+        .map_err(|e| sqlite_error(self.database_error.bind(py), e))?
+    }
+
+    #[pyo3(signature=(id,state,result=None))]
+    fn settle(&self, py: Python<'_>, id: &str, state: &str, result: Option<&str>) -> PyResult<()> {
+        py.allow_threads(|| store::settle(&self.path, id, state, result))
+            .map_err(|e| sqlite_error(self.database_error.bind(py), e))
     }
 
     fn operation<'py>(&self, py: Python<'py>, id: &str) -> PyResult<Option<Bound<'py, PyAny>>> {

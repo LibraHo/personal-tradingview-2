@@ -68,7 +68,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 账本、成交历史、每日复盘 | ledger、ledger_broker、review、TradeBook、DailyReview | 成交归属、关联、编辑及跨日统计 | 成交日图已接入自有 Rust 图表库。账本、历史、复盘与编辑仍使用原 API 和页面。 |
 | 盘面分析、Agent 与开放接口 | market_analysis、analysis_jobs、api_management、integrations/openclaw | 异步任务状态、令牌作用域、读写契约 | 盘面分析的任务准入、轮询、过期淘汰和 SQLite 报告归档走 Rust。行情采样、Agent 调用与外部接口仍由原服务处理。 |
 | OpenD 登录与连接管理 | opend_login_api、opend_connection、integrations/opend_login | 登录生命周期、重试、恢复订阅 | 连接、登录与续订仍由 Python 适配器和原独立 OpenD 提供。 |
-| HTTPS 交易台、账户、预览、下单与撤改 | trade_api、trading、opend_broker、chart_gateway | 身份与来源校验、幂等、未知订单人工核对 | 交易台的盘口选价走 Rust/WASM，单项操作及账户交易日志的读取走 Rust SQLite。TLS、账户会话、预览、下单与撤改仍在原交易服务；云端使用模拟券商回归。 |
+| HTTPS 交易台、账户、预览、下单与撤改 | trade_api、trading、opend_broker、chart_gateway | 身份与来源校验、幂等、未知订单人工核对 | 交易台的盘口选价走 Rust/WASM，操作日志的读写、券商身份绑定、重启恢复、保护方案与提交记录的原子写入走 Rust SQLite。TLS、账户会话、预览、下单与撤改仍在原交易服务；云端使用模拟券商回归。 |
 
 ## 首次验收范围
 
@@ -222,3 +222,7 @@ OpenD 本地目录在 SQLite 版本变化或 30 秒缓存到期时构建 Rust `S
 `native/storage/src/trade_log.rs` 在只读 SQLite 连接中读取交易操作。单项查询保留原始操作号、登录会话归属、请求、券商回执和状态，用于原服务已有的幂等与核对流程。账户日志先通过原账户校验，再按未决状态优先、创建时间倒排取全表前 100 项，随后按账户字符串和交易环境过滤。SQLite 一次查询得到同一快照，原始 JSON 数值、空回执和旧列继续按 V1 规则解码。HTTP 层继续移除内部会话字段。
 
 云端模拟账库写入 160 条操作，同一账户和环境可见 52 条。12 轮交替读取的中位耗时从 V1 的 22.059 ms 降为 0.812 ms。固定用例核对排序、全表上限、不同账户、相同创建时刻、未提交事务、跨编码 JSON、未知状态和异常数据。原交易回归继续通过模拟券商检验预览、下单、改单及撤单。
+
+交易服务启动时，Rust 使用同一 SQLite WAL 数据库检查券商归属，再将遗留的 SENDING 转为 UNKNOWN。预览和授权通过后，写入端在立即事务中重新核对操作编号和该账户的未决记录，同时保存 SENDING 记录及附带的止损方案。事务提交后才调用券商。相同操作编号只获得一次提交权，其他会话沿用原归属校验。回执丢失会保留 UNKNOWN；核对或人工确认后的终态不会被迟到的更新覆盖。
+
+`tests/test_trade_log_transactions.py` 在两个临时账库中对照 V1 和 V2 的原始数据库行、重启后的状态、保护方案、模拟券商回执及重复提交结果。并发用例覆盖相同操作号和同账户不同操作号；SQLite 触发器中断保护方案写入的用例验证两张表一并回滚，模拟券商调用数为零。

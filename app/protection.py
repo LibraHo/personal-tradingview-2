@@ -73,12 +73,17 @@ class ProtectionMixin:
         return [p for row in rows if (p := json.loads(row[0])) and
                 (acc is None or (p['acc_id'] == str(acc) and p['env'] == env))]
 
-    def create_protection(self, op_id, owner, order, db):
+    def protection_record(self, op_id, owner, order):
         if 'protection' not in order:
             return
-        self.save_protection(dict(id=op_id, owner=owner, acc_id=order['acc_id'], env=order['env'],
+        return dict(id=op_id, owner=owner, acc_id=order['acc_id'], env=order['env'],
             code=order['code'], config=order['protection'], state='WAITING', covered=0,
-            covered_value=0, pending=None, children=[], message='等待买入成交；尚未建立止损', created=time.time()), db)
+            covered_value=0, pending=None, children=[], message='等待买入成交；尚未建立止损', created=time.time())
+
+    def create_protection(self, op_id, owner, order, db):
+        plan = self.protection_record(op_id, owner, order)
+        if plan is not None:
+            self.save_protection(plan, db)
 
     def pause_protections(self, message):
         for p in self.protections():

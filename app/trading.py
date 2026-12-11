@@ -74,6 +74,14 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         self.account_cache = (0, [])
         self.quote_cache = {}
         self.option_chain_cache = {}
+        store = self._log_store(create=True)
+        if store is None or type(self.config.source_id) is not str:
+            self._initialize_log()
+        else:
+            store.initialize(self.config.source_id)
+        self.init_protection()
+
+    def _initialize_log(self):
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             legacy = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operations'").fetchone()
@@ -89,7 +97,6 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
                        'kind TEXT, payload TEXT, state TEXT, result TEXT, created REAL)')
             db.execute('CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT)')
             db.execute("UPDATE operations SET state='UNKNOWN' WHERE state='SENDING'")
-        self.init_protection()
 
     @contextmanager
     def db(self):
@@ -375,12 +382,14 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         self.previews[token] = item
         return {k: v for k, v in item.items() if k not in {'owner', 'original'}}
 
-    def _log_reader(self):
+    def _log_store(self, *, create=False):
         if _native_trade_log is None or 'db' in vars(self) or type(self).db is not TradeEngine.db:
             return None
-        if not self.path or self.path.startswith('file:') or not Path(self.path).is_file():
+        if not self.path or self.path == ':memory:' or self.path.startswith('file:'):
             return None
-        if (str, sqlite3.PrepareProtocol) in sqlite3.adapters:
+        if not Path(self.path).is_file() and not (create and not Path(self.path).exists()):
+            return None
+        if any((t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (str, float, type(None))):
             return None
         from .native_cache import database_error
         try:
@@ -389,7 +398,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
             return None
 
     def operation(self, op_id):
-        reader = self._log_reader() if type(op_id) is str else None
+        reader = self._log_store() if type(op_id) is str else None
         if reader is not None:
             return reader.operation(op_id)
         with self.db() as db:
@@ -402,7 +411,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
     def journal(self, acc, env):
         self.account(acc, env)
         default_operation = type(self).operation is TradeEngine.operation and 'operation' not in vars(self)
-        reader = self._log_reader() if type(env) is str and default_operation else None
+        reader = self._log_store() if type(env) is str and default_operation else None
         if reader is not None:
             return reader.journal(str(acc), env)
         with self.db() as db:
@@ -420,24 +429,52 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
             time.sleep(.05)
         self.rates.append(time.monotonic())
 
+    def _previous_operation(self, op_id, owner):
+        previous = self.operation(op_id)
+        if previous and previous['owner'] != owner:
+            raise TradeError('此操作属于另一登录会话')
+        return previous
+
+    def _settle_operation(self, op_id, state, result=None):
+        store = self._log_store() if type(op_id) is str else None
+        payload = json.dumps(result) if state != 'MANUALLY_REVIEWED' else None
+        if store is not None:
+            store.settle(op_id, state, payload)
+            return
+        with self.db() as db:
+            if payload is None:
+                db.execute("UPDATE operations SET state=? WHERE id=? AND state='UNKNOWN'", (state, op_id))
+            else:
+                db.execute("UPDATE operations SET state=?,result=? WHERE id=? AND state IN ('SENDING','UNKNOWN')",
+                           (state, payload, op_id))
+
     def commit(self, owner, preview_id, op_id, strategy_arm=None):
         if not re.fullmatch(r'[a-f0-9-]{32,36}', op_id):
             raise TradeError('操作编号无效')
-        previous = self.operation(op_id)
+        previous = self._previous_operation(op_id, owner)
         if previous:
-            if previous['owner'] != owner:
-                raise TradeError('此操作属于另一登录会话')
             return previous
         preview = self.previews.get(preview_id)
         if not preview or preview['owner'] != owner or preview['expires'] <= time.time():
             raise TradeError('预览已过期，请重新核对订单')
         order, kind = preview['order'], preview['action']
         self.authorize(owner, order['acc_id'], order['env'])
-        with self.db() as db:
-            pending = db.execute("SELECT payload FROM operations WHERE state IN ('UNKNOWN','SENDING')").fetchall()
-        unknown = [p for row in pending if (p := json.loads(row['payload']))['acc_id'] == order['acc_id'] and p['env'] == order['env']]
-        if unknown:
-            raise TradeError('此账号有结果待核对的操作，请先核对流水，避免重复下单')
+        store = self._log_store() if type(owner) is str and type(op_id) is str else None
+        pending_sql = "SELECT payload FROM operations WHERE state IN ('UNKNOWN','SENDING')"
+        def check_pending(payloads):
+            blocked = False
+            for raw in payloads:
+                payload = json.loads(raw)
+                if payload['acc_id'] == order['acc_id'] and payload['env'] == order['env']:
+                    blocked = True
+            if blocked:
+                raise TradeError('此账号有结果待核对的操作，请先核对流水，避免重复下单')
+
+        if store is None:
+            with self.db() as db:
+                check_pending(row[0] for row in db.execute(pending_sql))
+        else:
+            check_pending(store.pending())
         existing = None
         if kind != 'PLACE':
             existing = self.find_order(order['acc_id'], order['env'], order['order_id'])
@@ -461,10 +498,24 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         self.rate()
         if strategy_arm is not None and (strategy_arm.get('cancelled') or strategy_arm['expires']<=time.time()):
             raise TradeError('策略授权已取消或到期，未提交')
-        with self.db() as db:
-            db.execute('INSERT INTO operations VALUES (?,?,?,?,?,?,?)',
-                       (op_id, owner, kind, json.dumps(order), 'SENDING', None, time.time()))
-            self.create_protection(op_id, owner, order, db)
+        payload, created = json.dumps(order), time.time()
+        default_protection = all(name not in vars(self) and getattr(type(self), name) is getattr(ProtectionMixin, name)
+                                 for name in ('create_protection', 'save_protection'))
+        if store is not None and default_protection:
+            plan = self.protection_record(op_id, owner, order)
+            reserved = store.reserve(op_id, owner, kind, payload, created, check_pending,
+                                     json.dumps(plan) if plan is not None else None)
+        else:
+            with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                reserved = db.execute('SELECT 1 FROM operations WHERE id=?', (op_id,)).fetchone() is None
+                if reserved:
+                    check_pending(row[0] for row in db.execute(pending_sql))
+                    db.execute('INSERT INTO operations (id,owner,kind,payload,state,result,created) VALUES (?,?,?,?,?,?,?)',
+                               (op_id, owner, kind, payload, 'SENDING', None, created))
+                    self.create_protection(op_id, owner, order, db)
+        if not reserved:
+            return self._previous_operation(op_id, owner)
         self.previews.pop(preview_id, None)
         try:
             result = self.broker.place(order, 'NMT:' + op_id) if kind == 'PLACE' else self.broker.modify(order, kind == 'CANCEL')
@@ -475,8 +526,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
             state, result = 'UNKNOWN', {'message': f'券商未明确确认：{exc}。请核对券商订单，不会自动重发。'}
         except Exception:
             state, result = 'UNKNOWN', {'message': '连接异常，结果待核对。系统不会自动重发此操作。'}
-        with self.db() as db:
-            db.execute('UPDATE operations SET state=?,result=? WHERE id=?', (state, json.dumps(result), op_id))
+        self._settle_operation(op_id, state, result)
         return self.operation(op_id)
 
     def reconcile(self, op_id):
@@ -498,8 +548,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
                         for k in ('qty', 'price', 'aux_price')):
                     match = r
         if match and op['state'] in {'UNKNOWN', 'SENDING'}:
-            with self.db() as db:
-                db.execute("UPDATE operations SET state='RECONCILED',result=? WHERE id=?", (json.dumps([match]), op_id))
+            self._settle_operation(op_id, 'RECONCILED', [match])
         return self.operation(op_id)
 
     def acknowledge_unknown(self, op_id, confirmation):
@@ -509,8 +558,7 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         if confirmation != f'已在券商核对 {op_id}' and not (
                 self.config.source_id == 'opend' and confirmation == f'已在moomoo核对 {op_id}'):
             raise TradeError('请完整输入核对确认文字')
-        with self.db() as db:
-            db.execute("UPDATE operations SET state='MANUALLY_REVIEWED' WHERE id=?", (op_id,))
+        self._settle_operation(op_id, 'MANUALLY_REVIEWED')
         return self.operation(op_id)
 
     def strategy_authorize(self, owner, acc, env):
