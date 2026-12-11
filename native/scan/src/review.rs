@@ -388,3 +388,73 @@ pub fn ledger_reconcile(
         error,
     )
 }
+
+#[pyfunction]
+#[pyo3(signature=(path,market,account,at,complete,source,rows,fingerprint,timeout,fills,classify,fields,uuid4,encode,error))]
+pub fn ledger_archive(
+    py: Python<'_>,
+    path: PathBuf,
+    market: &str,
+    account: &str,
+    at: &str,
+    complete: bool,
+    source: &str,
+    rows: Vec<(String, String, String)>,
+    fingerprint: Option<&str>,
+    timeout: u64,
+    fills: Py<pyo3::types::PyList>,
+    classify: Py<PyAny>,
+    fields: Py<PyAny>,
+    uuid4: Py<PyAny>,
+    encode: Py<PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(u16, String)> {
+    use nas_market_storage::ledger_archive::{save, Execution, Snapshot};
+    bind_sqlite(py)?;
+    let count = fills.bind(py).len();
+    let result = py
+        .allow_threads(|| {
+            let executions = (0..count).map(|i| {
+                Python::with_gil(|py| {
+                    let (id, status, broker): (String, String, Py<PyAny>) = classify
+                        .call1(py, (fills.bind(py).get_item(i)?,))?
+                        .extract(py)?;
+                    let fields = &fields;
+                    Ok(Execution {
+                        id,
+                        status,
+                        fields: move || {
+                            Python::with_gil(|py| {
+                                fields.call1(py, (broker,))?.extract::<String>(py)
+                            })
+                        },
+                    })
+                })
+            });
+            let snapshot = Snapshot {
+                market,
+                account,
+                at,
+                complete,
+                source,
+                rows: &rows,
+                fingerprint,
+            };
+            save(
+                &path,
+                snapshot,
+                timeout,
+                executions,
+                || {
+                    Python::with_gil(|py| {
+                        uuid4.call0(py)?.getattr(py, "hex")?.extract::<String>(py)
+                    })
+                },
+                |v| {
+                    Python::with_gil(|py| encode.call1(py, (v.to_string(),))?.extract::<String>(py))
+                },
+            )
+        })
+        .map_err(|e| sqlite_error(error, e))??;
+    Ok(rule_response(result))
+}

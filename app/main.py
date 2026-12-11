@@ -523,7 +523,7 @@ async def lifespan(app):
     from .notifications import Notifications
     notification_task = asyncio.create_task(Notifications(connect_db, DB).run())
     from .ledger_broker import run as sync_trade_archive
-    archive_task = asyncio.create_task(sync_trade_archive(connect_db))
+    archive_task = asyncio.create_task(sync_trade_archive(connect_db, lambda: DB))
     from .plan_daily import run as run_plan_daily
     plan_daily_task = asyncio.create_task(run_plan_daily(connect_db, scan_service.calendar, actual_price_bars, lambda: DB))
     directory_stop = asyncio.Event()

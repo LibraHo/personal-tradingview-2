@@ -12,7 +12,7 @@ use std::{
 const NO_PLAN: &str = "计划不存在";
 const NO_FILL: &str = "成交不存在";
 
-enum Failure<E> {
+pub(super) enum Failure<E> {
     Sql(rusqlite::Error),
     Codec(E),
     Rule(u16, &'static str),
@@ -23,7 +23,7 @@ impl<E> From<rusqlite::Error> for Failure<E> {
         Self::Sql(e)
     }
 }
-type Outcome<T, E> = std::result::Result<T, Failure<E>>;
+pub(super) type Outcome<T, E> = std::result::Result<T, Failure<E>>;
 
 pub enum Change<'a> {
     Review {
@@ -98,7 +98,7 @@ fn snapshot<E>(plan: &Value, fill: &Value, review: bool) -> Outcome<Value, E> {
     }
 }
 
-fn write<E>(
+pub(super) fn write<E>(
     db: &Connection,
     fill: &Value,
     encode: &impl Fn(&Value) -> std::result::Result<String, E>,
@@ -139,6 +139,9 @@ fn apply<E>(
             fingerprint,
         } => {
             let fields: Value = serde_json::from_str(fields).map_err(|_| Failure::Legacy)?;
+            if !fields.is_object() {
+                return Err(Failure::Legacy);
+            }
             let receipt=db.query_row("SELECT fingerprint,record_id FROM ledger_requests WHERE market=? AND kind='fill' AND request_id=?",
                 [market,request],|r|Ok(r.get_ref(0)?.as_str().ok().zip(r.get_ref(1)?.as_str().ok()).map(|(fp,id)|(fp.to_owned(),id.to_owned())))).optional()?;
             if let Some(prior) = receipt {
@@ -275,7 +278,7 @@ pub fn change<E>(
     }))
 }
 
-fn increment<E>(record: &mut Value) -> Outcome<(), E> {
+pub(super) fn increment<E>(record: &mut Value) -> Outcome<(), E> {
     record["revision"] = record["revision"]
         .as_i64()
         .and_then(|v| v.checked_add(1))
@@ -315,7 +318,12 @@ fn canonical_group<E>(
     }
     Ok(result)
 }
-fn load_snapshot<E>(db: &Connection, market: &str, id: &Value, fill: &Value) -> Outcome<Value, E> {
+pub(super) fn load_snapshot<E>(
+    db: &Connection,
+    market: &str,
+    id: &Value,
+    fill: &Value,
+) -> Outcome<Value, E> {
     match id {
         Value::Null => Ok(Value::Null),
         Value::String(s) if s.is_empty() => Ok(Value::Null),

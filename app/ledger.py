@@ -17,9 +17,9 @@ try:
     from nasmarket_scan_native import (ledger_book as _native_book, ledger_detail as _native_detail,
         ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan,
         ledger_manual_fill as _native_manual_fill, ledger_link_fill as _native_link_fill,
-        ledger_group_review as _native_group_review, ledger_reconcile as _native_reconcile)
+        ledger_group_review as _native_group_review, ledger_reconcile as _native_reconcile, ledger_archive as _native_archive)
 except ImportError:
-    _native_book = _native_detail = _native_save_plan = _native_delete_plan = _native_manual_fill = _native_link_fill = _native_group_review = _native_reconcile = None
+    _native_book = _native_detail = _native_save_plan = _native_delete_plan = _native_manual_fill = _native_link_fill = _native_group_review = _native_reconcile = _native_archive = None
 
 
 def storage_path(db, path):
@@ -564,7 +564,7 @@ def fill_view(db, fill):
     return {**fill, 'candidate_ids': candidates, 'aliases': aliases}
 
 
-def save_snapshot(db, market, body, source):
+def snapshot_rows(market, body, source):
     as_of = stamp(body.as_of)
     account = body.account
     rows = {}
@@ -573,6 +573,11 @@ def save_snapshot(db, market, body, source):
         if item.code in rows:
             fail('同一份持仓截图中合约代码重复')
         rows[item.code] = {**item.model_dump(mode='json'), 'account': account, 'as_of': as_of, 'source': source}
+    return as_of, account, rows
+
+
+def save_snapshot(db, market, body, source, prepared=None):
+    as_of, account, rows = prepared or snapshot_rows(market, body, source)
     fingerprint = None
     if not broker_source(source):
         fingerprint = digest([as_of, body.complete, source, rows])
@@ -608,16 +613,61 @@ def save_snapshot(db, market, body, source):
     return result
 
 
+def archive_snapshot(path, db, market, body, source, prepared, fills, allocate):
+    from .native_cache import database_error
+    as_of, account, rows = prepared
+    fingerprint = None if broker_source(source) else digest([as_of, body.complete, source, rows])
+    timeout = db.execute('PRAGMA busy_timeout').fetchone()[0]
+    entries = [(code, row['symbol'], dump(row)) for code, row in rows.items()]
+
+    def classify(raw):
+        if raw.get('broker_status') == 'CANCELLED':
+            return Cancelled(broker_id=raw.get('broker_id')).broker_id, 'CANCELLED', None
+        item = BrokerFill.model_validate(raw)
+        item.check('US')
+        return item.broker_id, item.broker_status, item
+
+    status, raw = _native_archive(path, market, account, as_of, body.complete, source, entries, fingerprint,
+        timeout, fills, classify, lambda broker: dump(trade_fields(broker)), allocate, canonical_json, database_error)
+    if status == 200:
+        return json.loads(raw)
+    if status:
+        fail(raw, status)
+    return None
+
+
 def ingest_opend(connect_db, account, as_of, rows, fills):
     return ingest_broker(connect_db, account, as_of, rows, fills, provider='opend')
 
 
-def ingest_broker(connect_db, account, as_of, rows, fills, *, provider):
+def ingest_broker(connect_db, account, as_of, rows, fills, *, provider, database_path=None):
     source = 'opend' if provider == 'opend' else 'broker:' + provider
     snapshot = Snapshot(account=account, as_of=as_of, complete=True, rows=rows)
     counts = {'inserted': 0, 'updated': 0, 'unchanged': 0}
-    with transaction(connect_db, True) as db:
-        positions = save_snapshot(db, 'US', snapshot, source)
+    with connect_db() as db:
+        schema(db)
+        path = storage_path(db, database_path()) if database_path else None
+        prepared = None
+        allocate = uuid.uuid4
+        if path is not None and _native_archive is not None and type(fills) is list and account == snapshot.account:
+            prepared = snapshot_rows('US', snapshot, source)
+            identifiers = []
+
+            def reserve():
+                ident = uuid.uuid4()
+                identifiers.append(ident)
+                return ident
+
+            result = archive_snapshot(path, db, 'US', snapshot, source, prepared, fills, reserve)
+            if result is not None:
+                return result
+            reserved = iter(identifiers)
+
+            def allocate():
+                return next(reserved, None) or uuid.uuid4()
+
+        db.execute('BEGIN IMMEDIATE')
+        positions = save_snapshot(db, 'US', snapshot, source, prepared)
         for raw in fills:
             cancelled = raw.get('broker_status') == 'CANCELLED'
             if cancelled:
@@ -635,7 +685,7 @@ def ingest_broker(connect_db, account, as_of, rows, fills, *, provider):
                 counts['unchanged'] += 1
                 continue
             if not row:
-                item = new_fill(db, 'US', account, trade_fields(broker), source, broker_id)
+                item = new_fill(db, 'US', account, trade_fields(broker), source, broker_id, allocate=allocate)
                 if broker.broker_status != 'OK':
                     write_fill(db, {**item, 'broker_status': broker.broker_status})
                 counts['inserted'] += 1
@@ -1016,8 +1066,17 @@ def install(app, agent, connect_db, read_path=None):
 
     @route('positions', 'POST', '同步完整或局部账户持仓截图')
     def positions(market: Market, body: Snapshot):
-        with transaction(connect_db, True) as db:
-            return save_snapshot(db, market, body, body.source)
+        with connect_db() as db:
+            schema(db)
+            path = read_path(db) if read_path else None
+            prepared = None
+            if path is not None and _native_archive is not None:
+                prepared = snapshot_rows(market, body, body.source)
+                result = archive_snapshot(path, db, market, body, body.source, prepared, [], uuid.uuid4)
+                if result is not None:
+                    return result
+            db.execute('BEGIN IMMEDIATE')
+            return save_snapshot(db, market, body, body.source, prepared)
 
     @route('fills/{ident}/review', 'PUT', '保存逐笔或分组成交复盘')
     def review_fill(market: Market, ident: str, body: TradeReview):

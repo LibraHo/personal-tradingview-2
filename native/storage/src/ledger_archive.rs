@@ -1,0 +1,318 @@
+//! Store one account's position snapshot and (for broker batches) its fill corrections
+//! under a single writer lock. Cursor advancement belongs to the caller after commit.
+use crate::{
+    ledger::same_field,
+    ledger_fills::{increment, load_snapshot, write, Failure, Outcome},
+    review::{read_json, RuleResult},
+};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
+
+pub struct Snapshot<'a> {
+    pub market: &'a str,
+    pub account: &'a str,
+    pub at: &'a str,
+    pub complete: bool,
+    pub source: &'a str,
+    pub rows: &'a [(String, String, String)],
+    pub fingerprint: Option<&'a str>,
+}
+fn equal(a: &Value, b: &Value) -> Option<bool> {
+    match (a, b) {
+        (Value::Object(left), Value::Object(right)) => {
+            if left.len() != right.len() {
+                return Some(false);
+            }
+            for (key, x) in left {
+                let Some(y) = right.get(key) else {
+                    return Some(false);
+                };
+                if !equal(x, y)? {
+                    return Some(false);
+                }
+            }
+            Some(true)
+        }
+        (Value::Array(left), Value::Array(right)) => {
+            if left.len() != right.len() {
+                return Some(false);
+            }
+            for (x, y) in left.iter().zip(right) {
+                if !equal(x, y)? {
+                    return Some(false);
+                }
+            }
+            Some(true)
+        }
+        _ if a == b => Some(true),
+        _ => same_field(a, b),
+    }
+}
+
+fn save_positions<E>(
+    db: &Connection,
+    s: &Snapshot<'_>,
+    encode: &impl Fn(&Value) -> Result<String, E>,
+) -> Outcome<Value, E> {
+    let (market, account, at) = (s.market, s.account, s.at);
+    if let Some(fp) = s.fingerprint {
+        let receipt=db.query_row("SELECT result FROM ledger_snapshot_receipts WHERE market=? AND account=? AND fingerprint=?",
+            [market,account,fp],|r|Ok(read_json(r.get_ref(0)?))).optional()?;
+        if let Some(receipt) = receipt {
+            let mut v = receipt.ok_or(Failure::Legacy)?;
+            if !v.is_object() {
+                return Err(Failure::Legacy);
+            }
+            v["status"] = "already_imported".into();
+            return Ok(v);
+        }
+    }
+    let previous = db
+        .query_row(
+            "SELECT as_of,complete FROM ledger_accounts WHERE market=? AND account=?",
+            [market, account],
+            |r| {
+                Ok(r.get_ref(0)?
+                    .as_str()
+                    .ok()
+                    .zip(r.get_ref(1)?.as_i64().ok())
+                    .map(|(t, c)| (t.to_owned(), c != 0)))
+            },
+        )
+        .optional()?;
+    let previous = match previous {
+        Some(record) => Some(record.ok_or(Failure::Legacy)?),
+        None => None,
+    };
+    if let Some((stamp, _)) = &previous {
+        if stamp.as_str() > at {
+            if s.fingerprint.is_none() {
+                return Ok(json!({"status":"older_snapshot","as_of":stamp}));
+            }
+            return Err(Failure::Rule(
+                409,
+                "该账户已有更新的持仓记录，请核对截图时间",
+            ));
+        }
+    }
+    let same = previous.as_ref().is_some_and(|(stamp, _)| stamp == at);
+    let was_complete = previous.as_ref().is_some_and(|(_, complete)| *complete);
+    if same {
+        let mut select = db.prepare(
+            "SELECT code,value FROM ledger_positions WHERE market=? AND account=? AND as_of=?",
+        )?;
+        let mut records = select.query([market, account, at])?;
+        let mut known = HashMap::new();
+        while let Some(row) = records.next()? {
+            let code = row
+                .get_ref(0)?
+                .as_str()
+                .ok()
+                .ok_or(Failure::Legacy)?
+                .to_owned();
+            known.insert(code, read_json(row.get_ref(1)?).ok_or(Failure::Legacy)?);
+        }
+        let mut present = HashSet::new();
+        for (code, _, raw) in s.rows {
+            present.insert(code);
+            let record: Value = serde_json::from_str(raw).map_err(|_| Failure::Legacy)?;
+            let conflict = match known.get(code) {
+                Some(prev) => !equal(prev, &record).ok_or(Failure::Legacy)?,
+                None => was_complete && record["qty"].as_f64().ok_or(Failure::Legacy)? != 0.0,
+            };
+            if conflict {
+                return Err(Failure::Rule(409, "相同时间的持仓记录存在差异，请核对"));
+            }
+        }
+        if s.complete {
+            for (code, record) in &known {
+                if !present.contains(code) && record["qty"].as_f64().ok_or(Failure::Legacy)? != 0.0
+                {
+                    return Err(Failure::Rule(409, "同一时刻的完整与局部记录不一致"));
+                }
+            }
+        }
+    }
+    if s.complete {
+        db.execute(
+            "DELETE FROM ledger_positions WHERE market=? AND account=?",
+            [market, account],
+        )?;
+    }
+    {
+        let mut put = db.prepare("INSERT OR REPLACE INTO ledger_positions VALUES(?,?,?,?,?,?)")?;
+        for (code, symbol, raw) in s.rows {
+            put.execute(params![market, account, code, symbol, at, raw])?;
+        }
+    }
+    let complete = s.complete || (same && was_complete);
+    db.execute(
+        "INSERT OR REPLACE INTO ledger_accounts VALUES(?,?,?,?,?)",
+        params![market, account, at, complete, s.source],
+    )?;
+    let result =
+        json!({"status":"ok","account":account,"as_of":at,"complete":complete,"rows":s.rows.len()});
+    if let Some(fp) = s.fingerprint {
+        db.execute(
+            "INSERT INTO ledger_snapshot_receipts VALUES(?,?,?,?)",
+            params![
+                market,
+                account,
+                fp,
+                encode(&result).map_err(Failure::Codec)?
+            ],
+        )?;
+    }
+    Ok(result)
+}
+
+pub struct Execution<F> {
+    pub id: String,
+    pub status: String,
+    pub fields: F,
+}
+
+fn archive<E, F: FnOnce() -> Result<String, E>>(
+    db: &Connection,
+    s: &Snapshot<'_>,
+    items: impl Iterator<Item = Result<Execution<F>, E>>,
+    new_id: &mut impl FnMut() -> Result<String, E>,
+    encode: &impl Fn(&Value) -> Result<String, E>,
+) -> Outcome<Value, E> {
+    let positions = save_positions(db, s, encode)?;
+    if s.fingerprint.is_some() {
+        return Ok(positions);
+    }
+    let mut inserted = 0usize;
+    let mut updated = 0usize;
+    let mut unchanged = 0usize;
+    for item in items {
+        let Execution { id, status, fields } = item.map_err(Failure::Codec)?;
+        let cancelled = status == "CANCELLED";
+        if cancelled {
+            db.execute(
+                "INSERT OR IGNORE INTO ledger_cancelled VALUES(?,?)",
+                [s.account, &id],
+            )?;
+        } else if db
+            .query_row(
+                "SELECT 1 FROM ledger_cancelled WHERE account=? AND broker_id=?",
+                [s.account, &id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some()
+        {
+            unchanged += 1;
+            continue;
+        }
+        let prior = db
+            .query_row(
+                "SELECT value FROM ledger_fills WHERE market='US' AND account=? AND broker_id=?",
+                [s.account, &id],
+                |r| Ok(read_json(r.get_ref(0)?)),
+            )
+            .optional()?;
+        let Some(prior) = prior else {
+            if cancelled {
+                unchanged += 1;
+                continue;
+            }
+            let mut fill: Value = serde_json::from_str(&fields().map_err(Failure::Codec)?)
+                .map_err(|_| Failure::Legacy)?;
+            if !fill.is_object() {
+                return Err(Failure::Legacy);
+            }
+            fill["id"] = new_id().map_err(Failure::Codec)?.into();
+            fill["market"] = "US".into();
+            fill["account"] = s.account.into();
+            fill["broker_id"] = id.into();
+            fill["source"] = s.source.into();
+            fill["broker_status"] = "OK".into();
+            fill["revision"] = 1.into();
+            fill["plan_id"] = Value::Null;
+            fill["plan_snapshot"] = Value::Null;
+            fill["review"] = Value::Null;
+            write(db, &fill, encode)?;
+            if status != "OK" {
+                fill["broker_status"] = status.into();
+                write(db, &fill, encode)?;
+            }
+            inserted += 1;
+            continue;
+        };
+        let prior = prior.ok_or(Failure::Legacy)?;
+        if !cancelled
+            && prior.get("broker_status").ok_or(Failure::Legacy)? == "CHANGED"
+            && status == "OK"
+        {
+            unchanged += 1;
+            continue;
+        }
+        let mut fill = prior.clone();
+        if !fill.is_object() {
+            return Err(Failure::Legacy);
+        }
+        if !cancelled {
+            let fields: Value = serde_json::from_str(&fields().map_err(Failure::Codec)?)
+                .map_err(|_| Failure::Legacy)?;
+            fill.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().ok_or(Failure::Legacy)?.clone());
+        }
+        fill["broker_status"] = status.into();
+        fill["source"] = s.source.into();
+        if equal(&prior, &fill).ok_or(Failure::Legacy)? {
+            unchanged += 1;
+            continue;
+        }
+        match prior.get("plan_id") {
+            Some(Value::String(plan)) if !plan.is_empty() => {
+                match load_snapshot(db, s.market, &prior["plan_id"], &fill) {
+                    Ok(snapshot) => fill["plan_snapshot"] = snapshot,
+                    Err(Failure::Rule(..)) => {
+                        fill["plan_id"] = Value::Null;
+                        fill["plan_snapshot"] = Value::Null;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Some(Value::Null) | Some(Value::String(_)) => (),
+            _ => return Err(Failure::Legacy),
+        }
+        increment(&mut fill)?;
+        write(db, &fill, encode)?;
+        updated += 1;
+    }
+    Ok(
+        json!({"inserted":inserted,"updated":updated,"unchanged":unchanged,"positions":positions,"status":"ok"}),
+    )
+}
+
+pub fn save<E, F: FnOnce() -> Result<String, E>>(
+    path: &Path,
+    s: Snapshot<'_>,
+    timeout: u64,
+    items: impl Iterator<Item = Result<Execution<F>, E>>,
+    mut new_id: impl FnMut() -> Result<String, E>,
+    encode: impl Fn(&Value) -> Result<String, E>,
+) -> rusqlite::Result<Result<RuleResult, E>> {
+    let mut db = crate::open_wal(path)?;
+    db.busy_timeout(Duration::from_millis(timeout))?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    Ok(Ok(match archive(&tx, &s, items, &mut new_id, &encode) {
+        Ok(result) => {
+            tx.commit()?;
+            RuleResult::Saved(result)
+        }
+        Err(Failure::Rule(code, msg)) => RuleResult::Invalid(code, msg),
+        Err(Failure::Legacy) => RuleResult::Legacy,
+        Err(Failure::Sql(e)) => return Err(e),
+        Err(Failure::Codec(e)) => return Ok(Err(e)),
+    }))
+}

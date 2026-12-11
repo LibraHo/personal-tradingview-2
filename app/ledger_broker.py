@@ -56,8 +56,9 @@ def diagnostic(exc):
 
 
 class Sync:
-    def __init__(self, connect_db, broker_factory=None, ingest=None, *, config=None):
+    def __init__(self, connect_db, broker_factory=None, ingest=None, *, config=None, database_path=None):
         self.connect_db = connect_db
+        self.database_path = database_path
         self.config = config or broker_config()
         self.provider = self.config.source_id
         self.broker_factory = broker_factory or self.config.factory
@@ -65,7 +66,7 @@ class Sync:
         self.wake = asyncio.Event()
 
     def ingest_records(self, connect, account, stamp, positions, fills):
-        return ingest_broker(connect, account, stamp, positions, fills, provider=self.provider)
+        return ingest_broker(connect, account, stamp, positions, fills, provider=self.provider, database_path=self.database_path)
 
     @property
     def enabled(self):
@@ -198,8 +199,9 @@ def service(connect_db):
     return _service(connect_db, broker_config())
 
 
-async def run(connect_db):
+async def run(connect_db, database_path=None):
     worker = service(connect_db)
+    worker.database_path = database_path
     if not worker.enabled:
         return
     worker.wake = asyncio.Event()
