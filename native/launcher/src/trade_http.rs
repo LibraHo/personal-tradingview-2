@@ -100,6 +100,8 @@ pub struct Trade {
     peer: HeaderName,
     public_origin: String,
     credential_root: PathBuf,
+    index: PathBuf,
+    js_mime: String,
     sessions: SharedSessions,
     auth_gate: tokio::sync::Mutex<()>,
 }
@@ -111,6 +113,10 @@ impl Trade {
             peer_header: String,
             public_origin: String,
             credential_root: PathBuf,
+            #[serde(default)]
+            index: PathBuf,
+            #[serde(default)]
+            js_mime: String,
         }
         let config: Config = serde_json::from_slice(&fs::read(socket.with_extension("json"))?)?;
         let peer =
@@ -123,6 +129,8 @@ impl Trade {
             auth_gate: tokio::sync::Mutex::new(()),
             public_origin: config.public_origin,
             credential_root: config.credential_root,
+            index: config.index,
+            js_mime: config.js_mime,
         })
     }
 
@@ -191,6 +199,15 @@ impl Trade {
                 return Ok(Admission::Logout(owner));
             }
         }
+        if path.starts_with("/assets/") {
+            if let Some(mut res) =
+                crate::static_files::asset(&self.index, path, method, headers, &self.js_mime)
+            {
+                secure_headers(&mut res);
+                return Ok(Admission::Reply(res));
+            }
+            return Ok(Admission::Allowed);
+        }
         if method != Method::GET {
             return Ok(Admission::Allowed);
         }
@@ -220,6 +237,14 @@ impl Trade {
                     "application/json",
                     serde_json::to_vec(&data)?,
                 )
+            }
+            p if !p.starts_with("/api/") && p != "/assets" => {
+                let Some(res) =
+                    crate::static_files::serve(&self.index, method, headers, false, &self.js_mime)
+                else {
+                    return Ok(Admission::Allowed);
+                };
+                res
             }
             _ => return Ok(Admission::Allowed),
         };

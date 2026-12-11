@@ -5,7 +5,7 @@ use serde_json::value::RawValue;
 
 // CPython's compact JSON encoder uses shortest round-trip digits and switches
 // to signed scientific notation below 1e-4 and at 1e16.
-fn float(value: f64) -> Option<String> {
+pub(crate) fn float(value: f64) -> Option<String> {
     if !value.is_finite() {
         return None;
     }

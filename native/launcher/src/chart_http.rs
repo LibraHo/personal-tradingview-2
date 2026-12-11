@@ -64,6 +64,8 @@ struct Config {
     public_origin: String,
     peer_header: String,
     #[serde(default)]
+    js_mime: String,
+    #[serde(default)]
     watch_sources: crate::watchlists::Sources,
 }
 
@@ -208,6 +210,40 @@ impl Chart {
     ) -> Result<Response<Body>, Infallible> {
         let mut req = req.map(BodyExt::boxed_unsync);
         let path = req.uri().path();
+        if path.starts_with("/assets/")
+            && matches!(*req.method(), Method::GET | Method::HEAD)
+            && !req.headers().contains_key(UPGRADE)
+        {
+            match self.access(&req) {
+                Some(Access::Allow) => {
+                    let chart = self.clone();
+                    let path = path.to_owned();
+                    let method = req.method().clone();
+                    let headers = req.headers().clone();
+                    if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
+                        crate::static_files::asset(
+                            &chart.config.index,
+                            &path,
+                            &method,
+                            &headers,
+                            &chart.config.js_mime,
+                        )
+                    })
+                    .await
+                    {
+                        return Ok(res);
+                    }
+                }
+                Some(Access::Denied(code, detail)) => {
+                    return Ok(response(
+                        StatusCode::from_u16(code).unwrap(),
+                        "application/json",
+                        serde_json::json!({"detail":detail}).to_string(),
+                    ))
+                }
+                _ => {}
+            }
+        }
         let setting = path
             .strip_prefix("/api/settings/")
             .and_then(|key| Some((key.to_owned(), nas_market_settings::key_kind(key)?)));
@@ -491,6 +527,7 @@ mod tests {
             lan_origin: "https://example.test".into(),
             public_origin: String::new(),
             peer_header: "x-private-fixture".into(),
+            js_mime: "text/javascript".into(),
             watch_sources: [(
                 "US".into(),
                 [Some("disabled".into()), Some("disabled".into())],
@@ -531,6 +568,8 @@ mod tests {
             "<html lang='zh'>\r\n</html>",
         )
         .unwrap();
+        fs::create_dir(root.path().join("assets")).unwrap();
+        fs::write(root.path().join("assets/fixture.js"), "test").unwrap();
         let database = root.path().join("market.db");
         let db = rusqlite::Connection::open(&database).unwrap();
         db.execute(
@@ -540,6 +579,8 @@ mod tests {
         .unwrap();
         let (mut client, _stop, _) = fixture(root.path()).await;
         for (path, user, status, cache, content) in [
+            ("/assets/fixture.js", "", 401, "", r#"{"detail":"登录后访问"}"#),
+            ("/assets/fixture.js", "operator", 200, "", "test"),
             ("/chart?q=1", "", 401, "", r#"{"detail":"登录后访问"}"#),
             ("/trade", "operator", 200, "no-store, max-age=0", "<html data-market-entry=\"public\" data-lan-origin=\"https://example.test\" data-public-origin=\"\" lang='zh'>\n</html>"),
             ("/api/scanner/watchlists?market=US", "operator", 200, "", r#"{"groups":[],"names":{}}"#),

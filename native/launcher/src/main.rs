@@ -9,6 +9,7 @@ mod public_settings;
 mod scanner;
 mod scanner_jobs;
 mod scanner_tokens;
+mod static_files;
 mod trade_http;
 mod watchlists;
 use std::process::{Child, Command, ExitCode};

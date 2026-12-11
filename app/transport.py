@@ -110,9 +110,11 @@ async def serve(role, host, port):
         header = 'x-nas-market-peer-' + secrets.token_hex(16)
         from .entry_urls import https_origin
         config = {'peer_header':header,'public_origin':https_origin('PUBLIC_TRADING_URL')}
+        import mimetypes
+        config['js_mime'] = mimetypes.guess_type('asset.js')[0]
         if secure:
             from .trade_api import ROOT
-            config['credential_root'] = str(ROOT.resolve())
+            config.update(credential_root=str(ROOT.resolve()), index=str(Path(__file__).resolve().parent / 'static' / 'index.html'))
         else:
             from .main import DB, STATIC, market_data
             config.update(index=str(STATIC.resolve() / 'index.html'),database=str(Path(DB).resolve()),

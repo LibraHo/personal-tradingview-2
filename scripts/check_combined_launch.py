@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import re
 from http.client import HTTPSConnection
 import os
 from pathlib import Path
@@ -43,6 +44,74 @@ async def compare_streams(tls, cookie):
         assert json.loads(await asyncio.wait_for(gateway.recv(),5)) == status
 
 
+async def check_static_assets(http, chart, trade):
+    """Compare installed browser bytes and file headers with the original ASGI handlers."""
+    from starlette.responses import FileResponse
+    from starlette.staticfiles import StaticFiles
+    # The same check runs from the repository and from the installed container.
+    directory = Path.cwd() / 'app' / 'static'
+    assets = StaticFiles(directory=directory / 'assets')
+    selected = ('content-type', 'content-length', 'accept-ranges', 'content-range', 'last-modified', 'etag')
+    count = 0
+
+    async def compare(file, method='GET', headers=None):
+        nonlocal count
+        headers = headers or {}
+        asset = file.parent.name == 'assets'
+        scope = {'type':'http', 'method':method, 'path':'/' + file.name, 'root_path':'',
+                 'headers':[(k.lower().encode(), v.encode()) for k, v in headers.items()]}
+        events = []
+        async def send(event):
+            events.append(event)
+        handler = await assets.get_response(file.name, scope) if asset else FileResponse(file)
+        await handler(scope, None, send)
+        expected = {k.decode():v.decode() for k,v in events[0]['headers']}
+        body = b''.join(e.get('body', b'') for e in events[1:])
+        url = '/assets/' + file.name if asset else '/trade'
+        for base in ((chart, trade) if asset else (trade,)):
+            try:
+                result = http.open(Request(base+url, method=method, headers=headers), timeout=5)
+            except HTTPError as error:
+                result = error
+            with result:
+                normalized = {k:result.headers.get(k) for k in selected}
+                original = {k:expected.get(k) for k in selected}
+                actual = result.read()
+                if (kind := original.get('content-range')) and kind.startswith('multipart/'):
+                    assert re.fullmatch('multipart/byteranges; boundary=[0-9a-f]{26}', normalized['content-range'])
+                    other = normalized['content-range'].split('=')[1]
+                    actual = actual.replace(other.encode(), kind.split('=')[1].encode())
+                    normalized['content-range'] = kind
+                    # Starlette 0.46 advertises one byte less than it sends for multipart.
+                    # Require the complete original payload and a correct HTTP/1 content length.
+                    assert abs(int(original['content-length']) - len(body)) <= 1
+                    original['content-length'] = str(len(body))
+                assert result.status == events[0]['status'], (url,method,headers,result.status)
+                assert original == normalized, (url,method,headers,original,normalized)
+                assert actual == (b'' if method=='HEAD' else body), (url,method,headers)
+                count += 1
+        return expected
+
+    for file in sorted((directory / 'assets').iterdir()):
+        if file.is_file():
+            await compare(file)
+            await compare(file,'HEAD')
+    file = next((directory / 'assets').glob('*.wasm'))
+    baseline = await compare(file)
+    for extra in [{'If-None-Match':'W/' + baseline['etag']},
+                  {'If-Modified-Since':baseline['last-modified']}, {'Range':'bytes=2-37'},
+                  {'Range':'bytes=4-'}, {'Range':'bytes=-8'}, {'Range':'bytes=0-1,5-8'},
+                  {'Range':'bytes=6-8,1-6'}, {'Range':'bad'}, {'Range':'items=1-4'},
+                  {'Range':'bytes=-'}, {'Range':'bytes=6-2'}, {'Range':'bytes=999999999999-'},
+                  {'Range':'bytes=9-12','If-Range':baseline['etag']},
+                  {'Range':'bytes=9-12','If-Range':'"old"'}]:
+        await compare(file, headers=extra)
+    await compare(file,'HEAD',{'Range':'bytes=0-4'})
+    await compare(directory/'index.html')
+    await compare(directory/'index.html',headers={'If-None-Match':baseline['etag']})
+    print(f'{count} browser file responses matched the installed ASGI contract')
+
+
 def check(launcher, kind, *, force_protocol=True):
     with tempfile.TemporaryDirectory() as storage:
         root = Path(storage)
@@ -75,6 +144,8 @@ def check(launcher, kind, *, force_protocol=True):
                     except (URLError,TimeoutError):
                         if time.monotonic() >= deadline: raise
                         time.sleep(.1)
+                if kind == 'pkcs8':
+                    asyncio.run(check_static_assets(http, chart, trade))
                 # Compare direct TLS responses with the private worker's security headers.
                 conn = HTTPSConnection('127.0.0.1',8443,context=tls,timeout=3)
                 try:
