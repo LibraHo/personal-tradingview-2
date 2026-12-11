@@ -30,7 +30,7 @@ import{trendExtension,drawingTimeCoordinate}from'./TrendExtensions';
 import{drawingTimeAtX,moveTrendEndpoint,hitTestTrendEndpoint,type TimeSample}from'./trendGeometry';
 import type{PointerEvent as ReactPointerEvent}from'react';
 import{backfillHistory,marketDateWindow}from'./historyTools';
-import{type SeriesMarker,createChart,LineSeries,CrosshairMode,TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
+import{type SeriesMarker,createChart,CrosshairMode,TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
 import './analysis-tool.css';
 import{Activity,BookOpen,Sparkles,Plus,Settings2,Trash2,Save,LayoutGrid,Wifi,WifiOff,RotateCw,Star}from'lucide-react';
 import {inputIssue} from './indicatorInputs';
@@ -584,7 +584,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     continue;
    }
    if(ind.name==='SIXPULSE'){
-    const s=chart.addSeries(LineSeries,{lineVisible:false,crosshairMarkerVisible:false,lastValueVisible:false,priceLineVisible:false,autoscaleInfoProvider:()=>({priceRange:{minValue:-.7,maxValue:8}}),priceFormat:{type:'custom',minMove:1,formatter:()=>''}},target);
+    const s=addIndicatorPlot(chart,chartEngine,false,{lineVisible:false,crosshairMarkerVisible:false,lastValueVisible:false,priceLineVisible:false,autoscaleInfoProvider:()=>({priceRange:{minValue:-.7,maxValue:8}}),priceFormat:{type:'custom',minMove:1,formatter:()=>''}},target);
     s.setData(filtered.map(b=>({time:toTime(b.time),value:3.5})));s.priceScale().applyOptions({autoScale:true,scaleMargins:{top:.04,bottom:.04}});
     const primitive=sixPulsePanel(filtered,values,ind.colors);s.attachPrimitive(primitive);sixPrimitives.push({series:s,primitive});series.push(s);continue;
    }

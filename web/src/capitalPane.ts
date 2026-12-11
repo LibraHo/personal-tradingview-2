@@ -1,4 +1,4 @@
-import {addIndicatorLine,applyIndicatorLineOptions} from './indicatorLine';
+import {addIndicatorLine} from './indicatorLine';
 import {type IChartApi,type ISeriesApi,type UTCTimestamp} from 'lightweight-charts';
 import type {Bar,Indicator} from './indicators';
 import type {CapitalResult} from './useCapitalIndicators';
@@ -78,7 +78,7 @@ export function createCapitalPane(chart:IChartApi,module:WebAssembly.Module,indi
    const lastValueVisible=reference?visible:visible&&visibleIndex++===0;
    const pointMarkersVisible=!reference&&(['1d','1w','1mo'].includes(period)||(!symbol.startsWith('US.')&&period==='240m'));
    const style=JSON.stringify({visible,color,lastValueVisible,pointMarkersVisible});
-   if(style!==plot.style){applyIndicatorLineOptions(plot.series,{visible,color,lastValueVisible,pointMarkersVisible,pointMarkersRadius:3});plot.style=style}
+   if(style!==plot.style){plot.series.applyOptions({visible,color,lastValueVisible,pointMarkersVisible,pointMarkersRadius:3});plot.style=style}
    const row=reference&&visible?bars.map(()=>currentPrice!):visible?values[label]:undefined;
    const next=bars.map((bar,i):Point=>row?.[i]==null?{time:bar.time as UTCTimestamp}:{time:bar.time as UTCTimestamp,value:row[i]!});
    if(!samePoints(plot.points,next)){plot.series.setData(next);plot.points=next}

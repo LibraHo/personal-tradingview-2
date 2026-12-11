@@ -1,7 +1,7 @@
 import {chartSignalMarkers} from './chartSignalMarkers';
 import {addMainCandles} from './mainCandleSeries';
 import {addIndicatorPlot} from './indicatorPlot';
-import {LineSeries,LineStyle,type IChartApi,type ISeriesApi,type SeriesMarker,type Time,type UTCTimestamp} from 'lightweight-charts';
+import {LineStyle,type IChartApi,type ISeriesApi,type SeriesMarker,type Time,type UTCTimestamp} from 'lightweight-charts';
 import {tdxCatalog} from './tdxIndicators';
 import type {Bar,Indicator} from './indicators';
 
@@ -45,7 +45,7 @@ export function drawTdx(chart:IChartApi,engine:WebAssembly.Module,bars:Bar[],ind
  if(pane===0)markers.push(...localMarkers);
  else if(localMarkers.length){
   // Signals belong to this indicator pane, never to the main price candle.
-  const anchor=chart.addSeries(LineSeries,{visible:true,lineVisible:false,pointMarkersVisible:false,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false},pane);
+  const anchor=addIndicatorPlot(chart,engine,false,{visible:true,lineVisible:false,pointMarkersVisible:false,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false},pane);
   const reference=values['趋势']||values[Object.keys(item.plots)[0]];
   const fallback=ind.name==='CHIEF_RESONANCE_PANE'?0:24;
   anchor.setData(bars.map((b,i)=>({time:b.time as UTCTimestamp,value:reference?.[i]??fallback})));

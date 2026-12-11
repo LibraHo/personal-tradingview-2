@@ -3,8 +3,10 @@ type Engine={
  signal_labels(count:number):number;
  select_signal_labels(width:number,focus:number):number;
  line_points(count:number):number;
- line_path(spacing:number,rx:number,ry:number,stepped:boolean,dash:number):number;
+ line_path(spacing:number,rx:number,ry:number,lineType:number,dash:number,from:number,to:number,radius:number):number;
  line_command_count():number;
+ line_point_distance(x:number,y:number,from:number,to:number,radius:number,singleWidth:number,singleRadius:number):number;
+ line_stroke_distance(x:number,y:number,from:number,to:number,type:number,radius:number):number;
 };
 
 // Synchronous Canvas draws share scratch memory, including across indicators.

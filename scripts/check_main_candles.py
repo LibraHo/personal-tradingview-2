@@ -1,4 +1,5 @@
 """Run the V1/Rust pixel and coordinate comparison in headless Chrome."""
+import argparse
 import asyncio
 from contextlib import contextmanager, ExitStack
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.request import urlopen
@@ -61,15 +63,28 @@ async def outcome(debugger):
         raise TimeoutError('No result from chart comparison page')
 
 
-def main():
-    chrome = shutil.which('chromium') or shutil.which('google-chrome')
-    if not chrome:
-        raise RuntimeError('Chromium or Google Chrome is required')
+@contextmanager
+def serve(bundle, port):
+    if bundle == 'development':
+        with process(['node_modules/.bin/vite', '--host', '127.0.0.1', '--port', str(port), '--strictPort']) as child:
+            yield child
+        return
+    with tempfile.TemporaryDirectory() as dist:
+        # Build the same test entry with the production dependency exports.
+        build = """import { build } from 'vite';
+        await build({logLevel:'warn',build:{target:'esnext',emptyOutDir:true,outDir:process.argv[1],
+                     rollupOptions:{input:'tests/main-candle-parity.html'}}});"""
+        subprocess.run(['node', '--input-type=module', '-e', build, dist], cwd=WEB, check=True)
+        with process([sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1', '--directory', dist]) as child:
+            yield child
+
+
+def check_bundle(chrome, bundle):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
     url = f'http://127.0.0.1:{port}/tests/main-candle-parity.html'
-    with process(['node_modules/.bin/vite', '--host', '127.0.0.1', '--port', str(port), '--strictPort']) as vite:
+    with serve(bundle, port) as vite:
         wait_until(lambda: urlopen(url, timeout=1).close(), vite)
         for ratio in [1, 2]:
             with ExitStack() as stack:
@@ -85,7 +100,18 @@ def main():
                     with urlopen(f'http://127.0.0.1:{dev_port}/json/list', timeout=2) as res:
                         return next(page['webSocketDebuggerUrl'] for page in json.load(res) if page['url'] == url)
                 count = asyncio.run(outcome(wait_until(debugger, child)))
-                print(f'DPR {ratio}: {count} matched chart scenarios')
+                print(f'{bundle} DPR {ratio}: {count} matched chart scenarios')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bundle', choices=('development', 'production', 'both'), default='both')
+    bundle = parser.parse_args().bundle
+    chrome = shutil.which('chromium') or shutil.which('google-chrome')
+    if not chrome:
+        raise RuntimeError('Chromium or Google Chrome is required')
+    for mode in (('development', 'production') if bundle == 'both' else (bundle,)):
+        check_bundle(chrome, mode)
 
 
 if __name__ == '__main__':

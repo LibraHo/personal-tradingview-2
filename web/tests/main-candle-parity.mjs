@@ -1,7 +1,7 @@
 import {createChart,CandlestickSeries,HistogramSeries,LineSeries} from 'lightweight-charts';
 import {chartSignalMarkers as v1Signals} from './fixtures/v1SignalMarkers';
 import {chartSignalMarkers} from '../src/chartSignalMarkers';
-import {applyIndicatorLineOptions} from '../src/indicatorLine';
+import {plotGeometry} from '../src/plotGeometry';
 import {addIndicatorPlot} from '../src/indicatorPlot';
 import {addMainCandles,configurePriceProjection} from '../src/mainCandleSeries';
 import {bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
@@ -161,17 +161,49 @@ export async function compareCharts() {
       for(const pane of [0,1]){
         const settings={color:'#8170a6',priceLineVisible:false,lastValueVisible:true,lineWidth:2};
         const plots=[charts[0].addSeries(LineSeries,settings,pane),addIndicatorPlot(charts[1],module,false,settings,pane)];
-        if(plots[1].options().lineVisible)throw Error('line path did not reach Rust');
+        if(!plots[1].options().lineVisible)throw Error('incorrect line visibility');
         const values=rows.map((r,i)=>i%9===1?{time:r.time}:{time:r.time,value:r.close+Math.sin(i),color:i%11<3?'#0071ba':undefined});
         plots.forEach(p=>p.setData(values));
-        for(const [lineType,lineStyle] of [[0,0],[0,2],[1,1],[1,4]]){
+        for(const [lineType,lineStyle] of [[0,0],[0,2],[1,1],[1,4],[2,0],[2,2]]){
           plots.forEach(p=>p.applyOptions({lineType,lineStyle}));
           await check(step+' colored line '+[pane,lineType,lineStyle],rows[37]);
         }
         for(const settings of [{pointMarkersVisible:true,pointMarkersRadius:3,color:'#ee8d32'},
           {visible:false},{visible:true},{lineVisible:false},{lineVisible:true,pointMarkersVisible:false,lineWidth:3}]){
-          plots[0].applyOptions(settings);applyIndicatorLineOptions(plots[1],settings);
+          plots[0].applyOptions(settings);plots[1].applyOptions(settings);
           await check(step+' capital style '+JSON.stringify(settings),rows[37]);
+        }
+        const memory=plotGeometry(module);
+        memory.line_points(0);memory.line_path(1,1,1,-1,0,0,0,0);
+        plots.forEach(p=>p.applyOptions({lineType:0,lineVisible:false,pointMarkersVisible:true,pointMarkersRadius:2}));
+        await check(step+' SAR point raster '+pane,rows[37]);
+        if(memory.line_command_count()===0)throw Error('stock renderer used for SAR markers');
+        if(pane===1){
+          const hits=[null,null];
+          const callbacks=plots.map((p,i)=>event=>{hits[i]=[event.hoveredInfo?.type,event.hoveredInfo?.sourceKind,
+            event.hoveredInfo?.paneIndex,event.hoveredSeries===p,event.hoveredInfo?.series===p]});
+          charts.forEach((c,i)=>c.subscribeCrosshairMove(callbacks[i]));
+          const hover=(i,x,y,type)=>{
+            const canvas=charts[i].panes()[pane].getHTMLElement().querySelectorAll('canvas')[1],box=canvas.getBoundingClientRect();
+            canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,view:window,clientX:box.left+x,clientY:box.top+y}));
+          };
+          const rivalStyle={color:'#3c81ac',lineWidth:1,lastValueVisible:false,priceLineVisible:false};
+          const rivals=[charts[0].addSeries(LineSeries,rivalStyle,pane),addIndicatorPlot(charts[1],module,false,rivalStyle,pane)];
+          rivals.forEach(r=>r.setData([32,38].map(k=>({time:values[k].time,value:values[35].value}))));
+          try{
+            for(const lineType of [0,1,2]){
+              plots.forEach(p=>p.applyOptions({lineType,lineVisible:lineType!==0}));
+              await check(step+' marker hit style '+lineType,rows[37]);
+              for(const [dx,dy] of [[0,0],[2,2],[4,-1],[6,0],[0,9],[7,4],[-5,1],[-12,8],[18,-24]]){
+                charts.forEach((c,i)=>{
+                  const x=c.timeScale().timeToCoordinate(values[35].time)+dx,y=plots[i].priceToCoordinate(values[35].value)+dy;
+                  hover(i,x,y,'mouseenter');hover(i,x,y,'mousemove');
+                });
+                if(JSON.stringify(hits[0])!==JSON.stringify(hits[1]))throw Error('line hit differs '+JSON.stringify({lineType,dx,dy,hits}));
+                if(dx===0&&dy===0&&hits[1]?.[0]!=='series-point')throw Error('expected point event '+JSON.stringify(hits));
+              }
+            }
+          }finally{charts.forEach((c,i)=>{hover(i,0,0,'mouseleave');c.unsubscribeCrosshairMove(callbacks[i]);c.clearCrosshairPosition();c.removeSeries(rivals[i])})}
         }
         charts.forEach((c,i)=>c.setCrosshairPosition(values[35].value,values[35].time,plots[i]));
         await check(step+' line crosshair '+pane,rows[37]);
