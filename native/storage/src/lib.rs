@@ -88,3 +88,4 @@ pub fn with_job_connection<T>(
 pub mod strategies;
 
 pub mod reports;
+pub mod trade_log;

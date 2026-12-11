@@ -21,6 +21,7 @@ mod settings;
 mod strategy;
 mod strategy_store;
 mod symbol_search;
+mod trade_log;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -268,6 +269,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(analysis_strokes::stroke_anchors, module)?)?;
     module.add_class::<analysis_archive::ReportArchive>()?;
     module.add_class::<analysis_jobs::AnalysisRegistry>()?;
+    module.add_class::<trade_log::TradeLog>()?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
     module.add_class::<job_store::ScanJobSession>()?;

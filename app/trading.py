@@ -18,6 +18,12 @@ from .option_tools import OptionToolsMixin
 from .protection import ProtectionMixin, stop_config, stop_prices
 
 
+try:
+    from nasmarket_scan_native import TradeLog as _native_trade_log
+except ImportError:
+    _native_trade_log = None
+
+
 ACTIVE = {'UNSUBMITTED', 'WAITING_SUBMIT', 'SUBMITTING', 'SUBMITTED', 'FILLED_PART',
           'CANCELLING_PART', 'CANCELLING_ALL', 'DISABLED'}
 TYPES = {'NORMAL', 'MARKET', 'STOP', 'STOP_LIMIT', 'TRAILING_STOP', 'TRAILING_STOP_LIMIT'}
@@ -369,7 +375,23 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
         self.previews[token] = item
         return {k: v for k, v in item.items() if k not in {'owner', 'original'}}
 
+    def _log_reader(self):
+        if _native_trade_log is None or 'db' in vars(self) or type(self).db is not TradeEngine.db:
+            return None
+        if not self.path or self.path.startswith('file:') or not Path(self.path).is_file():
+            return None
+        if (str, sqlite3.PrepareProtocol) in sqlite3.adapters:
+            return None
+        from .native_cache import database_error
+        try:
+            return _native_trade_log(self.path, database_error)
+        except (ImportError, OSError):
+            return None
+
     def operation(self, op_id):
+        reader = self._log_reader() if type(op_id) is str else None
+        if reader is not None:
+            return reader.operation(op_id)
         with self.db() as db:
             row = db.execute('SELECT * FROM operations WHERE id=?', (op_id,)).fetchone()
         if not row:
@@ -379,6 +401,10 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin):
 
     def journal(self, acc, env):
         self.account(acc, env)
+        default_operation = type(self).operation is TradeEngine.operation and 'operation' not in vars(self)
+        reader = self._log_reader() if type(env) is str and default_operation else None
+        if reader is not None:
+            return reader.journal(str(acc), env)
         with self.db() as db:
             rows = db.execute("SELECT id FROM operations ORDER BY (state IN ('UNKNOWN','SENDING')) DESC, created DESC LIMIT 100").fetchall()
         return [r for x in rows if (r := self.operation(x['id']))['payload']['acc_id'] == str(acc)
