@@ -2,7 +2,9 @@ import type {IChartApi} from 'lightweight-charts';
 
 import type {ExtremeGeometry} from './VisibleExtremes';
 
-type Geometry = ExtremeGeometry & {
+import type {DrawingGeometry} from './trendGeometry';
+
+type Geometry = ExtremeGeometry & DrawingGeometry & {
  drag_start(x:number,y:number):void;
  drag_offset(x:number,y:number,spacing:number,offset:number):number;
  drag_end():void;

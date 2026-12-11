@@ -1,7 +1,8 @@
 import type {ISeriesPrimitive,SeriesAttachedParameter,Time} from 'lightweight-charts';
+import type {DrawingGeometry} from './trendGeometry';
 import {drawingStyle,measureLabel,type MeasureDrawing} from './drawingTools';
 
-export function measureLine(initial:MeasureDrawing,selected:boolean,timeToX:(time:number)=>number|null,times:number[],formatTime:(time:number)=>string){
+export function measureLine(geometry:DrawingGeometry,initial:MeasureDrawing,selected:boolean,timeToX:(time:number)=>number|null,times:number[],formatTime:(time:number)=>string){
  let attached:SeriesAttachedParameter<Time>|null=null;
  let line=initial,label=measureLabel(line,times,formatTime);
  const style=drawingStyle(line,'measure');
@@ -14,7 +15,7 @@ export function measureLine(initial:MeasureDrawing,selected:boolean,timeToX:(tim
    const x1=timeToX(a.time),x2=timeToX(b.time),y1=series.priceToCoordinate(a.price),y2=series.priceToCoordinate(b.price);
    if(x1===null||x2===null||y1===null||y2===null)return;
    target.useMediaCoordinateSpace(({context:ctx,mediaSize:{width,height}})=>{
-    if(Math.max(x1,x2)<0||Math.min(x1,x2)>width||Math.max(y1,y2)<0||Math.min(y1,y2)>height)return;
+    if(!geometry.measure_visible(x1,y1,x2,y2,width,height))return;
     ctx.save();
     ctx.strokeStyle=style.color;
     ctx.lineWidth=style.lineWidth+(selected?1:0);
@@ -27,15 +28,13 @@ export function measureLine(initial:MeasureDrawing,selected:boolean,timeToX:(tim
     }
     ctx.stroke();
     ctx.font='12px system-ui, sans-serif';
-    let rows=[label];
-    if(horizontal&&ctx.measureText(label).width+12>width){
-     const [count,dates]=label.split(' · ');
-     rows=ctx.measureText(dates).width+12<=width?[count,dates]:[count,...dates.split(' → ')];
-    }
-    const w=Math.min(width,Math.max(...rows.map(row=>ctx.measureText(row).width))+12);
-    const h=rows.length*16+4;
-    const x=Math.max(0,Math.min(width-w,horizontal?(x1+x2-w)/2:x1+8));
-    const y=Math.max(0,Math.min(height-h,horizontal?y1-h-4:(y1+y2-h)/2));
+    const fullWidth=ctx.measureText(label).width;
+    const [count,dates]=horizontal?label.split(' · '):[label,''];
+    const rowCount=geometry.measure_rows(horizontal,width,fullWidth,horizontal?ctx.measureText(dates).width:0);
+    const rows=rowCount===1?[label]:rowCount===2?[count,dates]:[count,...dates.split(' → ')];
+    const textWidth=rows.length===1?fullWidth:Math.max(...rows.map(row=>ctx.measureText(row).width));
+    const box=geometry.measure_box(horizontal,x1,y1,x2,y2,width,height,textWidth,rows.length);
+    const [x,y,w,h]=new Float64Array(geometry.memory.buffer,box,4);
     const {background,textColor}=chart.options().layout;
     ctx.fillStyle='color' in background?background.color:background.topColor;
     ctx.fillRect(x,y,w,h);ctx.fillStyle=textColor;ctx.textBaseline='middle';

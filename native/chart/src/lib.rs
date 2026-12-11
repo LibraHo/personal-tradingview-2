@@ -182,3 +182,5 @@ mod viewport;
 mod session;
 
 mod extremes;
+
+mod drawing;

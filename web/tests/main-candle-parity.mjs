@@ -5,6 +5,12 @@ import {sessionBackground as v1Background} from './fixtures/v1SessionBackground'
 import {visibleExtremeLabels as v1Extremes} from './fixtures/v1VisibleExtremes';
 import {visibleExtremeLabels} from '../src/VisibleExtremes';
 import {createSessionBackground} from '../src/SessionBackground';
+import {measureLine as v1Measure} from './fixtures/v1MeasureLine';
+import {measureLine} from '../src/MeasureLine';
+import {hitTestDrawing as v1Hit} from './fixtures/v1HitTestDrawing';
+import {hitTestDrawing} from '../src/drawingTools';
+import * as referenceTrends from './fixtures/v1TrendExtensions';
+import {trendExtension,drawingTimeCoordinate} from '../src/TrendExtensions';
 import {loadEngine} from '../src/rustCandleChart';
 
 export async function compareCharts() {
@@ -80,6 +86,46 @@ export async function compareCharts() {
       const labels=[v1Extremes(rows),visibleExtremeLabels(rows,geometry)];
       series.forEach((s,i)=>s.attachPrimitive(labels[i]));
       await check(step+' clipped session underlay',rows[37]);
+      const projected=[
+        t=>referenceTrends.drawingTimeCoordinate(charts[0],t,times,step),
+        t=>drawingTimeCoordinate(geometry,charts[1],t,times,step)
+      ];
+      for(const date of [rows[0].time-step*1.25,rows[37].time+step*.5,blank.time+step*2.5]){
+        if(projected[0](date)!==projected[1](date))throw Error('drawing timeline mismatch at '+date);
+      }
+      const trend={id:'selected',extend:'both',points:[
+        {time:rows[46].time+step*.5,price:rows[46].close},{time:rows[25].time,price:rows[25].close}
+      ]};
+      const rays=[referenceTrends.trendExtension(trend,true,projected[0]),trendExtension(geometry,trend,true,projected[1])];
+      series.forEach((s,i)=>s.attachPrimitive(rays[i]));
+      for(const extend of ['none','left','right','both']){
+        rays.forEach(r=>r.updateDrawing({...trend,extend}));
+        await check(step+' selected trend '+extend,rows[37]);
+      }
+      for(const axis of ['horizontal','vertical']){
+        const line={id:'measure',axis,points:[{time:rows[28].time,price:rows[28].close},
+          {time:rows[axis==='horizontal'?42:28].time,price:rows[axis==='horizontal'?28:42].close}]};
+        for(const format of [t=>String(t),t=>new Date(t*1000).toISOString().repeat(2),t=>new Date(t*1000).toISOString().repeat(5)]){
+          const measures=[v1Measure(line,true,projected[0],times,format),measureLine(geometry,line,true,projected[1],times,format)];
+          series.forEach((s,i)=>s.attachPrimitive(measures[i]));
+          await check(step+' measure '+axis+' date width '+format(line.points[0].time).length,rows[37]);
+          measures.forEach(m=>m.update([...line.points].reverse()));
+          await check(step+' reversed measure '+axis,rows[37]);
+          series.forEach((s,i)=>s.detachPrimitive(measures[i]));
+        }
+      }
+      const horiz=[{id:'support',price:rows[40].close},{id:'overlap',price:rows[40].close}];
+      const fib=[{id:'fib',points:trend.points}];
+      const measure=[{id:'ruler',axis:'horizontal',points:[trend.points[0],{...trend.points[1],price:trend.points[0].price}]}];
+      for(const extend of ['none','left','right','both']){
+        const trends=[{...trend,extend}];
+        for(let x=-10;x<charts[0].timeScale().width()+10;x+=9)for(let y=0;y<320;y+=7){
+          const pt={x,y};
+          const a=v1Hit(pt,horiz,trends,fib,p=>series[0].priceToCoordinate(p),projected[0],measure);
+          const b=hitTestDrawing(geometry,pt,horiz,trends,fib,p=>series[1].priceToCoordinate(p),projected[1],measure);
+          if(a?.id!==b?.id||a?.kind!==b?.kind)throw Error('drawing selection differs at '+[x,y,extend,a?.id,b?.id]);
+        }
+      }
       const before=charts[0].timeScale().getVisibleLogicalRange();
       for(const chart of charts) {
         const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
@@ -183,7 +229,7 @@ export async function compareCharts() {
         if(enabled && (pinchCount!==count+3 || after.to-after.from>=initial.to-initial.from))throw Error('missing Rust pinch zoom');
         if(!enabled && (pinchCount!==count || Math.abs(initial.to-after.to)>1e-8))throw Error('disabled pinch zoomed');
       }
-      series.forEach((s,i)=>{s.detachPrimitive(labels[i]);s.detachPrimitive(underlays[i])});
+      series.forEach((s,i)=>{s.detachPrimitive(rays[i]);s.detachPrimitive(labels[i]);s.detachPrimitive(underlays[i])});
       charts.forEach(c=>c.applyOptions({handleScale:{pinch:true}}));
       const countBeforeInterrupt=pinchCount;
       for(const chart of charts){

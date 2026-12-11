@@ -432,7 +432,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   return isLongPeriod(tile.period)||(!isUS&&tile.period==='240m')?text.slice(0,10):text;
  };
  const drawingStep=tile.symbol.startsWith('US.')||tile.period!=='240m'?({'1m':60,'5m':300,'15m':900,'30m':1800,'60m':3600,'120m':7200,'240m':14400,'1d':86400,'1w':604800,'1mo':2592000} as Record<Period,number>)[tile.period]:86400;
- const timeToDrawingX=(time:number)=>chartRef.current?drawingTimeCoordinate(chartRef.current,time,gridTimes,drawingStep):null;
+ const timeToDrawingX=(time:number)=>chartRef.current?drawingTimeCoordinate(geometry,chartRef.current,time,gridTimes,drawingStep):null;
  const pythonIndicators=useMemo(()=>activeIndicators.filter(ind=>ind.name==='PYTHON'),[activeIndicators]);
  const latestPythonBar=filtered.at(-1);
  const pythonFingerprint=latestPythonBar?`${filtered.length}:${latestPythonBar.time}:${latestPythonBar.high}:${latestPythonBar.low}:${latestPythonBar.close}:${latestPythonBar.volume}`:'';
@@ -536,7 +536,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   for(const [id,controller] of capitalControllers.current)if(!capitalIds.has(id)){controller.destroy();capitalControllers.current.delete(id)}
   if(!drawingsHidden){
    for(const item of drawings){const style=drawingStyle(item,'horizontal');if(!style.visible)continue;const selected=selectedDrawing?.kind==='horizontal'&&selectedDrawing.id===item.id;lines.push(candle.createPriceLine({price:item.price,color:style.color,lineWidth:(selected?Math.min(4,style.lineWidth+2):style.lineWidth) as 1|2|3|4,lineStyle:style.lineStyle,axisLabelVisible:true,title:`${selected?'✓ ':''}水平线 ${drawings.indexOf(item)+1}`}))}
-   for(const trend of trends){const style=drawingStyle(trend,'trend');if(!style.visible||trend.points.length!==2)continue;const selected=selectedDrawing?.kind==='trend'&&selectedDrawing.id===trend.id;const shown=dragState.current?.id===trend.id?dragState.current.draft:trend;const primitive=trendExtension(shown,selected,time=>drawingTimeCoordinate(chart,time,barTimes,drawingStep));candle.attachPrimitive(primitive);primitives.push(primitive);trendVisuals.current.set(trend.id,primitive)}
+   for(const trend of trends){const style=drawingStyle(trend,'trend');if(!style.visible||trend.points.length!==2)continue;const selected=selectedDrawing?.kind==='trend'&&selectedDrawing.id===trend.id;const shown=dragState.current?.id===trend.id?dragState.current.draft:trend;const primitive=trendExtension(geometry,shown,selected,time=>drawingTimeCoordinate(geometry,chart,time,barTimes,drawingStep));candle.attachPrimitive(primitive);primitives.push(primitive);trendVisuals.current.set(trend.id,primitive)}
    for(const fib of fibos){const style=drawingStyle(fib,'fib');if(!style.visible)continue;const selected=selectedDrawing?.kind==='fib'&&selectedDrawing.id===fib.id;for(const level of fibPrices(fib))lines.push(candle.createPriceLine({price:level.price,color:level.color,lineWidth:(selected?Math.min(4,style.lineWidth+2):style.lineWidth) as 1|2|3|4,lineStyle:style.lineStyle,axisLabelVisible:[0,.5,.618,1].includes(level.ratio),title:`${selected?'✓ ':''}Fib ${fibos.indexOf(fib)+1} ${(level.ratio*100).toFixed(1)}%`}))}
   }
   let pane=1;let indicatorIssue='';for(const ind of activeIndicators){let values:Record<string,(number|null)[]>;try{
@@ -685,7 +685,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle||loadedKey!==key||!openingEnabled)return;
   const primitives:ReturnType<typeof openingRangeLines>[]=[];let issue='';
   if(opening.key===key&&opening.data?.status==='ready')for(const ind of activeIndicators.filter(ind=>ind.name==='ORB5'))try{
-   const primitive=openingRangeLines(opening.data,ind.params,ind.colors,time=>drawingTimeCoordinate(chart,time,barTimes,drawingStep));
+   const primitive=openingRangeLines(opening.data,ind.params,ind.colors,time=>drawingTimeCoordinate(geometry,chart,time,barTimes,drawingStep));
    candle.attachPrimitive(primitive);primitives.push(primitive);
   }catch(e){issue=String(e)}
   setOpeningStyleError(issue);
@@ -694,9 +694,9 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  useEffect(()=>{
   const chart=chartRef.current,candle=candleRef.current;
   if(!chart||!candle||loadedKey!==key||drawingsHidden)return;
-  const overlays=measures.filter(line=>line.visible!==false).map(line=>measureLine(line,selectedDrawing?.kind==='measure'&&line.id===selectedDrawing.id,timeToDrawingX,gridTimes,formatGridTime));
+  const overlays=measures.filter(line=>line.visible!==false).map(line=>measureLine(geometry,line,selectedDrawing?.kind==='measure'&&line.id===selectedDrawing.id,timeToDrawingX,gridTimes,formatGridTime));
   if(trendStart&&measureAxis){
-   measurePreview.current=measureLine({id:'draft',axis:measureAxis,points:[trendStart,trendStart]},false,timeToDrawingX,gridTimes,formatGridTime);
+   measurePreview.current=measureLine(geometry,{id:'draft',axis:measureAxis,points:[trendStart,trendStart]},false,timeToDrawingX,gridTimes,formatGridTime);
    overlays.push(measurePreview.current);
   }
   for(const overlay of overlays)candle.attachPrimitive(overlay);
@@ -705,7 +705,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  useEffect(()=>{if(!selectedDrawing)return;const rows=selectedDrawing.kind==='horizontal'?drawings:selectedDrawing.kind==='trend'?trends:selectedDrawing.kind==='measure'?measures:fibos;if(!rows.some(row=>row.id===selectedDrawing.id))setSelectedDrawing(null)},[drawings,trends,fibos,measures,selectedDrawing]);
  useEffect(()=>{setHoverTime(null);setDrawingIssue('');setDraw('off');setAnchors([]);setTrendStart(null);setDrawingUndo(null);setSelectedDrawing(null);setHoveredDrawing(null);setDateTarget(fillHistory?.day||'');setHistoryNotice('')},[key]);
  useEffect(()=>{const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){cancelDrag.current();setDraw('off');setAnchors([]);setTrendStart(null);setSelectedDrawing(null);setHoveredDrawing(null)}};window.addEventListener('keydown',escape);return()=>window.removeEventListener('keydown',escape)},[]);
- const findDrawing=(p:any)=>{const candle=candleRef.current,chart=chartRef.current;return !candle||!chart||!p.point||drawingsHidden||(p.paneIndex!==undefined&&p.paneIndex!==0)?null:hitTestDrawing(p.point,drawings,trends,fibos,v=>candle.priceToCoordinate(v),timeToDrawingX,measures)};
+ const findDrawing=(p:any)=>{const candle=candleRef.current,chart=chartRef.current;return !candle||!chart||!p.point||drawingsHidden||(p.paneIndex!==undefined&&p.paneIndex!==0)?null:hitTestDrawing(geometry,p.point,drawings,trends,fibos,v=>candle.priceToCoordinate(v),timeToDrawingX,measures)};
  const measurePointAt=(point:{x:number;y:number})=>{
   const chart=chartRef.current,candle=candleRef.current;
   if(!chart||!candle||!barTimes.length||loadedKey!==key)return null;
@@ -740,7 +740,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(!candle||!chart||!isPattern(draw)||loadedKey!==key||!anchors.length)return;
   const paths=patternSegments(draw,anchors);
   if(!paths.length)paths.push([anchors[0],anchors[0]]);
-  const preview=paths.map(points=>trendExtension({id:'pattern-preview',points,color:'#72a8ed'},true,time=>drawingTimeCoordinate(chart,time,barTimes,drawingStep)));
+  const preview=paths.map(points=>trendExtension(geometry,{id:'pattern-preview',points,color:'#72a8ed'},true,time=>drawingTimeCoordinate(geometry,chart,time,barTimes,drawingStep)));
   for(const item of preview)candle.attachPrimitive(item);
   return ()=>{if(chartRef.current===chart)for(const item of preview)candle.detachPrimitive(item)};
  },[anchors,draw,key,loadedKey,barTimes,drawingStep]);
@@ -766,7 +766,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   }
   const price=candle.coordinateToPrice(p.point.y);if(price===null||Number(price)<=0)return;const drawPrice=Number(Number(price).toFixed(Number(price)>=1?2:4));
   if(draw==='horizontal'){const id=newDrawingId();saveHorizontal([...drawings,{id,price:drawPrice,...drawingStyle({},'horizontal')}]);setSelectedDrawing({kind:'horizontal',id});setDraw('off')}
-  else{const samples=gridTimes.flatMap(time=>{const x=chart.timeScale().timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});const time=typeof p.time==='number'?p.time:drawingTimeAtX(p.point.x,samples,drawingStep,chart.timeScale().options().barSpacing);if(time===null)return;const point={time,price:drawPrice};if(!trendStart)setTrendStart(point);else if(point.time!==trendStart.time){record();if(draw==='fib'){const id=newDrawingId();onFibos([...fibos,{id,points:[trendStart,point],...drawingStyle({},'fib')}]);setSelectedDrawing({kind:'fib',id})}else{const id=newDrawingId();onTrend([...trends,{id,points:[trendStart,point],extend:'none' as const,...drawingStyle({},'trend')}]);setSelectedDrawing({kind:'trend',id})}setTrendStart(null);setDraw('off')}}
+  else{const samples=gridTimes.flatMap(time=>{const x=chart.timeScale().timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});const time=typeof p.time==='number'?p.time:drawingTimeAtX(geometry,p.point.x,samples,drawingStep,chart.timeScale().options().barSpacing);if(time===null)return;const point={time,price:drawPrice};if(!trendStart)setTrendStart(point);else if(point.time!==trendStart.time){record();if(draw==='fib'){const id=newDrawingId();onFibos([...fibos,{id,points:[trendStart,point],...drawingStyle({},'fib')}]);setSelectedDrawing({kind:'fib',id})}else{const id=newDrawingId();onTrend([...trends,{id,points:[trendStart,point],extend:'none' as const,...drawingStyle({},'trend')}]);setSelectedDrawing({kind:'trend',id})}setTrendStart(null);setDraw('off')}}
  };
  useEffect(()=>{const chart=chartRef.current;if(!chart)return;const handler=(p:any)=>drawingClick.current(p);chart.subscribeClick(handler);return()=>chart.unsubscribeClick(handler)},[index]);
  useEffect(()=>{const candle=candleRef.current,chart=chartRef.current;if(!candle||priceBasis==='hfq')return;const lines=depthLines.map(l=>candle.createPriceLine({price:l.price,color:l.side==='buy'?'#42d4a3':'#ff718b',lineWidth:2,lineStyle:l.cached?2:0,axisLabelVisible:true,title:`${l.cached?'缓存':'当前'}挂${l.side==='buy'?'买':'卖'} ${new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(l.qty)}股`}));return()=>{if(chartRef.current===chart)for(const line of lines)candle.removePriceLine(line)}},[depthLines,key,priceBasis]);
@@ -789,7 +789,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(event.button!==0||draw!=='off'||drawingsHidden||!selectedTrend||dragState.current)return;
   const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle)return;
   const point=pointerPoint(event),height=chart.panes()[0]?.getHeight()||0,width=chart.timeScale().width();if(point.x<0||point.x>width||point.y<0||point.y>height)return;
-  const index=hitTestTrendEndpoint(point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX);if(index===null)return;
+  const index=hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX);if(index===null)return;
   const samples=gridTimes.flatMap(time=>{const x=chart.timeScale().timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});if(!samples.length)return;
   event.preventDefault();event.stopPropagation();onActivate();historyInteraction.current=false;
   const options=chart.options();dragState.current={id:selectedTrend.id,index,pointerId:event.pointerId,original:selectedTrend,draft:selectedTrend,samples,step:drawingStep,spacing:chart.timeScale().options().barSpacing,scroll:JSON.parse(JSON.stringify(options.handleScroll)),scale:JSON.parse(JSON.stringify(options.handleScale)),autoScale:chart.priceScale('right').options().autoScale,start:point,moved:false};
@@ -797,11 +797,11 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  };
  const moveTrendDrag=(event:ReactPointerEvent<HTMLDivElement>)=>{
   const state=dragState.current,chart=chartRef.current,candle=candleRef.current,point=pointerPoint(event);
-  if(!state){setHoveredHandle(Boolean(selectedTrend&&draw==='off'&&!drawingsHidden&&candle&&chart&&point.x>=0&&point.x<=chart.timeScale().width()&&point.y>=0&&point.y<(chart.panes()[0]?.getHeight()||0)&&hitTestTrendEndpoint(point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX)!==null));return}
+  if(!state){setHoveredHandle(Boolean(selectedTrend&&draw==='off'&&!drawingsHidden&&candle&&chart&&point.x>=0&&point.x<=chart.timeScale().width()&&point.y>=0&&point.y<(chart.panes()[0]?.getHeight()||0)&&hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX)!==null));return}
   if(event.pointerId!==state.pointerId||!chart||!candle)return;event.preventDefault();event.stopPropagation();
   const x=Math.max(0,Math.min(chart.timeScale().width()-1,point.x)),y=Math.max(0,Math.min((chart.panes()[0]?.getHeight()||1)-1,point.y));
-  const time=drawingTimeAtX(x,state.samples,state.step,state.spacing),raw=candle.coordinateToPrice(y);if(time===null||raw===null)return;
-  const price=Number(Number(raw).toFixed(Number(raw)>=1?2:4));state.draft=moveTrendEndpoint(state.original,state.index,{time,price});state.moved=state.moved||Math.hypot(point.x-state.start.x,point.y-state.start.y)>2;trendVisuals.current.get(state.id)?.updateDrawing(state.draft);
+  const time=drawingTimeAtX(geometry,x,state.samples,state.step,state.spacing),raw=candle.coordinateToPrice(y);if(time===null||raw===null)return;
+  const price=Number(Number(raw).toFixed(Number(raw)>=1?2:4));state.draft=moveTrendEndpoint(geometry,state.original,state.index,{time,price});state.moved=state.moved||Math.hypot(point.x-state.start.x,point.y-state.start.y)>2;trendVisuals.current.get(state.id)?.updateDrawing(state.draft);
  };
  const endTrendDrag=(event:ReactPointerEvent<HTMLDivElement>,commit:boolean)=>{if(dragState.current?.pointerId!==event.pointerId)return;event.preventDefault();event.stopPropagation();stopTrendDrag(commit)};
  const createDrawingFromClick=(event:React.MouseEvent<HTMLDivElement>)=>{if(draw==='off')return;event.preventDefault();event.stopPropagation();const start=drawingPointerStart.current;if(start&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>5)return;const rect=event.currentTarget.getBoundingClientRect();drawingClick.current({point:{x:event.clientX-rect.left,y:event.clientY-rect.top},paneIndex:0})};
