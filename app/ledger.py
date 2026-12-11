@@ -913,7 +913,7 @@ def install(app, agent, connect_db, read_path=None):
         return register
 
     from .plan_autofill import install as install_autofill
-    install_autofill(route, connect_db)
+    install_autofill(route, connect_db, read_path)
 
     @route('book', 'GET', '按标的查询交易计划、成交及持仓')
     def book(market: Market, symbol: str | None = None, limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),

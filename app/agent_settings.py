@@ -22,6 +22,10 @@ def active_config(db):
         return tuple(row)
     if row and row[0]=='local':
         return ('local','','','')
+    return server_config()
+
+
+def server_config():
     url = os.getenv('OPENCLAW_BASE_URL','').strip()
     token = os.getenv('OPENCLAW_GATEWAY_TOKEN','').strip()
     return ('openclaw' if url or token else 'local', url, token, os.getenv('OPENCLAW_AGENT_ID','').strip())

@@ -95,6 +95,7 @@ pub mod ledger;
 pub mod ledger_plans;
 pub mod ledger_fills;
 pub mod ledger_archive;
+pub mod plan_fill;
 pub use rusqlite::types::Value as SqlValue;
 pub mod review;
 pub mod review_write;
