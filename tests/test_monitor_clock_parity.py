@@ -11,8 +11,8 @@ from app import monitor_sessions, scan_service
 
 
 def reference(source):
-    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE')):
-        return source
+    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')):
+        raise unittest.SkipTest('requires the frozen monitor clock')
     name=source.__name__.split('.')[-1]
     spec=importlib.util.spec_from_file_location('app._reference_'+name,Path(root)/'app'/(name+'.py'))
     module=importlib.util.module_from_spec(spec)
@@ -43,8 +43,9 @@ class MonitorClockParityTests(unittest.TestCase):
                     for minutes in (-1,0,240,570,690,780,900,905,960,965,1020,1200):
                         now=base+minutes*60
                         for kind,previous in ((None,False),('WHOLE',False),('MORNING',True),('AFTERNOON',False)):
+                            expected=outcome(ref,config,market,now,kind,previous)
                             with patch.multiple(monitor_sessions,_native_windows=None,_native_fixed=None):
-                                expected=outcome(ref,config,market,now,kind,previous)
+                                self.assertEqual(outcome(monitor_sessions,config,market,now,kind,previous),expected)
                             self.assertEqual(outcome(monitor_sessions,config,market,now,kind,previous),expected,
                                              (market,config,day,minutes,kind,previous))
 
@@ -59,6 +60,32 @@ class MonitorClockParityTests(unittest.TestCase):
                         for fraction in (-.00000024,.125):
                             now=base+h*3600+fraction
                             for upcoming in (False,True):
+                                expected=ref.schedule_slot(cfg,now,upcoming)
                                 with patch.object(monitor_sessions,'_native_slot',None):
-                                    expected=ref.schedule_slot(cfg,now,upcoming)
+                                    self.assertEqual(scan_service.schedule_slot(cfg,now,upcoming),expected)
                                 self.assertEqual(scan_service.schedule_slot(cfg,now,upcoming),expected,(zone,iso,h,upcoming))
+
+    def test_legacy_window_spellings_and_invalid_schedules(self):
+        sessions=reference(monitor_sessions)
+        jobs=reference(scan_service)
+        now=datetime(2026,3,9,14,30,tzinfo=timezone.utc).timestamp()
+        def result(call):
+            try:
+                return call()
+            except (ValueError,KeyError,TypeError,OverflowError) as error:
+                return type(error),str(error)
+        for start,end in [('9:30','16:05'),(' ０９:３１','15:00'),('24:12','33:05'),('9','10:00'),('x:y','12:15'),('0:7:2','12:18')]:
+            for zone in ('UTC','Asia/Shanghai','America/New_York','Missing/Test'):
+                cfg={'session_windows':{'US':[{'start':start,'end':end,'timezone':zone}]},
+                     'schedule':{'timezone':'America/New_York','times':['16:00'],'weekdays':[0]}}
+                for previous in (True,False):
+                    self.assertEqual(result(lambda:outcome(monitor_sessions,cfg,'US',now,'MORNING',previous)),
+                                     result(lambda:outcome(sessions,cfg,'US',now,'MORNING',previous)))
+        for times in (['9:30'],['０９:３０'],['2330'],['25:00'],['bad'],[]):
+            cfg={'times':times,'weekdays':list(range(7)),'timezone':'UTC'}
+            for upcoming in (True,False):
+                self.assertEqual(result(lambda:scan_service.schedule_slot(cfg,now,upcoming)),
+                                 result(lambda:jobs.schedule_slot(cfg,now,upcoming)))
+        for scope in ({},{'market':'US'},{'kind':'symbols','symbols':['US.A','HK.7']},{'kind':'members','symbols':['us.A']},
+                      {'kind':'groups','groups':['CN:g','US:g']},{'kind':'groups','groups':['HK:g','US:g']}):
+            self.assertEqual(monitor_sessions.scope_markets(scope),sessions.scope_markets(scope))

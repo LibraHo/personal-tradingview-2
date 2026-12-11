@@ -94,6 +94,7 @@ mod scan_scope;
 mod scan_session_gate;
 mod scan_signals;
 mod scoped_api;
+mod session_compat;
 mod settings;
 mod sixpulse;
 mod strategy;
@@ -580,6 +581,22 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         monitor_notice::monitor_start_message,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        session_compat::monitor_symbol_market,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        session_compat::monitor_scope_markets,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(session_compat::monitor_minute, module)?)?;
+    module.add_function(wrap_pyfunction!(session_compat::monitor_segments, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        session_compat::monitor_os_windows,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(session_compat::monitor_os_fixed, module)?)?;
+    module.add_function(wrap_pyfunction!(session_compat::monitor_os_slot, module)?)?;
     module.add_function(wrap_pyfunction!(agent_client::agent_complete, module)?)?;
     module.add_function(wrap_pyfunction!(
         agent_settings::operator_webhook_url,

@@ -12,8 +12,7 @@ from contextvars import ContextVar
 from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import datetime
 from nasmarket_scan_native import ScanCacheCoverage, validate_schedule
 from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars, scan_history_limits
@@ -27,7 +26,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot, job_summary
 
 
-from nasmarket_scan_native import scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
+from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
 
 
 def needs_raw_prices(plan):
@@ -52,19 +51,7 @@ def schedule_slot(schedule, now, upcoming=False):
         slot = monitor_sessions._native_slot(schedule, now, upcoming)
         if slot is not None:
             return slot[0]
-    zone = ZoneInfo(schedule['timezone'])
-    local = datetime.fromtimestamp(now, zone)
-    days = range(8) if upcoming else [0]
-    for offset in days:
-        day = local + timedelta(days=offset)
-        if day.weekday() not in schedule['weekdays']:
-            continue
-        slots = [day.replace(hour=int(value[:2]), minute=int(value[3:]), second=0, microsecond=0).timestamp()
-                 for value in schedule['times']]
-        candidates = [value for value in slots if value > now] if upcoming else [value for value in slots if value <= now]
-        if candidates:
-            return min(candidates) if upcoming else max(candidates)
-    return None
+    return monitor_os_slot(schedule, now, upcoming)
 
 
 class ScanService:
