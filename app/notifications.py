@@ -1,7 +1,11 @@
 """Durable, channel-independent delivery of scanner events. No market subscriptions."""
 import asyncio
 from .entry_urls import event_chart_url
-from nasmarket_scan_native import monitor_start_message, notification_message, operator_webhook_url
+from nasmarket_scan_native import (
+    monitor_start_message, notification_message, operator_webhook_url,
+    notification_legacy_route as legacy_route, notification_subscribed as subscribed,
+    notification_channel_configs as channel_configs, notification_queue_signal, notification_set_routes,
+)
 import json
 import logging
 import os
@@ -78,47 +82,8 @@ def format_event(event):
 ROUTES_SCHEMA, CHANNEL_SCHEMA = Path(__file__).with_name('notification_schema.sql').read_text().split(';', 1)
 
 
-def legacy_route(channel, monitor_id):
-    return channel.get('all_monitors', False) or monitor_id in channel['monitor_ids']
-
-
-def subscribed(channel, event, bindings=None, cursor=0):
-    if not channel['enabled']:
-        return False
-    if bindings is None:
-        return legacy_route(channel, event['monitor_id']) and channel['confirmation'] in ('all', event['confirmation'])
-    binding = bindings.get(channel['id'])
-    if binding is None or cursor <= binding['after']:
-        return False
-    # Events that predate the switch to task-level routing keep their original signal filter.
-    return (cursor > binding.get('legacy_through', 0)
-            or binding.get('confirmation') in ('all', event['confirmation']))
-
-
-def channel_configs(db):
-    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notification_channels'").fetchone()
-    if not exists:
-        return []
-    return [json.loads(row[0]) for row in db.execute('SELECT payload FROM notification_channels ORDER BY rowid')]
-
-
 def queue_scan_signal(db, event, cursor):
-    """Capture routing at signal time. The collector uses the same unique delivery key."""
-    route = db.execute('SELECT bindings FROM monitor_push_routes WHERE monitor_id=?', (event['monitor_id'],)).fetchone()
-    bindings = json.loads(route[0]) if route else None
-    channels = [channel for channel in channel_configs(db)
-                if (channel['id'] in bindings if bindings is not None else legacy_route(channel, event['monitor_id']))]
-    if not channels:
-        return '本监控没有绑定推送方案'
-    if not any(channel['enabled'] for channel in channels):
-        return '绑定的推送方案均已停用'
-    eligible = [channel for channel in channels if subscribed(channel, event, bindings, cursor)]
-    if not eligible:
-        return '信号类型未满足推送方案的确认条件'
-    message = format_event(event)
-    for channel in eligible:
-        Notifications.enqueue(db, channel['id'], event['event_id'], message)
-    return ''
+    return notification_queue_signal(db, event, cursor, format_event, Notifications.enqueue)
 
 
 def prepare_notice(event):
@@ -137,36 +102,7 @@ def start_route_exists(db, event_id, channel):
 
 
 def set_monitor_routes(db, monitor_id, ids, *, new_monitor=None):
-    """Called inside the monitor write transaction. A stored empty object overrides legacy wildcard subscriptions."""
-    if not isinstance(ids,list) or len(ids)>100 or any(not isinstance(v,str) for v in ids):
-        raise ValueError('推送方案列表无效')
-    configs = {c['id']:c for c in channel_configs(db)}
-    if set(ids) - configs.keys():
-        raise ValueError('推送方案已删除，请重新选择')
-    record = db.execute('SELECT bindings FROM monitor_push_routes WHERE monitor_id=?',(monitor_id,)).fetchone()
-    previous = json.loads(record[0]) if record else {}
-    cursor = db.execute('SELECT coalesce(max(cursor),0) FROM scan_events').fetchone()[0]
-    bindings = {}
-    for ident in dict.fromkeys(ids):
-        if ident in previous:
-            bindings[ident] = previous[ident]
-        elif not record and legacy_route(configs[ident],monitor_id):
-            bindings[ident] = {'after':0,'legacy_through':cursor,'confirmation':configs[ident]['confirmation']}
-        else:
-            bindings[ident] = {'after':cursor}
-    db.execute('INSERT OR REPLACE INTO monitor_push_routes VALUES(?,?)',(monitor_id,json.dumps(bindings)))
-    if configs:
-        db.execute("""UPDATE notification_outbox SET status='cancelled',updated=?
-            WHERE status IN ('pending','retry') AND channel_id NOT IN (SELECT key FROM json_each(?))
-            AND (event_id=? OR event_id IN (SELECT event_id FROM scan_events WHERE monitor_id=?))""",
-            (time.time(),json.dumps(bindings),'started:'+monitor_id,monitor_id))
-    started = 0
-    if new_monitor and new_monitor['enabled']:
-        for channel in bindings:
-            if configs[channel]['enabled']:
-                Notifications.enqueue(db,channel,'started:'+monitor_id,start_message(new_monitor))
-                started += 1
-    return started
+    return notification_set_routes(db, monitor_id, ids, new_monitor, time.time, start_message, Notifications.enqueue)
 
 
 def pending_events(db, channel, through=None, limit=None):

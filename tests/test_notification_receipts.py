@@ -16,7 +16,7 @@ from app import notifications
 
 
 def reference():
-    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE')):
+    if not (root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')):
         return notifications
     path = Path(root) / 'app/notifications.py'
     spec = importlib.util.spec_from_file_location('app._original_notifications', path)
@@ -60,6 +60,60 @@ def state(obj):
     with obj.db() as db:
         receipts = db.execute('SELECT event_id,status,attempts,next_attempt,updated,error FROM notification_outbox ORDER BY rowid')
         return [tuple(row) for row in receipts], tuple(db.execute('SELECT last_attempt,budget_day,budget_used FROM notification_channels').fetchone())
+
+
+class MonitorChannelBindings(unittest.TestCase):
+    def test_write_and_signal_share_the_callers_transaction(self):
+        def replay(path, module, native):
+            obj = service(path, module, native)
+            snapshots = []
+            with obj.db() as db, patch.object(module, 'format_event', side_effect=lambda e: {'signal':e['event_id']}), \
+                    patch.object(module, 'start_message', return_value={'started':True}), patch.object(module.time,'time',return_value=CLOCK):
+                for name,enabled,wildcard,mode in [('a',True,True,'confirmed'),('b',True,False,'preview'),('休',False,True,'all')]:
+                    data=dict(id=name,enabled=enabled,all_monitors=wildcard,monitor_ids=[],confirmation=mode)
+                    db.execute("INSERT INTO notification_channels(id,payload,secret,cursor) VALUES(?,?,'{}',0)",(name,json.dumps(data)))
+                def remember(value):
+                    configs=[tuple(r) for r in db.execute('SELECT * FROM monitor_push_routes ORDER BY rowid')]
+                    outbox=[tuple(r) for r in db.execute('SELECT channel_id,event_id,message,status FROM notification_outbox ORDER BY rowid')]
+                    snapshots.append((value,configs,outbox))
+                def send(i,confirmed,monitor='m'):
+                    event={'event_id':str(i),'monitor_id':monitor,'confirmation':'confirmed' if confirmed else 'preview'}
+                    db.execute('INSERT OR IGNORE INTO scan_events VALUES(?,?,?,?)',(i,str(i),monitor,json.dumps(event)))
+                    remember(module.queue_scan_signal(db,event,i))
+                def bind(ids,start=False):
+                    try:
+                        value=module.set_monitor_routes(db,'m',ids,new_monitor={'enabled':start})
+                    except ValueError as error:
+                        value=str(error)
+                    remember(value)
+                send(1,False)
+                send(2,True)
+                for invalid in (None,'bad',['a',9],['unknown'],['a']*101):
+                    bind(invalid)
+                bind(['b','a','b','休'],True)
+                send(1,False)
+                send(2,True)
+                send(3,False)
+                send(3,False)
+                send(4,True,'other')
+                bind(['休','b'])
+                send(5,True)
+                bind(['休'])
+                send(6,True)
+                bind([])
+                send(7,True)
+                db.execute('SAVEPOINT editor')
+                bind(['a','b'],True)
+                send(8,False)
+                db.execute('ROLLBACK TO editor')
+                remember('rolled back')
+            return snapshots
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            expected=replay(root/'old',reference(),False)
+            self.assertEqual(expected,replay(root/'new',notifications,True))
+            self.assertEqual(expected[-1][1], [('m','{}')])
+            self.assertEqual(expected[0][0],'信号类型未满足推送方案的确认条件')
 
 
 @unittest.skipUnless(notifications._native_deliver, 'requires Rust receipt storage')

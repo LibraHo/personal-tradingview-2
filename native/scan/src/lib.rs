@@ -45,6 +45,7 @@ mod market_routes;
 mod monitor_clock;
 mod monitor_notice;
 mod monitor_settings;
+mod notification_bindings;
 mod notifications;
 mod opend_accounts;
 mod opend_capacity;
@@ -661,6 +662,26 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<scan_batch::ScanBatch>()?;
     module.add_function(wrap_pyfunction!(
         notifications::notification_collect,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_bindings::notification_legacy_route,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_bindings::notification_subscribed,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_bindings::notification_channel_configs,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_bindings::notification_queue_signal,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_bindings::notification_set_routes,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(
