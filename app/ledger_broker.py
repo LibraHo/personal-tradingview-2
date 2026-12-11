@@ -10,6 +10,11 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
+from nasmarket_scan_native import (
+    archive_schema as schema, archive_status, archive_enqueue, archive_start,
+    archive_cursor, archive_checkpoint, archive_pause, archive_finish, archive_account, archive_once,
+)
+
 from .broker_provider import ArchiveError, BrokerRejected, broker_config
 from .ledger import ingest_broker
 
@@ -23,36 +28,8 @@ class WorkerStopping(Exception):
     """Keep the durable range for replay on restart."""
 
 
-def schema(db, provider):
-    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_broker_sync'").fetchone()
-    if exists and db.execute('SELECT 1 FROM ledger_broker_sync WHERE provider=?', (provider,)).fetchone():
-        return
-    if not db.in_transaction:
-        db.execute('BEGIN IMMEDIATE')
-    db.execute("""CREATE TABLE IF NOT EXISTS ledger_broker_sync(
-        provider TEXT PRIMARY KEY, state TEXT NOT NULL, message TEXT NOT NULL,
-        last_success TEXT, range_start TEXT, range_end TEXT)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS ledger_broker_accounts(
-        provider TEXT NOT NULL, account TEXT NOT NULL, through TEXT, as_of TEXT NOT NULL,
-        PRIMARY KEY(provider,account))""")
-    if provider == 'opend' and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_opend_sync'").fetchone():
-        db.execute("""INSERT OR IGNORE INTO ledger_broker_sync
-            SELECT 'opend',state,message,last_success,range_start,range_end FROM ledger_opend_sync WHERE singleton=1""")
-        db.execute("""INSERT OR IGNORE INTO ledger_broker_accounts
-            SELECT 'opend', account, through, as_of FROM ledger_opend_accounts""")
-    db.execute("INSERT OR IGNORE INTO ledger_broker_sync(provider,state,message) VALUES(?,'idle','等待券商同步')", (provider,))
-
-
-def diagnostic(exc):
-    if isinstance(exc, ArchiveError):
-        return str(exc)
-    if isinstance(exc, BrokerRejected):
-        return '券商未接受查询，请检查登录、账户权限或查询频率'
-    if isinstance(exc, (ValueError, HTTPException)):
-        return '券商数据未通过归档校验，请核对券商记录'
-    if isinstance(exc, sqlite3.Error):
-        return '归档数据库暂时无法读写'
-    return '券商连接或归档失败，请检查服务状态'
+def _utcnow():
+    return datetime.now(timezone.utc)
 
 
 class Sync:
@@ -83,11 +60,7 @@ class Sync:
             return {'provider': self.provider, 'state':'disabled', 'accounts':[], 'interval_seconds':0,
                     'last_success':None, 'message':'当前未启用券商账户归档'}
         with self.connect() as db:
-            schema(db, self.provider)
-            row = db.execute('SELECT state,message,last_success FROM ledger_broker_sync WHERE provider=?', (self.provider,)).fetchone()
-            accounts = [dict(r) for r in db.execute(
-                'SELECT account,through,as_of FROM ledger_broker_accounts WHERE provider=? ORDER BY account', (self.provider,))]
-        return {**dict(row), 'provider': self.provider, 'accounts': accounts, 'interval_seconds': INTERVAL}
+            return archive_status(db, self.provider, INTERVAL)
 
     def queue(self, start=None, end=None):
         if not self.enabled:
@@ -97,97 +70,27 @@ class Sync:
             raise HTTPException(422, '请选择不超过 90 天、截至美东今天的完整起止日期')
         bounds = (str(start), str(end)) if start else (None, None)
         with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            schema(db, self.provider)
-            row = db.execute('SELECT * FROM ledger_broker_sync WHERE provider=?', (self.provider,)).fetchone()
-            if row['state'] in ('queued', 'running'):
-                if start and bounds != (row['range_start'], row['range_end']):
-                    raise HTTPException(409, '已有同步任务，请等待完成后再补拉指定日期')
-            else:
-                db.execute("""UPDATE ledger_broker_sync SET state='queued',message='等待同步',
-                              range_start=?,range_end=? WHERE provider=?""", (*bounds, self.provider))
+            if not archive_enqueue(db, self.provider, *bounds):
+                raise HTTPException(409, '已有同步任务，请等待完成后再补拉指定日期')
         return self.status()
 
-    def _account(self, broker, account_id, bounds, now, stopping):
-        account = ('OpenD' if self.provider == 'opend' else self.provider) + ':REAL:' + account_id
+    def _cursor(self, account):
         with self.connect() as db:
-            cursor = db.execute('SELECT through FROM ledger_broker_accounts WHERE provider=? AND account=?', (self.provider,account)).fetchone()
-        today = now.astimezone(ET).date()
-        if bounds:
-            start, end = bounds
-        else:
-            start = date.fromisoformat(cursor['through']) - timedelta(days=2) if cursor and cursor['through'] else today - timedelta(days=89)
-            end = today
-        positions = broker.archive_positions(account_id)
-        stamp = datetime.now(timezone.utc).isoformat()
-        while start <= end:
-            if stopping.is_set():
-                raise WorkerStopping()
-            last = min(start + timedelta(days=89), end)
-            fills = broker.archive_fills(account_id, start, last, now)
-            self.ingest(self.connect, account, stamp, positions, fills)
-            # Advancing after commit makes an interrupted import safe to replay. An explicit
-            # historical backfill must never jump the automatic cursor over an unseen interval.
-            through = None if bounds else last.isoformat()
-            with self.connect() as db:
-                db.execute('''INSERT INTO ledger_broker_accounts VALUES(?,?,?,?)
-                    ON CONFLICT(provider,account) DO UPDATE SET through=coalesce(excluded.through,through),
-                    as_of=excluded.as_of''', (self.provider, account, through, stamp))
-            start = last + timedelta(days=1)
-            if start <= end and stopping.wait(REQUEST_GAP):
-                raise WorkerStopping()
+            return archive_cursor(db, self.provider, account)
+
+    def _checkpoint(self, account, through, stamp):
+        with self.connect() as db:
+            archive_checkpoint(db, self.provider, account, through, stamp)
+
+    def _account(self, broker, account_id, bounds, now, stopping):
+        archive_account(self, broker, account_id, bounds, now, stopping)
+
+    def _journal(self, operation, *args):
+        with self.connect() as db:
+            return operation(db, self.provider, *args)
 
     def once(self, stopping=None):
-        if not self.enabled:
-            return
-        stopping = stopping or threading.Event()
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            schema(db, self.provider)
-            row = db.execute('SELECT range_start,range_end FROM ledger_broker_sync WHERE provider=?', (self.provider,)).fetchone()
-            bounds = tuple(map(date.fromisoformat, row)) if row['range_start'] else None
-            db.execute("UPDATE ledger_broker_sync SET state='running',message='正在读取券商持仓和成交' WHERE provider=?", (self.provider,))
-        now = datetime.now(timezone.utc)
-        broker = None
-        problems = []
-        try:
-            broker = self.broker_factory()
-            accounts = [r['acc_id'] for r in broker.accounts() if r['trd_env'] == 'REAL']
-            if any(not isinstance(acc, str) or not acc.strip() or acc != acc.strip() for acc in accounts):
-                raise ArchiveError('券商账户编号须为完整字符串')
-            if not accounts:
-                raise ArchiveError('券商未返回可读取的美股实盘账户')
-            for account_id in dict.fromkeys(accounts):
-                try:
-                    if stopping.is_set():
-                        raise WorkerStopping()
-                    self._account(broker, account_id, bounds, now, stopping)
-                except WorkerStopping:
-                    raise
-                except Exception as exc:
-                    problems.append('账户尾号 ' + account_id[-4:] + '：' + diagnostic(exc))
-                    log.warning('Broker ledger account sync failed (%s)', type(exc).__name__)
-        except WorkerStopping:
-            with self.connect() as db:
-                db.execute("UPDATE ledger_broker_sync SET state='queued',message='服务重启后继续同步' WHERE provider=?", (self.provider,))
-            return
-        except Exception as exc:
-            problems.append(diagnostic(exc))
-            log.warning('Broker ledger sync failed (%s)', type(exc).__name__)
-        finally:
-            try:
-                if broker is not None:
-                    broker.close()
-            except Exception as exc:
-                log.warning('Closing Broker ledger context failed (%s)', type(exc).__name__)
-        with self.connect() as db:
-            if problems:
-                db.execute("""UPDATE ledger_broker_sync SET state='error',message=?,
-                              range_start=NULL,range_end=NULL WHERE provider=?""", ('；'.join(problems), self.provider))
-            else:
-                db.execute("""UPDATE ledger_broker_sync SET state='ready',message='同步完成',
-                              last_success=?,range_start=NULL,range_end=NULL WHERE provider=?""",
-                           (datetime.now(timezone.utc).isoformat(), self.provider))
+        archive_once(self, stopping)
 
 
 @lru_cache(maxsize=16)

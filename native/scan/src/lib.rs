@@ -6,6 +6,7 @@ mod analysis_levels;
 mod analysis_patterns;
 mod analysis_ranges;
 mod analysis_strokes;
+mod archive_sync;
 mod broker_access;
 mod broker_archive;
 mod broker_options;
@@ -585,6 +586,17 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(broker_archive::archive_finite, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_schema, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_status, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_enqueue, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_start, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_cursor, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_checkpoint, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_pause, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_finish, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_account, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_accounts, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_once, module)?)?;
     module.add_class::<broker_access::BrokerAccess>()?;
     module.add_function(wrap_pyfunction!(broker_options::nearest_option, module)?)?;
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;
