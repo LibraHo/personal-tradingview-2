@@ -7,6 +7,11 @@ from datetime import date, datetime, timedelta
 import time
 from zoneinfo import ZoneInfo
 
+try:
+    from nasmarket_scan_native import radar_rows as _native_rows, radar_breadth as _native_breadth
+except ImportError:
+    _native_rows = _native_breadth = None
+
 BOARD = re.compile(r'^(?:SH|SZ|US)\.(?:BK|LIST)[0-9]{1,10}$')
 SYMBOL = re.compile(r'^(?:US\.[A-Z0-9.]{1,12}|(?:SH|SZ)\.(?:[0-9]{6}|(?:BK|LIST)[0-9]{1,10}))$')
 US_SECTORS = (
@@ -26,6 +31,8 @@ def finite(value):
 
 def distribution_summary(data):
     """Keep limit buckets separate: the upstream may also include them in ranges."""
+    if _native_breadth is not None:
+        return _native_breadth(data)
     bins = []
     up = down = flat = 0
     limits = {'limit_up': None, 'limit_down': None}
@@ -131,8 +138,11 @@ class Radar:
             from moomoo import Plate
             plate = {'industry': Plate.INDUSTRY, 'concept': Plate.CONCEPT, 'other': Plate.OTHER}[kind]
             frame, = self.call('get_plate_list', market=self.market(market), plate_class=plate)
+            records = frame.to_dict('records')
+            if _native_rows is not None:
+                return {'rows': _native_rows('catalog', kind, records), 'source': 'OpenD 板块目录'}
             rows = {str(r['code']): {'symbol': str(r['code']), 'name': str(r['plate_name']), 'kind': kind, 'instrument': '板块指数'}
-                    for r in frame.to_dict('records') if BOARD.fullmatch(str(r.get('code', '')))}
+                    for r in records if BOARD.fullmatch(str(r.get('code', '')))}
             return {'rows': list(rows.values()), 'source': 'OpenD 板块目录'}
         return self.cached(f'catalog:{market}:{kind}', 21600, fetch)
 
@@ -141,8 +151,11 @@ class Radar:
             raise ValueError('请选择板块指数查看成分股')
         def fetch():
             frame, = self.call('get_plate_stock', plate_code=symbol)
+            records = frame.to_dict('records')
+            if _native_rows is not None:
+                return {'rows': _native_rows('members', '', records), 'source': 'OpenD 板块成分'}
             rows = {str(r['code']): {'symbol': str(r['code']), 'name': str(r.get('stock_name') or '')}
-                    for r in frame.to_dict('records') if SYMBOL.fullmatch(str(r.get('code', '')))}
+                    for r in records if SYMBOL.fullmatch(str(r.get('code', '')))}
             return {'rows': list(rows.values()), 'source': 'OpenD 板块成分'}
         return self.cached('members:' + symbol, 21600, fetch)
 
@@ -154,15 +167,19 @@ class Radar:
             plate_type = getattr(HeatMapPlateType, kind.upper())
             frame, next_page, total = self.call('get_heat_map_data', market=self.market(market),
                                               plate_type=plate_type, count=100, page=page or None)
-            rows = []
-            for r in frame.to_dict('records'):
-                symbol = str(r.get('plate', ''))
-                if not BOARD.fullmatch(symbol):
-                    continue
-                rows.append({'symbol': symbol, 'name': str(r.get('plate_name') or symbol),
-                             'change': finite(r.get('change_rate')), 'turnover': finite(r.get('turnover')),
-                             'up': finite(r.get('rise_count')), 'down': finite(r.get('fall_count')),
-                             'flat': finite(r.get('equal_count')), 'leader': str(r.get('leader_stock') or '')})
+            records = frame.to_dict('records')
+            if _native_rows is not None:
+                rows = _native_rows('heatmap', kind, records)
+            else:
+                rows = []
+                for r in records:
+                    symbol = str(r.get('plate', ''))
+                    if not BOARD.fullmatch(symbol):
+                        continue
+                    rows.append({'symbol': symbol, 'name': str(r.get('plate_name') or symbol),
+                                 'change': finite(r.get('change_rate')), 'turnover': finite(r.get('turnover')),
+                                 'up': finite(r.get('rise_count')), 'down': finite(r.get('fall_count')),
+                                 'flat': finite(r.get('equal_count')), 'leader': str(r.get('leader_stock') or '')})
             return {'rows': rows, 'next_page': str(next_page or ''), 'total': int(total), 'source': 'OpenD 板块热力图'}
         return self.cached(f'heatmap:{market}:{kind}:{page}', 60, fetch)
 

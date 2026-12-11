@@ -10,14 +10,26 @@ from zoneinfo import ZoneInfo
 from .radar import select_feed
 
 
+try:
+    from nasmarket_scan_native import limit_pool as _native_pool
+except ImportError:
+    _native_pool = None
+
+
+def _fetch_pool_page(endpoint, day, page):
+    params=dict(ut='7eea3edcaed734bea9cbfc24409ed989',dpt='wz.ztzt',Pageindex=page,pagesize=100,
+                sort='fund:asc' if endpoint=='getTopicDTPool' else 'zdp:desc' if endpoint=='getTopicQSPool' else 'fbt:asc',date=day.replace('-',''))
+    url='https://push2ex.eastmoney.com/'+endpoint+'?'+urllib.parse.urlencode(params)
+    req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':'https://quote.eastmoney.com/'})
+    with urllib.request.urlopen(req,timeout=15) as response: return json.load(response)
+
+
 def pool(endpoint, day):
+    if _native_pool is not None:
+        return _native_pool(endpoint, day, _fetch_pool_page, time.sleep, time.time)
     rows={}; total=None; page=0
     while True:
-        params=dict(ut='7eea3edcaed734bea9cbfc24409ed989',dpt='wz.ztzt',Pageindex=page,pagesize=100,
-                    sort='fund:asc' if endpoint=='getTopicDTPool' else 'zdp:desc' if endpoint=='getTopicQSPool' else 'fbt:asc',date=day.replace('-',''))
-        url='https://push2ex.eastmoney.com/'+endpoint+'?'+urllib.parse.urlencode(params)
-        req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':'https://quote.eastmoney.com/'})
-        with urllib.request.urlopen(req,timeout=15) as response: raw=json.load(response)
+        raw=_fetch_pool_page(endpoint,day,page)
         data=raw.get('data')
         # qdate is the server's latest available date, not the requested historical
         # pool date (verified against OpenD historical closes on 2026-11-16).
@@ -49,7 +61,23 @@ def pool(endpoint, day):
             'coverage':len(rows)/total if total else 1,'source':'Eastmoney '+endpoint}
 
 
+try:
+    from nasmarket_scan_native import limit_ladder as _native_ladder
+except ImportError:
+    _native_ladder = None
+
+try:
+    from nasmarket_scan_native import breadth_sample as _native_sample, breadth_totals as _native_totals
+except ImportError:
+    _native_sample = _native_totals = None
+
+LADDER_DEFINITION = '炸板为触及涨停但当前未封板的去重标的；炸板率=炸板/(炸板+当前封板)。晋级分母为上一交易日同高度涨停池，分子为今日连续高度增加者。按上游实际涨停池分类，不使用统一10%阈值。'
+
 def ladder(current, previous, broken):
+    if _native_ladder is not None and all(type(rows) is list for rows in (current, previous, broken)):
+        summary = _native_ladder(current, previous, broken, LADDER_DEFINITION)
+        if summary is not None:
+            return summary
     now = {row['symbol']: row for row in current}
     missing_current = sum(type(row.get('streak')) is not int for row in current)
     missing_previous = sum(type(row.get('streak')) is not int for row in previous)
@@ -71,7 +99,7 @@ def ladder(current, previous, broken):
     denominator=len(failed|set(now))
     return {'levels':levels,'max_streak':None if missing_current else max((r['streak'] for r in current),default=0),'promotion':advances,'warnings':warnings,
         'broken_count':len(failed),'broken_denominator':denominator,'broken_rate':len(failed)/denominator if denominator else None,
-        'definition':'炸板为触及涨停但当前未封板的去重标的；炸板率=炸板/(炸板+当前封板)。晋级分母为上一交易日同高度涨停池，分子为今日连续高度增加者。按上游实际涨停池分类，不使用统一10%阈值。'}
+        'definition':LADDER_DEFINITION}
 
 
 POOL_ENDPOINTS = {'up':'getTopicZTPool', 'broken':'getTopicZBPool', 'down':'getTopicDTPool',
@@ -201,31 +229,49 @@ class Analytics:
         rows=[];failed=[]
         for symbol in symbols:
             try:
-                bars=[b for b in await s.load(symbol,'1d') if b['confirmed']]
-                if len(bars)<51:raise ValueError('MA50 与涨跌需要至少51根完整日线')
-                close=bars[-1]['close'];prev=bars[-2]['close']
-                rows.append({'symbol':symbol,'time':bars[-1]['time'],'change':(close/prev-1)*100,
-                    'ma20':close>sum(b['close'] for b in bars[-20:])/20,'ma50':close>sum(b['close'] for b in bars[-50:])/50,
-                    'new_high':close>max(b['close'] for b in bars[-253:-1]) if len(bars)>=253 else None,
-                    'new_low':close<min(b['close'] for b in bars[-253:-1]) if len(bars)>=253 else None})
+                history=await s.load(symbol,'1d')
+                if _native_sample is not None:
+                    rows.append(_native_sample(symbol,history,None))
+                else:
+                    bars=[b for b in history if b['confirmed']]
+                    if len(bars)<51:raise ValueError('MA50 与涨跌需要至少51根完整日线')
+                    close=bars[-1]['close'];prev=bars[-2]['close']
+                    rows.append({'symbol':symbol,'time':bars[-1]['time'],'change':(close/prev-1)*100,
+                        'ma20':close>sum(b['close'] for b in bars[-20:])/20,'ma50':close>sum(b['close'] for b in bars[-50:])/50,
+                        'new_high':close>max(b['close'] for b in bars[-253:-1]) if len(bars)>=253 else None,
+                        'new_low':close<min(b['close'] for b in bars[-253:-1]) if len(bars)>=253 else None})
             except Exception as e:failed.append({'symbol':symbol,'error':str(getattr(e,'detail',e))})
             state['done']+=1
         from .radar import US_SECTORS
         proxies=[]
         for code,name in [*US_SECTORS,('SPY','市值加权'),('RSP','等权')]:
             try:
-                bars=[b for b in await s.load('US.'+code,'1d') if b['confirmed']]
-                proxies.append({'symbol':'US.'+code,'name':name,'change':(bars[-1]['close']/bars[-2]['close']-1)*100,'time':bars[-1]['time'],'instrument':'ETF proxy'})
+                history=await s.load('US.'+code,'1d')
+                if _native_sample is not None:
+                    proxies.append(_native_sample('US.'+code,history,name))
+                else:
+                    bars=[b for b in history if b['confirmed']]
+                    proxies.append({'symbol':'US.'+code,'name':name,'change':(bars[-1]['close']/bars[-2]['close']-1)*100,'time':bars[-1]['time'],'instrument':'ETF proxy'})
             except Exception as e:proxies.append({'symbol':'US.'+code,'name':name,'error':str(getattr(e,'detail',e))})
             state['done']+=1
-        n=len(rows);long=[r for r in rows if r['new_high'] is not None]
+        if _native_totals is not None:
+            totals=_native_totals(rows,proxies,len(symbols))
+        else:
+            n=len(rows);long=[r for r in rows if r['new_high'] is not None]
+            totals={
+                'expected':len(symbols), 'denominator':n, 'coverage':n/len(symbols) if symbols else None,
+                'above_ma20_ratio':sum(r['ma20'] for r in rows)/n if n else None,
+                'above_ma50_ratio':sum(r['ma50'] for r in rows)/n if n else None,
+                'high_low_denominator':len(long), 'new_high':sum(r['new_high'] for r in long),
+                'new_low':sum(r['new_low'] for r in long), 'up':sum(r['change']>0 for r in rows),
+                'down':sum(r['change']<0 for r in rows), 'flat':sum(r['change']==0 for r in rows),
+                'up_ratio':sum(r['change']>0 for r in rows)/n if n else None,
+                'industry_diffusion':{
+                    'up':sum(r.get('change',0)>0 for r in proxies[:11]),
+                    'denominator':sum('change' in r for r in proxies[:11]),
+                    'definition':'11行业ETF中当日上涨的ETF比例，不代表个股宽度'}}
         history = select_feed(getattr(s.main, 'market_data', None), 'US', 'history')
         return {'market':'US', 'source':history.provider.source_id if history else None, 'scope':'NAS 美股关注列表去重样本（可能含 ETF），不是全市场或标普500成分股',
-            'expected':len(symbols),'denominator':n,'coverage':n/len(symbols) if symbols else None,'rows':rows,'failures':failed,
-            'above_ma20_ratio':sum(r['ma20'] for r in rows)/n if n else None,'above_ma50_ratio':sum(r['ma50'] for r in rows)/n if n else None,
-            'high_low_denominator':len(long),'new_high':sum(r['new_high'] for r in long),'new_low':sum(r['new_low'] for r in long),
-            'up':sum(r['change']>0 for r in rows),'down':sum(r['change']<0 for r in rows),'flat':sum(r['change']==0 for r in rows),
-            'up_ratio':sum(r['change']>0 for r in rows)/n if n else None,'proxies':proxies,
+            **totals,'rows':rows,'failures':failed,'proxies':proxies,
             'trade_date':datetime.fromtimestamp(rows[0]['time'],ZoneInfo('America/New_York')).date().isoformat() if rows else None,
-            'definition':'最近完成交易日；MA20/MA50含当日收盘；新高/新低为当日收盘严格超过/低于前252根日线收盘极值；不足253根从该指标分母排除。均采用与图表一致的价格口径。',
-            'industry_diffusion':{'up':sum(r.get('change',0)>0 for r in proxies[:11]),'denominator':sum('change' in r for r in proxies[:11]),'definition':'11行业ETF中当日上涨的ETF比例，不代表个股宽度'}}
+            'definition':'最近完成交易日；MA20/MA50含当日收盘；新高/新低为当日收盘严格超过/低于前252根日线收盘极值；不足253根从该指标分母排除。均采用与图表一致的价格口径。'}
