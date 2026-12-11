@@ -11,3 +11,16 @@ assert.deepEqual(searchIndicators(names,labels,'六脉主图'),['SIXPULSE_SIGNAL
 assert.deepEqual(searchIndicators(names,labels,'不存在的指标'),[]);
 assert.deepEqual(searchIndicators(names,labels,'  '),names);
 console.log('Indicator search: Chinese, mixed case, aliases, main/pane variants and empty results passed');
+const {guideIndex,articleBlocks}=await import(moduleUrl('indicatorSearch'));
+const one=guideIndex(names,labels),two=guideIndex(names,labels);
+one.hash('#MACD');two.hash('#unknown');
+assert.deepEqual(one.query('').map(i=>names[i]),['SIXPULSE_SIGNAL','SIXPULSE','MSIGM8','MACD','EMA']);
+assert.equal(names[one.current()],'MACD');
+assert.deepEqual(one.query('MACD\uFEFFShort').map(i=>names[i]),['MSIGM8']);
+assert.deepEqual(one.query('macd\u0085short'),[]);
+assert.equal(one.current(),-1);
+one.query('');two.query('');
+assert.equal(names[one.current()],'MACD');
+assert.equal(names[two.current()],'SIXPULSE_SIGNAL');
+assert.deepEqual(articleBlocks('missing','','https://example.com'),[]);
+assert.equal(articleBlocks('test','<em>literal description</em>')[0].text,'<em>literal description</em>');

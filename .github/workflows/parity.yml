@@ -33,6 +33,7 @@ jobs:
         working-directory: web
       - run: |
           CHROME_NO_SANDBOX=1 python scripts/check_main_candles.py
+          python scripts/check_indicator_guide.py --dist web/dist
           python scripts/check_v1_routes.py
           python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
           # Cross-check V2 backends on each push. Published V1 is compared separately.

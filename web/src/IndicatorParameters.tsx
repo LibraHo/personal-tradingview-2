@@ -7,7 +7,8 @@ import {extraDefaults} from './extraIndicators';
 import {useState} from 'react';
 import type {Indicator} from './indicators';
 
-export const indicatorLabels:Record<string,string>={VORTEX:'Vortex · 涡旋指标',CAPITAL_FLOW:'资金流 · 官方大小单',CLASSIFIED_VWAP:'分类 VWAP · 自定大小单',...Object.fromEntries(Object.entries(advancedCatalog).map(([k,v])=>[k,v.label])),WMA:'WMA · 加权移动平均线',VWMA:'VWMA · 成交量加权移动均线',DC:'DC · 唐奇安通道',STOCH:'STOCH · 随机指标',CCI:'CCI · 顺势指标',WR:'WR · 威廉指标',ROC:'ROC · 变动率',MOM:'MOM · 动量',OBV:'OBV · 能量潮',CMF:'CMF · 蔡金资金流',ORB5:'ORB5 · 开盘5分钟高低线',EMA:'EMA · 指数移动平均线',SMA:'MA · 简单移动平均线',MACD:'MACD · 平滑异同移动平均',VWAP:'VWAP · 成交量加权均价',BBI:'BBI · 多空均线',BOLL:'BOLL · 布林带',ATR:'ATR · 平均真实波幅',DMI:'DMI / ADX · 趋向指标',RSI:'RSI · 相对强弱',VOLUME:'成交量 / 量均线'};
+import {indicatorLabels} from './indicatorLabels';
+export {indicatorLabels};
 export const indicatorDefaults:Record<string,Record<string,unknown>>={...extraDefaults,...advancedDefaults,ORB5:{lineWidth:2,lineStyle:2,extend:'day',showHigh:true,showLow:true,showLabels:true},EMA:{periods:[5,10,20]},SMA:{periods:[5,10,20]},MACD:{fast:12,slow:26,signal:9},VWAP:{reset:'session'},BBI:{periods:[3,6,12,24]},BOLL:{period:20,stddev:2},ATR:{period:14,multiplier:2},DMI:{period:14},RSI:{period:14},VOLUME:{period:20}};
 export default function IndicatorParameters({indicator,onChange}:{indicator:Indicator;onChange:(params:string)=>void}){
  const [issue,setIssue]=useState('');

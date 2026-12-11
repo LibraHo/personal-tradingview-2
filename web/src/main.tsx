@@ -11,7 +11,7 @@ import {nineTurnLabels} from './nineTurn';
 import {chartSignalMarkers} from './chartSignalMarkers';
 import {patternNames,isPattern,multi,anchorHint,patternSegments,type Pattern} from './patternTools';
 import {macdDivergences,macdNearCross,macdStructure} from './macdStructure';
-import IndicatorLibrary from './IndicatorLibrary';
+import './indicator-library.css';
 import {drawTdx,resonanceColors} from './tdxChart';
 import {tdxCatalog,tdxAvailable,isChiefResonance} from './tdxIndicators';
 import ApiManagement from './ApiManagement';
@@ -1454,7 +1454,6 @@ function SecureChart(){
 function Entry(){
  const query=new URLSearchParams(location.search);
  const path=location.pathname.replace(/\/$/,'');
- if(query.get('view')==='indicator-guide')return <IndicatorLibrary/>;
  const protectedLink=path==='/trade'||(path==='/chart'&&(query.has('intent')||query.get('view')==='api'||
   ['notifications','connection','agents','cache'].includes(query.get('settings')||'')));
  if(protectedLink&&document.documentElement.dataset.marketEntry==='public'){

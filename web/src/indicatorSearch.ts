@@ -1,19 +1,71 @@
-const aliases:Record<string,string>={
- VORTEX:'VI 涡旋 渦旋 涡流 渦流 趋势 趨勢',
- NINE:'神奇九转 神奇九轉 九转序列 TD9 TD Sequential 高九 低九',
- HOURLY_RVOL:'量比 一小时 1小时 60分钟 同时段 放量 RVOL',
- DAILY_RVOL:'量比 日量比 全天 日均量 相对成交量 RVOL',
- HALFDAY_RVOL:'量比 同时段相对成交量 上午 下午 半日放量 RVOL',
- MSIGM8:'MACD SHORT MAI MACD突破',
- SIXPULSE:'六脉副图 六脉神剑 六项共振 Mai',
- SIXPULSE_SIGNAL:'六脉主图 六脉神剑 上下车 Mai',
- CHIEF_RESONANCE:'主升吸筹共振 主图 共振买点',
- CHIEF_RESONANCE_PANE:'主升吸筹共振 副图 共振买点',
- HAOYUNLAI_WAVE:'好运来 抄底王 抄底预警 转强确认 破位移出 2小时 120分钟',
- EXPMA:'指数平均数 指数移动平均线 双指数均线 双线 快慢线 EMA12 EMA50',
- ORB5:'开盘区间 开盘高低线',VOLUME:'成交量 量能',SMA:'MA 简单均线',EMA:'指数均线',
+import {browserInstance} from './browserModel';
+
+type Guide = {
+ memory:WebAssembly.Memory;
+ guide_reset():void;
+ guide_input(len:number):number;
+ guide_register(nameBytes:number):void;
+ guide_featured():void;
+ guide_hash():void;
+ guide_choose(index:number):void;
+ guide_query():number;
+ guide_matches():number;
+ guide_current():number;
+ guide_article(nameLength:number,hasSource:boolean):number;
+ guide_article_data():number;
 };
-export function searchIndicators(names:string[],labels:Record<string,string>,query:string):string[]{
- const terms=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
- return names.filter(name=>{const text=`${name} ${labels[name]||''} ${aliases[name]||''}`.toLowerCase();return terms.every(term=>text.includes(term))});
+const encoder=new TextEncoder();
+const create=()=>browserInstance() as unknown as Guide;
+let shared:Guide;
+function input(engine:Guide,first:string,second=''){
+ const a=encoder.encode(first),b=encoder.encode(second);
+ const size=a.length+b.length,ptr=engine.guide_input(size);
+ const bytes=new Uint8Array(engine.memory.buffer,ptr,size);
+ bytes.set(a);bytes.set(b,a.length);
+ return a.length;
+}
+
+function register(engine:Guide,names:string[],labels:Record<string,string>){
+ engine.guide_reset();
+ for(const name of names)engine.guide_register(input(engine,name,labels[name]||''));
+}
+function matches(engine:Guide,query:string){
+ input(engine,query);
+ const length=engine.guide_query();
+ return Array.from(new Uint32Array(engine.memory.buffer,engine.guide_matches(),length));
+}
+export function guideIndex(names:string[],labels:Record<string,string>){
+ const engine=create();
+ register(engine,names,labels);
+ engine.guide_featured();
+ return {
+  hash(hash:string){input(engine,hash);engine.guide_hash()},
+  choose(i:number){engine.guide_choose(i)},
+  current:()=>engine.guide_current(),
+  query:(text:string)=>matches(engine,text),
+ };
+}
+
+export function searchIndicators(names:string[],labels:Record<string,string>,query:string){
+ const engine=shared??=create();
+ register(engine,names,labels);
+ return matches(engine,query).map(i=>names[i]);
+}
+const decoder=new TextDecoder();
+export type GuideBlock={tag:'p'|'strong'|'small'|'a';text:string;href?:string};
+export function articleBlocks(name:string,description:string,source?:string):GuideBlock[]{
+ const engine=shared??=create();
+ const size=engine.guide_article(input(engine,name,description),Boolean(source));
+ const ptr=engine.guide_article_data();
+ const view=new DataView(engine.memory.buffer,ptr,size);
+ const tags=['p','strong','small','a'] as const;
+ const blocks:GuideBlock[]=[];
+ for(let pos=0;pos<size;){
+  const tag=tags[view.getUint8(pos)],length=view.getUint32(pos+1,true);
+  pos+=5;
+  const text=decoder.decode(new Uint8Array(engine.memory.buffer,ptr+pos,length));
+  blocks.push(tag==='a'?{tag,text,href:source}:{tag,text});
+  pos+=length;
+ }
+ return blocks;
 }

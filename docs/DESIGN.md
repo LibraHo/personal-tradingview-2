@@ -58,7 +58,7 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 | 用户能力 | V1 → V2 基线模块 | 关键验收 | 当前实现 |
 |---|---|---|---|
 | 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 | 主图的蜡烛、指标绘制与部分交互已接入 Rust；报价快照走 Rust。多图页面、工作区与搜索仍由原前后端组织。 |
-| 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、九转、AROON 及 11 个 OHLCV 指标走 Rust。公式编辑器与受限 Python 执行仍在原入口。 |
+| 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 指标说明页已使用独立 Rust/WASM 状态与 DOM 入口，说明正文和搜索在主图内共用。共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、九转、AROON 及 11 个 OHLCV 指标走 Rust。公式编辑器与受限 Python 执行仍在原入口。 |
 | 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 | 命中、吸附、测量与拖动的几何运算已接入 Rust。画线编辑、修订、权限与持久化仍在原入口。 |
 | 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 | 规范 K 线读写、UTC 校验、交易时段、未来时间网格和美股 2/4 小时聚合已接入 Rust。历史补齐与行情源调度仍在 Python。 |
 | 板块、市场雷达、涨跌停、资金流 | radar、market_analytics、market_flow、capital_flow | 路由、排序、来源和权限不足 | 官方资金流字段、成交分类及分钟和日 VWAP 已接入 Rust。日历和行情请求、SQLite 事务、雷达、板块与涨跌停仍由 Python 服务管理。 |
@@ -170,3 +170,9 @@ MACD 的 DIF、信号线和柱线通过一个 Rust 入口逐根更新。扫描�
 `tests/test_scan_decision_parity.py` 在冻结 V1 与实际 Rust 入口上对照完整返回值、证据顺序、错误文本和所需历史数量。包含全部 12 种比较、5 种时序、各自偏移、跨周期、实时预览、任一与全部条件、未知起点及超大时间戳。用 `scripts/benchmark_scan_jobs.py --v1 /path/to/v1 --compare-decisions` 在同一 SQLite 快照复测，额外对照保留 Python 证据组装的路径。
 
 云端复测使用同一份 128 个标的、每个标的 512 根 K 线的 SQLite 快照，预热一轮后轮换各实现计时六轮。通过原 API 提交扫描直至任务完成，中位耗时 V1 为 2860.49 ms，V2 为 1373.85 ms，减少 52.0%。V2 保留 Python 证据组装时为 1377.35 ms，3.50 ms 的差值小于轮次间波动。128 个逐标的结果和 2560 次决策的摘要分别为 `54fbec62567db02dfeebb40963449b2db34437110d27571f1a1f098075bc3cdd` 和 `e1c760956fa5a65551d842214fcd94db5f6cf9316016f0e167e534535fe462d5`，16 个命中一致。
+
+## 独立指标说明页
+
+打开 `?view=indicator-guide` 时，浏览器直接加载指标说明页。看盘、受保护图表和交易页沿用各自入口。`native/browser/src/guide.rs` 管理精选排序、多词搜索、别名、选中项和说明段落。图表设置与独立页使用同一份 Rust 教程文本；名称、指标参数和上游来源继续来自共享指标目录。浏览器按节点类型写入文本、同步网址哈希和主题、处理键盘和触摸选择。打开教程无需下载看盘 React 主包。桌面目录与窄屏选择器沿用同一搜索结果和当前指标。
+
+`scripts/check_indicator_guide.py --v1 /path/to/v1` 在桌面和手机宽度下对照 62 篇正文、标题、来源链接、检索、未命中后清除、前进后退、深浅主题、网关请求路径，以及主要元素的尺寸和样式。持续集成同时检查冻结正文摘要与实际生产包的入口加载。

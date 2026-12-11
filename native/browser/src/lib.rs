@@ -137,3 +137,6 @@ mod book;
 mod capital;
 mod flow;
 mod flow_view;
+mod guide;
+
+mod guide_text;
