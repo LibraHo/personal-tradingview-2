@@ -1,5 +1,6 @@
 //! Indexed reads shared by the market service and in-process scanner.
 //! Reads use a read-only connection and statement snapshot. Writes use one transaction per batch.
+pub mod coverage;
 pub mod lifecycle;
 mod write;
 use rusqlite::{params, types::ValueRef, Connection, OpenFlags};

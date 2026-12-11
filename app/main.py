@@ -279,10 +279,8 @@ def read_scan_bars(key, days, limit):
 
 
 def sync_state(key):
-    with connect_db() as db:
-        row = db.execute('SELECT requested_days,last_success FROM cache_sync WHERE scope=? AND symbol=? AND period=? AND mode=?', (scope_for(*key[:2]), *key)).fetchone()
-        latest = db.execute('SELECT MAX(time) FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=?', (scope_for(*key[:2]), *key)).fetchone()[0]
-    return (int(row[0]), float(row[1]), latest) if row else (0, 0, latest)
+    found, days, success, latest = native_cache.sync_state(DB, cache_key(key), native_cache.database_error)
+    return (int(days), float(success), latest) if found else (0, 0, latest)
 
 
 def refresh_span(key, days, known_days=0, latest=None, last_success=0):
@@ -299,10 +297,7 @@ def refresh_span(key, days, known_days=0, latest=None, last_success=0):
 
 
 def save_sync_state(key, days):
-    with connect_db() as db:
-        db.execute('INSERT INTO cache_sync VALUES(?,?,?,?,?,?) ON CONFLICT(scope,symbol,period,mode) DO UPDATE SET '
-                   'requested_days=MAX(requested_days,excluded.requested_days),last_success=excluded.last_success',
-                   (scope_for(*key[:2]), *key, days, time.time()))
+    native_cache.save_sync_state(DB, cache_key(key), days, time.time(), native_cache.database_error)
 
 
 def read_bars_before(key, before, limit):
@@ -839,8 +834,7 @@ async def bars(symbol: str, period: str = '5m', mode: str = 'all', days: int | N
 
 
 def remember_history_window(key, start, end):
-    with connect_db() as db:
-        db.execute('INSERT OR REPLACE INTO history_windows VALUES(?,?,?,?,?,?,?)', (scope_for(*key[:2]),*key,start,end,time.time()))
+    native_cache.remember_window(DB, cache_key(key), start, end, time.time(), native_cache.database_error)
 
 
 @app.get('/api/bars/window')
@@ -853,9 +847,9 @@ async def bars_window(symbol: str, period: str, mode: str, start: int, end: int,
     if start >= end or end-start > 31*86400 or end > time.time()+86400 or start < time.time()-max(HISTORY_LOOKBACK_DAYS,retention_days(period, symbol))*86400:
         raise HTTPException(400, '日期范围无效或超出可配置的历史查询范围')
     async with fetch_locks.setdefault(key, asyncio.Lock()):
-        with connect_db() as db:
-            covered = db.execute('SELECT 1 FROM history_windows WHERE scope=? AND symbol=? AND period=? AND mode=? AND start<=? AND end>=? AND checked>?', (scope_for(*key[:2]),*key,start,end,time.time()-86400)).fetchone()
-        if not covered:
+        covered = await asyncio.to_thread(native_cache.covering_start, DB, cache_key(key), start, end,
+                                          time.time()-86400, native_cache.database_error)
+        if covered is None:
             zone = ET if key[0].startswith('US.') else CN_TZ
             first = datetime.fromtimestamp(start,zone).date()
             last = datetime.fromtimestamp(end,zone).date()
@@ -889,24 +883,17 @@ async def older_history_page(symbol,period,mode,before,limit, *, scan=False, exp
     async with lock:
         # An isolated old date window is not proof that the gap before the
         # current viewport was fetched. Reuse only verified adjacent coverage.
-        with connect_db() as db:
-            coverage=db.execute('SELECT start FROM history_windows WHERE scope=? AND symbol=? AND period=? AND mode=? AND start<? AND end>=? AND checked>? ORDER BY start LIMIT 1',(scope_for(*key[:2]),*key,before,before-1,0 if scan else time.time()-86400)).fetchone()
-        if coverage:
+        coverage = await asyncio.to_thread(native_cache.covering_start, DB, cache_key(key), before-1, before-1,
+                                           0 if scan else time.time()-86400, native_cache.database_error)
+        if coverage is not None:
             cached=await asyncio.to_thread(read_bars_before,key,before,limit)
-            cached=[b for b in cached if b['time']>=coverage['start']]
-            cursor=cached[0]['time'] if cached else max(cutoff,coverage['start'])
+            cached=[b for b in cached if b['time']>=coverage]
+            cursor=cached[0]['time'] if cached else max(cutoff,coverage)
             return {'bars':cached,'next_before':cursor,'has_more':cursor>cutoff}
         zone = ET if key[0].startswith('US.') else CN_TZ
         end_date = datetime.fromtimestamp(before, zone).date()
-        window_days = 1825 if period == '1mo' else 730 if period == '1w' else 365 if period == '1d' else 3 if period == '1m' else 10 if period == '5m' else 21 if period == '15m' else 35
-        if scan:
-            if period.endswith('m'):
-                minutes=(390 if mode=='regular' else 960 if mode=='extended' else 1440) if symbol.startswith('US.') else 240
-                per_session=max(1,minutes//int(period[:-1]))
-                window_days=math.ceil(limit/per_session*7/5)+2
-            else:
-                window_days=math.ceil(limit*{'1d':1.5,'1w':7,'1mo':31}[period])+2
-        window_days=min(window_days*expansion,max(1,(before-cutoff)//86400+1))
+        window_days = native_cache.history_page_days(period, symbol.startswith('US.'), mode, limit, scan,
+                                                     expansion, (before-cutoff)//86400+1)
         start_date = end_date - timedelta(days=window_days)
         try:
             await asyncio.to_thread(market_data.history, key, window_days, end_date)

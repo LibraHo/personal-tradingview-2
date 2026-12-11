@@ -578,6 +578,20 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         history_lifecycle::initialize_history,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(history_lifecycle::sync_state, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        history_lifecycle::save_sync_state,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        history_lifecycle::remember_window,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(history_lifecycle::covering_start, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        history_lifecycle::history_page_days,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(history_lifecycle::prune_history, module)?)?;
     module.add_function(wrap_pyfunction!(history_lifecycle::history_status, module)?)?;
     module.add_function(wrap_pyfunction!(history::read_history, module)?)?;

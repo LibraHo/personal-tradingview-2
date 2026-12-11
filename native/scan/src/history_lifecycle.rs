@@ -79,3 +79,77 @@ pub fn history_status<'py>(
     }
     Ok((count, rows, bytes))
 }
+
+#[pyfunction]
+pub fn sync_state(
+    py: Python<'_>,
+    path: PathBuf,
+    key: [String; 4],
+    error: &Bound<'_, PyAny>,
+) -> PyResult<(bool, Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
+    bind_sqlite(py)?;
+    let (found, days, success, latest) = py
+        .allow_threads(|| nas_market_history::coverage::state(&path, &key))
+        .map_err(|e| sqlite_error(error, e))?;
+    Ok((
+        found,
+        cell(py, days)?,
+        cell(py, success)?,
+        cell(py, latest)?,
+    ))
+}
+#[pyfunction]
+pub fn save_sync_state(
+    py: Python<'_>,
+    path: PathBuf,
+    key: [String; 4],
+    days: i64,
+    now: f64,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    bind_sqlite(py)?;
+    py.allow_threads(|| nas_market_history::coverage::save(&path, &key, days, now))
+        .map_err(|e| sqlite_error(error, e))
+}
+#[pyfunction]
+pub fn remember_window(
+    py: Python<'_>,
+    path: PathBuf,
+    key: [String; 4],
+    start: i64,
+    end: i64,
+    now: f64,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    bind_sqlite(py)?;
+    py.allow_threads(|| nas_market_history::coverage::remember(&path, &key, start, end, now))
+        .map_err(|e| sqlite_error(error, e))
+}
+#[pyfunction]
+pub fn covering_start(
+    py: Python<'_>,
+    path: PathBuf,
+    key: [String; 4],
+    start: i64,
+    end: i64,
+    checked: f64,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<Option<i64>> {
+    bind_sqlite(py)?;
+    py.allow_threads(|| {
+        nas_market_history::coverage::covering_start(&path, &key, start, end, checked)
+    })
+    .map_err(|e| sqlite_error(error, e))
+}
+#[pyfunction]
+pub fn history_page_days(
+    period: &str,
+    us: bool,
+    mode: &str,
+    limit: i64,
+    scan: bool,
+    expansion: i64,
+    available: i64,
+) -> Option<i64> {
+    nas_market_history::coverage::page_days(period, us, mode, limit, scan, expansion, available)
+}
