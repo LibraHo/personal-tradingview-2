@@ -1,7 +1,8 @@
-import {useState} from 'react';
-import {secureChart,tradingOrigin} from './secureChart';
+import {useLayoutEffect,useRef} from 'react';
+import {mountDrawingAccess} from './drawingAccess';
+
 export default function DrawingApiPanel(){
- const [token,setToken]=useState(''),[visible,setVisible]=useState(false),[notice,setNotice]=useState('');
- const read=async()=>{try{const r=await fetch('/api/trade/drawing-token');const data=await r.json();if(!r.ok)throw Error(data.detail||'请先登录安全看盘入口');setToken(data.token);setNotice('仅用于画线，请保存在 OpenClaw 的秘密配置中。')}catch(e){setNotice(String(e))}};
- return <section className="drawing-api-access"><h3>OpenClaw 画线接入</h3><p>支持水平线、趋势线、斐波那契和测量线的增删改和显隐，不需要 moomoo 交易密码。</p>{!secureChart?<p>请在安全看盘入口登录后，打开“数据与缓存”查看画线 Token。<a href={new URL('/chart?settings=cache',tradingOrigin).href}>打开安全入口</a></p>:<><label>API 基础地址<input readOnly value={location.origin} aria-label="画线 API 地址"/></label>{!token?<button onClick={()=>void read()}>查看画线 Token</button>:<><label>画线 Token<input readOnly autoComplete="off" type={visible?'text':'password'} value={token} aria-label="画线 API Token"/></label><button onClick={()=>setVisible(v=>!v)}>{visible?'隐藏':'显示'}</button><button onClick={async()=>{try{await navigator.clipboard.writeText(token);setNotice('Token 已复制')}catch{setNotice('请选中输入框手动复制')}}}>复制 Token</button><button onClick={()=>{setToken('');setVisible(false);setNotice('')}}>收起凭证</button></>}</>}{notice&&<p role="status">{notice}</p>}<p>接入文件位于 NAS 项目的 integrations/openclaw；详细用法见 docs/DRAWING-API.md。网页约 3 秒内同步外部画线。</p></section>;
+  const section=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>mountDrawingAccess(section.current!),[]);
+  return <section className="drawing-api-access" ref={section}/>;
 }

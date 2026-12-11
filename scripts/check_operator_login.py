@@ -84,14 +84,14 @@ EXISTING = r"""(async()=>{
 })()"""
 
 @contextmanager
-def serve(dist):
+def serve(dist, mock=MOCK):
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self,*args,**kwargs):super().__init__(*args,directory=str(dist),**kwargs)
         def log_message(self,*args):pass
         def do_GET(self):
-            if self.path.split('?')[0].rstrip('/') not in ('/trade','/chart'):
+            if self.path.split('?')[0].rstrip('/') not in ('','/trade','/chart'):
                 return super().do_GET()
-            data=(dist/'index.html').read_text().replace('<head>','<head>'+MOCK,1).encode()
+            data=(dist/'index.html').read_text().replace('<head>','<head>'+mock,1).encode()
             self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8')
             self.end_headers();self.wfile.write(data)
     with ThreadingHTTPServer(('127.0.0.1',0),Handler) as http:
