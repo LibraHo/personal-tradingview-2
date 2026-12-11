@@ -40,7 +40,7 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
    const n=data.bars.length;
    const from=range.from>0 && range.from<n ? range.from-1 : range.from;
    const to=range.to>0 && range.to<n ? range.to+1 : range.to;
-   const width=scale.width();
+   const width=chart.paneSize().width;
    target.useBitmapCoordinateSpace(({context,horizontalPixelRatio,verticalPixelRatio})=>{
     ctx=context;
     try{

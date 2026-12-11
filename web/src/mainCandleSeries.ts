@@ -83,7 +83,7 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
       const range = data.visibleRange;
       const scale=chart.timeScale(), logical=scale.getVisibleLogicalRange();
       if (!range || !logical) return;
-      const width=scale.width();
+      const width=chart.paneSize().width;
       target.useBitmapCoordinateSpace(({context,horizontalPixelRatio,verticalPixelRatio})=>{
         ctx=context;
         try {

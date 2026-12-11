@@ -468,7 +468,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   chart.chartElement().append(freeCrosshair);
   const showFreeCrosshair=(x:number|null)=>{
    const scale=chart.timeScale();
-   freeCrosshair.hidden=x===null||x<0||x>=scale.width()||chart.options().crosshair.vertLine.visible;
+   freeCrosshair.hidden=x===null||x<0||x>=chart.paneSize().width||chart.options().crosshair.vertLine.visible;
    if(x!==null&&!freeCrosshair.hidden){
     freeCrosshair.style.left=`${chart.priceScale('left').width()+x}px`;
     freeCrosshair.style.bottom=`${scale.height()}px`;
@@ -736,7 +736,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  drawingClick.current=(p:any)=>{
   const candle=candleRef.current,chart=chartRef.current;if(performance.now()<suppressDrawingClick.current||dragState.current||!candle||!chart||!p.point||(p.paneIndex!==undefined&&p.paneIndex!==0))return;
   if(draw==='off'){setSelectedDrawing(findDrawing(p));return}
-  if(p.point.x<0||p.point.x>chart.timeScale().width()||p.point.y<0||p.point.y>chart.panes()[0].getHeight())return;
+  if(p.point.x<0||p.point.x>chart.paneSize().width||p.point.y<0||p.point.y>chart.panes()[0].getHeight())return;
   if(isPattern(draw)){
    const point=measurePointAt(p.point);if(!point)return;
    if(anchors.length&&point.time<=anchors[anchors.length-1].time){setDrawingIssue('请从左到右选择不同 K 线上的锚点');return}
@@ -776,7 +776,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(event.button===0)drawingPointerStart.current={x:event.clientX,y:event.clientY};
   if(event.button!==0||draw!=='off'||drawingsHidden||!selectedTrend||dragState.current)return;
   const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle)return;
-  const point=pointerPoint(event),height=chart.panes()[0]?.getHeight()||0,width=chart.timeScale().width();if(point.x<0||point.x>width||point.y<0||point.y>height)return;
+  const point=pointerPoint(event),height=chart.panes()[0]?.getHeight()||0,width=chart.paneSize().width;if(point.x<0||point.x>width||point.y<0||point.y>height)return;
   const index=hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX);if(index===null)return;
   const samples=gridTimes.flatMap(time=>{const x=chart.timeScale().timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});if(!samples.length)return;
   event.preventDefault();event.stopPropagation();onActivate();historyInteraction.current=false;
@@ -785,9 +785,9 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  };
  const moveTrendDrag=(event:ReactPointerEvent<HTMLDivElement>)=>{
   const state=dragState.current,chart=chartRef.current,candle=candleRef.current,point=pointerPoint(event);
-  if(!state){setHoveredHandle(Boolean(selectedTrend&&draw==='off'&&!drawingsHidden&&candle&&chart&&point.x>=0&&point.x<=chart.timeScale().width()&&point.y>=0&&point.y<(chart.panes()[0]?.getHeight()||0)&&hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX)!==null));return}
+  if(!state){setHoveredHandle(Boolean(selectedTrend&&draw==='off'&&!drawingsHidden&&candle&&chart&&point.x>=0&&point.x<=chart.paneSize().width&&point.y>=0&&point.y<(chart.panes()[0]?.getHeight()||0)&&hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX)!==null));return}
   if(event.pointerId!==state.pointerId||!chart||!candle)return;event.preventDefault();event.stopPropagation();
-  const x=Math.max(0,Math.min(chart.timeScale().width()-1,point.x)),y=Math.max(0,Math.min((chart.panes()[0]?.getHeight()||1)-1,point.y));
+  const x=Math.max(0,Math.min(chart.paneSize().width-1,point.x)),y=Math.max(0,Math.min((chart.panes()[0]?.getHeight()||1)-1,point.y));
   const time=drawingTimeAtX(geometry,x,state.samples,state.step,state.spacing),raw=candle.coordinateToPrice(y);if(time===null||raw===null)return;
   const price=Number(Number(raw).toFixed(Number(raw)>=1?2:4));state.draft=moveTrendEndpoint(geometry,state.original,state.index,{time,price});state.moved=state.moved||Math.hypot(point.x-state.start.x,point.y-state.start.y)>2;trendVisuals.current.get(state.id)?.updateDrawing(state.draft);
  };

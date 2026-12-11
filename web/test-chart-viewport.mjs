@@ -8,7 +8,7 @@ assert.deepEqual(recentLogicalRange(geometry,1000,320),{from:960,to:1005});
 assert.equal(recentLogicalRange(geometry,0,960),null);
 assert.ok(recentLogicalRange(geometry,10000,2400).from>=9840,'large histories must not be squeezed into one screen');
 const price=[],ranges=[];
-const chart={panes:()=>[0,1].map(i=>({priceScale:()=>({applyOptions:o=>price.push({i,...o})})})),timeScale:()=>({width:()=>960,applyOptions:()=>{},setVisibleLogicalRange:r=>ranges.push(r)})};
+const chart={paneSize:()=>({width:960,height:320}),panes:()=>[0,1].map(i=>({priceScale:()=>({applyOptions:o=>price.push({i,...o})})})),timeScale:()=>({width:()=>960,applyOptions:()=>{},setVisibleLogicalRange:r=>ranges.push(r)})};
 resetChartViewport(chart,1000,geometry);
 assert.equal(price.length,2);assert.ok(price.every(o=>o.autoScale===true&&o.mode===0&&o.scaleMargins.top>0&&o.scaleMargins.bottom>0));
 assert.deepEqual(ranges,[{from:880,to:1005}]);

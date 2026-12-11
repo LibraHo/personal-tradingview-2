@@ -29,7 +29,9 @@ type Scale = ReturnType<IChartApi['timeScale']>;
 
 export function indexAtX(geometry:Geometry,scale:Scale,x:number){
  const range=scale.getVisibleLogicalRange(),width=scale.width();
- if(!range || width<=0)return null;
+ if(!range)return null;
+ // A hidden time-axis widget has zero width while the plot can still be visible.
+ if(width<=0)return scale.coordinateToLogical(x);
  return geometry.index_at_x(width,scale.options().barSpacing,range.to,x);
 }
 
@@ -51,7 +53,7 @@ export function resetPriceScales(chart:IChartApi){
  for(const pane of chart.panes())pane.priceScale('right').applyOptions({autoScale:true,mode:0,scaleMargins:{top:.12,bottom:.12}});
 }
 export function resetChartViewport(chart:IChartApi,total:number,geometry:Geometry){
- const scale=chart.timeScale(),range=recentLogicalRange(geometry,total,scale.width());if(!range)return;
+ const scale=chart.timeScale(),range=recentLogicalRange(geometry,total,chart.paneSize().width);if(!range)return;
  resetPriceScales(chart);
  scale.applyOptions({rightOffset:6,minBarSpacing:2});
  scale.setVisibleLogicalRange(range);
@@ -65,7 +67,7 @@ export function bindViewportWheel(chart:IChartApi,geometry:Geometry,onInteractio
  const ua=(navigator as Navigator & {userAgentData?:{platform:string;brands:{brand:string}[]}}).userAgentData;
  const windowsChrome=ua?.platform==='Windows' && ua.brands.some(item=>item.brand==='Chromium');
  function wheel(event:WheelEvent){
-  const options=chart.options(),limits=scale.options(),range=scale.getVisibleLogicalRange(),width=scale.width();
+  const options=chart.options(),limits=scale.options(),range=scale.getVisibleLogicalRange(),width=chart.paneSize().width;
   const enabled=(option:boolean|{mouseWheel:boolean})=>typeof option==='boolean'?option:option.mouseWheel;
   const unit=event.deltaMode===2?120:event.deltaMode===1?32:windowsChrome?1/window.devicePixelRatio:1;
   const horizontal=enabled(options.handleScroll)?event.deltaX*unit:0;
@@ -108,14 +110,14 @@ export function bindViewportPinch(chart:IChartApi,geometry:Geometry,onZoom:()=>v
    if(!pane?.contains(canvas))return;
    const left=pane.getBoundingClientRect().left+chart.priceScale('left').width();
    const x=fingers[0].clientX-left;
-   if(x>=0 && x<scale.width())first={canvas,at:performance.now()};
+   if(x>=0 && x<chart.paneSize().width)first={canvas,at:performance.now()};
    return;
   }
   if(fingers.length!==2 || !first || performance.now()-first.at>=240 || event.defaultPrevented)return;
   const [a,b]=Array.from(fingers);
   if(a.target!==first.canvas || b.target!==first.canvas || canvas!==first.canvas)return;
   const range=scale.getVisibleLogicalRange(),limits=scale.options(),options=chart.options().handleScale;
-  if(!(typeof options==='boolean'?options:options.pinch) || !range || scale.width()<2 ||
+  if(!(typeof options==='boolean'?options:options.pinch) || !range || chart.paneSize().width<2 ||
      Math.round(range.to-scale.scrollPosition())<1 || limits.fixLeftEdge || limits.fixRightEdge || limits.rightOffsetPixels!==undefined)return;
   geometry.pinch_start(a.clientX-b.clientX,a.clientY-b.clientY);
   pinch={canvas:first.canvas,x:(a.clientX+b.clientX)/2-first.canvas.getBoundingClientRect().left};
@@ -130,7 +132,7 @@ export function bindViewportPinch(chart:IChartApi,geometry:Geometry,onZoom:()=>v
   if(event.cancelable)event.preventDefault();
   const options=chart.options().handleScale;
   if(!(typeof options==='boolean'?options:options.pinch))return;
-  const range=scale.getVisibleLogicalRange(),width=scale.width();
+  const range=scale.getVisibleLogicalRange(),width=chart.paneSize().width;
   if(!range || width<2)return;
   const limits=scale.options(),base=Math.round(range.to-scale.scrollPosition());
   const current=pending?.base===base && pending.width===width?pending:{right:range.to,spacing:limits.barSpacing};

@@ -1,5 +1,10 @@
 type Engine={
  memory:WebAssembly.Memory;
+ pane_drag_unit(total:number,height:number):number;
+ pane_drag_top(top:number,total:number,unit:number,delta:number):number;
+ pane_layout_buffer(length:number):number;
+ pane_layout(width:number,height:number,separators:number,totalStretch:number,ratio:number):void;
+ pane_request_height(target:number,height:number):void;
  axis_labels(count:number):number;
  align_price_labels(center:number,height:number):void;
  signal_labels(count:number):number;

@@ -200,3 +200,5 @@ mod price_ticks;
 mod time_ticks;
 
 mod axis_labels;
+
+mod pane_layout;

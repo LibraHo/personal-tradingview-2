@@ -71,6 +71,7 @@ export async function compareCharts() {
   async function check(name, row) {
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const [a,b]=charts.map(c=>c.takeScreenshot(true,true));
+    if(a.width!==b.width||a.height!==b.height)throw Error(name+' screenshot dimensions differ');
     const pixels=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
     const lhs=pixels(a), rhs=pixels(b);
     let differing=0,ink=0;
@@ -189,6 +190,61 @@ export async function compareCharts() {
       if(histograms[1].seriesType()!=='Custom')throw Error('indicator bars did not reach Rust');
       const volumes=rows.map((r,i)=>i%11===5?{time:r.time}:{time:r.time,value:Math.round(Math.sin(i/4)*24),color:i%3===0?'#ab69cf':undefined});
       histograms.forEach(h=>h.setData(volumes));
+      await check(step+' initial two-pane layout',rows[37]);
+      const paneState=c=>c.panes().map((p,i)=>[p.getHeight(),p.getStretchFactor(),c.paneSize(i)]);
+      const checkPanes=async label=>{
+        await check(step+' '+label,rows[37]);
+        if(JSON.stringify(paneState(charts[0]))!==JSON.stringify(paneState(charts[1])))throw Error('pane geometry differs: '+label);
+      };
+      const originalFactors=charts[0].panes().map(p=>p.getStretchFactor());
+      charts.forEach(c=>c.addPane(true));
+      await checkPanes('add third pane');
+      for(const [index,height] of [[1,61.25],[0,127.5],[2,1],[1,2000]]){
+        charts.forEach(c=>c.panes()[index].setHeight(height));
+        await checkPanes('redistribute pane '+index+' '+height);
+      }
+      charts.forEach(c=>{
+        c.panes().forEach((p,i)=>p.setStretchFactor([2.5,1.25,1][i]));
+        c.applyOptions({leftPriceScale:{visible:true,minimumWidth:41},rightPriceScale:{minimumWidth:63},
+                        timeScale:{minimumHeight:43},layout:{panes:{enableResize:true}}});
+      });
+      await checkPanes('unequal pane weights and axis minimums');
+      const prior=charts[0].panes()[0].getStretchFactor();
+      for(const chart of charts){
+        const handle=chart.chartElement().querySelector('td[colspan="3"] div:last-child');
+        const rect=handle.getBoundingClientRect();
+        for(const [type,offset] of [['mousedown',0],['mousemove',13],['mousemove',29],['mouseup',29]]){
+          handle.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,buttons:type==='mouseup'?0:1,view:window,
+            clientX:rect.left+50,clientY:rect.top+4+offset}));
+        }
+      }
+      await checkPanes('separator drag');
+      if(charts[0].panes()[0].getStretchFactor()===prior)throw Error('separator drag did not resize');
+      const afterMouse=charts[0].panes()[0].getStretchFactor();
+      for(const chart of charts){
+        const handle=chart.chartElement().querySelector('td[colspan="3"] div:last-child');
+        const rect=handle.getBoundingClientRect();
+        for(const [type,offset] of [['touchstart',0],['touchmove',-15],['touchmove',-200],['touchend',-200]]){
+          const finger=new Touch({identifier:4,target:handle,clientX:rect.left+50,clientY:rect.top+4+offset,
+            pageX:rect.left+50,pageY:rect.top+4+offset});
+          const touches=type==='touchend'?[]:[finger];
+          handle.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,view:window,touches,targetTouches:touches,changedTouches:[finger]}));
+        }
+      }
+      await checkPanes('touch separator reaches minimum height');
+      if(charts[0].panes()[0].getStretchFactor()===afterMouse)throw Error('touch drag did not resize');
+      charts.forEach(c=>{
+        c.applyOptions({timeScale:{visible:false}});
+        c.resize(458,246,true);
+      });
+      await checkPanes('chart resize without time axis');
+      charts.forEach(c=>{
+        c.removePane(2);
+        c.panes().forEach((p,i)=>p.setStretchFactor(originalFactors[i]));
+        c.applyOptions({timeScale:{visible:true,minimumHeight:0},leftPriceScale:{visible:false,minimumWidth:0},rightPriceScale:{minimumWidth:0}});
+        c.resize(view.width,view.height,true);
+      });
+      await checkPanes('restore chart dimensions');
       for(const [from,to] of [[16,53],[-9.25,94.25],[-68,150],[-260,420]]){
         charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from,to}));
         await check(step+' histogram '+from,rows[37]);

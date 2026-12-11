@@ -1,3 +1,4 @@
+import {installPaneLayout} from './paneLayout';
 import {installPriceLabelLayout} from './priceLabelLayout';
 import {installTimeAxisPainter} from './timeAxisPainter';
 import {installMagnet} from './crosshairMagnet';
@@ -47,6 +48,7 @@ function installTickSelection(chart:IChartApi,module:WebAssembly.Module){
  if(version()!=='5.2.1'||typeof ticks?.[fields.build]!=='function')throw Error('Unsupported time tick host '+version());
  const kernel=plotGeometry(module);
  const dev='_private__timeScale' in api;
+ installPaneLayout(chart,kernel,dev);
  installTimeAxisPainter(chart,kernel,dev);
  installPriceLabelLayout(chart,kernel,dev);
  ticks[fields.build]=(distance:number,check:boolean,withData:Map<number,unknown>)=>{

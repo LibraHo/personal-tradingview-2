@@ -1,0 +1,98 @@
+//! Allocate the chart surface and distribute requested pane heights.
+use std::cell::RefCell;
+
+thread_local! { static BUFFER: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }; }
+
+#[no_mangle]
+pub extern "C" fn pane_layout_buffer(length: usize) -> *mut f64 {
+    BUFFER.with_borrow_mut(|b| {
+        b.resize(length, 0.0);
+        b.as_mut_ptr()
+    })
+}
+
+fn maximum(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pane_layout(
+    width: f64,
+    height: f64,
+    separators: usize,
+    total_stretch: f64,
+    ratio: f64,
+) {
+    BUFFER.with_borrow_mut(|b| {
+        // Widths measured by the host and the time-axis height precede the pane weights.
+        let (axes, weights) = b.split_at_mut(4);
+        for size in &mut axes[..3] {
+            *size += *size % 2.0;
+        }
+        axes[3] = maximum(width - axes[0] - axes[1], 0.0);
+        let available = maximum(height - (separators as f64 + axes[2]), 0.0);
+        let unit = available / total_stretch;
+        let mut used = 0.0;
+        let len = weights.len();
+        for (i, pane) in weights.iter_mut().enumerate() {
+            let pixels = if i + 1 == len {
+                ((available - used) * ratio).ceil()
+            } else {
+                (*pane * unit * ratio).round()
+            };
+            *pane = maximum(pixels / ratio, 2.0);
+            used += *pane;
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn pane_request_height(target: usize, requested: f64) {
+    BUFFER.with_borrow_mut(|b| {
+        let n = b.len() / 2;
+        let (heights, weights) = b.split_at_mut(n);
+        let height: f64 = heights.iter().sum();
+        let factor = weights.iter().sum::<f64>() / height;
+        let limit = height - 30.0 * (n - 1) as f64;
+        let bound = |v| {
+            if limit.is_nan() || f64::is_nan(v) {
+                f64::NAN
+            } else {
+                limit.min(v.max(30.0))
+            }
+        };
+        let goal = bound(requested);
+        weights[target] = goal * factor;
+        let mut change = goal - heights[target];
+        let mut others = n - 1;
+        for (i, &old) in heights.iter().enumerate() {
+            if i == target {
+                continue;
+            }
+            let next = bound(old - change / others as f64);
+            change -= old - next;
+            others -= 1;
+            weights[i] = next * factor;
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn pane_drag_unit(total: f64, height: f64) -> f64 {
+    let factor = total / height;
+    if total <= 2.0 * (30.0 * factor) {
+        f64::NAN
+    } else {
+        factor
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pane_drag_top(top: f64, total: f64, unit: f64, delta: f64) -> f64 {
+    let limit = 30.0 * unit;
+    maximum(top + delta * unit, limit).min(total - limit)
+}
