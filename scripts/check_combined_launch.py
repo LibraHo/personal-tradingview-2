@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import sqlite3
 import ssl
 import subprocess
 import tempfile
@@ -56,6 +57,7 @@ def check(launcher, kind, *, force_protocol=True):
                 return response.read()
         env = {**os.environ,'DB_PATH':str(root/'market.sqlite3'),'TRADING_DATA_DIR':str(root/'trade'),
                'TRADING_TLS_KEY':str(key),'TRADING_TLS_CERT':str(cert),'MARKET_DATA_PROVIDER':'disabled',
+               'TRUSTED_USER_HEADER':'', 'TRADING_URL':'https://Example.TEST:443/discard',
                'BROKER_PROVIDER':'disabled','MARKET_DATA_ROUTES':'{}','MARKET_INTERNAL_URL':'http://127.0.0.1:8000'}
         chart = 'http://127.0.0.1:8000'
         trade = 'https://127.0.0.1:8443'
@@ -72,7 +74,27 @@ def check(launcher, kind, *, force_protocol=True):
                     except (URLError,TimeoutError):
                         if time.monotonic() >= deadline: raise
                         time.sleep(.1)
-                assert b'data-market-entry="public"' in get(chart+'/')
+                entry = get(chart+'/')
+                assert b'data-market-entry="public" data-lan-origin="https://example.test"' in entry
+                for path in ('/chart?symbol=US.SPY', '/trade', '/arbitrary-frontend-route'):
+                    with http.open(chart+path,timeout=2) as page:
+                        assert page.read() == entry
+                        assert page.headers['Cache-Control'] == 'no-store, max-age=0'
+                # Compare the normal Rust route with the ASGI query-validation path.
+                for value in (None, '"dark"', '"light"', '{"custom":[1.2500, "中文"]}'):
+                    if value is not None:
+                        with sqlite3.connect(root/'market.sqlite3') as db:
+                            db.execute("INSERT OR REPLACE INTO settings VALUES('theme',?)",(value,))
+                    for query in ('','?since=-1'):
+                        with http.open(chart+'/api/settings/theme'+query,timeout=2) as theme:
+                            assert theme.headers['Cache-Control'] == 'no-store'
+                            assert json.load(theme) == {'value': json.loads(value) if value else None}
+                try:
+                    get(chart+'/api/settings/theme?since=invalid')
+                except HTTPError as e:
+                    assert e.code == 422
+                else:
+                    raise AssertionError('invalid query accepted')
                 assert b'<div id="root">' in get(trade+'/trade')
                 assert json.loads(get(trade+'/api/trade/auth')) == {'authenticated':False,'setup_required':True,'csrf':None}
                 try:

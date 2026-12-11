@@ -67,6 +67,7 @@ sys.exit(int((root/(role+'.exit')).read_text()))
         self.assertEqual(self.run_fixture('combined',7),(7,['chart']))
         self.assertEqual(self.run_fixture('combined',0),(1,['chart']))
 
-    def test_chart_mode_replaces_itself_with_the_worker(self):
+    def test_chart_mode_returns_worker_status_and_forwards_shutdown(self):
+        self.assertEqual(self.run_fixture('chart',0),(0,[]))
         self.assertEqual(self.run_fixture('chart',7),(7,[]))
         self.assertEqual(self.run_fixture('chart',signal.SIGTERM),(0,['chart']))

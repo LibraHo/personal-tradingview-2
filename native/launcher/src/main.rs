@@ -1,7 +1,8 @@
 //! Container entry point for the chart and TLS trading services on Linux.
 use std::env;
 use std::io;
-use std::os::unix::process::CommandExt;
+use std::os::unix::fs::PermissionsExt;
+mod chart_http;
 use std::process::{Child, Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -83,16 +84,18 @@ fn shutdown(children: &mut [Child], timeout: Duration) -> io::Result<()> {
     failure.map_or(Ok(()), Err)
 }
 
-fn supervise(commands: Vec<Command>, timeout: Duration) -> io::Result<u8> {
+fn supervise(commands: Vec<Command>, timeout: Duration, chart_only: bool) -> io::Result<u8> {
     let mut children = Vec::new();
     let result = (|| {
         for mut command in commands {
             children.push(command.spawn()?);
         }
         while !STOP.load(Ordering::Relaxed) {
-            for child in &mut children {
+            for (index, child) in children.iter_mut().enumerate() {
                 if let Some(status) = child.try_wait()? {
-                    // Losing either service is a failure, including exit 0 or a signal.
+                    if chart_only && index == 0 && status.success() {
+                        return Ok(0);
+                    }
                     return Ok(status.code().filter(|n| *n > 0).unwrap_or(1) as u8);
                 }
             }
@@ -104,6 +107,24 @@ fn supervise(commands: Vec<Command>, timeout: Duration) -> io::Result<u8> {
     result
 }
 
+fn launch(trading: bool) -> io::Result<u8> {
+    watch_signals()?;
+    let directory = tempfile::Builder::new().prefix("nas-market-").tempdir()?;
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
+    let socket = directory.path().join("chart.sock");
+    let mut chart = service(false);
+    chart.env("NAS_MARKET_UPSTREAM_SOCKET", &socket);
+    let mut listener = Command::new(env::current_exe()?);
+    listener
+        .arg("market-http")
+        .env("NAS_MARKET_UPSTREAM_SOCKET", &socket);
+    let mut commands = vec![chart, listener];
+    if trading {
+        commands.push(service(true));
+    }
+    supervise(commands, Duration::from_secs(25), !trading)
+}
+
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let mode = args.next();
@@ -111,9 +132,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let result = match mode.as_deref().and_then(|v| v.to_str()) {
-        Some("chart") => Err(service(false).exec()),
-        Some("combined") => watch_signals()
-            .and_then(|_| supervise(vec![service(false), service(true)], Duration::from_secs(25))),
+        Some("chart") => launch(false),
+        Some("combined") => launch(true),
+        Some("market-http") => watch_signals().and_then(|_| chart_http::run()),
         _ => {
             eprintln!("usage: nas-market-run chart|combined");
             return ExitCode::from(2);

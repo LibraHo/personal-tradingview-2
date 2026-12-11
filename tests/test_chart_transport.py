@@ -1,7 +1,7 @@
 """Compare chart reverse-proxy scope values with the V1 ASGI transport."""
 import asyncio
 import unittest
-from app.transport import chart_proxy
+from app.transport import chart_proxy, socket_peer
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 
@@ -29,4 +29,32 @@ class ChartTransportTests(unittest.TestCase):
                     for raw in headers:
                         scope=dict(type=mode,scheme='ws' if mode=='websocket' else 'http',client=client,headers=raw)
                         self.assertEqual(await old(dict(scope),None,None),await current(dict(scope),None,None))
+        asyncio.run(run())
+
+
+    def test_private_connection_metadata_precedes_proxy_trust(self):
+        async def inspect(scope, receive, send):
+            return scope
+
+        async def run():
+            field = b'x-private-field'
+            headers = [(b'x-forwarded-for', b'192.0.2.8'), (b'x-forwarded-proto', b'https'),
+                       (b'x-nas-market-socket', b'client value')]
+            wrapper = socket_peer(chart_proxy(inspect, '127.0.0.1'), field)
+            for protocol in ('http', 'websocket'):
+                for peer in ('127.0.0.1', '192.0.2.18'):
+                    physical = (peer + ' 3456 127.0.0.1 8000').encode('ascii')
+                    raw = dict(type=protocol, scheme='ws' if protocol=='websocket' else 'http',
+                               headers=[*headers, (field, physical)])
+                    scope = await wrapper(raw, None, None)
+                    self.assertEqual(scope['server'], ('127.0.0.1',8000))
+                    self.assertEqual(scope['client'], ('192.0.2.8',0) if peer=='127.0.0.1' else (peer,3456))
+                    self.assertEqual(scope['headers'], headers)
+                    if peer=='127.0.0.1':
+                        self.assertEqual(scope['scheme'], 'https' if protocol=='http' else 'wss')
+                for invalid in (headers, [*headers, (field,b'one'), (field,b'two')]):
+                    with self.assertRaises(RuntimeError):
+                        await wrapper(dict(type=protocol, headers=invalid), None, None)
+            lifespan = {'type':'lifespan'}
+            self.assertIs(await wrapper(lifespan,None,None), lifespan)
         asyncio.run(run())

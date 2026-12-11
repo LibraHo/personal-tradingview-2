@@ -1,7 +1,9 @@
 """Run exactly one chart or TLS trading ASGI application on the Rust HTTP transport."""
 import argparse
 import asyncio
+import json
 import os
+import secrets
 import signal
 from pathlib import Path
 
@@ -30,6 +32,21 @@ def chart_proxy(app, trusted_hosts):
     return forwarded
 
 
+def socket_peer(app, header):
+    async def restored(scope, receive, send):
+        if scope['type'] != 'lifespan':
+            # The listener replaces this per-launch field on every proxied request.
+            values = [value for name, value in scope['headers'] if name == header]
+            if len(values) != 1:
+                raise RuntimeError('Missing or duplicate chart listener connection metadata')
+            peer, port, local, local_port = values[0].decode('ascii').split()
+            scope['headers'] = [(k, v) for k, v in scope['headers'] if k != header]
+            scope['client'] = (peer, int(port))
+            scope['server'] = (local, int(local_port))
+        return await app(scope, receive, send)
+    return restored
+
+
 async def serve(role, host, port):
     options = {}
     if role == 'trade':
@@ -40,6 +57,17 @@ async def serve(role, host, port):
     else:
         from .main import app
         app = chart_proxy(app, os.getenv('FORWARDED_ALLOW_IPS', '127.0.0.1'))
+        if socket := os.getenv('NAS_MARKET_UPSTREAM_SOCKET'):
+            from .entry_urls import https_origin
+            from .main import DB, STATIC
+            options['uds'] = Path(socket)
+            # Publish canonical startup configuration before binding the private socket.
+            header = 'x-nas-market-peer-' + secrets.token_hex(16)
+            config = dict(index=str(STATIC.resolve() / 'index.html'), database=str(Path(DB).resolve()),
+                          lan_origin=https_origin('TRADING_URL'), public_origin=https_origin('PUBLIC_TRADING_URL'),
+                          peer_header=header)
+            options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')
+            app = socket_peer(app, header.encode('ascii'))
 
     server = Server(app, address=host, port=port, interface=Interfaces.ASGI,
                     http=HTTPModes.http1, websockets=True, log_access=role=='chart', **options)
