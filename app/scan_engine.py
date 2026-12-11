@@ -1,5 +1,7 @@
 """Read-only scanner uses the same indicator calculations as the chart."""
+import json
 import os
+from pathlib import Path
 import sys
 import time
 
@@ -16,13 +18,10 @@ from .tdx_indicators import SPEC as TDX_SPEC
 
 _native_compare = _compare_numeric_series if os.getenv('NAS_MARKET_RUST_COMPARE') == '1' else None
 
-PERIODS = {'1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'}
-LINES = {'PRICE':['close','open','high','low','volume'], 'NUMBER':[],
- 'SMA':['main'],'EMA':['main'],'SIXPULSE':['REDS','GREENS','MACD','KDJ','RSI','LWR','BBI','MTM'],
- 'MFI':['main'], 'KC':['upper','mid','lower'], 'TRIX':['main','signal'], 'PPO':['main','signal','hist'], 'AROON':['up','down'], 'AO':['hist'],
- 'KDJ':['k','d','j'], 'MACD':['macd','signal','hist', *STRUCTURE_LINES, *DIVERGENCE_LINES],'RSI':['main'],'BOLL':['upper','mid','lower'],
- 'VOLUME':['volume','average'],'DMI':['plus_di','minus_di','adx'],'ATR':['main'], 'VORTEX':['VI+','VI-']}
-OPS = {'gt','gte','lt','lte','eq','cross_above','cross_below','reach','fall','enter_eq','rise_eq','fall_eq'}
+_catalog = json.loads(Path(__file__).with_name('scan_catalog.json').read_text())
+PERIODS = set(_catalog['periods'])
+OPS = set(_catalog['operators'])
+LINES = _catalog['lines'].copy()
 LINES.update({name: [key for key, value in item['outputs'].items() if value is not None]
               for name, item in TDX_SPEC['indicators'].items()})
 

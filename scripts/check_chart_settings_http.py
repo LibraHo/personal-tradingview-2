@@ -107,6 +107,7 @@ def check(reference):
                 comparisons += compare_workspaces(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_drawings(old,new,Path(original.DB),db_path)
                 comparisons += compare_scanner(old,new,Path(original.DB),db_path,trusted)
+                comparisons += compare_plan_writes(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_review(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_ledger(old,new,Path(original.DB),db_path,trusted)
                 comparisons += compare_ledger_edits(old,new,Path(original.DB),db_path,trusted)
@@ -390,6 +391,68 @@ def compare_scanner(old,new,legacy,database,trusted):
                 assert not db.execute("SELECT 1 FROM scan_plans WHERE id='alpha'").fetchone()
                 assert db.execute("SELECT payload FROM scan_monitors WHERE id='keep-monitor'").fetchone()==(json.dumps({"id":"keep-monitor","enabled":False}),)
                 db.execute("INSERT INTO scan_plans VALUES('alpha',1,'{}',0)")
+    return count
+
+
+def compare_plan_writes(old,new,legacy,database,trusted):
+    import re
+    count=0
+    for base,headers in [('/api/scanner',trusted),('/api/v1',{'Authorization':'Bearer fixture-manager'})]:
+        plan={'name':'试算😀','rules':[{'left':{'name':'PRICE','line':'close'},'op':'gt','right':{'name':'NUMBER','value':3}}],
+              'scope':{'kind':'symbols','symbols':['US.TEST'],'_sa_private':'保留','wide':2**90}}
+        ids=['','']
+        def call(method,suffix,data,expected):
+            nonlocal count
+            replies=[]
+            for i,(client,path) in enumerate(zip([old,new],[legacy,database],strict=True)):
+                uri=base+'/plans'+suffix.replace('{id}',ids[i])
+                response=client.request(method,uri,headers=headers,json=data)
+                assert response.status_code==expected,(uri,response.status_code,response.text[:300])
+                if expected==200:
+                    result=response.json()
+                    ident,updated=result['id'],result['updated']
+                    assert re.fullmatch('[0-9a-f]{32}',ident) and abs(time.time()-updated)<20
+                    if suffix=='':ids[i]=ident
+                    with sqlite3.connect(path) as db:
+                        stored=db.execute('SELECT version,payload,updated FROM scan_plans WHERE id=?',(ident,)).fetchone()
+                    assert stored[0]==result['version'] and stored[2]==updated
+                    canon=lambda text:text.replace(ident,'fixture_id').replace(str(updated),'NOW')
+                    replies.append((canon(response.text),canon(stored[1])))
+                else:
+                    replies.append(response.text)
+            assert replies[0]==replies[1], (method,suffix,replies)
+            count+=1
+        call('POST','',plan,200)
+        call('PUT','/{id}',{**plan,'join':'any','rules':[{'name':'小时线','op':'eq','left':{'name':'MACD','line':'顶部钝化'},
+              'right':{'name':'SMA','line':'main','params':{'period':3,'stddev':1e-5},'scale':1.0}}]},200)
+        call('POST','/{id}/copy',None,200)
+        call('PUT','/missing',plan,404)
+        call('POST','/missing/copy',None,404)
+        for changes in [{'periods':['3m']},{'join':'bad'},{'scope':{'market':'HK'}},{'lookback':99},{'rules':[]}]:
+            call('PUT','/{id}',{**plan,**changes},422)
+        for rule in [{'op':'bad'},{'period':'3m'},{'temporal':'other'},{'temporal':'count','window':1,'min_count':2},
+                     {'min_count':2,'max_count':1},{'left':{'name':'SMA','line':'bad'}},
+                     {'left':{'name':'unknown'}},{'right':{'name':'NUMBER','scale':100001}},
+                     {'left':{'name':'SMA','line':'main','params':{'period':1.5}}}]:
+            call('PUT','/{id}',{**plan,'rules':[{**plan['rules'][0],**rule}]},422)
+        hourly={'name':'HOURLY_RVOL','line':'同小时量比'}
+        for market,period,override,status in [('US','1d','60m',422),('CN','1d',None,422),('CN','1d','60m',200)]:
+            rule={**plan['rules'][0],'left':hourly,'period':override}
+            call('PUT','/{id}',{**plan,'periods':[period],'scope':{'market':market},'rules':[rule]},status)
+        call('PUT','/{id}',{**plan,'live':'false','lookback':'4','ignored':True},200)
+        for path,ident in zip([legacy,database],ids,strict=True):
+            with sqlite3.connect(path) as db:
+                assert db.execute('SELECT version FROM scan_plans WHERE id=?',(ident,)).fetchone()==(4,)
+                raw=json.loads(db.execute('SELECT payload FROM scan_plans WHERE id=?',(ident,)).fetchone()[0])
+                raw['legacy']={'说明':'保留原始字段','precision':2**92}
+                db.execute('UPDATE scan_plans SET payload=? WHERE id=?',(json.dumps(raw,ensure_ascii=False),ident))
+        call('POST','/{id}/copy',None,200)
+        for path, ident in zip([legacy,database],ids,strict=True):
+            with sqlite3.connect(path) as db:
+                raw=json.loads(db.execute('SELECT payload FROM scan_plans WHERE id=?',(ident,)).fetchone()[0])
+                del raw['rules'][0]['right']['value']
+                db.execute('UPDATE scan_plans SET payload=? WHERE id=?',(json.dumps(raw),ident))
+        call('POST','/{id}/copy',None,422)
     return count
 
 

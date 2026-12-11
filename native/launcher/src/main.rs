@@ -25,6 +25,7 @@ mod review_edits;
 mod review_routes;
 mod scanner;
 mod scanner_jobs;
+mod scanner_plans;
 mod scanner_tokens;
 mod static_files;
 mod trade_http;

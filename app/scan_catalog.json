@@ -1,0 +1,25 @@
+{
+  "periods": ["120m", "15m", "1d", "1m", "1mo", "1w", "240m", "30m", "5m", "60m"],
+  "operators": ["cross_above", "cross_below", "enter_eq", "eq", "fall", "fall_eq", "gt", "gte", "lt", "lte", "reach", "rise_eq"],
+  "lines": {
+    "PRICE": ["close", "open", "high", "low", "volume"],
+    "NUMBER": [],
+    "SMA": ["main"],
+    "EMA": ["main"],
+    "SIXPULSE": ["REDS", "GREENS", "MACD", "KDJ", "RSI", "LWR", "BBI", "MTM"],
+    "MFI": ["main"],
+    "KC": ["upper", "mid", "lower"],
+    "TRIX": ["main", "signal"],
+    "PPO": ["main", "signal", "hist"],
+    "AROON": ["up", "down"],
+    "AO": ["hist"],
+    "KDJ": ["k", "d", "j"],
+    "MACD": ["macd", "signal", "hist", "顶部钝化", "底部钝化", "顶部结构", "底部结构", "顶部钝化消失", "底部钝化消失", "顶背离", "底背离"],
+    "RSI": ["main"],
+    "BOLL": ["upper", "mid", "lower"],
+    "VOLUME": ["volume", "average"],
+    "DMI": ["plus_di", "minus_di", "adx"],
+    "ATR": ["main"],
+    "VORTEX": ["VI+", "VI-"]
+  }
+}

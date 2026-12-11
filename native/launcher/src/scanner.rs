@@ -13,6 +13,7 @@ use std::path::Path;
 enum Operation {
     Review(crate::review_routes::Route),
     ReviewEdit(crate::review_edits::Edit),
+    PlanEdit(crate::scanner_plans::Edit),
     PushProfiles,
     Plans,
     Watchlists,
@@ -68,6 +69,12 @@ impl Route {
             (&Method::GET, "watchlists") => Operation::Watchlists,
             (&Method::GET, "push-profiles") => Operation::PushProfiles,
             (&Method::GET, "plans") => Operation::Plans,
+            (&Method::POST, "plans") => Operation::PlanEdit(crate::scanner_plans::Edit::Create),
+            (&Method::POST, p) if p.starts_with("plans/") && p.ends_with("/copy") => {
+                let id=p.strip_prefix("plans/")?.strip_suffix("/copy")?;
+                if id.is_empty() || id.contains('/') {return None;}
+                Operation::PlanEdit(crate::scanner_plans::Edit::Copy(id.to_owned()))
+            }
             (&Method::GET, "events") => Operation::Events,
             (&Method::GET, "jobs") => Operation::Jobs,
             (method, p) => {
@@ -77,6 +84,7 @@ impl Route {
                 }
                 match (method, resource) {
                     (&Method::GET, "plans") => Operation::Plan(id.to_owned()),
+                    (&Method::PUT, "plans") => Operation::PlanEdit(crate::scanner_plans::Edit::Update(id.to_owned())),
                     (&Method::DELETE, "plans") => Operation::Delete(id.to_owned()),
                     (&Method::GET, "jobs") => Operation::Job(id.to_owned()),
                     (&Method::DELETE, "tokens") if api => Operation::Revoke(id.to_owned()),
@@ -93,6 +101,7 @@ impl Route {
     pub fn needs_body(&self) -> bool {
         match &self.operation {
             Operation::ReviewEdit(edit) => edit.needs_body(),
+            Operation::PlanEdit(edit) => edit.needs_body(),
             op => matches!(op, Operation::Issue | Operation::ScopePreview),
         }
     }
@@ -100,7 +109,7 @@ impl Route {
     fn writes(&self) -> bool {
         matches!(
             self.operation,
-            Operation::Delete(_) | Operation::Issue | Operation::Revoke(_)
+            Operation::PlanEdit(_) | Operation::Delete(_) | Operation::Issue | Operation::Revoke(_)
         )
     }
 
@@ -208,6 +217,7 @@ impl Route {
                         json: r#"{"ok":true,"note":"既有监控保留创建时的方案版本"}"#.into(),
                     })
                 }
+                Operation::PlanEdit(edit) => edit.apply(&tx, body.unwrap_or_default())?,
                 Operation::Watchlists => crate::watchlists::read(&tx, query, sources)?,
                 Operation::Events => events(&tx, query, origin)?,
                 Operation::Jobs => crate::scanner_jobs::list(&tx, query)?,
