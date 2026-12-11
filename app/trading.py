@@ -23,6 +23,7 @@ from nasmarket_scan_native import (
     trade_normalize as _native_normalize,
     trade_number as number,
     trade_preview as _native_preview,
+    trade_presets as _native_presets,
     trade_price as price,
     trade_reconcile as _native_reconcile,
 )
@@ -204,42 +205,10 @@ class TradeEngine(ProtectionMixin, OptionToolsMixin, BrokerAccess):
         return execute_strategy(self, owner, config, side, signal, arm)
 
     def preferences(self, value=None):
-        if value is not None:
-            if not isinstance(value.get('quantities'), list) or not isinstance(value.get('stops'), list):
-                raise TradeError('快捷设置格式不正确')
-            quantities = [float(number(n, '快捷股数')) for n in value['quantities']]
-            stops = [float(number(n, '止损比例')) for n in value['stops']]
-            if not 1 <= len(quantities) <= 6 or not 1 <= len(stops) <= 5 or any(n != int(n) or n > self.max_shares for n in quantities) or any(n >= 100 for n in stops):
-                raise TradeError('快捷数量或比例超出范围')
-            templates = value.get('templates', [])
-            if not isinstance(templates, list) or len(templates) > 8:
-                raise TradeError('最多保存八个命名方案')
-            validated = []
-            for item in templates:
-                config = stop_config(item)
-                qty = number(item.get('qty'), '方案股数')
-                if qty != int(qty) or qty > self.max_shares:
-                    raise TradeError('方案股数须为允许范围内的整股')
-                validated.append({**config, 'qty': int(qty)})
-            option_quantities = value.get('option_quantities', self.preferences().get('option_quantities', [1, 2, 5]))
-            if not isinstance(option_quantities, list) or not 1 <= len(option_quantities) <= 6:
-                raise TradeError('期权快捷数量须为 1 至 6 个正整数')
-            option_quantities = [float(number(n, '期权张数')) for n in option_quantities]
-            if any(n != int(n) or n > min(self.max_shares, 100) for n in option_quantities):
-                raise TradeError('期权快捷张数超出允许范围')
-            value = dict(quantities=quantities, stops=stops, templates=validated, option_quantities=option_quantities)
-        encoded = json.dumps(value) if value is not None else None
-        if encoded is not None and len(encoded) > 12000:
-            raise TradeError('快捷设置过大')
-        store = self._log_store()
-        if store is not None:
-            row = store.presets(encoded)
-        else:
-            with self.db() as db:
-                if encoded is not None:
-                    db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', ('presets', encoded))
-                row = db.execute('SELECT value FROM preferences WHERE key=?', ('presets',)).fetchone()
-        result = json.loads(row[0]) if row else {'quantities': [10, 50, 100], 'stops': [1, 2.5, 3]}
-        result.setdefault('option_quantities', [1, 2, 5])
-        result.setdefault('templates', [dict(name='开盘 10 股 · 2.5% 止损', qty=10, percent=2.5, mode='STOP', tolerance=0)])
-        return result
+        return _native_presets(self, value)
+
+    def _preset_row(self, encoded):
+        with self.db() as db:
+            if encoded is not None:
+                db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', ('presets', encoded))
+            return db.execute('SELECT value FROM preferences WHERE key=?', ('presets',)).fetchone()
