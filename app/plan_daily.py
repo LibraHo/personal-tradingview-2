@@ -1,6 +1,7 @@
 """Post-close observations for journal plans. Never places or modifies an order."""
 import asyncio
 import logging
+import os
 import json
 from bisect import bisect_right
 from datetime import date, datetime, time, timedelta, timezone
@@ -13,8 +14,21 @@ LOG = logging.getLogger(__name__)
 ZONES = {'CN': ZoneInfo('Asia/Shanghai'), 'US': ZoneInfo('America/New_York')}
 LOOKBACK = 30
 
+_native_session = _native_slots = _native_reference = _native_series = _native_outcome = _native_summary = None
+if os.getenv('NAS_MARKET_RUST_PLAN_CALENDAR', '1') != '0':
+    try:
+        from nasmarket_scan_native import (plan_session as _native_session, plan_slots as _native_slots,
+                                           plan_reference as _native_reference, plan_series as _native_series,
+                                           plan_outcome as _native_outcome, plan_summary as _native_summary)
+    except ImportError:
+        pass
+
 
 def session(market, day, kind):
+    if _native_session and type(market) is str and type(day) is str and type(kind) is str:
+        value = _native_session(market, day, kind)
+        if value is not None:
+            return value
     zone = ZONES[market]
     opening = time(9,30) if kind != 'AFTERNOON' else time(13)
     closing = (time(11,30) if kind=='MORNING' else time(15)) if market=='CN' else time(13 if kind=='MORNING' else 16)
@@ -25,6 +39,11 @@ def session(market, day, kind):
 def reference_slice(rows, period, market, days, day):
     """Use completed candles through the regular-session close; reject a stale final period."""
     cutoff = session(market,day,days[day])[1]
+    if (_native_reference and type(rows) is list and type(days) is dict and
+            type(period) is str and type(market) is str and type(day) is str):
+        result = _native_reference(rows, period, market, days, day, cutoff)
+        if result is not None:
+            return result
     def bucket(d):
         if period == '1w':
             return date.fromisoformat(d).isocalendar()[:2]
@@ -68,15 +87,22 @@ def observation(plan, market, day, days, daily, refs, previous, prior_record=Non
     full_session = effective <= opening
     if not full_session:
         stop = None
-    low,high = daily['low'],daily['high']
-    buy = plan['side']=='BUY'
-    stop_hit = (low<=stop if buy else high>=stop) if full_session and stop is not None else None
-    target_hit = (high>=target if buy else low<=target) if full_session and target is not None else None
+    outcome = (_native_outcome(daily,plan['side'],full_session,stop,close_stop,target,bool(rule),False)
+               if _native_outcome is not None and type(plan.get('side')) is str else None)
+    if outcome is None:
+        low,high = daily['low'],daily['high']
+        buy = plan['side']=='BUY'
+        stop_hit = (low<=stop if buy else high>=stop) if full_session and stop is not None else None
+        target_hit = (high>=target if buy else low<=target) if full_session and target is not None else None
+        close = daily['close']
+        change = round(close_stop-stop,8) if close_stop is not None and stop is not None else None
+    else:
+        (low,high,close),change,stop_hit,target_hit,_ = outcome
     return dict(day=day,revision=plan['revision'],symbol=plan['symbol'],side=plan['side'],
                 session='regular',close_time=int(closing),open_stop=stop,close_stop=close_stop,
-                take_profit=target,low=low,high=high,close=daily['close'],stop_hit=stop_hit,
+                take_profit=target,low=low,high=high,close=close,stop_hit=stop_hit,
                 profit_hit=target_hit,full_session=full_session,dynamic=bool(rule),
-                change=round(close_stop-stop,8) if close_stop is not None and stop is not None else None,
+                change=change,
                 reference=rule,updated_at=ledger.now())
 
 

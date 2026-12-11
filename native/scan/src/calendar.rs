@@ -8,14 +8,14 @@ use pyo3::{
 };
 use std::collections::BTreeMap;
 
-enum Period {
+pub(super) enum Period {
     Day,
     Week,
     Month,
     Minutes(i64),
 }
 impl Period {
-    fn parse(name: &str) -> Option<Self> {
+    pub(super) fn parse(name: &str) -> Option<Self> {
         match name {
             "1d" => Some(Self::Day),
             "1w" => Some(Self::Week),
@@ -166,7 +166,7 @@ impl Session<'_> {
     }
 }
 
-fn market_zone(us: bool) -> Tz {
+pub(super) fn market_zone(us: bool) -> Tz {
     if us {
         New_York
     } else {

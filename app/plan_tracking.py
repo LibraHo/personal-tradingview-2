@@ -7,7 +7,7 @@ from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta, timezone
 
 from . import ledger
-from .plan_daily import LOOKBACK, ZONES, session
+from .plan_daily import LOOKBACK, ZONES, session, _native_slots, _native_series, _native_outcome, _native_summary
 from .plan_follow import defense_value
 from .indicators import calculate
 
@@ -16,6 +16,10 @@ LOG = logging.getLogger(__name__)
 
 def slots(market, period, calendar):
     """Exchange session intervals; a shortened final candle closes at the session boundary."""
+    if _native_slots and type(market) is str and type(period) is str and type(calendar) is dict:
+        result = _native_slots(market, period, calendar)
+        if result is not None:
+            return result
     result, groups = [], {}
     for day,kind in sorted(calendar.items()):
         if kind not in ('WHOLE','MORNING','AFTERNOON'):
@@ -49,6 +53,12 @@ class Series:
         self.ends, self.bars, self.by_end = [], [], {}
         self.cache = {}
         self.indicators = {}
+        if (_native_series and type(grid) is list and type(rows) is list and
+                type(market) is str and type(period) is str and type(mode) is str):
+            indexed = _native_series(market, period, grid, rows, mode)
+            if indexed is not None:
+                self.ends, self.bars, self.by_end, self.grid_ends = indexed
+                return
         self.grid_ends = [s[1] for s in grid]
         grid_close_times = set(self.grid_ends)
         closes = {label_key(period,market,d,a):b for a,b,d in grid}
@@ -108,25 +118,35 @@ def observe(market, version, slot, period, series, reference, previous):
         final_stop = reference.level(version,end) if reference else None
         if full and previous and previous>=effective:
             stop = reference.level(version,start) if reference else None
-    valid = candle and all(isinstance(candle.get(k),(int,float)) and math.isfinite(candle[k]) and candle[k]>0
-                           for k in ('high','low','close')) and candle['low']<=candle['close']<=candle['high']
-    high,low,close = (candle[k] for k in ('high','low','close')) if valid else (None,None,None)
-    buy = version['side']=='BUY'
-    error = None
-    if not valid:
-        error = '缺少已收盘的有效行情'
-    elif rule and (final_stop is None or (full and stop is None)):
-        error = '跟随点位数据不足'
+    outcome = (_native_outcome(candle,version['side'],full,stop,final_stop,target,bool(rule),True)
+               if _native_outcome is not None and type(version.get('side')) is str else None)
+    if outcome is None:
+        valid = candle and all(isinstance(candle.get(k),(int,float)) and math.isfinite(candle[k]) and candle[k]>0
+                               for k in ('high','low','close')) and candle['low']<=candle['close']<=candle['high']
+        high,low,close = (candle[k] for k in ('high','low','close')) if valid else (None,None,None)
+        buy = version['side']=='BUY'
+        error = None
+        if not valid:
+            error = '缺少已收盘的有效行情'
+        elif rule and (final_stop is None or (full and stop is None)):
+            error = '跟随点位数据不足'
+        change = round(final_stop-stop,8) if final_stop is not None and stop is not None else None
+        stop_hit = (low<=stop if buy else high>=stop) if valid and full and stop is not None else None
+        profit_hit = (high>=target if buy else low<=target) if valid and full and target is not None else None
+    else:
+        (low,high,close),change,stop_hit,profit_hit,error = outcome
     return dict(day=day,period=period,revision=version['revision'],symbol=version['symbol'],side=version['side'],
                 open_time=start,close_time=end,session='regular',full_session=full,dynamic=bool(rule),reference=rule,
                 low=low,high=high,close=close,open_stop=stop,close_stop=final_stop,take_profit=target,
-                change=round(final_stop-stop,8) if final_stop is not None and stop is not None else None,
-                stop_hit=(low<=stop if buy else high>=stop) if valid and full and stop is not None else None,
-                profit_hit=(high>=target if buy else low<=target) if valid and full and target is not None else None,
+                change=change,stop_hit=stop_hit,profit_hit=profit_hit,
                 error=error,updated_at=ledger.now())
 
 
 def summarize(rows):
+    if _native_summary is not None and type(rows) is list:
+        summary = _native_summary(rows)
+        if summary is not None:
+            return summary
     rows.sort(key=lambda r:r['close_time'])
     first,last = rows[0],rows[-1]
     valid = [r for r in rows if r['close'] is not None]
