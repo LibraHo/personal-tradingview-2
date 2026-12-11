@@ -1,19 +1,15 @@
-//! The trading gateway has exactly one operator and one rolling login-attempt window.
+//! Python gateway bindings for the Rust operator session and HTTP policy.
+use nas_market_trading::gateway::{self, Access, Request, Sessions};
 use pyo3::{prelude::*, types::PyDict};
-use std::collections::VecDeque;
 
-struct Session {
-    owner: String,
-    csrf: String,
-    expires: f64,
+#[pyfunction]
+pub fn trading_owner(cookie: &str) -> String {
+    gateway::owner(cookie)
 }
 
 #[derive(Default)]
 #[pyclass]
-pub struct TradingSessions {
-    current: Option<Session>,
-    attempts: VecDeque<f64>,
-}
+pub struct TradingSessions(Sessions);
 
 #[pymethods]
 impl TradingSessions {
@@ -21,55 +17,59 @@ impl TradingSessions {
     fn new() -> Self {
         Self::default()
     }
-
     fn admit(&mut self, now: f64) -> bool {
-        while self.attempts.front().is_some_and(|ts| now - ts > 300.0) {
-            self.attempts.pop_front();
-        }
-        if self.attempts.len() >= 10 {
-            return false;
-        }
-        self.attempts.push_back(now);
-        true
+        self.0.admit(now)
     }
-
     fn replace(&mut self, owner: String, csrf: String, now: f64) {
-        self.current = Some(Session {
-            owner,
-            csrf,
-            expires: now + 8.0 * 3600.0,
-        });
-        self.attempts.clear();
+        self.0.replace(owner, csrf, now)
     }
-
     fn valid<'py>(
         &self,
         py: Python<'py>,
         owner: &str,
         now: f64,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
-        let Some(session) = self
-            .current
-            .as_ref()
-            .filter(|s| s.owner == owner && s.expires > now)
-        else {
+        let Some(session) = self.0.valid(owner, now) else {
             return Ok(None);
         };
-        let value = PyDict::new(py);
-        value.set_item("csrf", &session.csrf)?;
-        value.set_item("expires", session.expires)?;
-        Ok(Some(value))
+        let result = PyDict::new(py);
+        result.set_item("csrf", &session.csrf)?;
+        result.set_item("expires", session.expires)?;
+        Ok(Some(result))
     }
-
     fn revoke(&mut self, owner: &str) {
-        if self.current.as_ref().is_some_and(|s| s.owner == owner) {
-            self.current = None;
-        }
+        self.0.revoke(owner)
+    }
+    fn expire(&mut self, now: f64) {
+        self.0.expire(now)
     }
 
-    fn expire(&mut self, now: f64) {
-        if self.current.as_ref().is_some_and(|s| s.expires <= now) {
-            self.current = None;
+    #[pyo3(signature=(route,length,source,credentials,now))]
+    fn authorize(
+        &self,
+        route: (String, String, String),
+        length: Option<u32>,
+        source: (String, String, String, bool),
+        credentials: (String, String),
+        now: f64,
+    ) -> (u16, String, Option<String>, bool) {
+        let request = Request {
+            scheme: &route.0,
+            method: &route.1,
+            path: &route.2,
+            length,
+            origin: &source.0,
+            host: &source.1,
+            public_origin: &source.2,
+            cross_site: source.3,
+            cookie: &credentials.0,
+            csrf: &credentials.1,
+        };
+        match self.0.authorize(request, now) {
+            Access::Public => (200, String::new(), None, false),
+            Access::DrawingToken => (200, String::new(), None, true),
+            Access::Session(key) => (200, String::new(), Some(key), false),
+            Access::Denied(status, message) => (status, message.to_owned(), None, false),
         }
     }
 }

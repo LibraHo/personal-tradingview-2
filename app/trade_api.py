@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import os
 import secrets
 import time
@@ -14,13 +12,13 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from .entry_urls import matches_browser_origin
+from .entry_urls import https_origin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .broker_provider import broker_config
 from .trading import TradeEngine, TradeError
-from .trade_sessions import TradingSessions
+from .trade_sessions import TradingSessions, trading_owner
 from .operator_credentials import OperatorCredentials
 
 ROOT = Path(os.getenv('TRADING_DATA_DIR', '/trade-data'))
@@ -122,39 +120,26 @@ def create_app(data_dir=None, broker=None):
 
     @app.middleware('http')
     async def security(request: Request, call_next):
-        if request.url.scheme != 'https':
-            return JSONResponse({'detail': '交易页面必须使用 HTTPS'}, status_code=426)
+        headers = request.headers
         try:
-            length = int(request.headers.get('content-length', '0') or 0)
+            length = max(0, min(524289, int(headers.get('content-length', '0') or 0)))
         except ValueError:
-            return JSONResponse({'detail': '请求长度无效'}, status_code=400)
-        body_limit = 524288 if request.url.path.startswith(('/api/market/review/', '/api/v1/review/')) else 32768
-        if length > body_limit:
-            return JSONResponse({'detail': '请求过大'}, status_code=413)
-        drawing_agent = request.url.path.startswith('/api/drawings/')
-        market_agent = request.url.path.startswith('/api/v1/')
-        if drawing_agent:
+            length = None
+        status, detail, owner, drawing = sessions.authorize(
+            (request.url.scheme, request.method, request.url.path), length,
+            (headers.get('origin',''), headers.get('host',''), https_origin('PUBLIC_TRADING_URL'),
+             headers.get('sec-fetch-site') == 'cross-site'),
+            (request.cookies.get(COOKIE,''),headers.get('x-csrf-token','')), time.time())
+        if status != 200:
+            return JSONResponse({'detail':detail},status_code=status)
+        if drawing:
             from .drawing_api import authenticate
             try:
                 authenticate(request)
             except HTTPException as exc:
-                return JSONResponse({'detail': exc.detail}, status_code=exc.status_code)
-        if not drawing_agent and not market_agent and request.method not in {'GET', 'HEAD', 'OPTIONS'}:
-            origin = request.headers.get('origin', '')
-            if not matches_browser_origin(origin, request.headers.get('host', '')) or request.headers.get('sec-fetch-site') == 'cross-site':
-                return JSONResponse({'detail': '请从交易页面发起操作'}, status_code=403)
-        public = request.url.path in {'/api/trade/auth', '/api/trade/login', '/api/trade/setup', '/health'}
-        public = public or (request.url.path == '/api/market/settings/theme' and request.method in {'GET', 'PUT'})
-        if request.url.path.startswith('/api/') and not public and not drawing_agent and not market_agent:
-            token = request.cookies.get(COOKIE, '')
-            key = hashlib.sha256(token.encode()).hexdigest()
-            session = sessions.valid(key, time.time())
-            if not session:
-                return JSONResponse({'detail': '请先登录交易平台'}, status_code=401)
-            request.state.owner = key
-            if request.method not in {'GET', 'HEAD'} and not hmac.compare_digest(
-                    request.headers.get('x-csrf-token', ''), session['csrf']):
-                return JSONResponse({'detail': '登录状态已变化，请刷新页面'}, status_code=403)
+                return JSONResponse({'detail':exc.detail},status_code=exc.status_code)
+        if owner is not None:
+            request.state.owner = owner
         response = await call_next(request)
         response.headers.update({'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
             'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
@@ -163,7 +148,7 @@ def create_app(data_dir=None, broker=None):
 
     def login_response():
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        key = hashlib.sha256(token.encode()).hexdigest()
+        key = trading_owner(token)
         # Only one operator session: re-login invalidates old browser credentials.
         sessions.replace(key, csrf, time.time())
         response = JSONResponse({'authenticated': True, 'csrf': csrf})
@@ -181,7 +166,7 @@ def create_app(data_dir=None, broker=None):
 
     @app.get('/api/trade/auth')
     def auth(request: Request):
-        key = hashlib.sha256(request.cookies.get(COOKIE, '').encode()).hexdigest()
+        key = trading_owner(request.cookies.get(COOKIE, ''))
         session = sessions.valid(key, time.time())
         return {'setup_required': credentials.setup_required(), 'authenticated': bool(session),
                 'csrf': session['csrf'] if session else None}

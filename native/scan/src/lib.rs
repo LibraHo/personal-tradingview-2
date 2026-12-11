@@ -390,6 +390,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<trade_log::TradeLog>()?;
     module.add_class::<trading_credentials::OperatorCredentials>()?;
     module.add_class::<trade_sessions::TradingSessions>()?;
+    module.add_function(wrap_pyfunction!(trade_sessions::trading_owner, module)?)?;
     module.add_function(wrap_pyfunction!(opening_range::opening_times, module)?)?;
     module.add_function(wrap_pyfunction!(opening_range::opening_bar, module)?)?;
     module.add_class::<symbol_search::SymbolDirectory>()?;

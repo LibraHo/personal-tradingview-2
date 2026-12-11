@@ -1,6 +1,5 @@
 """Authenticated, same-origin forwarding to the separate read-only chart service."""
 import asyncio
-import hashlib
 import os
 import re
 import time
@@ -11,6 +10,7 @@ from fastapi import HTTPException, Request, WebSocket
 from fastapi.responses import Response
 from .drawing_api import authenticate as authenticate_drawing
 from .entry_urls import matches_browser_origin
+from .trade_sessions import trading_owner
 
 
 def register_chart_gateway(app, sessions, cookie):
@@ -129,7 +129,7 @@ def register_chart_gateway(app, sessions, cookie):
 
     @app.websocket('/api/market/stream')
     async def market_stream(ws: WebSocket):
-        key = hashlib.sha256(ws.cookies.get(cookie, '').encode()).hexdigest()
+        key = trading_owner(ws.cookies.get(cookie, ''))
         session = sessions.valid(key, time.time())
         if (ws.url.scheme != 'wss' or not matches_browser_origin(ws.headers.get('origin'), ws.headers.get('host', ''))
                 or not session):
