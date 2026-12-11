@@ -155,72 +155,12 @@ def row_to_bar(row, include_observation=False):
     return _decode_rows([d], include_observation, _bar_context(d['symbol'], d['period'], scope))[0]
 
 
-def _python_history_rows(scope, key, since, limit, before, through):
-    sql = 'SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=?'
-    params = [scope, *key, since]
-    if before is not None:
-        sql += ' AND time<?'
-        params.append(before)
-    if through is not None:
-        sql += ' AND time<=? ORDER BY time'
-        params.append(through)
-    else:
-        sql += ' ORDER BY time DESC LIMIT ?'
-        params.append(limit)
-    with connect_db() as db:
-        cursor = db.cursor()
-        cursor.row_factory = None
-        cursor.execute(sql, params)
-        columns = tuple(column[0] for column in cursor.description)
-        rows = cursor.fetchall()
-    if not rows:
-        return []
-    if through is None:
-        rows.reverse()
-    return (dict(zip(columns, row)) for row in rows)
-
-
 def _read_cached_bars(key, since, limit=None, *, before=None, through=None, include_observation=False):
-    scope = scope_for(*key[:2])
-    if native_cache.read_local is not None:
-        try:
-            batch = native_cache.read_local(DB, scope, key, since, limit, before, through, batch=True)
-        except (OSError, OverflowError, TypeError):
-            # sqlite3's parameter adapters also accept non-standard numeric objects.
-            pass
-        else:
-            if not batch:
-                return []
-            return batch.project(include_observation, *_bar_context(*key[:2], scope, batch=True),
-                                 session_fields, scan_calendar.native_session_fields is not None)
-    rows = _python_history_rows(scope, key, since, limit, before, through)
-    if not rows:
-        return []
-    context = _bar_context(*key[:2], scope, batch=True)
-    return _decode_rows(rows, include_observation, context)
+    return native_cache.cached_bars(sys.modules[__name__], key, since, limit, before, through, include_observation)
 
 
 def save_bars(key, bars):
-    if not bars:
-        return
-    scope = scope_for(*key[:2])
-    tail_times = set(sorted(b['time'] for b in bars)[-8:])
-    def extra_fields(bar):
-        fields = dict(bar.get('fields') or {})
-        if bar['time'] in tail_times and bar.get('observed_at'):
-            fields['_observed_at'] = bar['observed_at']
-        return json.dumps(fields,allow_nan=False) if fields else None
-    rows = [(scope, *key, b['time'], b['open'], b['high'], b['low'], b['close'], b['volume'], b['turnover'],
-             extra_fields(b), b.get('provider') or scope.split('/')[0].split('~')[0]) for b in bars]
-    if native_cache.write_local is not None and not any(
-            (t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (int, float, str, bytes, type(None))):
-        if native_cache.write_local(DB, rows, native_cache.database_error):
-            return
-    with connect_db() as db:
-        db.executemany('''INSERT INTO bars VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(scope,symbol,period,mode,time) DO UPDATE SET
-            open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,
-            volume=excluded.volume,turnover=excluded.turnover,extra_fields=excluded.extra_fields,origin=excluded.origin''', rows)
+    return native_cache.persist_bars(sys.modules[__name__], key, bars)
 
 
 def read_bars(key, days, limit, *, include_observation=False):

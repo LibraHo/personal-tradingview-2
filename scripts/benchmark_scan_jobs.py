@@ -136,7 +136,10 @@ def run_job(directory, mode, reader, verify):
         if mode in SQLITE_MODES:
             if market.native_cache.read_local is None:
                 raise RuntimeError('missing in-process Rust SQLite reader')
-            stack.enter_context(patch.object(market, '_python_history_rows', side_effect=AssertionError('unexpected sqlite3 fallback')))
+            if hasattr(market.native_cache, 'adapted_history_rows'):
+                stack.enter_context(patch.object(market.native_cache, 'adapted_history_rows', side_effect=AssertionError('unexpected SQLite adapter')))
+            else:
+                stack.enter_context(patch.object(market, '_python_history_rows', side_effect=AssertionError('unexpected sqlite3 fallback')))
         if mode in SESSION_MODES:
             from app import scan_service
             if mode == 'prior-batch':

@@ -80,3 +80,32 @@ class HistoryProjection(unittest.TestCase):
                 db.execute('UPDATE bars SET extra_fields=?',(invalid,))
             with self.assertRaises(exception):
                 main._read_cached_bars(key,0,through=3)
+
+    def test_registered_sqlite_values_and_window_bounds(self):
+        import sqlite3
+        key=('US.BOUNDS','5m','regular')
+        scope=main.scope_for(*key[:2])
+        with main.connect_db() as db:
+            db.executemany('INSERT INTO bars(scope,symbol,period,mode,time,open,high,low,close,volume) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                           [(scope,*key,t,1,2,0,1,1) for t in (5,10,15,20)])
+        class Parameter:
+            def __init__(self,value):self.value=value
+            def __conform__(self,protocol):
+                return self.value if protocol is sqlite3.PrepareProtocol else None
+        for lower,limit,before,end,want in [
+            (Parameter(5),2,None,None,[15,20]),(5.25,3,Parameter(20),None,[10,15]),
+            (5.25,None,None,Parameter(15),[10,15]),(Parameter(200),4,None,None,[]),
+            (5,0,None,None,[]),(5,-1,None,None,[5,10,15,20])]:
+            with self.subTest(want=want):
+                result=main._read_cached_bars(key,lower,limit,before=before,through=end)
+                self.assertEqual([b['time'] for b in result],want)
+        for lower,kind in [(object(),sqlite3.ProgrammingError),(2**80,OverflowError)]:
+            with self.assertRaises(kind):main._read_cached_bars(key,lower,2)
+        with patch.object(main.native_cache,'read_local',side_effect=OSError('temporary reader failure')):
+            self.assertEqual([b['time'] for b in main._read_cached_bars(key,5,2)],[15,20])
+        with patch.dict(sqlite3.adapters):
+            sqlite3.register_adapter(int, lambda value: 15 if value == 5 else value)
+            self.assertEqual([b['time'] for b in main._read_cached_bars(key,5,4)],[15,20])
+        class Indexable(Parameter):
+            def __index__(self): return 0
+        self.assertEqual([b['time'] for b in main._read_cached_bars(key,Indexable(15),4)],[15,20])

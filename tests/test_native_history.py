@@ -62,7 +62,7 @@ class NativeHistoryTests(unittest.TestCase):
                 with patch.object(market.native_cache, 'read_local', None):
                     reference = client.get('/api/bars/window', params=query).raise_for_status().json()
                 with patch.object(market.native_cache, 'read_local', wraps=read_history) as native, \
-                     patch.object(market, '_python_history_rows', side_effect=AssertionError('unexpected fallback')):
+                     patch.object(market.native_cache, 'adapted_history_rows', side_effect=AssertionError('unexpected fallback')):
                     result = client.get('/api/bars/window', params=query).raise_for_status().json()
                     native.assert_called_once()
                 self.assertEqual(result, reference)

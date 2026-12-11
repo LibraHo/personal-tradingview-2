@@ -78,6 +78,27 @@ class NativeHistoryWriteTests(unittest.TestCase):
                 return json.loads(stdout)
             self.assertEqual(run(root, 1), run(os.getenv('NAS_MARKET_V1_REFERENCE', root), 0))
 
+    def test_adapter_observations_and_invalid_metadata(self):
+        key = ('US.CACHE', '5m', 'regular')
+        with TemporaryDirectory() as tmp, patch.object(market, 'DB', str(Path(tmp) / 'adapter.db')):
+            market.init_db()
+            def adapt_text(value):
+                return 'adapted' if value == 'custom' else value
+            batch = bars(range(12), 2)
+            with patch.dict(sqlite3.adapters):
+                sqlite3.register_adapter(str, adapt_text)
+                market.save_bars(key, batch)
+            invalid = bars([14, 15], 3)
+            invalid[1]['fields']['number'] = float('nan')
+            with self.assertRaises(ValueError):
+                market.save_bars(key, invalid)
+            with closing(sqlite3.connect(market.DB)) as db:
+                rows = db.execute('SELECT time,extra_fields,origin FROM bars ORDER BY time').fetchall()
+            self.assertEqual(len(rows), 12)
+            self.assertEqual([t for t, fields, _ in rows if '_observed_at' in json.loads(fields)], list(range(4, 12)))
+            self.assertEqual([t for t, _, source in rows if source == 'adapted'], list(range(1, 12, 2)))
+            self.assertTrue(all('_observed_at' not in bar['fields'] for bar in batch))
+
     def test_concurrent_batches_visible_as_whole_revisions(self):
         key = ('US.CACHE', '5m', 'regular')
         with TemporaryDirectory() as tmp, patch.object(market, 'DB', str(Path(tmp) / 'concurrent.db')):

@@ -1,3 +1,4 @@
+use crate::python_db::with_connection;
 use nas_market_trading::scopes;
 use pyo3::{
     exceptions::PyValueError,
@@ -84,26 +85,6 @@ pub fn api_inventory<'py>(schemas: &Bound<'py, PyDict>) -> PyResult<Bound<'py, P
     Ok(out)
 }
 
-/// Use the caller's connection so existing transactions, test stores and SQLite URI settings apply.
-fn database<'py, T>(
-    factory: &Bound<'py, PyAny>,
-    use_db: impl FnOnce(&Bound<'py, PyAny>) -> PyResult<T>,
-) -> PyResult<T> {
-    let py = factory.py();
-    let manager = factory.call0()?;
-    let connection = manager.call_method0("__enter__")?;
-    let result = use_db(&connection);
-    match &result {
-        Ok(_) => {
-            manager.call_method1("__exit__", (py.None(), py.None(), py.None()))?;
-        }
-        Err(e) => {
-            manager.call_method1("__exit__", (e.get_type(py), e.value(py), e.traceback(py)))?;
-        }
-    }
-    result
-}
-
 fn bearer_error(py: Python<'_>, message: &str) -> PyErr {
     let make = || -> PyResult<_> {
         let headers = PyDict::new(py);
@@ -131,7 +112,7 @@ pub fn scoped_token_read<'py>(
     }
     let token = credential.getattr("credentials")?.extract::<String>()?;
     let digest = nas_market_trading::gateway::owner(&token);
-    let row = database(factory, |db| {
+    let row = with_connection(factory, |db| {
         db.call_method1(
             "execute",
             (
@@ -157,7 +138,7 @@ pub fn scoped_token_issue<'py>(
     clock: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (response, digest) = issue_scoped_token(scopes)?;
-    database(factory, |db| {
+    with_connection(factory, |db| {
         db.call_method1(
             "execute",
             (
@@ -189,7 +170,7 @@ pub fn scoped_token_list<'py>(
     };
     let items = PyList::empty(py);
     let dict = py.get_type::<PyDict>();
-    let records = database(factory, |db| {
+    let records = with_connection(factory, |db| {
         let cursor = db.call_method1("execute", (sql,))?;
         if operator {
             return Ok(Some(cursor.call_method0("fetchall")?));
@@ -223,7 +204,7 @@ pub fn scoped_token_revoke<'py>(
     operator: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let py = factory.py();
-    database(factory, |db| {
+    with_connection(factory, |db| {
         let result = db.call_method1(
             "execute",
             ("UPDATE scan_tokens SET revoked=1 WHERE id=?", (id,)),

@@ -5,7 +5,7 @@ pub mod lifecycle;
 mod write;
 use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
 use std::{path::Path, time::Duration};
-pub use write::write;
+pub use write::{write, UPSERT};
 
 #[cfg(feature = "sqlite-extension")]
 pub use rusqlite::ffi;

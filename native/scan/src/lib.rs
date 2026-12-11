@@ -21,6 +21,7 @@ mod extra;
 mod history;
 mod history_lifecycle;
 mod history_projection;
+mod history_read;
 mod history_write;
 mod hour_bars;
 mod indicator_worker;
@@ -54,6 +55,7 @@ mod plan_observation;
 mod plan_persist;
 mod plan_schedule;
 mod protection;
+mod python_db;
 mod quote_streams;
 mod radar;
 mod review;
@@ -793,11 +795,17 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(history_lifecycle::prune_history, module)?)?;
     module.add_function(wrap_pyfunction!(history_lifecycle::history_status, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        history_read::adapted_history_rows,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(history_read::cached_bars, module)?)?;
     module.add_function(wrap_pyfunction!(history::read_history, module)?)?;
     module.add_function(wrap_pyfunction!(
         history_projection::decode_history,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(history_write::persist_bars, module)?)?;
     module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(macd, module)?)?;
