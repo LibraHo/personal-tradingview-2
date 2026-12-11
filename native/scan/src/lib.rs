@@ -80,6 +80,7 @@ mod scan_evaluate;
 mod scan_history_rows;
 mod scan_operand;
 mod scan_plan;
+mod scan_scheduler;
 mod scan_scope;
 mod scan_signals;
 mod scoped_api;
@@ -464,6 +465,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
     module.add_function(wrap_pyfunction!(scan_signals::scan_record_signals, module)?)?;
+    module.add_class::<scan_scheduler::ScanScheduleTick>()?;
+    module.add_function(wrap_pyfunction!(
+        scan_scheduler::scan_updated_monitor,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(scan_signals::scan_finish_monitor, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::chart_key, module)?)?;
     module.add_class::<chart_stream::ChartStream>()?;

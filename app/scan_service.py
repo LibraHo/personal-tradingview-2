@@ -27,7 +27,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot, job_summary
 
 
-from nasmarket_scan_native import ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
+from nasmarket_scan_native import ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
 
 
 def needs_raw_prices(plan):
@@ -487,12 +487,7 @@ class ScanService:
 
     @staticmethod
     def updated_monitor(raw, snapshot, changes):
-        if json.loads(raw) != snapshot or not snapshot['enabled']:
-            return None
-        updated = time.time()
-        if validity_status(snapshot, updated) != 'active':
-            return None
-        return dump({**snapshot, **changes, 'updated': updated}), updated
+        return scan_updated_monitor(raw, snapshot, changes, time.time, dump)
 
     @staticmethod
     def update_due_monitor(db, snapshot, changes):
@@ -1274,39 +1269,13 @@ class ScanService:
     async def schedule(self):
         while True:
             try:
-                with self.db() as db:
-                    now = time.time()
-                    db.execute("""UPDATE scan_monitors SET payload=json_set(payload,'$.enabled',json('false'),'$.next_run',0,'$.force_run',json('false'),'$.updated',?),updated=?
-                               WHERE json_extract(payload,'$.enabled') AND json_extract(payload,'$.validity.mode')='until'
-                               AND json_extract(payload,'$.validity.expires_at')<=?""", (now,now,now))
-                    active = {row[0] for row in db.execute("SELECT json_extract(payload,'$.monitor_id') FROM scan_jobs WHERE json_extract(payload,'$.status') IN ('running','queued','pausing','paused','cancelling')")}
-                for monitor in self.list('monitors'):
-                    now = time.time()
-                    if not monitor['enabled'] or monitor['id'] in active or (not monitor.get('schedule') and monitor.get('next_run', 0) > now):
-                        continue
-                    if monitor.get('schedule_retry_after',0)>now:
-                        continue
+                for monitor, now in ScanScheduleTick(self, time.time):
                     try:
                         due, slot = await self.monitor_due(monitor, now)
-                        if not due:
-                            continue
-                        changes = {'force_run': False,'schedule_retry_after':0}
-                        if slot is not None:
-                            changes['last_schedule_slot'] = slot
-                        await self.submit(monitor['plan'], monitor, schedule_update=changes)
+                        if due:
+                            await self.submit(monitor['plan'], monitor, schedule_update=ScanScheduleTick.changes(slot))
                     except Exception as error:
-                        with self.db() as db:
-                            db.execute('BEGIN IMMEDIATE')
-                            ident, finished = uid(), time.time()
-                            changes = dict(last_error=str(error),last_status='failed',last_job=ident,last_run=finished,
-                                           next_run=finished+monitor['interval_seconds'],schedule_retry_after=finished+30)
-                            if self.update_due_monitor(db, monitor, changes):
-                                job = dict(id=ident,plan=monitor['plan'],monitor_id=monitor['id'],source='monitor',
-                                           fingerprint='schedule-error:'+ident,push_audit_version=1,status='failed',phase='failed',
-                                           created=now,started=now,updated=finished,finished=finished,total=0,done=0,
-                                           error='调度检查失败：'+str(error),results=[],failures=[],matched_count=0)
-                                db.execute('INSERT INTO scan_jobs VALUES(?,?,?)',(ident,dump(job),finished))
-                                self.store_job_summary(db,job)
+                        ScanScheduleTick.failure(self, monitor, now, error, uid, time.time, dump)
             except asyncio.CancelledError:
                 raise
             except Exception:
