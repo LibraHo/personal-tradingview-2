@@ -116,6 +116,7 @@ dependencies = [
 name = "nas-market-history"
 version = "0.1.0"
 dependencies = [
+ "nas-market-storage",
  "rusqlite",
 ]
 
@@ -131,6 +132,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nas-market-storage"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+]
+
+[[package]]
 name = "nasmarket-scan-native"
 version = "0.1.0"
 dependencies = [
@@ -139,6 +147,7 @@ dependencies = [
  "nas-market-history",
  "nas-market-indicators",
  "nas-market-settings",
+ "nas-market-storage",
  "pyo3",
 ]
 

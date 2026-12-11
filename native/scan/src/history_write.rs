@@ -47,13 +47,15 @@ pub fn write_history(
         batch.push(record);
     }
     bind_sqlite(py)?;
-    match py.allow_threads(|| history::write(&database, &batch)) {
-        Ok(()) => Ok(true),
-        Err(error) => {
-            let code = error.sqlite_error().map(|e| e.extended_code);
-            let message = error.to_string();
-            let exc = database_error.call1((code, message))?;
-            Err(PyErr::from_value(exc))
-        }
+    py.allow_threads(|| history::write(&database, &batch))
+        .map_err(|error| sqlite_error(database_error, error))?;
+    Ok(true)
+}
+
+pub(crate) fn sqlite_error(factory: &Bound<'_, PyAny>, error: history::Error) -> PyErr {
+    let code = error.sqlite_error().map(|e| e.extended_code);
+    match factory.call1((code, error.to_string())) {
+        Ok(exc) => PyErr::from_value(exc),
+        Err(exc) => exc,
     }
 }

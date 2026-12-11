@@ -8,4 +8,5 @@ bundled = ["rusqlite/bundled"]
 sqlite-extension = ["rusqlite/loadable_extension"]
 
 [dependencies]
+nas-market-storage = { path = "../storage" }
 rusqlite = "0.34"

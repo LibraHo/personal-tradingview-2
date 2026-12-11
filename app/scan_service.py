@@ -2,10 +2,13 @@
 import asyncio
 import hashlib
 import json
+import sqlite3
+from . import native_cache
 import time
 import uuid
 from dataclasses import replace
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
@@ -78,8 +81,10 @@ def schedule_slot(schedule, now, upcoming=False):
 
 
 class ScanService:
-    def __init__(self, main, radar):
+    def __init__(self, main, radar, database_path=None):
         self.main, self.db, self.radar = main, main.connect_db, radar
+        self.database_path = database_path
+        self.job_connection = ContextVar('scan_job_connection', default=None)
         self.calendar = TradingCalendar(radar)
         self.tasks = set()
         self.worker = None
@@ -169,17 +174,38 @@ class ScanService:
                             WHERE j.id=?''', (ident,)).fetchone()
         if not row:
             raise KeyError(ident)
-        job = json.loads(row[0])
-        progress = json.loads(row[1]) if row[1] else {}
+        pending = db.execute('SELECT payload FROM scan_job_pending_results WHERE job_id=? ORDER BY position', (ident,))
+        return ScanService.hydrate_job(row[0], row[1], (r[0] for r in pending))
+
+    @staticmethod
+    def hydrate_job(checkpoint, summary, pending):
+        job = json.loads(checkpoint)
+        progress = json.loads(summary) if summary else {}
         job.update({key: progress[key] for key in PROGRESS_FIELDS if key in progress})
-        for (payload,) in db.execute('SELECT payload FROM scan_job_pending_results WHERE job_id=? ORDER BY position', (ident,)):
+        for payload in pending:
             result = json.loads(payload)
             job['results'].append(result)
             if result['status'] == 'failed':
                 job['failures'].append(result)
         return job
 
+    @property
+    def native_database(self):
+        if self.database_path is not None and self.db == self.main.connect_db and (str, sqlite3.PrepareProtocol) not in sqlite3.adapters:
+            return self.database_path()
+        return None
+
     def get(self, kind, ident):
+        path = self.native_database if kind == 'jobs' and native_cache.read_job is not None else None
+        if path is not None and type(ident) is str:
+            try:
+                checkpoint = native_cache.read_job(path, ident, native_cache.database_error, self.job_connection.get())
+            except sqlite3.DatabaseError:
+                pass  # sqlite3 reports the original decoding error for damaged legacy text.
+            else:
+                if checkpoint is None:
+                    raise KeyError(ident)
+                return self.hydrate_job(*checkpoint)
         with self.db() as db:
             if kind == 'jobs':
                 db.execute('BEGIN')
@@ -211,6 +237,21 @@ class ScanService:
         job['updated'] = time.time()
         progress = {key: job[key] for key in PROGRESS_FIELDS}
         progress['failure_count'] = len(job['failures'])
+        path = self.native_database if native_cache.save_job_progress is not None else None
+        monitor = job.get('monitor_id') or None
+        if (path is not None and type(job['id']) is str and (monitor is None or type(monitor) is str)
+                and type(job['done']) is int and -(2**63) <= job['done'] < 2**63
+                and (int, sqlite3.PrepareProtocol) not in sqlite3.adapters):
+            try:
+                journal_row = (job['done'], dump(result)) if result is not None else None
+                summary = dump(progress)
+            except (TypeError, ValueError, OverflowError):
+                # Deleting a monitor takes precedence over serializing its last result.
+                pass
+            else:
+                native_cache.save_job_progress(path, job['id'], monitor, summary, journal_row,
+                                               native_cache.database_error, self.job_connection.get())
+                return
         with self.db() as db:
             if job.get('monitor_id'):
                 db.execute('BEGIN IMMEDIATE')
@@ -860,8 +901,11 @@ class ScanService:
         return None
 
     async def execute(self, j, targets, monitor):
+        token = None
         try:
             async with self.serial:
+                if native_cache.job_session is not None and self.native_database is not None:
+                    token = self.job_connection.set(native_cache.job_session())
                 if self.halt_requested(j):
                     return
                 j = self.get('jobs', j['id'])
@@ -1044,6 +1088,9 @@ class ScanService:
                 current.update(status='failed', phase='failed', finished=time.time(), error=str(error))
                 self.put('jobs', current)
         finally:
+            if token is not None:
+                self.job_connection.get().close()
+                self.job_connection.reset(token)
             if monitor:
                 self.finish_monitor(self.get('jobs', j['id']))
 

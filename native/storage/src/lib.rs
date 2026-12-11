@@ -1,0 +1,86 @@
+//! SQLite connections and scan job journals shared by application entry points.
+use rusqlite::{Connection, OpenFlags, Result};
+use std::{path::Path, time::Duration};
+
+pub mod jobs;
+
+pub fn open_wal(database: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        database,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+    )?;
+    db.busy_timeout(Duration::from_secs(10))?;
+    db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    Ok(db)
+}
+
+/// A runner owns one connection while processing its job. A transaction never
+/// spans a call. The API reader can independently observe each committed symbol.
+#[derive(Default)]
+pub struct JobSession {
+    #[cfg(unix)]
+    state: std::sync::Mutex<SessionState>,
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct SessionState {
+    live: Option<LiveConnection>,
+    closed: bool,
+}
+
+impl JobSession {
+    pub fn close(&self) {
+        #[cfg(unix)]
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.live = None;
+            state.closed = true;
+        }
+    }
+}
+
+#[cfg(unix)]
+struct LiveConnection {
+    path: std::path::PathBuf,
+    identity: (u64, u64),
+    db: Connection,
+}
+
+pub fn with_job_connection<T>(
+    path: &Path,
+    session: Option<&JobSession>,
+    action: impl FnOnce(&mut Connection) -> Result<T>,
+) -> Result<T> {
+    #[cfg(unix)]
+    if let Some(session) = session {
+        use std::{fs, os::unix::fs::MetadataExt};
+        // A replaced file, special database name, or changed path uses a fresh connection.
+        let identity = fs::metadata(path)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| (m.dev(), m.ino()));
+        let mut state = session.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.closed {
+            if let Some(id) = identity {
+                if let Some(c) = state
+                    .live
+                    .as_mut()
+                    .filter(|c| c.path == path && c.identity == id)
+                {
+                    return action(&mut c.db);
+                }
+                state.live = None;
+                let c = state.live.insert(LiveConnection {
+                    path: path.to_owned(),
+                    identity: id,
+                    db: open_wal(path)?,
+                });
+                return action(&mut c.db);
+            }
+            state.live = None;
+        }
+    }
+    action(&mut open_wal(path)?)
+}

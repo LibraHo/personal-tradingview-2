@@ -55,20 +55,20 @@ V1 浏览器依赖 TradingView 开源的 Lightweight Charts，锁定 5.2.1。V2 
 
 各行初始由同名 V1 模块在 V2 提供。每个模块移交给 Rust 时应记录实现文件、固定输入、输出差异、开关和验收结果。完整 HTTP/WS 清单另见 ROUTES.md，路由存在仅代表接口表面一致。
 
-| 用户能力 | V1 → V2 基线模块 | 关键验收 |
-|---|---|---|
-| 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 |
-| 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 |
-| 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 |
-| 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 |
-| 板块、市场雷达、涨跌停、资金流 | radar、market_analytics、market_flow、capital_flow | 路由、排序、来源和权限不足 |
-| 盘口、逐笔、筹码、期权 | depth、opend_chips、option_tools | 时间、盘口方向、空值、行情权限 |
-| 扫描与历史、计划与监控、推送 | scan_api、scan_service、scan_engine、notifications | 幂等提交、暂停恢复、去重、游标、投递回执 |
-| 交易计划、策略规则、保护、自动跟踪 | plan_tracking、plan_daily、strategy_api、protection | 有效时段、触发边界与重启 |
-| 账本、成交历史、每日复盘 | ledger、ledger_broker、review、TradeBook、DailyReview | 成交归属、关联、编辑及跨日统计 |
-| 盘面分析、Agent 与开放接口 | market_analysis、analysis_jobs、api_management、integrations/openclaw | 异步任务状态、令牌作用域、读写契约 |
-| OpenD 登录与连接管理 | opend_login_api、opend_connection、integrations/opend_login | 登录生命周期、重试、恢复订阅 |
-| HTTPS 交易台、账户、预览、下单与撤改 | trade_api、trading、opend_broker、chart_gateway | 身份与来源校验、幂等、未知订单人工核对 |
+| 用户能力 | V1 → V2 基线模块 | 关键验收 | 当前实现 |
+|---|---|---|---|
+| 多图看盘、工作区、分组、搜索、自选报价 | main.tsx、StockSearch、stock_search、main | 切市场、布局和自选恢复，多图同步与实时更新 | 主图的蜡烛、指标绘制与部分交互已接入 Rust；报价快照走 Rust。多图页面、工作区与搜索仍由原前后端组织。 |
+| 主题、指标库、外观、公式、受限 Python | Theme、IndicatorLibrary、indicators、tdx_indicators、python_indicator_worker | 参数、模板、线型与预热值一致，异常和超时可见 | 共享主题走 Rust/WASM 与 Rust 设置存储。均线、MACD、九转、AROON 及 11 个 OHLCV 指标走 Rust。公式编辑器与受限 Python 执行仍在原入口。 |
+| 画线、斐波那契、测距、分析画线 API | DrawingsPanel、drawing_api、analysis_drawings | 周期作用域、并发修订、令牌权限 | 命中、吸附、测量与拖动的几何运算已接入 Rust。画线编辑、修订、权限与持久化仍在原入口。 |
+| 历史翻页、分时、交易日历、聚合、缓存 | main、market_data、scan_calendar、hour_bars | 美股隔夜/半日、A股午休、缓存陈旧与缺口 | 规范 K 线读写、UTC 校验、交易时段、未来时间网格和美股 2/4 小时聚合已接入 Rust。历史补齐与行情源调度仍在 Python。 |
+| 板块、市场雷达、涨跌停、资金流 | radar、market_analytics、market_flow、capital_flow | 路由、排序、来源和权限不足 | 雷达、板块、涨跌停和资金流服务仍由 Python 提供，页面使用 React。 |
+| 盘口、逐笔、筹码、期权 | depth、opend_chips、option_tools | 时间、盘口方向、空值、行情权限 | 筹码直方图的 WINNER/COST、逐笔标准化与按行权价汇总已接入 Rust。盘口订阅、行情限流和读取权限仍由 SDK 适配器管理。 |
+| 扫描与历史、计划与监控、推送 | scan_api、scan_service、scan_engine、notifications | 幂等提交、暂停恢复、去重、游标、投递回执 | Rust 用于指标、规则对齐、部分条件、进度事务与任务读取。队列控制、恢复调度、监控和通知仍在 Python。 |
+| 交易计划、策略规则、保护、自动跟踪 | plan_tracking、plan_daily、strategy_api、protection | 有效时段、触发边界与重启 | 策略使用共用指标内核。计划管理、风险保护及自动跟踪仍在原交易服务。 |
+| 账本、成交历史、每日复盘 | ledger、ledger_broker、review、TradeBook、DailyReview | 成交归属、关联、编辑及跨日统计 | 成交日图已接入自有 Rust 图表库。账本、历史、复盘与编辑仍使用原 API 和页面。 |
+| 盘面分析、Agent 与开放接口 | market_analysis、analysis_jobs、api_management、integrations/openclaw | 异步任务状态、令牌作用域、读写契约 | 盘面分析、Agent 任务与外部接口仍由原模块处理。 |
+| OpenD 登录与连接管理 | opend_login_api、opend_connection、integrations/opend_login | 登录生命周期、重试、恢复订阅 | 连接、登录与续订仍由 Python 适配器和原独立 OpenD 提供。 |
+| HTTPS 交易台、账户、预览、下单与撤改 | trade_api、trading、opend_broker、chart_gateway | 身份与来源校验、幂等、未知订单人工核对 | TLS、账户会话、预览、下单与撤改仍在原交易服务；云端使用模拟券商回归。 |
 
 ## 首次验收范围
 
@@ -120,3 +120,7 @@ OpenD 逐笔保留完整序号，期权链按合约首次出现顺序每批取 4
 WMA、VWMA、DC、STOCH、CCI、WR、ROC、MOM、OBV、CMF、VORTEX 的完整序列共用 `native/indicators/src/extra.rs`。浏览器按原 JavaScript 运算顺序计算，扫描端按 CPython 版本选择 CCI 的求和方式，并保留整数零和缺值。主图与扫描器分别用冻结 V1 的同一侧作为对照：11 个指标、4 组周期参数、4 组行情，在每一侧比较 176 组完整输出。扫描端使用规范浮点行情，自定义标量及超宽整数沿用兼容入口。
 
 MACD 的 DIF、信号线和柱线通过一个 Rust 入口逐根更新。扫描器保留加权 EMA，浏览器保留差值更新及缺值处理。原生扫描回归在手动任务入口核对每个标的实际调用 MACD，并逐条对照证据与命中结果。
+
+## 扫描任务进度与恢复
+
+运行中的任务逐个提交标的结果。默认部署通过 `native/storage` 在一个 SQLite 事务内追加结果并更新进度摘要。扫描任务在自己的执行上下文中复用连接，每笔事务独立提交，任务退出时关闭连接。遇到数据库路径、设备或文件节点变化时重新连接。已删除监控的延迟回调会在写锁内检查删除记录。按任务 ID 查询时，Rust 使用同一个读事务取出完整检查点、摘要和按位置排序的增量结果；原 API 继续组装返回值。任务控制、启动时的状态转换及完整检查点写入仍归扫描调度器负责。关闭 `NAS_MARKET_RUST_JOBS`（设为 0）可复现旧存储路径。

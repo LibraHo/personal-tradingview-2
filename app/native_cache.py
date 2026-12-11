@@ -26,6 +26,16 @@ if os.getenv('NAS_MARKET_RUST_HISTORY_WRITE', '1') != '0':
         pass
 
 
+read_job = save_job_progress = job_session = None
+if os.getenv('NAS_MARKET_RUST_JOBS', '1') != '0':
+    try:
+        from nasmarket_scan_native import ScanJobSession, bind_sqlite, job_checkpoint, save_job_progress as _save_progress
+        bind_sqlite()
+        read_job, save_job_progress, job_session = job_checkpoint, _save_progress, ScanJobSession
+    except (ImportError, OSError):
+        pass
+
+
 def database_error(code, message):
     """Match the sqlite3 exception family used by the legacy writer."""
     import sqlite3

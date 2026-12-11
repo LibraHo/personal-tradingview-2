@@ -26,7 +26,7 @@ class ScanJobTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.directory=tempfile.TemporaryDirectory()
         self.path=Path(self.directory.name)/'market.sqlite3'
-        self.service=ScanService(SimpleNamespace(connect_db=self.db),None)
+        self.service=ScanService(SimpleNamespace(connect_db=self.db), None, database_path=lambda: self.path)
         self.service.init()
         with self.db() as db:
             db.executescript('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE symbol_names(symbol TEXT,name TEXT);')
@@ -461,7 +461,7 @@ class ScanJobTests(unittest.IsolatedAsyncioTestCase):
         await self.service.stop()
         self.assertEqual(self.service.get('jobs',second['id'])['status'],'queued')
         previous=self.service
-        self.service=ScanService(previous.main,None)
+        self.service=ScanService(previous.main, None, database_path=lambda: self.path)
         self.service.resolve=previous.resolve
         self.service.load=AsyncMock(return_value=candles())
         await self.service.start()
@@ -488,7 +488,7 @@ class ScanJobTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(base['results'], [])
         self.assertEqual(self.service.job_summaries()[0]['failure_count'], 1)
         # Startup after process loss sees only the committed database.
-        recovered = ScanService(self.service.main, None)
+        recovered = ScanService(self.service.main, None, database_path=lambda: self.path)
         recovered.init()
         interrupted = recovered.get('jobs', ident)
         self.assertEqual((interrupted['status'], interrupted['done']), ('interrupted', 1))

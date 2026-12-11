@@ -1349,7 +1349,7 @@ from .radar import install as install_radar
 radar_service = install_radar(app, bridge, connect_db, external=market_data, opend_radar=opend_radar)
 from .scan_service import ScanService
 from .scan_api import install as install_scan
-scan_service = ScanService(sys.modules[__name__], radar_service)
+scan_service = ScanService(sys.modules[__name__], radar_service, database_path=lambda: DB)
 install_scan(app, scan_service)
 
 STATIC = Path(__file__).parent / 'static'

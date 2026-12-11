@@ -21,6 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).resolve()
 
 
+SESSION_MODES = {'sessions', 'prior-macd', 'prior-journal', 'per-call-journal'}
+SQLITE_MODES = {'inprocess', *SESSION_MODES}
+NATIVE_MODES = {'reader', 'native', *SQLITE_MODES}
+JOURNAL_MODES = {'sessions', 'prior-macd', 'per-call-journal'}
+
+
 def seed(directory, symbols, bars):
     from benchmark_scanner import fixture, PERIOD, PLAN
     from app import main as market
@@ -70,7 +76,7 @@ def run_job(directory, mode, reader, verify):
     from fastapi.testclient import TestClient
     from app import indicators, main as market, scan_engine
 
-    native = mode in ('native', 'inprocess', 'sessions', 'prior-macd', 'reader')
+    native = mode in NATIVE_MODES
     for backend in (getattr(indicators, '_native_sma', None), getattr(scan_engine, '_native_compare', None)):
         if bool(backend) != native:
             raise RuntimeError(f'Unexpected scan backend for {mode}')
@@ -92,13 +98,15 @@ def run_job(directory, mode, reader, verify):
         stack.enter_context(patch.object(time, 'time', lambda: observed))
         stack.enter_context(patch.object(market, 'datetime', FixtureDatetime))
         stack.enter_context(patch.object(market.scan_service.calendar, 'days', lambda symbol: fixture['calendar']))
-        if mode in ('inprocess', 'sessions', 'prior-macd'):
+        if mode in SQLITE_MODES:
             if market.native_cache.read_local is None:
                 raise RuntimeError('missing in-process Rust SQLite reader')
             stack.enter_context(patch.object(market, '_python_history_rows', side_effect=AssertionError('unexpected sqlite3 fallback')))
+        if mode == 'per-call-journal':
+            stack.enter_context(patch.object(market.native_cache, 'job_session', None))
         if mode == 'prior-macd':
             stack.enter_context(patch.object(indicators, 'native_macd', None))
-        if mode in ('sessions', 'prior-macd'):
+        if mode in SESSION_MODES:
             if market.scan_calendar._native_annotate is None or market.scan_calendar.native_session_fields is None:
                 raise RuntimeError('missing Rust session routines')
             stack.enter_context(patch.object(market.scan_calendar, '_annotate_python', side_effect=AssertionError('unexpected calendar fallback')))
@@ -110,6 +118,12 @@ def run_job(directory, mode, reader, verify):
         from fastapi import FastAPI
         from app.scan_api import install
         if verify:
+            if mode in JOURNAL_MODES:
+                journal = market.native_cache
+                if not journal.save_job_progress or not journal.read_job:
+                    raise RuntimeError('missing Rust job journal')
+                stored = stack.enter_context(patch.object(journal, 'save_job_progress', wraps=journal.save_job_progress))
+                restored = stack.enter_context(patch.object(journal, 'read_job', wraps=journal.read_job))
             from app import scan_service
             evaluate = scan_service.evaluate
 
@@ -134,6 +148,11 @@ def run_job(directory, mode, reader, verify):
             time.sleep(.025)
             job = client.get('/api/scanner/jobs/' + job['id']).raise_for_status().json()
         elapsed = time.perf_counter() - start
+        if verify and mode in JOURNAL_MODES:
+            reused = any(call.args[-1] is not None for call in stored.call_args_list)
+            if (stored.call_count < len(fixture['symbols']) or not restored.called
+                    or reused != (mode != 'per-call-journal')):
+                raise RuntimeError('incomplete scan journal coverage')
         if job['status'] != 'completed' or job['failures']:
             raise RuntimeError(str(job['failures'][:1]) or job['status'])
         results = job['results']
@@ -154,7 +173,7 @@ def compare(args, directory):
     env.pop('NAS_MARKET_CACHE_PORT', None)
 
     def invoke(mode, source, verify=False):
-        active = '1' if mode in ('native', 'inprocess', 'sessions', 'prior-macd', 'reader') else '0'
+        active = '1' if mode in NATIVE_MODES else '0'
         return subprocess.check_output(
             [sys.executable, str(SCRIPT), '--worker', mode, '--directory', str(directory),
              '--symbols', str(args.symbols), '--bars', str(args.bars),
@@ -162,11 +181,14 @@ def compare(args, directory):
              *(['--verify'] if verify else [])],
             cwd=directory, env={**env, 'PYTHONPATH': str(source), 'NAS_MARKET_RUST_SMA': active,
                                 'NAS_MARKET_RUST_COMPARE': active,
-                                'NAS_MARKET_RUST_HISTORY': '1' if mode in ('inprocess', 'sessions', 'prior-macd') else '0',
-                                'NAS_MARKET_RUST_SESSIONS': '1' if mode in ('sessions', 'prior-macd') else '0'}, text=True)
+                                'NAS_MARKET_RUST_JOBS': '1' if mode in JOURNAL_MODES else '0',
+                                'NAS_MARKET_RUST_HISTORY': '1' if mode in SQLITE_MODES else '0',
+                                'NAS_MARKET_RUST_SESSIONS': '1' if mode in SESSION_MODES else '0'}, text=True)
 
     invoke('seed', ROOT)
     modes = ['v1', 'python', 'native', 'inprocess', 'sessions'] + (['reader'] if args.reader else [])
+    if args.compare_journal:
+        modes.extend(['prior-journal', 'per-call-journal'])
     if args.compare_macd:
         modes.append('prior-macd')
     times = {mode: [] for mode in modes}
@@ -207,8 +229,9 @@ if __name__ == '__main__':
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--symbols', type=int, default=128)
     parser.add_argument('--bars', type=int, default=512)
+    parser.add_argument('--compare-journal', action='store_true', help='also time the preceding Python scan journal')
     parser.add_argument('--compare-macd', action='store_true', help='also time the preceding production MACD implementation')
-    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'inprocess', 'sessions', 'prior-macd', 'reader'), help=argparse.SUPPRESS)
+    parser.add_argument('--worker', choices=('seed', 'v1', 'python', 'native', 'inprocess', 'sessions', 'prior-macd', 'prior-journal', 'per-call-journal', 'reader'), help=argparse.SUPPRESS)
     parser.add_argument('--directory', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--verify', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
