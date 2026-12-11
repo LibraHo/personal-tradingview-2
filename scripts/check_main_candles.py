@@ -48,6 +48,7 @@ async def outcome(debugger):
         expression = 'JSON.stringify(document.body?.dataset || {})'
         # Each visual scenario waits for two paint frames. Allow slower CI
         # renderers to run the full suite at each device pixel ratio.
+        last_progress = None
         deadline = time.monotonic() + 90
         i = 0
         while time.monotonic() < deadline:
@@ -55,12 +56,16 @@ async def outcome(debugger):
             await ws.send(json.dumps(dict(id=i, method='Runtime.evaluate', params=dict(expression=expression))))
             response = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
             state = json.loads(response['result']['result']['value'])
+            progress = state.get('progress')
+            if progress != last_progress:
+                deadline = time.monotonic() + 90
+                last_progress = progress
             if 'error' in state:
                 raise RuntimeError(state['error'])
             if 'result' in state:
                 return int(state['result'])
             await asyncio.sleep(.1)
-        raise TimeoutError('No result from chart comparison page')
+        raise TimeoutError(f'No chart comparison progress for 90 seconds (last scenario {last_progress!r})')
 
 
 @contextmanager

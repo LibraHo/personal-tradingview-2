@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from . import opend_order_flow
 from .market_flow import ticker_rows
 
 _native_levels = _native_subscribe = _native_idle = _native_ticks = _native_snapshot = None
@@ -105,7 +106,7 @@ class DepthFeed:
             ctx = self.ensure()
             self.subscribe(ctx, symbol, now, mm)
             def fetch():
-                ret, book = ctx.get_order_book(symbol, num=60)
+                ret, book = opend_order_flow.book(ctx, symbol)
                 if ret != mm.RET_OK:
                     raise ValueError('盘口读取失败：' + str(book)[:220])
                 return book

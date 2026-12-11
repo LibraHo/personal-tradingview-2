@@ -521,6 +521,7 @@ export async function compareCharts() {
       targetTouches:points.map(finger),changedTouches:changed.map(finger)}));
   }
   async function check(name, row, requireGreen=true) {
+    document.body.dataset.progress = String(comparisons) + ' ' + name;
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const [a,b]=charts.map(c=>c.takeScreenshot(true,true));
     if(a.width!==b.width||a.height!==b.height)throw Error(name+' screenshot dimensions differ');

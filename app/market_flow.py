@@ -2,6 +2,8 @@
 import math
 import os
 
+from . import opend_order_flow
+
 _native_ticks = _native_options = None
 if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
     try:
@@ -47,6 +49,8 @@ def option_profile(ctx, symbol, expiry, rate_limit):
 
 
 def ticker_rows(ctx, symbol):
+    if opend_order_flow.supported(ctx, symbol, 'get_rt_ticker'):
+        return opend_order_flow.ticks(ctx, symbol)
     rows = quote_result(ctx.get_rt_ticker(symbol, num=1000))
     if _native_ticks is not None:
         return _native_ticks(rows)
