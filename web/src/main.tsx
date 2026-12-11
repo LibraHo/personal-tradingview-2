@@ -46,7 +46,7 @@ import {readFillDay,type FillChartTarget} from './fillChartHistory';
 import DepthPanel,{type DepthLevel} from './DepthPanel';
 import CachePanel from './CachePanel';
 import StockSearch from './StockSearch';
-import {resetChartViewport,resetPriceScales,markViewportReady} from './chartViewport';
+import {bindViewportWheel,createViewport,indexAtX,timeAtX,resetChartViewport,resetPriceScales,markViewportReady} from './chartViewport';
 import SettingsPanel,{type SettingsTab} from './SettingsPanel';
 import AgentSettings from './AgentSettings';
 import NotificationSettings from './NotificationSettings';
@@ -241,6 +241,8 @@ function ChartPane(props:Omit<Parameters<typeof LoadedChartPane>[0],'chartEngine
 }
 
 function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,drawingClipboard,setDrawingClipboard,streamHost,onAnalysis,index,tile,mode,appearance,snapCrosshairTime,indicators,onIndicatorToggle,active,onActivate,drawings,onDraw:commitHorizontal,trends,onTrend:commitTrends,fibos,onFibos:commitFibos,measures,onMeasures,drawingsHidden,onDrawingsHidden,version,stockName,depthHost}:{chartEngine:WebAssembly.Module;snapshot?:StockQuote;cachedQuote:boolean;onWatch:(tile:Tile)=>void;onBasis:(basis?:'none')=>void;onFillHistory:(target?:FillChartTarget)=>void;dateHost:HTMLDivElement|null;drawingClipboard:DrawingClipboard;setDrawingClipboard:(clip:DrawingClipboard)=>void;streamHost:HTMLSpanElement|null;onAnalysis:(tile:Tile,mode:Mode)=>void;index:number;tile:Tile;mode:Mode;appearance:CandleAppearance;snapCrosshairTime:boolean;indicators:Indicator[];onIndicatorToggle:(id:string,visible:boolean)=>void;active:boolean;onActivate:()=>void;drawings:HorizontalDrawing[];onDraw:(v:HorizontalDrawing[])=>void;trends:TrendDrawing[];onTrend:(v:TrendDrawing[])=>void;fibos:FibDrawing[];onFibos:(v:FibDrawing[])=>void;measures:MeasureDrawing[];onMeasures:(v:MeasureDrawing[])=>void;drawingsHidden:boolean;onDrawingsHidden:(value:boolean)=>void;version:number;stockName?:string;depthHost:HTMLDivElement|null}){
+ const geometry=useMemo(()=>createViewport(chartEngine),[chartEngine]);
+ const currentGrid=useRef<readonly number[]>([]);
  const theme=useTheme();
  const [depthLines,setDepthLines]=useState<DepthLevel[]>([]);
  const [hoverTime,setHoverTime]=useState<number|'outside-grid'|null>(null);
@@ -423,6 +425,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const barTimes=useMemo(()=>filtered.map(b=>b.time),[filtered]);
  const forecast=useChartTimeGrid(tile.symbol,tile.period,mode,loadedKey===key&&!fillHistory?filtered.at(-1):undefined,version);
  const gridTimes=useMemo(()=>[...barTimes,...forecast.times],[barTimes,forecast.times]);
+ useEffect(()=>{currentGrid.current=gridTimes},[gridTimes]);
  const formatGridTime=(time:number)=>{
   const text=displayTime.full.format(time*1000);
   return isLongPeriod(tile.period)||(!isUS&&tile.period==='240m')?text.slice(0,10):text;
@@ -455,7 +458,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   },delay);
   return()=>{stopped=true;clearTimeout(timer);controller.abort()};
  },[key,loadedKey,pythonIndicators,pythonCodeKey,pythonFingerprint]);
- useEffect(()=>{if(!box.current)return;const chart=createChart(box.current,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const candle=addMainCandles(chart,chartEngine,candleSeriesOptions(appearance));candleRef.current=candle;const freeCrosshair=document.createElement('div');
+ useEffect(()=>{if(!box.current)return;const chart=createChart(box.current,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const unbindWheel=bindViewportWheel(chart,geometry,()=>{historyInteraction.current=true});const candle=addMainCandles(chart,chartEngine,candleSeriesOptions(appearance));candleRef.current=candle;const freeCrosshair=document.createElement('div');
   freeCrosshair.className='chart-free-crosshair';
   freeCrosshair.hidden=true;
   freeCrosshair.setAttribute('aria-hidden','true');
@@ -471,7 +474,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   chartGroup.set(index,{chart,candle,ready:false,suppressSyncUntil:Infinity,showFreeCrosshair,freeCrosshair});
   const cross=(p:MouseEventParams<Time>)=>{
    if(syncingCharts)return;
-   const slot=p.point?chart.timeScale().coordinateToTime(p.point.x):null;
+   const slot=p.point?timeAtX(geometry,chart.timeScale(),p.point.x,currentGrid.current):null;
    setHoverTime(typeof slot==='number'?slot:p.point?'outside-grid':null);
    showFreeCrosshair(p.point?.x??null);
    drawingHover.current(p);
@@ -493,7 +496,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   };
   const range=(r:any)=>{updateViewport.current(r);const source=chartGroup.get(index);if(syncingCharts||!r||!source?.ready||!historyInteraction.current||performance.now()<source.suppressSyncUntil)return;syncingCharts=true;try{for(const[id,target]of chartGroup){if(id!==index&&target.ready){target.suppressSyncUntil=performance.now()+350;try{target.chart.timeScale().setVisibleRange(r)}catch{}}}}finally{syncingCharts=false}};
   chart.subscribeCrosshairMove(cross);chart.timeScale().subscribeVisibleTimeRangeChange(range);
-  return()=>{chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
+  return()=>{unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
  useEffect(()=>{
   const light=theme==='light', chart=chartRef.current;
   const entry=chartGroup.get(index);
@@ -664,7 +667,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const signalPlugin=signalMarkers.length?chartSignalMarkers(chart,candle,signalMarkers):null;
   setFormulaError(indicatorIssue);
   const entry=chartGroup.get(index);if(entry)markViewportReady(entry,data.length>0,performance.now());
-  if(data.length&&fittedKey.current!==key){historyInteraction.current=false;if(entry)entry.suppressSyncUntil=performance.now()+350;resetChartViewport(chart,data.length);fittedKey.current=key}
+  if(data.length&&fittedKey.current!==key){historyInteraction.current=false;if(entry)entry.suppressSyncUntil=performance.now()+350;resetChartViewport(chart,data.length,geometry);fittedKey.current=key}
   if(pendingHistoryJump.current){historyInteraction.current=false;if(entry)entry.suppressSyncUntil=performance.now()+350;resetPriceScales(chart);const jump=pendingHistoryJump.current;pendingHistoryJump.current=null;chart.timeScale().setVisibleRange({from:toTime(jump.from),to:toTime(jump.to)})}
   return()=>{if(chartRef.current!==chart)return;volumeSeries.current=[];signalPlugin?.detach();for(const plugin of macdMarkers)plugin.detach();for(const cleanup of tdxCleanup)cleanup();for(const primitive of msigPrimitives)candle.detachPrimitive(primitive);for(const primitive of levelPrimitives)candle.detachPrimitive(primitive);for(const {series,primitive} of sixPrimitives)series.detachPrimitive(primitive);for(const {series,primitive} of sessionPrimitives)series.detachPrimitive(primitive);for(const primitive of primitives)candle.detachPrimitive(primitive);trendVisuals.current.clear();for(const line of lines)candle.removePriceLine(line);for(const s of series)chart.removeSeries(s)}
  },[filtered,activeIndicators,pythonResults,drawings,trends,fibos,drawingsHidden,selectedDrawing,key,loadedKey,resonanceName,resonanceValues,theme,appearance.showWicks]);
@@ -706,9 +709,9 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const chart=chartRef.current,candle=candleRef.current;
   if(!chart||!candle||!barTimes.length||loadedKey!==key)return null;
   const scale=chart.timeScale(),price=candle.coordinateToPrice(point.y);
-  let time=scale.coordinateToTime(point.x);
+  let time=timeAtX(geometry,scale,point.x,gridTimes);
   if(typeof time!=='number'&&isPattern(draw)){
-   const logical=scale.coordinateToLogical(point.x);
+   const logical=indexAtX(geometry,scale,point.x);
    if(logical!==null){
     const i=Math.round(logical),last=gridTimes.length-1;
     time=toTime(i<0?gridTimes[0]+i*drawingStep:gridTimes[last]+(i-last)*drawingStep);
@@ -821,7 +824,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   <span title="相对上一根 K 线收盘价的涨跌幅">单根涨跌 <b style={{color:quoteChange?quoteChange>0?appearance.upColor:appearance.downColor:undefined}}>{quoteChange===null?'—':`${quoteChange>0?'+':''}${quoteChange.toFixed(2)}%`}</b></span>
   {hint&&<span role="status" className="draw-instruction">{hint} · Esc 取消</span>}{isPattern(draw)&&multi(draw)&&anchors.length>=5&&anchors.length%2===1&&<button onClick={()=>finishPattern(draw,anchors)}>完成形态</button>}
  </div>;
- const resetView=()=>{const chart=chartRef.current;if(!chart||loadedKey!==key)return;historyInteraction.current=false;const entry=chartGroup.get(index);if(entry)entry.suppressSyncUntil=performance.now()+350;resetChartViewport(chart,filtered.length)};
+ const resetView=()=>{const chart=chartRef.current;if(!chart||loadedKey!==key)return;historyInteraction.current=false;const entry=chartGroup.get(index);if(entry)entry.suppressSyncUntil=performance.now()+350;resetChartViewport(chart,filtered.length,geometry)};
  const locateResonance=()=>{
   if(!resonanceBar||loadedKey!==key)return;
   const from=Math.max(0,resonanceIndex-25);

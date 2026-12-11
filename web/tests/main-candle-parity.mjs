@@ -1,5 +1,6 @@
 import {createChart,CandlestickSeries} from 'lightweight-charts';
 import {addMainCandles} from '../src/mainCandleSeries';
+import {bindViewportWheel,createViewport,indexAtX,timeAtX} from '../src/chartViewport';
 import {loadEngine} from '../src/rustCandleChart';
 
 export async function compareCharts() {
@@ -8,6 +9,10 @@ export async function compareCharts() {
   const charts=[createChart(document.body.appendChild(document.createElement('div')),view),
                 createChart(document.body.appendChild(document.createElement('div')),view)];
   const series=[charts[0].addSeries(CandlestickSeries),addMainCandles(charts[1],module,{})];
+  const geometry=createViewport(module);
+  let wheelCount=0;
+  const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
+  let times=[];
   let comparisons=0;
   async function check(name, row) {
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -23,6 +28,13 @@ export async function compareCharts() {
     if(differing || !ink || coords[0].some((n,i)=>n===null || n!==coords[1][i])) {
       throw Error(JSON.stringify({name,differing,ink,coords}));
     }
+    const original=charts[0].timeScale(), migrated=charts[1].timeScale();
+    for(let x=-15;x<=migrated.width()+15;x+=2.5) {
+      if(original.coordinateToLogical(x)!==indexAtX(geometry,migrated,x) ||
+         original.coordinateToTime(x)!==timeAtX(geometry,migrated,x,times)) {
+        throw Error(name+' pointer hit differs at '+x);
+      }
+    }
     comparisons++;
   }
   try {
@@ -33,6 +45,7 @@ export async function compareCharts() {
                 color:close>=open?'#45caa6':'#ed6b7d'};
       });
       const blank={time:rows.at(-1).time+step};
+      times=[...rows.map(r=>r.time),blank.time];
       series.forEach(s=>s.setData([...rows,blank]));
       charts.forEach(c=>c.timeScale().fitContent());
       for(const style of ['solid','border','hollow']) {
@@ -44,6 +57,30 @@ export async function compareCharts() {
       }
       charts.forEach(c=>c.timeScale().setVisibleLogicalRange({from:16,to:53}));
       await check(step+' zoom',rows[37]);
+      const before=charts[0].timeScale().getVisibleLogicalRange();
+      for(const chart of charts) {
+        const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new WheelEvent('wheel',{clientX:box.left+150,clientY:box.top+100,deltaY:-90,bubbles:true,cancelable:true}));
+      }
+      await check(step+' wheel anchor',rows[37]);
+      const zoomed=charts[0].timeScale().getVisibleLogicalRange();
+      if(!wheelCount || zoomed.to-zoomed.from >= before.to-before.from)throw Error('wheel did not zoom');
+      for(const chart of charts) {
+        const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
+        for(const [deltaX,deltaY,deltaMode] of [[4,-3,1],[9,17,0],[-1,1,2],[-38,0,0]]) {
+          canvas.dispatchEvent(new WheelEvent('wheel',{clientX:box.left+170,clientY:box.top+100,deltaX,deltaY,deltaMode,bubbles:true,cancelable:true}));
+        }
+      }
+      await check(step+' trackpad burst',rows[37]);
+      const preDrag=charts[0].timeScale().getVisibleLogicalRange();
+      for(const chart of charts) {
+        const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
+        const mouse=(type,x)=>canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+100}));
+        mouse('mousedown',150);mouse('mousemove',165);mouse('mousemove',190);mouse('mousemove',210);mouse('mouseup',210);
+      }
+      charts.forEach(c=>c.clearCrosshairPosition());
+      await check(step+' mouse drag',rows[37]);
+      if(Math.abs(charts[0].timeScale().getVisibleLogicalRange().to-preDrag.to)<1)throw Error('drag did not pan');
       charts.forEach((c,i)=>c.setCrosshairPosition(rows[37].close,rows[37].time,series[i]));
       await check(step+' crosshair',rows[37]);
       charts.forEach(c=>c.clearCrosshairPosition());
@@ -63,5 +100,5 @@ export async function compareCharts() {
       await check(step+' correction',next);
     }
     return comparisons;
-  } finally {charts.forEach(c=>c.remove())}
+  } finally {unbind();charts.forEach(c=>c.remove())}
 }

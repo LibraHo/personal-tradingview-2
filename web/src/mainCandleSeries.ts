@@ -7,6 +7,7 @@ import {
 type Options = CustomSeriesOptions & CandlestickStyleOptions;
 type Input = CandlestickData<Time>;
 type Engine = {
+  bar_x(width:number,spacing:number,right:number,index:number):number;
   begin_candles(spacing:number, ratio:number):void;
   projected_candle(x:number,open:number,high:number,low:number,close:number,
     verticalRatio:number,wicks:boolean,borders:boolean):void;
@@ -31,13 +32,16 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
   const renderer:ICustomSeriesPaneRenderer = {
     draw(target,priceToY) {
       const range = data.visibleRange;
-      if (!range) return;
+      const scale=chart.timeScale(), logical=scale.getVisibleLogicalRange();
+      if (!range || !logical) return;
+      const width=scale.width();
       target.useBitmapCoordinateSpace(({context,horizontalPixelRatio,verticalPixelRatio})=>{
         ctx=context;
         try {
           engine.begin_candles(data.barSpacing*data.conflationFactor,horizontalPixelRatio);
           for (let i=range.from;i<range.to;i++) {
-            const {x,barColor,originalData:bar}=data.bars[i];
+            const {time:index,barColor,originalData:bar}=data.bars[i];
+            const x=engine.bar_x(width,data.barSpacing,logical.to,index);
             const open=priceToY(bar.open),high=priceToY(bar.high),low=priceToY(bar.low),close=priceToY(bar.close);
             if (open===null || high===null || low===null || close===null) continue;
             const up=bar.close>=bar.open;
