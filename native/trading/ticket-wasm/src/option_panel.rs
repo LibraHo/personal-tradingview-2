@@ -158,3 +158,79 @@ pub extern "C" fn option_panel_finish(kind: usize, token: u32, success: bool) ->
     }
     true
 }
+
+/// Decisions for a rendered ticket. The gateway still authorizes each submitted order.
+#[no_mangle]
+pub extern "C" fn option_panel_controls() {
+    let quoted = yes("validQuote");
+    let buy = eq("side", "BUY");
+    let sell = eq("side", "SELL");
+    let live = eq("env", "REAL");
+    let qty = num("qty");
+    let limit = num("limit");
+    let held = num("position.can_sell_qty");
+    let available = if held.is_nan() { 0. } else { held.floor() };
+    let reading = yes("loading");
+    let sizing = yes("sizingLoading");
+    let stop = yes("stopRequested");
+    let valid_stop = yes("stopValid");
+    let ready = yes("canTrade")
+        && !yes("busy")
+        && !reading
+        && !sizing
+        && quoted
+        && limit > 0.
+        && yes("integerQty")
+        && qty > 0.
+        && (!yes("fraction") || yes("sizing"));
+
+    if ready && !(sell && available < qty) && !(buy && stop && (!valid_stop || !live)) {
+        flag("submit");
+    }
+    if ready && num("position.qty") == available && available >= 1. {
+        flag("close");
+    }
+    if yes("canTrade")
+        && live
+        && quoted
+        && valid_stop
+        && !(qty < 1. || qty > available)
+        && !reading
+        && !sizing
+    {
+        flag("holdingStop");
+    }
+    if quoted && limit > 0. && yes("account") && !reading {
+        flag("fraction");
+    }
+    let basis = if buy {
+        limit
+    } else {
+        num("position.cost_price")
+    };
+    if live && basis > 0. {
+        number("stopBasis", basis);
+    }
+    let multiplier = if quoted {
+        num("quote.option_contract_multiplier")
+    } else {
+        0.
+    };
+    number("multiplier", multiplier);
+    if quoted && multiplier > 0. && limit > 0. {
+        number("premium", qty * limit * multiplier);
+    }
+    if quoted {
+        let bid = num("quote.bid_price");
+        let ask = num("quote.ask_price");
+        if bid > 0. {
+            super::fixed_text("bid", bid, 2);
+        }
+        if ask > 0. {
+            super::fixed_text("ask", ask, 2);
+        }
+        if bid > 0. && ask > 0. {
+            super::fixed_text("mid", (bid + ask) / 2., 2);
+        }
+    }
+}

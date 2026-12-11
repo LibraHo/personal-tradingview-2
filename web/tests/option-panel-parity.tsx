@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import Original from 'frozen-option-panel';
 import Current from '../src/OptionsPanel';
@@ -28,12 +29,14 @@ async function exercise(Panel: typeof Current) {
   type Call = {path:string; resolve:(v:unknown)=>void; reject:(e:Error)=>void};
   const pending: Call[] = [], paths:string[] = [], orders:unknown[] = [], states:string[] = [];
   let changes = 0, root = createRoot(host);
-  const render = () => root.render(<Panel api={path => {
+  const position = {code:put, qty:2, can_sell_qty:2, cost_price:4};
+  const trading = {canTrade:true, busy:false, env:'REAL', account:'offline'};
+  const render = () => flushSync(() => root.render(<Panel api={path => {
     paths.push(path);
     return new Promise((resolve, reject) => pending.push({path, resolve, reject}));
-  }} underlying="US.SPY" positions={[{code:put, qty:2, can_sell_qty:2, cost_price:4}]} quantities={[1,2]}
-    canTrade busy={false} quick={false} onOrder={body => orders.push(body)} onSelectionChange={() => changes++}
-    onSaveQuantities={async () => {}} account="offline" env="REAL"/>);
+  }} underlying="US.SPY" positions={[position]} quantities={[1,2]}
+    {...trading} quick={false} onOrder={body => orders.push(body)} onSelectionChange={() => changes++}
+    onSaveQuantities={async () => {}}/>));
   const record = async (name: string) => {
     await settle();
     document.body.dataset.progress = name;
@@ -79,12 +82,31 @@ async function exercise(Panel: typeof Current) {
   input('期权合约',''); await settle(); input('期权合约',put);
   next('quote?code='+put).resolve(quote(put)); await record('sell bid filled');
   if (label('期权限价').value !== '2.63') throw Error('incorrect bid rounding');
+  input('期权张数','2'); await settle(); click('期权全部平仓'); await record('full close');
+  input('期权止损价','2.40'); await settle(); click('给已有持仓挂止损'); await record('holding stop');
+  position.can_sell_qty=1.9; render(); await record('partial available');
+  input('期权张数','1'); await settle(); click('卖出 1 张'); await record('partial sell');
+  click('买入'); await settle(); click('买入 1 张 ＋ 成交后止损'); await record('protected buy');
+  input('期权止损价','2.411'); await record('invalid stop precision');
+  trading.env='SIMULATE'; render(); await record('simulated with pending stop');
+  click('清空止损'); await record('simulated normal order');
+  trading.canTrade=false; render(); await record('trading unavailable');
+  trading.canTrade=true; trading.busy=true; render(); await record('busy fieldset');
+  trading.busy=false; trading.account=''; render(); await record('no sizing account');
+  input('期权张数','1.5'); await record('fractional contracts');
+  input('期权张数','0'); await record('zero contracts');
+  click('用买一价'); await record('use bid');
+  click('中间价'); await record('use midpoint');
+  click('用卖一价'); await record('use ask');
+  click('刷新快照并清空限价');
+  next('quote?code='+put).resolve({...quote(put),bid_price:null,ask_price:0,option_contract_multiplier:null});
+  await record('missing book and multiplier');
   click('刷新快照并清空限价'); const oldQuote = next('quote?code='+put);
   input('期权标的','QQQ'); oldQuote.resolve(quote(put)); await record('late quote');
   click('读取到期日'); const abandoned = next('options?code=US.QQQ');
   root.unmount(); root = createRoot(host); render(); await record('remount');
   abandoned.reject(Error('stale mount')); await record('late previous mount');
-  if (orders.length !== 1 || pending.length) throw Error('unexpected effects');
+  if (orders.length !== 5 || pending.length) throw Error('unexpected effects');
   root.unmount();
   return states;
 }

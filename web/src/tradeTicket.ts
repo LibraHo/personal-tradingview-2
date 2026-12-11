@@ -6,6 +6,7 @@ type Ticket = 'stock_ticket' | 'sell_fraction' | 'sell_stop' | 'template_buy' |
   'template_stop' | 'close_stock' | 'cancel_ticket' | 'option_ticket' | 'option_holding_stop';
 type Engine = Record<Ticket, () => void> & {
   memory: WebAssembly.Memory;
+  option_panel_controls(): void;
   option_panel_reset(unmount:boolean):void;
   option_panel_begin(kind:number):number;
   option_panel_finish(kind:number,token:number,success:boolean):boolean;
@@ -67,6 +68,15 @@ export function checkedTicket(kind: Ticket, fields: Row): {body: Row; error?: ne
 }
 
 export const enum OptionQuery {Quote, Dates, Chain, Nearest, Size}
+
+type OptionControls = {
+  submit?: true; close?: true; holdingStop?: true; fraction?: true;
+  stopBasis?: number; multiplier: number; premium?: number; bid?: string; mid?: string; ask?: string;
+};
+export function optionPanelControls(fields: Row): OptionControls {
+  return (shared ??= runtime()).evaluate({...fields, integerQty: Number.isInteger(fields.qty)},
+    c => c.option_panel_controls()).patch as OptionControls;
+}
 
 export function optionPanelRequests() {
   const {core, evaluate} = runtime();
