@@ -48,5 +48,7 @@ export function installPriceScaleApi(chart:Host,kernel:Kernel,dev:boolean){
    return {from:price(min),to:price(max)};
   }
  }
- chart.priceScale=(id:string,pane=0)=>new ScaleApi(chart[f.widget],id,pane);
+ const create=(widget:Host,id:string,pane:number)=>new ScaleApi(widget,id,pane);
+ chart.priceScale=(id:string,pane=0)=>create(chart[f.widget],id,pane);
+ return create;
 }
