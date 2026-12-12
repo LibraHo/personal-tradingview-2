@@ -3,9 +3,10 @@ import asyncio
 import logging
 import os
 import json
-from bisect import bisect_right
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
+
+from nasmarket_scan_native import DailyReview, plan_reference_sessions, plan_merge_daily
 
 from . import ledger
 from .plan_follow import defense_value
@@ -114,13 +115,7 @@ def store_day(connect,market,ident,record,expected_revision):
         prior = db.execute('SELECT value FROM ledger_plan_daily WHERE market=? AND id=? AND day=?',
                            (market,ident,record['day'])).fetchone()
         if prior:
-            saved = json.loads(prior[0])
-            if saved['revision']==record['revision']:
-                for key in ('open_stop','close_stop','stop_hit'):
-                    if record[key] is None:
-                        record[key] = saved[key]
-                if record['close_stop'] is not None and record['open_stop'] is not None:
-                    record['change'] = round(record['close_stop']-record['open_stop'],8)
+            plan_merge_daily(record, json.loads(prior[0]))
         db.execute('INSERT OR REPLACE INTO ledger_plan_daily VALUES(?,?,?,?)',
                    (market,ident,record['day'],ledger.dump(record)))
 
@@ -150,32 +145,19 @@ async def sweep(connect, calendar, load_bars, clock=None, *, long_only=False):
         if long_only and (plan.get('details') or {}).get('tracking_period') not in ('1w','1mo'):
             continue
         ident,symbol = plan['id'],plan['symbol']
-        expected = None
+        review = DailyReview()
         try:
             if market not in calendars:
                 calendars[market] = await asyncio.to_thread(calendar.days,symbol)
             days = calendars[market]
-            ordered = sorted(d for d,k in days.items() if k in ('WHOLE','MORNING','AFTERNOON'))
             today = now.astimezone(ZONES[market]).date()
             stamps = [datetime.fromisoformat(v['updated_at']).timestamp() for v in versions]
             with ledger.transaction(connect) as db:
                 complete = {r[0] for r in db.execute("""SELECT day FROM ledger_plan_daily WHERE market=? AND id=?
                     AND (json_extract(value,'$.dynamic')=0 OR
                     (json_extract(value,'$.close_stop') IS NOT NULL AND (json_extract(value,'$.open_stop') IS NOT NULL OR json_extract(value,'$.full_session')=0)))""",(market,ident))}
-            missing = []
-            for i,day in enumerate(ordered):
-                if not today-timedelta(days=LOOKBACK) <= date.fromisoformat(day) <= today:
-                    continue
-                end = session(market,day,days[day])[1]
-                index = bisect_right(stamps,end)-1
-                if now.timestamp()<end+600 or index<0 or versions[index]['status']!='active':
-                    continue
-                track = (versions[index].get('details') or {}).get('tracking_period')
-                if not track or (long_only and track not in ('1w','1mo')):
-                    continue
-                expected = day
-                if day not in complete:
-                    missing.append((day,versions[index],ordered[i-1] if i else None))
+            missing = review.schedule(market, days, versions, stamps, complete, today-timedelta(days=LOOKBACK),
+                                      today, now.timestamp(), long_only, session)
             if not missing:
                 continue
             daily = {b['trade_date']:b for b in await history(symbol,'1d','regular')}
@@ -194,8 +176,7 @@ async def sweep(connect, calendar, load_bars, clock=None, *, long_only=False):
                         refs = await history(symbol,period,mode)
                     except Exception:
                         refs = []
-                    refs = [b for b in refs if mode=='all' or b.get('session')=='regular' or
-                            (mode=='extended' and b.get('session') in ('pre','post'))]
+                    refs = plan_reference_sessions(refs, mode)
                 with ledger.transaction(connect) as db:
                     prior = db.execute('SELECT value FROM ledger_plan_daily WHERE market=? AND id=? AND day=?',
                                        (market,ident,previous)).fetchone()
@@ -204,10 +185,10 @@ async def sweep(connect, calendar, load_bars, clock=None, *, long_only=False):
                 await asyncio.to_thread(store_day,connect,market,ident,row,plan['revision'])
                 if rule and (row['close_stop'] is None or (row['full_session'] and row['open_stop'] is None)):
                     issues.append(day+' 跟随点位待确认')
-            report(connect,market,ident,expected,'、'.join(issues) or None)
+            report(connect,market,ident,review.expected,'、'.join(issues) or None)
         except Exception as exc:
             LOG.warning('Plan daily check %s failed (%s)',ident,type(exc).__name__)
-            report(connect,market,ident,expected,'行情或交易日历暂不可用，等待重试')
+            report(connect,market,ident,review.expected,'行情或交易日历暂不可用，等待重试')
 
 
 async def run(connect,calendar,load_bars,database_path=None):
