@@ -612,6 +612,11 @@ def compare_ledger(old,new,legacy,database,trusted):
             db.execute('INSERT INTO ledger_fills VALUES(?,?,?,?,?,?,?,?,NULL)',(fill,'US','离线','US.SPY','US.SPY',date,None,json.dumps(order)))
             db.execute('INSERT INTO ledger_accounts VALUES(?,?,?,?,?)',('US','离线',date,1,'fixture'))
             db.execute('INSERT INTO ledger_positions VALUES(?,?,?,?,?,?)',('US','离线','US.SPY','US.SPY',date,json.dumps({'code':'US.SPY','kind':'stock'})))
+            for i in range(38):
+                db.execute('INSERT INTO plan_fill_runs VALUES (?,?,?,?,?,?,?,?)',
+                           (f'{i:032x}', 'CN' if i%5==0 else 'US', 'US.QQQ' if i%3==0 else 'US.SPY',
+                            'local', f'2024-01-01T00:00:{i:02}+00:00' if i<37 else '2999-01-01T00:00:00+00:00',
+                            None, 'success' if i%4==0 else 'running','离线'))
             for i,day in enumerate(['2026-10-05','2026-10-06','2026-10-07']):
                 db.execute('INSERT INTO ledger_plan_daily VALUES(?,?,?,?)',('US',plan,day,json.dumps({'day':day,'closed':True})))
                 db.execute('INSERT INTO ledger_plan_bars VALUES(?,?,?,?,?,?)',('US',plan,200+i,day,0,json.dumps({'close_time':200+i})))
@@ -619,7 +624,12 @@ def compare_ledger(old,new,legacy,database,trusted):
             db.execute('INSERT INTO review_ledger_refs VALUES(?,?,?,?,?)',('US','day','2026-10-05','plan',plan))
             db.execute('INSERT INTO review_ledger_refs VALUES(?,?,?,?,?)',('US','week','2026-10-05','fill',fill))
     for root,auth in [('/api/review/',trusted),('/api/v1/review/',reader)]:
-        for path in ['export','ledger/book','ledger/book?symbol=US.BRK-B','ledger/book?symbol=US.AAPL260101C123',
+        for path in ['ledger/autofill/history','ledger/autofill/history?symbol=US.SPY',
+                     'ledger/autofill/history?symbol=','ledger/autofill/history?symbol=ABC',
+                     'ledger/autofill/history?request_id='+f'{1:032x}',
+                     'ledger/autofill/history?symbol=US.QQQ&request_id='+f'{1:032x}',
+                     'ledger/autofill/history?request_id=bad',
+                     'export','ledger/book','ledger/book?symbol=US.BRK-B','ledger/book?symbol=US.AAPL260101C123',
                      'ledger/book?symbol=US.SPY','ledger/book?symbol=','ledger/book?kind=option','ledger/book?kind=bad',
                      'ledger/book?limit=1&offset=1','ledger/book?limit=0','ledger/book?offset=-1',
                      'ledger/plans/'+plan,'ledger/plans/missing','ledger/fills/'+fill,'ledger/fills/missing',

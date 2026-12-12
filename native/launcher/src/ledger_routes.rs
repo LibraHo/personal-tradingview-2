@@ -17,11 +17,13 @@ pub enum Route {
     Bars(String),
     Links,
     Export,
+    AutofillHistory,
 }
 impl Route {
     pub fn parse(path: &str) -> Option<Self> {
         Some(match path {
             "export" => Self::Export,
+            "ledger/autofill/history" => Self::AutofillHistory,
             "ledger/book" => Self::Book,
             "ledger/backlinks" => Self::Links,
             p => {
@@ -96,6 +98,20 @@ impl Route {
             ledger::ensure_schema(db)
         };
         let (id, kind, missing) = match self {
+            Self::AutofillHistory => {
+                let id = get("request_id");
+                if id.is_some_and(|v| v.len() != 32 || !v.bytes().all(|b| b.is_ascii_digit() || matches!(b,b'a'..=b'f'))) {
+                    return None;
+                }
+                let code = get("symbol").filter(|s| !s.is_empty());
+                if let Some(code) = code {
+                    if !code.is_ascii() { return None; }
+                    if !symbol(code, market) {
+                        return Some(Ok(Some(Reply::detail(422, "请填写当前市场的标的代码"))));
+                    }
+                }
+                return Some(schema(db).and_then(|_| autofill_history(path, market, code, id)));
+            }
             Self::Book | Self::Export => {
                 let mut page = Page {
                     market,
@@ -193,4 +209,36 @@ impl Route {
                 }),
         )
     }
+}
+
+fn autofill_history(path: &Path, market: &str, symbol: Option<&str>, id: Option<&str>) -> rusqlite::Result<Option<Reply>> {
+    use nas_market_storage::{plan_fill, SqlValue};
+    use std::time::{Duration, SystemTime};
+    let Some(table) = plan_fill::history(path, 10000, market, symbol, id)? else { return Ok(None); };
+    let cutoff = chrono::DateTime::<chrono::Utc>::from(SystemTime::now() - Duration::from_secs(240))
+        .to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+    let mut items = Vec::with_capacity(table.rows.len());
+    for values in table.rows {
+        let mut row = indexmap::IndexMap::new();
+        for (name, value) in table.names.iter().zip(values) {
+            if name.starts_with("_sa") { continue; }
+            let text = match value {
+                SqlValue::Text(text) => Some(text),
+                SqlValue::Null => None,
+                _ => return Ok(None),
+            };
+            row.insert(name.as_str(), text);
+        }
+        if row.get("status").and_then(Option::as_deref) == Some("running") {
+            let Some(start) = row.get("started").and_then(Option::as_deref) else {return Ok(None);};
+            if start < cutoff.as_str() {
+                row.insert("status", Some("unknown".to_owned()));
+                row.insert("error", Some("服务尚未记录完成结果，可重新查询".to_owned()));
+            }
+        }
+        items.push(row);
+    }
+    #[derive(serde::Serialize)]
+    struct History<T> { items: T }
+    Ok(Some(Reply { code: 200, json: serde_json::to_string(&History {items}).expect("text archive") }))
 }

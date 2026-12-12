@@ -1078,6 +1078,8 @@ mod tests {
         let (mut client, _stop, _) = fixture(dir.path()).await;
         for (path, code) in [
             ("/api/review/ledger/book?market=CN&symbol=BJ.430047", 200),
+            ("/api/review/ledger/autofill/history?market=CN", 200),
+            ("/api/review/ledger/autofill/history?market=US&symbol=invalid", 422),
             ("/api/review/ledger/plans/missing/daily?market=CN", 404),
             ("/api/review/export?market=CN", 200),
         ] {
