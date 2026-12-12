@@ -27,8 +27,7 @@ export function addMarketSeries<Data extends CustomData<Time>,Options extends Cu
  return chart.addSeries(definition,options,pane) as unknown as ISeriesApi<'Custom',Time,Data|WhitespaceData<Time>,Options>;
 }
 
-// The remaining chart host supplies source handles, scale transforms and Canvas.
-// Own the pane view from creation, without constructing a stock renderer.
+// A single pane factory serves V2 sources and compatible external definitions.
 const development={
  factory:'_internal_createPaneView',update:'_internal_update',
  renderer:'_internal_renderer',draw:'_internal_draw',hit:'_internal_hitTest',priority:'_internal_priority',

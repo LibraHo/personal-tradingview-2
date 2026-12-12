@@ -463,6 +463,49 @@ pub extern "C" fn series_drop(id: u32) {
     SERIES.with_borrow_mut(|all| all.remove(&id));
 }
 
+/// Host operations run in low-nibble-first order. Do not hold references to
+/// the series across these operations: a formatter or mouse listener can
+/// synchronously enqueue another edit.
+#[no_mangle]
+pub extern "C" fn series_source_actions(
+    data: bool,
+    move_scale: bool,
+    visibility: bool,
+    format: bool,
+    threshold: bool,
+) -> u32 {
+    const MOVE: u32 = 1;
+    const VISIBLE: u32 = 2;
+    const MERGE: u32 = 3;
+    const REFORMAT: u32 = 4;
+    const FULL: u32 = 5;
+    const UPDATE: u32 = 6;
+    const CURSOR: u32 = 7;
+    const LIGHT: u32 = 8;
+    const OPTIONS: u32 = 9;
+    const ASSIGN: u32 = 10;
+    const RECALCULATE: u32 = 11;
+    if data {
+        return ASSIGN | RECALCULATE << 4 | UPDATE << 8 | CURSOR << 12 | LIGHT << 16;
+    }
+    let mut plan = UPDATE | CURSOR << 4 | OPTIONS << 8;
+    if format {
+        plan = REFORMAT | FULL << 4 | plan << 8;
+    }
+    // A full layout already includes the light redraw.
+    if threshold && !format {
+        plan = LIGHT | plan << 4;
+    }
+    plan = MERGE | plan << 4;
+    if visibility {
+        plan = VISIBLE | plan << 4;
+    }
+    if move_scale {
+        plan = MOVE | plan << 4;
+    }
+    plan
+}
+
 /// Public plot styles retain only color fields supported by their series type.
 /// Bit positions follow the browser's host-field table.
 #[no_mangle]

@@ -20,6 +20,9 @@ export function bindPaneSources(model:Host,kernel:ReturnType<typeof plotGeometry
   const f=dev?development:production;
   return (pane:Host)=>{
     const sources:Host[]=pane[f.sources];
+    const isSeries=(source:Host)=>typeof source[dev?'_internal_seriesType':'bh']==='function';
+    pane[dev?'_internal_series':'Y_']=()=>sources.filter(isSeries);
+    pane[dev?'_internal_orderedSeries':'Vt']=()=>pane[f.ordered]().filter(isSeries);
     let ordered:Host[]|undefined;
     let render:{base:Host[];hovered:Host|undefined;enabled:boolean;rows:Host[]}|undefined;
     pane[f.invalidate]=()=>{ordered=undefined;render=undefined};

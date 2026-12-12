@@ -83,7 +83,25 @@ try{
  chart.takeScreenshot(true);
  check(!painted.some(([text])=>['PRICE TAG','TIME TAG','LEVEL'].includes(text)),'removed labels');
  context.fillText=fill;
- chart.removeSeries(line);chart.removeSeries(base);chart.remove();
+ const volume=addIndicatorPlot(chart,engine,true,{priceFormat:{type:'price',minMove:0.001}},1);
+ volume.setData([{time:data[0].time,value:5},{time:data[1].time},{time:data[2].time,value:20}]);
+ volume.update({time:data[2].time,value:25});
+ chart.takeScreenshot();
+ check(volume.options().priceFormat.precision===3&&volume.lastValueData(true).price===25,'histogram precision and replacement');
+ const source=plot=>plot._internal__series??plot.ae;
+ for(const plot of [base,line,volume]){
+  check(Object.getPrototypeOf(source(plot))===Object.prototype,'unexpected vendor source');
+ }
+ line.applyOptions({visible:false,priceScaleId:'left',priceFormat:{type:'price',minMove:0.1,precision:1}});
+ chart.takeScreenshot();
+ check(!line.options().visible&&line.priceScale().options()!==undefined,'hidden line axis');
+ line.applyOptions({visible:true,priceScaleId:'right'});
+ base.applyOptions({autoscaleInfoProvider:undefined});
+ check(base.options().autoscaleInfoProvider===undefined,'reset autoscale provider');
+ chart.setCrosshairPosition(15,data[1].time,line);
+ chart.takeScreenshot(true);
+ chart.clearCrosshairPosition();
+ chart.removeSeries(volume);chart.removeSeries(line);chart.removeSeries(base);chart.remove();
  document.body.dataset.result='1';
 }catch(error){document.body.dataset.error=error.stack||String(error)}
 })();

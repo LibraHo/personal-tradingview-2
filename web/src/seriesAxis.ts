@@ -1,4 +1,4 @@
-import {bindTextMeasurements} from './textMeasurements';
+import {bindTextMeasurements,createTextCache} from './textMeasurements';
 import {installHorizontalPriceLines,type PriceLineKernel} from './horizontalPriceLine';
 import type {CanvasRenderingTarget2D as Target} from 'fancy-canvas';
 import type {plotGeometry} from './plotGeometry';
@@ -135,7 +135,8 @@ export function seriesAxis(source:Host,kernel:Kernel,dev:boolean){
  }
  // Share the series text cache across its horizontal levels. The source
  // owns its lifetime, so removing a line cannot invalidate other labels.
- const cache=source[f.panePrice][f.cache];
+ const panePrice=source[f.panePrice]??={[f.cache]:createTextCache(dev)};
+ const cache=panePrice[f.cache];
  bindTextMeasurements(source,cache,kernel,dev);
  const latest=priceView(lastValue,source[f.panePrice]);
  source[f.labels]=[latest];

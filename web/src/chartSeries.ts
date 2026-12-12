@@ -1,3 +1,4 @@
+import {seriesSource,type SourceKernel} from './seriesSource';
 import {seriesLayers,type LayerKernel} from './seriesLayers';
 import {seriesInterface,type AutoRangeKernel} from './seriesApi';
 import {paneDefinition,candleSources,type PaneKernel} from './seriesPane';
@@ -14,7 +15,7 @@ import type {IChartApi} from 'lightweight-charts';
 
 type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
-type Kernel=LayerKernel & AutoRangeKernel & PaneKernel & FormatKernel & CommitKernel & PriceValuesKernel & StyleKernel & {
+type Kernel=SourceKernel & LayerKernel & AutoRangeKernel & PaneKernel & FormatKernel & CommitKernel & PriceValuesKernel & StyleKernel & {
  memory:WebAssembly.Memory;
  series_color_fields(kind:number):number;
  series_valid_input(value:number):boolean;
@@ -51,8 +52,7 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  const layers=seriesLayers(kernel,dev);
  const sources=new WeakMap<Host,{id:number;dirty:boolean;refresh:()=>void}>();
  let sequence=0;
- function attach(bootstrap:Host){
-  const source=bootstrap[f.source] as Host;
+ function attach(source:Host,bootstrap?:Host){
   layers(source);
   const previous=(source[f.bars] as ()=>Host).call(source);
   if(source[f.data]!==previous)throw Error('Unsupported series data host');
@@ -161,7 +161,28 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  }
  const add=host[f.add] as (...args:unknown[])=>Host;
  const wrap=paneDefinition(module,kernel,dev,source=>sources.get(source));
- host[f.add]=(definition:Host,...args:unknown[])=>attach(add.call(host,wrap(definition),...args));
+ const create=seriesSource(host,kernel,dev);
+ host[f.add]=(definition:Host,options:Host={},index=0)=>{
+  const wrapped=wrap(definition);
+  if(wrapped===definition||definition[dev?'_internal_createPaneView':'mb']||
+    options.lastPriceAnimation||chart.timeScale().options().enableConflation){
+   const bootstrap=add.call(host,wrapped,options,index);
+   return attach(bootstrap[f.source] as Host,bootstrap);
+  }
+  if(!(index>=0))throw Error('Assertion failed: Index should be greater or equal to 0');
+  const {source,add:mount}=create(wrapped,options);
+  try{
+   const api=attach(source);
+   mount(index);
+   return api;
+  }catch(error){
+   const state=sources.get(source);
+   if(state){kernel.series_drop(state.id);sources.delete(source)}
+   handles.forget(source);
+   source[dev?'_internal_destroy':'m']();
+   throw error;
+  }
+ };
  installSeriesCommit(host,kernel,dev,chart.horzBehaviour(),source=>sources.get(source));
  chart.removeSeries=api=>{
   const source=handles.remove(api);

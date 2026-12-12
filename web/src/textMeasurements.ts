@@ -11,6 +11,16 @@ const production: typeof development = {
 };
 const attached = new WeakSet<Host>();
 
+export function createTextCache(dev:boolean):Host {
+  const f=dev?development:production;
+  return {
+    [f.max]:50,[f.entries]:new Map(),[f.reset](){},
+    [dev?'_internal_measureText':'Ii'](ctx:CanvasRenderingContext2D,text:string,regex?:RegExp){
+      return this[f.get](ctx,text,regex).width;
+    },
+  };
+}
+
 export function bindTextMeasurements(widget: Host, cache: Host, kernel: Kernel, dev: boolean) {
   if (attached.has(cache)) return;
   const f = dev ? development : production;

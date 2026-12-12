@@ -43,12 +43,15 @@ export function installChartMouseEvents(chart:IChartApi,kernel:Kernel,dev:boolea
    seriesData.set(api,data);
   });
   const info=raw[f.info];
+  // The widget recognizes only its own Series class. Resolve V2 sources
+  // through the chart's registry, which also excludes pane-only primitives.
+  const hovered=raw[f.hovered]??model[dev?'_internal_hoveredSource':'cu']()?.[dev?'_internal_source':'uu'];
   const hoveredInfo=info===undefined?undefined:{
-   type:info[f.kind],sourceKind:info[f.sourceKind],objectKind:info[f.objectKind],series:apis.get(info[f.series]),
+   type:info[f.kind],sourceKind:info[f.sourceKind],objectKind:info[f.objectKind],series:apis.get(info[f.series]??hovered),
    objectId:info[f.objectId],paneIndex:info[f.pane],
   };
   return {time:raw[f.time],logical:raw[f.index],point:raw[f.point],paneIndex:raw[f.pane],hoveredInfo,
-   hoveredSeries:apis.get(raw[f.hovered]),hoveredObjectId:raw[f.object],seriesData,sourceEvent:raw[f.event]};
+   hoveredSeries:apis.get(hovered),hoveredObjectId:raw[f.object],seriesData,sourceEvent:raw[f.event]};
  };
 
  model[f.synthetic]=(price:number,time:unknown,pane:Host)=>{

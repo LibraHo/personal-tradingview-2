@@ -39,7 +39,7 @@ export function seriesInterface(chart:Host,module:WebAssembly.Module,kernel:Auto
  function priceLine(line:Host){
   return {[f.line]:()=>line,options:()=>line[f.options](),applyOptions:(patch:Host)=>line[f.apply](patch)};
  }
- function bind(bootstrap:Host,source:Host,id:number,refresh:()=>void){
+ function bind(bootstrap:Host|undefined,source:Host,id:number,refresh:()=>void){
   const model=source[f.model](),pane=()=>model[f.pane](source);
   const requestUpdate=()=>model[f.refresh]();
   const convert=(method:string,n:number)=>{
@@ -115,8 +115,14 @@ export function seriesInterface(chart:Host,module:WebAssembly.Module,kernel:Auto
    return {[f.range]:()=>range,[f.margins]:()=>margins,
     [f.raw]:()=>({priceRange:range===null?null:range[f.raw](),margins:margins||undefined})};
   };
-  sources.delete(bootstrap);sources.set(api,source);apis.set(source,api);
+  if(bootstrap)sources.delete(bootstrap);
+  sources.set(api,source);apis.set(source,api);
   return api;
+ }
+ function forget(source:Host){
+  const api=apis.get(source);
+  if(api)sources.delete(api);
+  apis.delete(source);
  }
  function remove(api:Host){
   const source=sources.get(api);
@@ -124,8 +130,8 @@ export function seriesInterface(chart:Host,module:WebAssembly.Module,kernel:Auto
   const update=chart[f.layer][f.drop](source);
   source[f.model]()[f.drop](source);
   chart[f.send](update);
-  sources.delete(api);apis.delete(source);
+  forget(source);
   return source;
  }
- return {bind,remove};
+ return {bind,remove,forget};
 }
