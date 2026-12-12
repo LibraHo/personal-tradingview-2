@@ -170,7 +170,13 @@ mod watch_quote;
 mod watchlist;
 mod workspace;
 mod workspace_tiles;
+mod workspace_templates;
 mod strategy_editor;
+mod drawing_edits;
+mod plan_inheritance;
+mod indicator_rules;
+mod drawing_records;
+mod scanner_editor;
 mod workspace_defaults;
 mod workspace_quotes;
 

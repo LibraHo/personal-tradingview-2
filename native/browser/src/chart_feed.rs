@@ -519,3 +519,53 @@ pub extern "C" fn chart_feed_align(source: usize) -> *const u32 {
         })
     })
 }
+
+// The pane's dedicated feed instance holds sorted time/close pairs. Looking up
+// a crosshair position must not serialize all chart bars on every pointer move.
+thread_local! {static READOUT:RefCell<[f64;4]>=const{RefCell::new([0.;4])};}
+#[no_mangle]
+pub extern "C" fn chart_feed_readout(time: f64, outside: bool, ready: bool) -> *const f64 {
+    NUMBERS.with_borrow(|data| {
+        let len = data.len() / 2;
+        let projected = outside || (len > 0 && time > data[(len - 1) * 2]);
+        let mut hover = -1;
+        if !projected && time.is_finite() {
+            let (mut lo, mut hi) = (0, len);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if data[mid * 2] < time {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            if lo < len && data[lo * 2] == time {
+                hover = lo as i32
+            }
+        }
+        let index = if !ready || projected {
+            -1
+        } else if hover >= 0 {
+            hover
+        } else {
+            len as i32 - 1
+        };
+        let mut change = f64::NAN;
+        if index > 0 {
+            let i = index as usize * 2 + 1;
+            let prior = data[i - 2];
+            if prior > 0. {
+                change = (data[i] - prior) / prior * 100.;
+            }
+        }
+        READOUT.with_borrow_mut(|out| {
+            *out = [
+                hover as f64,
+                index as f64,
+                change,
+                u8::from(projected) as f64,
+            ];
+            out.as_ptr()
+        })
+    })
+}

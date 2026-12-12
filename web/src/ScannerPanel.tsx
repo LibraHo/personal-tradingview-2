@@ -3,7 +3,7 @@ import {ruleText,ruleHint,checkText,periodName,lineName} from './scanRuleModel';
 export {ruleText} from './scanRuleModel';
 import {createScanner} from './scanPanelModel';
 import {catalog,operators,operand,defaultRule,type Operand,type Rule} from './scanner';
-import {tdxCatalog} from './tdxIndicators';
+import {editor,presetInput} from './scannerEditor';
 import {Activity, Bell} from 'lucide-react';
 import {TimingFields,timingForEditor,timingIssue,type Timing} from './MonitorTiming';
 import './daily-review.css';
@@ -18,27 +18,25 @@ import {jobStatus,jobPhase} from './scanHistoryModel';
 import ScanJobDetails from './ScanJobDetails';
 import ScanJobHistory,{JobControls,formatScanTime} from './ScanJobHistory';
 type Group={id:string;name:string;symbols:string[]};
-const periods=['1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'];
-function availableInMarket(name:string,market:'CN'|'US'){
- return !tdxCatalog[name]?.market||tdxCatalog[name].market===market;
-}
+const {periods,limits}=editor;
 export function OperandEditor({value,onChange,market,label}:{value:Operand;onChange:(v:Operand)=>void;market:'CN'|'US';label:string}){
   return <div className="scan-operand">
-    <label>{label}<select aria-label={label} value={value.name} onChange={e=>onChange(operand(e.target.value))}>{Object.entries(catalog).filter(([key])=>availableInMarket(key,market)).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</select></label>
+    <label>{label}<select aria-label={label} value={value.name} onChange={e=>onChange(operand(e.target.value))}>{editor[market].names.map(key=><option key={key} value={key}>{catalog[key].label}</option>)}</select></label>
     {value.name==='NUMBER'?<label className="scan-threshold">比较数值<input aria-label="比较数值" type="number" value={value.value} onChange={e=>onChange({...value,value:Number(e.target.value)})}/></label>:<label>输出线<select aria-label="指标输出" value={value.line} onChange={e=>onChange({...value,line:e.target.value})}>{catalog[value.name].lines.map(line=><option key={line} value={line}>{lineName(line)}</option>)}</select></label>}
     <details className="scan-operand-extra"><summary>历史取值与参数{value.offset?` · ${value.offset}根前`:''}{value.scale!==undefined&&value.scale!==1?` · ×${value.scale}`:''}</summary>
-    {value.name!=='NUMBER'&&<label>取值偏移（0＝当前，非比较阈值）<input aria-label="指标偏移" type="number" min="0" max="250" value={value.offset??0} onChange={e=>onChange({...value,offset:Number(e.target.value)})}/></label>}
+    {value.name!=='NUMBER'&&<label>取值偏移（0＝当前，非比较阈值）<input aria-label="指标偏移" type="number" min="0" max={limits.offset} value={value.offset??0} onChange={e=>onChange({...value,offset:Number(e.target.value)})}/></label>}
     <label>输出倍数<input aria-label="输出倍数" type="number" step="0.1" value={value.scale??1} onChange={e=>onChange({...value,scale:Number(e.target.value)})}/></label>
-    {Object.entries(value.params).map(([key,n])=><label key={key}>{key}<input aria-label={key} type="number" min="1" max="500" value={n} onChange={e=>onChange({...value,params:{...value.params,[key]:Number(e.target.value)}})}/></label>)}
+    {Object.entries(value.params).map(([key,n])=><label key={key}>{key}<input aria-label={key} type="number" min="1" max={limits.parameter} value={n} onChange={e=>onChange({...value,params:{...value.params,[key]:Number(e.target.value)}})}/></label>)}
     </details>
   </div>;
 }
 function HistoryEditor({rule:r,onChange}:{rule:Rule;onChange:(r:Rule)=>void}){
- const mode=r.temporal||'current';
- return <div className="scan-controls scan-history"><label>条件在几根前结束<input aria-label="条件偏移" type="number" min="0" max="250" value={r.offset??0} onChange={e=>onChange({...r,offset:Number(e.target.value)})}/></label>
- <label>满足方式<select aria-label="满足方式" value={mode} onChange={e=>onChange({...r,temporal:e.target.value})}><option value="current">该根满足（可持续）</option><option value="streak">连续满足第几根</option><option value="all">窗口内每根满足</option><option value="any">窗口内至少一根满足</option><option value="count">窗口内满足次数</option></select></label>
- {['all','any','count'].includes(mode)&&<label>窗口根数<input type="number" min="1" max="250" value={r.window??1} onChange={e=>onChange({...r,window:Number(e.target.value)})}/></label>}
- {['streak','count'].includes(mode)&&<><label>{mode==='streak'?'连续至少几根':'至少几次'}<input type="number" min="1" max="250" value={r.min_count??1} onChange={e=>onChange({...r,min_count:Number(e.target.value)})}/></label><label>最多（留空不限）<input type="number" min="1" max="250" value={r.max_count??''} onChange={e=>onChange({...r,max_count:e.target.value===''?null:Number(e.target.value)})}/></label></>}
+ const mode=r.temporal||editor.defaults.temporal;
+ const timing=editor.timing.find(([key])=>key===mode);
+ return <div className="scan-controls scan-history"><label>条件在几根前结束<input aria-label="条件偏移" type="number" min="0" max={limits.offset} value={r.offset??0} onChange={e=>onChange({...r,offset:Number(e.target.value)})}/></label>
+ <label>满足方式<select aria-label="满足方式" value={mode} onChange={e=>onChange({...r,temporal:e.target.value})}>{editor.timing.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+ {timing?.[2]&&<label>窗口根数<input type="number" min="1" max={limits.window} value={r.window??1} onChange={e=>onChange({...r,window:Number(e.target.value)})}/></label>}
+ {timing?.[3]&&<><label>{timing[3]}<input type="number" min="1" max={limits.window} value={r.min_count??1} onChange={e=>onChange({...r,min_count:Number(e.target.value)})}/></label><label>最多（留空不限）<input type="number" min="1" max={limits.window} value={r.max_count??''} onChange={e=>onChange({...r,max_count:e.target.value===''?null:Number(e.target.value)})}/></label></>}
  </div>
 }
 export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOpen,initialScope,onNotifications,names={}}:{market:'US'|'CN';groups:Group[];savedGroups:string;onOpen:(symbol:string,period:string)=>void;onClose:()=>void;initialScope?:string;onNotifications:(id?:string)=>void;names?:Record<string,string>}){
@@ -187,10 +185,8 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  const {waiting:waitingForScope,canSave:planReady}=panel.ready(selection.ready,rules.length,selected.length,preview,previewKey);
  const previewRows=useMemo(()=>panel.preview(preview.rows,previewQuery,names),[panel,preview.rows,previewQuery,names]);
  const currentMonitors=useMemo(()=>panel.tasks(monitors,market),[panel,monitors,market]);
- const formulaPresets=['YAOGU_BUY','YAOGU_START','YAOGU_TRACK','CHIEF_RESONANCE','HAOYUNLAI_WAVE'];
  function template(kind:string){
-   const result=panel.preset({kind,base:defaultRule(),formula:catalog[kind]?operand(kind):undefined,
-    label:catalog[kind]?.label,period:tdxCatalog[kind]?.period});
+   const result=panel.preset(presetInput(kind));
    setPreset(kind);setJoin('all');setRules(result.rules);setName(result.name);
    if(result.period){setSelected([result.period]);setLookback(1)}
    setMessage('已填入条件，保存后生效。');
@@ -251,12 +247,12 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  <ScanScopePicker market={market} groups={groups} scope={scope} setScope={setScope} chosen={chosen} setChosen={setChosen} explicit={explicit} setExplicit={setExplicit}/>
  <div className="scan-scope-preview" aria-live="polite">{waitingForScope?<p>正在读取实际扫描名单…</p>:preview.error?<><p role="alert">{preview.error}</p><button type="button" onClick={()=>setPreviewAttempt(n=>n+1)}>重试读取名单</button></>:!preview.rows.length?<p>请先选择含标的的分组、板块，或输入标的代码。</p>:<details><summary>将扫描 <strong>{preview.rows.length}</strong> 个{marketName}标的 · 查看名单</summary><input aria-label="搜索扫描名单" placeholder="搜索名称或代码" value={previewQuery} onChange={e=>setPreviewQuery(e.target.value)}/><div className="scan-preview-list">{previewRows.map(r=><div key={r.symbol}><span>{r.name}</span><small>{r.symbol} · {r.groups}</small></div>)}</div></details>}</div>
  <div className="scan-basics scan-condition-basics">
- <label><span>想找什么</span><select aria-label="常用条件" value={preset} onChange={e=>{if(e.target.value==='custom'){setPreset('custom');setAdvanced(true)}else template(e.target.value)}}><option value="reach">刚变六红</option><option value="green3">刚变三绿（恰好三个）</option><option value="green3plus">刚达到至少三绿</option><option value="state">现在是六红</option><option value="streak">六红第 2–3 根</option><option value="return">短暂三绿后恢复六红</option>{formulaPresets.filter(k=>availableInMarket(k,market)).map(k=><option key={k} value={k}>{k==='HAOYUNLAI_WAVE'?'好运来 · 转强确认':catalog[k].label.split(' · ')[0]}</option>)}<option value="custom">自定义条件 / 已保存方案</option></select></label>
+ <label><span>想找什么</span><select aria-label="常用条件" value={preset} onChange={e=>{if(e.target.value==='custom'){setPreset('custom');setAdvanced(true)}else template(e.target.value)}}>{editor[market].presets.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
  <label><span>看哪个周期</span><select aria-label="扫描周期" value={selected.length===1?selected[0]:'multi'} onChange={e=>{if(e.target.value==='multi')setAdvanced(true);else setSelected([e.target.value])}}>{periods.map(p=><option key={p} value={p}>{periodName(p)}</option>)}<option value="multi">选择多个周期…</option></select></label></div>
  <div className="scan-summary"><strong>当前条件{rules.length>1?` · ${join==='all'?'全部满足':'任一满足'}`:''}</strong><ul>{rules.map((r,i)=><li key={i}>{r.name&&<strong>{r.name}： </strong>}{ruleText(r)}<small>{ruleHint(r)}</small></li>)}</ul><small>{selected.map(periodName).join('、')||'尚未选择周期'} · {live?'盘中预览':'收盘确认'} · {lookback===1?'只看最新一根':`最近 ${lookback} 根内命中`}</small></div>
  <details className="scan-fold scan-custom" open={advanced} onToggle={e=>setAdvanced(e.currentTarget.open)}><summary>编辑条件与更多设置 <span>指标、参数、历史组合、多周期</span></summary><div onChange={()=>setPreset('custom')}>
  <p>每个条件都能改。日线的一根代表一个交易日；“刚达到”看变化，“等于”可持续满足。</p>
- <div className="scan-controls"><label>条件组合<select value={join} onChange={e=>setJoin(e.target.value)}><option value="all">全部满足</option><option value="any">任一满足</option></select></label><label>最近几根内命中<input type="number" min="1" max="50" value={lookback} onChange={e=>setLookback(Number(e.target.value))}/></label><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>包含盘中预览</label></div>
+ <div className="scan-controls"><label>条件组合<select value={join} onChange={e=>setJoin(e.target.value)}><option value="all">全部满足</option><option value="any">任一满足</option></select></label><label>最近几根内命中<input type="number" min="1" max={limits.lookback} value={lookback} onChange={e=>setLookback(Number(e.target.value))}/></label><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>包含盘中预览</label></div>
  <div className="scan-periods">{periods.map(p=><label key={p}><input type="checkbox" checked={selected.includes(p)} onChange={e=>setSelected(v=>e.target.checked?[...v,p]:v.filter(x=>x!==p))}/>{periodName(p)}</label>)}</div>
  {rules.map((r,i)=><div className="scan-rule" key={i}>
   <label className="scan-rule-name">条件 {i+1} 名称<input aria-label="条件名称" maxLength={100} placeholder="例如：绿灯刚降到三以下" value={r.name||''} onChange={e=>setRules(v=>v.map((x,j)=>j===i?{...x,name:e.target.value}:x))}/></label>
@@ -270,9 +266,9 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   </div>
   <p className="scan-rule-hint">{ruleHint(r)}</p>
   <HistoryEditor rule={r} onChange={rule=>setRules(v=>v.map((x,j)=>j===i?rule:x))}/>
-  <div className="scan-rule-actions"><button disabled={rules.length>=12} onClick={()=>setRules(v=>[...v,structuredClone(r)])}>复制条件</button><button onClick={()=>setRules(v=>v.filter((_,j)=>j!==i))}>删除</button></div>
+  <div className="scan-rule-actions"><button disabled={rules.length>=limits.rules} onClick={()=>setRules(v=>[...v,structuredClone(r)])}>复制条件</button><button onClick={()=>setRules(v=>v.filter((_,j)=>j!==i))}>删除</button></div>
  </div>)}
- <button disabled={rules.length>=12} onClick={()=>{setPreset('custom');setRules(v=>[...v,defaultRule()])}}>添加条件</button></div></details>
+ <button disabled={rules.length>=limits.rules} onClick={()=>{setPreset('custom');setRules(v=>[...v,defaultRule()])}}>添加条件</button></div></details>
  <div className="scan-start"><button className="scan-primary" disabled={!planReady} onClick={()=>void action(()=>startScan())}>{matchesSaved?'开始扫描':'保存并扫描一次'}</button><button disabled={!planReady||!matchesSaved||busy} onClick={()=>void action(()=>startScan(true))}>重新扫描</button><span>{waitingForScope?'正在核对扫描名单…':!selection.ready?'请先确认上方的扫描名单。':!rules.length?'请添加至少一个条件。':!selected.length?'请至少选择一个周期。':'由 NAS 执行，关掉页面也能继续。'}</span></div>
  </fieldset></section>}
  {tab==='history'&&<section className="scanner-panel scan-simple" aria-label="扫描记录面板">

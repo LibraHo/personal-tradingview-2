@@ -1,7 +1,8 @@
 import {planAnchors,planDraftModel} from './planDraftModel';
 import { compute, type Bar, type Indicator } from './indicators';
 import { indicatorEngine } from './indicatorMath';
-import { advancedParams } from './advancedCatalog';
+import {workspaceView} from './workspaceModel';
+import { advancedDefaults, advancedParams } from './advancedCatalog';
 import { prepareSixPulsePrice } from './sixpulseLevels';
 import { sixPulseRows } from './sixpulse';
 import { periodNames, requestId, type PlanPeriod } from './tradeBookClient';
@@ -84,26 +85,36 @@ export function newPlanCondition(
   exit = false,
   indicators: Indicator[] = [],
 ): PlanCondition {
-  const inherited = indicators.find(
-    (item) => item.name === source || (source === 'SIXPULSE' && item.name === 'SIXPULSE_SIGNAL'),
-  );
-  let original: Record<string, any> = {};
-  try {
-    original = JSON.parse(inherited?.params || '{}');
-  } catch {
-    /* Defaults also support a partially edited chart indicator. */
+  const index=workspaceView<number|null>('plan_inheritance',{source,names:indicators.map(item=>item.name)});
+  let original:Record<string,any>={};
+  if(index!==null){
+    try{
+      const value=JSON.parse(indicators[index].params);
+      if(value&&typeof value==='object'&&!Array.isArray(value))original=value;
+    }catch{ /* Keep defaults while the chart indicator is being edited. */ }
   }
-  if (!original || typeof original !== 'object' || Array.isArray(original)) original = {};
-  const params: Record<string, unknown> = {};
   const defaults=planDraftModel<{six:boolean;average:boolean;signal:PlanCondition['signal'];threshold:number;
     line:PlanCondition['line'];fields:[string,unknown][]}>('defaults',{source,exit});
-  if(defaults.six){
-    try{Object.assign(params,advancedParams('SIXPULSE',original))}
-    catch{Object.assign(params,advancedParams('SIXPULSE',{}))}
-  }
-  for(const [key,fallback] of defaults.fields){
-    params[key]=original[key]??(defaults.average?(original.periods?.includes(20)?20:original.periods?.[0]):undefined)??fallback;
-  }
+  const fields=defaults.six?Object.entries(advancedDefaults.SIXPULSE):defaults.fields;
+  const periods=defaults.average?original.periods:undefined;
+  // Keep arbitrary nested user values in JS; send only the numeric fields
+  // needed for validation and the public field names needed for inheritance.
+  const numeric=(value:unknown)=>typeof value==='number'?value:null;
+  const pulse=defaults.six?Object.fromEntries(fields.filter(([key])=>Object.hasOwn(original,key))
+    .map(([key])=>[key,numeric(original[key])])):undefined;
+  const selection=workspaceView<{error:string}|{choices:('original'|'first'|'default')[]}>('plan_inheritance',{
+    fields,six:defaults.six,average:defaults.average,
+    present:fields.map(([key])=>key).filter(key=>original[key]!=null),
+    pulse,hasFirst:periods?.[0]!=null,
+    periods:Array.isArray(periods)?periods.map(numeric):typeof periods==='string'?
+      periods.replace(/[\ud800-\udfff]/g,'_'):periods==null?null:false,
+  });
+  if('error' in selection)throw new TypeError(selection.error);
+  const params:Record<string,unknown>={};
+  fields.forEach(([key,fallback],i)=>{
+    const choice=selection.choices[i];
+    params[key]=choice==='original'?original[key]:choice==='first'?periods[0]:fallback;
+  });
   return {id:requestId(),source,period,signal:defaults.signal,threshold:defaults.threshold,line:defaults.line,params,confirmation:'close'};
 }
 

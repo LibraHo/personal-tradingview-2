@@ -1,4 +1,5 @@
-import {drawingRatio,drawingStyle,fibPrice,validAnchors,validLevel} from './drawingValues';
+import {selectedDrawings} from './drawingRecords';
+import {drawingRatio,drawingStyle,fibPrice} from './drawingValues';
 import type {DrawingGeometry} from './trendGeometry';
 export type DrawingPoint={time:number;price:number};
 export type DrawingKind='horizontal'|'trend'|'fib'|'measure';
@@ -26,21 +27,13 @@ export function normalizeDrawingRecords(value:unknown,kind:'measure'):Record<str
 export function normalizeDrawingRecords(value:unknown,kind:DrawingKind):Record<string,any[]> {
  if(!value||typeof value!=='object'||Array.isArray(value))return {};
  return Object.fromEntries(Object.entries(value).filter(([,v])=>Array.isArray(v)).map(([key,items])=>{
-  const ids=new Set<string>();
-  const rows=(items as any[]).slice(0,100).flatMap<HorizontalDrawing|TrendDrawing|FibDrawing>((item,i)=>{
-   const raw=item&&typeof item==='object'&&!Array.isArray(item)?item:{};
-   let id=typeof raw.id==='string'&&raw.id.length<=128&&raw.id?raw.id:`${kind}-${key}-${i}`;
-   if(ids.has(id))id=`${kind}-${key}-${i}`;ids.add(id);
+  const rows=selectedDrawings(key,items,kind).map(({id,raw,price,points,fields,levels})=>{
    const base={id,...drawingStyle(raw,kind)};
-   if(kind==='horizontal'){
-    const price=typeof item==='number'?item:raw.price;
-    return validLevel(price)?[{...base,price}]:[];
-   }
-   const points=Array.isArray(item)?item:raw.points;
-   if(!validAnchors(kind,raw.axis,points))return [];
-   const clean=points.map((p:DrawingPoint)=>({time:p.time,price:p.price}));
-   if(kind==='measure')return [{...base,axis:raw.axis,points:clean}];
-   return [{...base,points:clean,...(kind==='trend'?{extend:['left','right','both'].includes(raw.extend)?raw.extend:'none'}:{}),...(kind==='fib'?{...(Array.isArray(raw.levels)?{levels:raw.levels.filter(drawingRatio)}:{}),levelColors:normalizeLevelColors(raw.levelColors)}:{})}];
+   if(kind==='horizontal')return {...base,price};
+   const clean=points.map(({time,price})=>({time,price}));
+   if(kind==='fib')return {...base,points:clean,...(levels?{levels}:{}),levelColors:normalizeLevelColors(raw.levelColors)};
+   if(kind==='measure')return {...base,...fields,points:clean};
+   return {...base,points:clean,...fields};
   });return [key,rows];
  }));
 }

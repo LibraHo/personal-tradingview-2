@@ -9,6 +9,7 @@ type Engine = {
   chart_feed_numbers(size:number):number;
   chart_feed_select(mode:number):number;
   chart_feed_indices():number;
+  chart_feed_readout(time:number,outside:boolean,ready:boolean):number;
   chart_feed_align(source:number):number;
   chart_feed_page(cursor:number,next:number,more:number,target:number):number;
 };
@@ -35,7 +36,19 @@ function dispatch<T>(wasm:Engine,action:string,fields?:object):T {
 export function createChartFeed(){
   const wasm=engine();
   const event=<T>(action:string,fields?:object)=>dispatch<T>(wasm,action,fields);
+  let cachedBars:Bar[]|undefined;
   return {
+    readout(rows:Bar[],time:number|'outside-grid'|null,ready:boolean){
+      if(rows!==cachedBars){
+        const ptr=wasm.chart_feed_numbers(rows.length*2);
+        const pairs=new Float64Array(wasm.memory.buffer,ptr,rows.length*2);
+        for(let i=0;i<rows.length;i++){pairs[2*i]=rows[i].time;pairs[2*i+1]=rows[i].close}
+        cachedBars=rows;
+      }
+      const ptr=wasm.chart_feed_readout(typeof time==='number'?time:NaN,time==='outside-grid',ready);
+      const [hoverIndex,quoteIndex,change,projected]=new Float64Array(wasm.memory.buffer,ptr,4);
+      return {hoverIndex,quoteIndex,projected:!!projected,quoteChange:Number.isNaN(change)?null:change};
+    },
     reset:(symbol:string,period:string,mode:string,raw:boolean,secure:boolean)=>
       event<void>('reset',{symbol:encodeURIComponent(symbol),period:encodeURIComponent(period),mode:encodeURIComponent(mode),raw,secure}),
     begin:(force:boolean)=>event<{id:number;cached:string;url:string}>('begin',{force}),

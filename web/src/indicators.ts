@@ -1,3 +1,4 @@
+import {movingAverages} from './indicatorRules';
 import {panePolicy} from './indicatorControls';
 import {bbi, vwap, bollinger, directional, ema, macd, rsi, sma} from './indicatorMath';
 import {capitalLines,isCapitalIndicator} from './capitalFlow';
@@ -18,21 +19,19 @@ export function compute(b:Bar[],name:string,params:string):Record<string,(number
   const tdx=computeTdx(b,name);if(tdx)return tdx;
   const advanced=computeAdvanced(b,name,p);if(advanced)return advanced;
   const extra=computeExtra(b,name,p);if(extra)return extra;
-  const c=b.map(x=>x.close), v=b.map(x=>x.volume),n=Math.max(1,Number(p.period)||14);
+  const c=b.map(x=>x.close);
   if(name==='CUSTOM')return {main:formula(String(p.formula||''))(b)};
   if(name==='SMA'||name==='EMA'){
     const calc=name==='EMA'?ema:sma;
-    if(p.periods===undefined&&p.period===undefined)p.periods=[5,10,20];
-    if(p.periods===undefined)return {main:calc(c,n)};
-    if(!Array.isArray(p.periods)||!p.periods.length||p.periods.length>12||p.periods.some((x:unknown)=>!Number.isInteger(x)||Number(x)<1||Number(x)>2000))throw Error('均线周期须为 1–2000 的整数，最多 12 条');
-    return Object.fromEntries([...new Set<number>(p.periods)].map(period=>[`${name==='EMA'?'EMA':'MA'}${period}`,calc(c,period)]));
+    return Object.fromEntries(movingAverages(name,p).map(([key,period])=>[key,calc(c,Number(period))]));
   }
+  const n=Math.max(1,Number(p.period)||14);
   if(name==='BBI')return bbi(c,(p.periods||[3,6,12,24]).map((x:number)=>Math.max(1,x)));
   if(name==='MACD')return macd(c,Number(p.fast)||12,Number(p.slow)||26,Number(p.signal)||9);
   if(name==='BOLL')return bollinger(c,n,Number(p.stddev)||2);
   if(name==='RSI')return {main:rsi(c,n)};
   if(name==='VWAP')return vwap(b,p.reset);
-  if(name==='VOLUME')return {volume:v,average:sma(v,n)};
+  if(name==='VOLUME'){const volume=b.map(x=>x.volume);return {volume,average:sma(volume,n)}}
   if(name==='ATR'||name==='DMI')return directional(b,name==='DMI',n,name==='ATR'?(Number(p.multiplier)||2):0);
   return {};
 }
