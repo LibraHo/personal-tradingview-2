@@ -37,6 +37,14 @@ pub fn market_dispatch<'py>(
         | "option_volume_profile"
         | "search_symbols"
         | "chip_summary" => thread(&host.getattr(method)?, args),
+        "symbol_names" if args.len() == 2 => {
+            let request = crate::quote_status::names_request(
+                host.clone(),
+                &args.get_item(0)?,
+                args.get_item(1)?.extract()?,
+            )?;
+            host.call_method1("drive", (request,))
+        }
         "quotes" | "bars_response" | "bars_window" | "older_bars" | "indicators"
         | "opening_range" | "import_watchlists" => host.call_method1(method, args.to_tuple()),
         "strategy_evaluate" | "python_indicator" | "validate_python_indicator" => {

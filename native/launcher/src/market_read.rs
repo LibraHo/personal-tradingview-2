@@ -69,6 +69,9 @@ impl Query {
                 json!(["import_watchlists", [get("market")]])
             }
             "quote/retry" => json!(["retry_quote", [symbol?]]),
+            "symbols/names" => json!(["symbol_names", [
+                get("symbols")?, boolean(get("prefer_cache").unwrap_or("false"))?
+            ]]),
             "quotes" | "v1/quotes" => json!(["quotes", [get("symbols")?]]),
             "depth" => json!(["depth", [symbol?]]),
             "order-flow" => json!(["order_flow", [symbol?]]),

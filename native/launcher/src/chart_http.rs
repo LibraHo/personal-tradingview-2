@@ -289,9 +289,10 @@ impl Chart {
         }
         if !req.headers().contains_key(UPGRADE) {
             let search = path == "/api/symbols/search";
+            let names = path == "/api/symbols/names";
             let local_history = self.config.chart_cache.is_some()
                 && matches!(path, "/api/bars/window" | "/api/bars/older" | "/api/bars" | "/api/indicators" | "/api/opening-range" | crate::chart_fibonacci::PATH);
-            if (search || local_history) && req.method() == Method::GET
+            if (search || names || local_history) && req.method() == Method::GET
                 && matches!(self.access(&req), Some(Access::Allow))
             {
                 let chart = self.clone();
@@ -299,7 +300,11 @@ impl Chart {
                 let query = req.uri().query().unwrap_or("").to_owned();
                 if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
                     let feed = chart.config.scanner.scanner_feed.as_deref();
-                    if search {
+                    if names {
+                        // Fresh OpenD names and cache-only reads require no provider call.
+                        // Incomplete batches continue to the authenticated market worker.
+                        crate::symbol_names::read(&chart.config.database, &chart.config.scanner.watch_sources, &query)
+                    } else if search {
                         chart.directory.read(&chart.config.database, &chart.socket, feed, &query)
                     } else {
                         chart.config.chart_cache.as_ref()?.read(
@@ -353,7 +358,6 @@ impl Chart {
             && self.config.schema.is_some();
         let entry = matches!(path, "/" | "/chart" | "/trade");
         let analysis = crate::analysis_read::Read::parse(&req, "/api/market-analysis");
-        let symbol_names = path == "/api/symbols/names" && req.method() == Method::GET;
         let cache_status = path == "/api/cache/status" && req.method() == Method::GET;
         let trading_config = path == "/api/trading-config" && req.method() == Method::GET;
         let scanner = scanner::Route::parse(req.method(), path)
@@ -361,7 +365,6 @@ impl Chart {
         if !req.headers().contains_key(UPGRADE)
             && (schema
                 || analysis.is_some()
-                || symbol_names
                 || cache_status
                 || trading_config
                 || scanner.is_some()
@@ -390,15 +393,6 @@ impl Chart {
                     })
                     .await
                     {
-                        return Ok(res);
-                    }
-                }
-                (Some(Access::Allow), None) if symbol_names => {
-                    let chart = self.clone();
-                    let query = req.uri().query().unwrap_or("").to_owned();
-                    if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
-                        crate::symbol_names::read(&chart.config.database, &chart.config.scanner.watch_sources, &query)
-                    }).await {
                         return Ok(res);
                     }
                 }
@@ -705,7 +699,10 @@ mod tests {
                 archive_provider: Some(crate::archive_status::Provider { source: "opend".into(), enabled: true, interval_seconds: 300 }),
                 scanner_feed: Some(feed.into()),
                 scanner_market_menu: Some(r#"{"markets":["CN","US"]}"#.into()),
-                watch_sources: [("US".into(), [Some("disabled".into()), Some("disabled".into())])].into(),
+                watch_sources: [
+                    ("US".into(), [Some("disabled".into()), Some("disabled".into())]),
+                    ("CN".into(), [Some("disabled".into()), Some("opend".into())]),
+                ].into(),
             },
         };
         let state = Chart {
@@ -733,6 +730,49 @@ mod tests {
         tokio::spawn(conn);
         let physical = format!("127.0.0.1 {} 127.0.0.1 {}", peer.port(), local.port());
         (sender, stop, physical)
+    }
+
+    #[tokio::test]
+    async fn symbol_names_refresh_only_after_authorization_and_cache_miss() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("market.db");
+        nas_market_history::lifecycle::initialize(&path).unwrap();
+        rusqlite::Connection::open(&path).unwrap().execute_batch(
+            "INSERT INTO symbol_names VALUES ('SH.600000','old',0);"
+        ).unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        let worker = UnixListener::bind(dir.path().join("scanner.sock")).unwrap();
+        let refresh = async {
+            let (mut conn, _) = worker.accept().await.unwrap();
+            let mut data = vec![0;conn.read_u32().await.unwrap() as usize];
+            conn.read_exact(&mut data).await.unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&data).unwrap(),
+                serde_json::json!(["symbol_names",["SH.600000",false]]));
+            conn.write_u16(200).await.unwrap();
+            conn.write_all(br#"{"names":{"SH.600000":"fresh"}}"#).await.unwrap();
+        };
+        let browser = async {
+            for (operator, query, status, name) in [
+                (false, "", 401, ""),
+                (true, "&prefer_cache=true", 200, "old"),
+                (true, "", 200, "fresh"),
+            ] {
+                let mut req = Request::get(format!("/api/symbols/names?symbols=SH.600000{query}"));
+                if operator {req = req.header("x-user", "operator");}
+                let res = client.send_request(req.body(Full::new(Bytes::new())).unwrap()).await.unwrap();
+                assert_eq!(res.status(),status);
+                let data = res.collect().await.unwrap().to_bytes();
+                if operator {
+                    let out: serde_json::Value = serde_json::from_slice(&data).unwrap();
+                    assert_eq!(out["names"]["SH.600000"],name);
+                    if !query.is_empty() {assert_eq!(out["missing"][0],"SH.600000");}
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(4), async {
+            tokio::join!(refresh, browser);
+        }).await.unwrap();
     }
 
     #[tokio::test]

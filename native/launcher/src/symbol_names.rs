@@ -83,7 +83,7 @@ pub fn read(path: &Path, sources: &Sources, query: &str) -> Option<Response<Body
             serde_json::to_vec(&Invalid { detail }).ok()?,
         ));
     };
-    // Leave the installed Python Unicode version's uppercase mapping to the compatibility route.
+    // Use the market worker's installed Unicode tables for non-ASCII input.
     if !symbols.is_ascii() {
         return None;
     }

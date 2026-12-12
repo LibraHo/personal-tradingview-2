@@ -68,3 +68,14 @@ class WorkerDispatchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('private', caught.exception.detail)
             self.assertEqual(exchange.call_count, 3)
         rpc.assert_not_called()
+
+    async def test_name_batches_use_the_routed_provider(self):
+        from app import main
+        from unittest.mock import Mock, patch
+        provider = SimpleNamespace(names=Mock(return_value={'US.SPY': 'fixture'}))
+        routes = SimpleNamespace(batches=Mock(return_value=[(SimpleNamespace(provider=provider), ['US.SPY'])]))
+        with patch.object(main, 'market_data', routes):
+            reply = await market_dispatch(main, 'symbol_names', ['us.spy,US.SPY', False])
+        self.assertEqual(reply, {'names': {'US.SPY': 'fixture'}})
+        routes.batches.assert_called_once_with(['US.SPY'], 'names')
+        provider.names.assert_called_once_with(['US.SPY'])
