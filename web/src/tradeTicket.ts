@@ -22,6 +22,8 @@ type Engine = Record<Ticket, () => void> & {
   desk_wait(now: number): boolean;
   desk_account(): void;
   desk_status(): void;
+  desk_ledger(): void;
+  desk_order_names(): void;
   desk_order_row(): void;
   desk_journal_row(): void;
   desk_ticket(): void;
@@ -42,6 +44,8 @@ type Engine = Record<Ticket, () => void> & {
   option_stop_valid(price: number, tolerance: number, market: boolean): number;
 };
 
+const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2});
+export const tradeMoney=(v:unknown)=>v==null?'—':dollars.format(Number(v));
 let compiled: WebAssembly.Module;
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 function runtime() {
@@ -62,8 +66,11 @@ function runtime() {
   }
 
   core = new WebAssembly.Instance(compiled ??= compileInlineWasm(wasm), {ticket: {
-    get_text: (p:number,n:number,destination:number,capacity:number)=>{
-      const bytes=encoder.encode(String(read(p,n)));
+    get_text: (p:number,n:number,destination:number,capacity:number,format:number)=>{
+      const value=read(p,n);
+      const formatted=format===1?String(value??''):format===2?tradeMoney(value):
+        format===3?new Date(value*1000).toLocaleTimeString('zh-CN',{hour12:false}):String(value);
+      const bytes=encoder.encode(formatted);
       if(bytes.length<=capacity)new Uint8Array(core.memory.buffer,destination,bytes.length).set(bytes);
       return bytes.length;
     },
@@ -149,6 +156,17 @@ export const optionStopValid = (price: number, tolerance: number, market: boolea
   !!engine().option_stop_valid(price, tolerance, market);
 
 
+export function tradeOrderNames():Record<string,string> {
+  return (shared ??= runtime()).evaluate({},core=>core.desk_order_names()).patch;
+}
+
+export type LedgerView={
+  html:string;
+  kinds:Record<string,string>;
+  rows?:Record<string,Row>;
+  args?:Record<string,any>;
+};
+
 // Keep request ownership separate for each mounted desk, including embedded charts.
 export function createTradeDesk() {
   const {core, evaluate} = runtime();
@@ -178,6 +196,7 @@ export function createTradeDesk() {
     wait: (now: number) => call({}, c=>c.desk_wait(now)).value,
     account: (accounts: Row[], previous: string): string => call({accounts, previous}, c=>c.desk_account()).patch.account,
     status: (fields: Row) => call(fields, c=>c.desk_status()).patch,
+    ledger: (fields:Row)=>call(fields,c=>c.desk_ledger()).patch as LedgerView,
     order: (order: Row, enabled: boolean) => call({order,enabled}, c=>c.desk_order_row()).patch,
     journal: (row: Row, busy: boolean, now: number) => call({row,busy,now}, c=>c.desk_journal_row()).patch,
     ticket: (fields: Row) => call(fields, c=>c.desk_ticket()).patch,

@@ -1,8 +1,9 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,LockKeyhole,ShieldCheck,RefreshCw,LogOut,Settings2,ArrowUpRight,ArrowDownRight} from 'lucide-react';
 import OperatorLoginCard from './OperatorLoginCard';
 import {takeSetupCode,type LoginAuth,type SubmitLogin} from './operatorLogin';
-import {checkedTicket,ticketBody,createTradeDesk} from './tradeTicket';
+import {checkedTicket,ticketBody,createTradeDesk,tradeMoney as money,tradeOrderNames} from './tradeTicket';
+import TradeLedger from './TradeLedger';
 import {bookLimit, manualLimit} from './bookLimit';
 import {BookLimitField, useTradingBook} from './BookLimitField';
 import './trading.css';
@@ -12,11 +13,7 @@ import OptionsPanel,{isOptionCode} from './OptionsPanel';
 
 type Row=Record<string,any>;
 type Preview={token:number;expected:string;preview_id:string;expires:number;action:string;order:Row};
-const orderNames:Record<string,string>={NORMAL:'限价',MARKET:'市价',STOP:'止损市价',STOP_LIMIT:'止损限价',TRAILING_STOP:'移动止损市价',TRAILING_STOP_LIMIT:'移动止损限价'};
-const stateNames:Record<string,string>={UNSUBMITTED:'未提交',WAITING_SUBMIT:'等待提交',SUBMITTING:'提交中',SUBMITTED:'已提交',FILLED_PART:'部分成交',FILLED_ALL:'全部成交',CANCELLED_ALL:'已撤单',CANCELLED_PART:'部分撤单',FAILED:'失败',DISABLED:'未激活',DELETED:'已删除',CANCELLING_ALL:'撤单中',CANCELLING_PART:'撤单中'};
-const opNames:Record<string,string>={SENDING:'发送中',ACCEPTED:'接口已受理',REJECTED:'已拒绝',UNKNOWN:'结果待核对',RECONCILED:'已核对',MANUALLY_REVIEWED:'人工已核对'};
-const money=(v:any)=>v==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(Number(v));
-const clock=(v:number)=>new Date(v*1000).toLocaleTimeString('zh-CN',{hour12:false});
+const orderNames=tradeOrderNames();
 
 export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticated,onSessionEnd,productRequest,initialAuth}:{initialAuth?:LoginAuth;productRequest?:{product:'stocks'|'options'};chartSymbol?:string;embedded?:boolean;onAuthenticated?:(csrf:string)=>void;onSessionEnd?:()=>void}={}){
  const [desk]=useState(createTradeDesk);
@@ -63,6 +60,9 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  latest.current={...access,blocked,followTicket};
  const ticket=desk.ticket({enabled,env,option:selectedOption,kind,editing,limit,missingLimit,qty,quote});
  const expiry=preview && desk.expiry({...latest.current,now,busy,expires:preview.expires});
+ const ledgerTime=tab==='journal'?now:0;
+ const ledger=useMemo(()=>desk.ledger({snapshot,journal,prefs,tab,busy,enabled,realEnabled,account,env,now:ledgerTime}),
+  [desk,snapshot,journal,prefs,tab,busy,enabled,realEnabled,account,env,ledgerTime]);
  const funds=snapshot.funds?.[0]||{};
  const currentPosition=snapshot.positions.find((p:Row)=>p.code===symbol);
  useLayoutEffect(()=>{
@@ -155,7 +155,7 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   setPreview(null);
   const body=desk.commit(p.token,{...previewContext(p),preview_id:p.preview_id,operation_id:crypto.randomUUID()});
   const r=await api('commit',body),result=desk.result(r);
-  setNotice(`${opNames[r.state]||r.state} · ${r.payload.code} · ${result.operation}。成交状态请查看订单。`);
+  setNotice(`${result.status} · ${r.payload.code} · ${result.operation}。成交状态请查看订单。`);
   if(result.warning){
    setQuick(false);setError(result.warning);
    if(accountRef.current===p.expected)setJournal(rows=>[r,...rows.filter(row=>row.id!==r.id)]);
@@ -197,6 +197,22 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  const modify=(o:Row)=>{
   setActiveProduct('stocks');pendingEdit.current=symbol!==o.code?o:null;
   setSelection(manualLimit);setSymbol(o.code);setEditing(o);setQty(String(o.qty));setLimit(String(o.price));setTrigger(String(o.aux_price||''));setKind(o.order_type);setSession(o.session);setTif(o.time_in_force||'DAY');
+ };
+ const cancelOrder=(o:Row)=>void requestOrder(ticketBody('cancel_ticket',{order_id:o.order_id}));
+ const resume=(p:Row)=>void perform(async()=>{
+  await api('protection/resume',{id:p.id});
+  setNotice('已请求恢复跟进，请查看状态；已有异常止损不会自动重发');
+ });
+ const reconcile=(j:Row)=>void perform(async()=>{
+  const r=await api('reconcile',{operation_id:j.id});
+  setNotice(r.state==='UNKNOWN'?'券商记录尚未匹配，请在券商端核查；不要重复下单':'已找到券商记录');
+ });
+ const acknowledge=(j:Row)=>{
+  const confirmation=prompt(`请先在券商端核对订单。此操作仅解除阻塞，不会重发订单。\n输入：已在券商核对 ${j.id}`);
+  if(confirmation)void perform(async()=>{
+   await api('acknowledge',{operation_id:j.id,confirmation});
+   setNotice('已记录人工核对，不会重发原操作');
+  });
  };
  const savePrefs=()=>perform(async()=>{
   const quantities=qtyText.split(',').map(Number),stops=stopText.split(',').map(Number);
@@ -244,11 +260,10 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
     <p className="trade-small">{kind==='NORMAL'?'限价单不保证成交。夜盘及全时段只开放限价单。':kind==='MARKET'?'市价单存在滑点；行情快照超过 5 秒时禁止提交。':'止损仅在常规时段使用。止损市价单可能滑点，止损限价单可能不成交。'} 普通买入按钮不附带止损；命名方案会在成交后挂止损。</p></details>
     {!editing&&!selectedOption&&prefs.templates.length>0&&<details className="trade-named-presets"><summary>一键买入＋成交后止损</summary><p className="trade-small">使用上方选定的买入限价，常规时段 DAY。按每批新增成交均价计算止损，股票止损单 GTC。快捷模式开启后直接提交。</p><div className="trade-row-actions">{!selectedOption&&prefs.templates.map((t,i)=><button key={i} disabled={!realEnabled||!Number(limit)} onClick={()=>void templateBuy(t)}><strong>{t.name}</strong><small>{t.qty} 股 · {t.percent}% · {t.mode==='STOP'?'止损市价':`止损限价 / 容限 $${t.tolerance}`}</small></button>)}</div><p className="trade-small">NAS 每约 5 秒检查成交，网络慢时更久；不是券商原生附加单。锁定、退出或解锁到期会暂停后续挂单，未成交买单不会自动撤销。关闭网页后，已授权跟进会持续至解锁到期。</p></details>}
    </section>}
-   {!!snapshot.protections?.length&&<section className="trade-card"><h2>成交后止损跟进</h2>{snapshot.protections.map((p:Row)=><div key={p.id} className={p.state==='PAUSED'?'trade-protection-row trade-protection-paused':'trade-protection-row'}><strong>{p.code} · {p.config.name} · {p.state==='PAUSED'?'需要处理':p.state==='COMPLETE'?'跟进结束':'跟进中'}</strong><p>{p.message}</p><small>买单操作编号：{p.id}</small>{p.state==='PAUSED'&&<button disabled={!realEnabled} onClick={()=>void perform(async()=>{await api('protection/resume',{id:p.id});setNotice('已请求恢复跟进，请查看状态；已有异常止损不会自动重发')})}>已核对，恢复跟进</button>}</div>)}</section>}
-   <section className="trade-card trade-ledger"><div className="trade-card-title"><div className="trade-tabs" role="tablist" aria-label="交易数据">{[['positions','持仓'],['orders','订单'],['journal','操作流水']].map(([k,n])=><button role="tab" aria-selected={tab===k} className={tab===k?'active':''} key={k} onClick={()=>setTab(k)}>{n}<span>{k==='positions'?snapshot.positions.length:k==='orders'?snapshot.orders.length:journal.length}</span></button>)}</div><small>{snapshot.as_of?'更新于 '+clock(snapshot.as_of):'等待账户数据'}</small></div>
-    <div className="trade-table-wrap">{tab==='positions'?<table className="market-table trade-positions"><thead><tr><th>证券 / 合约</th><th>持仓 / 可卖</th><th>成本 / 现价</th><th>浮动盈亏</th><th>按现价限价卖出</th><th>设置止损 · 按现价距离</th></tr></thead><tbody>{snapshot.positions.map((p:Row)=><tr key={p.code}><td><strong>{p.code}</strong><small>{p.stock_name}</small></td><td>{p.qty} / {p.can_sell_qty}</td><td>{money(p.cost_price_valid?p.cost_price:null)}<small>{money(p.nominal_price)}</small></td><td className={Number(p.pl_val)>=0?'trade-up':'trade-down'}>{p.pl_val_valid?money(p.pl_val):'—'}</td><td><div className="trade-row-actions">{[.25,.5,1].map(n=><button key={n} disabled={Number(p.can_sell_qty)<1||!enabled} onClick={()=>void usePosition(p,n)}>{n===1?'全部':n*100+'%'}</button>)}</div></td><td><div className="trade-row-actions">{!isOptionCode(p.code)&&prefs.stops.map(n=><button key={n} disabled={!realEnabled||Number(p.can_sell_qty)<1} onClick={()=>void stopPosition(p,n)}>-{n}%</button>)}{!isOptionCode(p.code)&&prefs.templates.map((t,i)=><button key={'t'+i} disabled={!realEnabled||Number(p.can_sell_qty)<1} onClick={()=>templateStop(p,t)} title="以持仓成本计算；对可卖数量设置止损">{t.name} · 持仓止损</button>)}</div><small>{isOptionCode(p.code)?'期权止损请在期权面板设置 · RTH / DAY':env==='REAL'?'股票 GTC · 常规时段；命名方案按成本，其余按现价':'模拟环境不开放止损单'}</small></td></tr>)}</tbody></table>:tab==='orders'?<table className="market-table trade-orders"><thead><tr><th>股票 / 订单号</th><th>方向 / 类型</th><th>数量 / 已成交</th><th>价格 / 触发</th><th>券商状态</th><th>操作</th></tr></thead><tbody>{snapshot.orders.map((o:Row)=>{const allowed=desk.order(o,enabled);return <tr key={o.order_id}><td><strong>{o.code}</strong><small>{o.order_id}</small></td><td className={o.trd_side==='BUY'?'trade-up':'trade-down'}>{o.trd_side==='BUY'?'买入':'卖出'}<small>{orderNames[o.order_type]||o.order_type}</small></td><td>{o.qty} / {o.dealt_qty}</td><td>{o.price?money(o.price):'市价'}<small>{o.aux_price?'触发 '+money(o.aux_price):o.trail_value?'跟随 '+o.trail_value:''}</small></td><td>{stateNames[o.order_status]||o.order_status}<small>{o.last_err_msg||''}</small></td><td><div className="trade-row-actions"><button disabled={!allowed.modify} onClick={()=>modify(o)}>修改</button><button disabled={!allowed.cancel} onClick={()=>void requestOrder(ticketBody('cancel_ticket',{order_id:o.order_id}))}>撤单</button></div></td></tr>})}</tbody></table>:<table className="market-table trade-journal"><thead><tr><th>时间 / 操作编号</th><th>操作</th><th>结果</th><th>核对</th></tr></thead><tbody>{journal.map(j=>{const allowed=desk.journal(j,busy,now);return <tr key={j.id}><td>{clock(j.created)}<small>{j.id}</small></td><td>{j.payload.code} · {j.kind==='PLACE'?'下单':j.kind==='MODIFY'?'改单':'撤单'}<small>{j.payload.side} · {j.payload.qty} 股</small></td><td className={j.state==='UNKNOWN'?'trade-down':''}>{opNames[j.state]||j.state}<small>{j.result?.message||''}</small></td><td>{allowed.pending&&<div className="trade-row-actions"><button disabled={busy} onClick={()=>void perform(async()=>{const r=await api('reconcile',{operation_id:j.id});setNotice(r.state==='UNKNOWN'?'券商记录尚未匹配，请在券商端核查；不要重复下单':'已找到券商记录')})}>核对券商</button><button disabled={!allowed.acknowledge} onClick={()=>{const confirmation=prompt(`请先在券商端核对订单。此操作仅解除阻塞，不会重发订单。\n输入：已在券商核对 ${j.id}`);if(confirmation)void perform(async()=>{await api('acknowledge',{operation_id:j.id,confirmation});setNotice('已记录人工核对，不会重发原操作')})}}>人工核对</button></div>}</td></tr>})}</tbody></table>}</div>
-    {((tab==='positions'&&!snapshot.positions.length)||(tab==='orders'&&!snapshot.orders.length)||(tab==='journal'&&!journal.length))&&<div className="trade-empty">{account?'暂无记录':'选择账户后显示数据'}</div>}
-   </section><footer className="trade-footer">以券商持仓和订单记录为准 · 关闭网页不会撤销已受理订单</footer>
+   <TradeLedger view={ledger} actions={{
+    positions:()=>setTab('positions'),orders:()=>setTab('orders'),journal:()=>setTab('journal'),
+    sell:usePosition,stop:stopPosition,template:templateStop,modify,cancel:cancelOrder,reconcile,acknowledge,resume,
+   }}/>
   </div>
   {preview&&<div className="trade-modal-backdrop"><section className="trade-modal" role="dialog" aria-modal="true" aria-label="核对订单"><h2>核对{preview.action==='CANCEL'?'撤单':preview.action==='MODIFY'?'改单':'订单'}</h2><div className={`trade-env ${env==='REAL'?'real':'paper'}`}>{env==='REAL'?'实盘 · 真实资金':'模拟交易'} · 尾号 {account.slice(-4)}</div><dl>{[['证券 / 合约',preview.order.code],['方向',preview.order.side==='BUY'?'买入':'卖出'],['数量',preview.order.qty+(preview.order.security_type==='OPTION'?' 张':' 股')],['估算金额（不含费用）',preview.order.estimate?money(preview.order.estimate):'—'],['类型',(preview.order.close_position?'全部持仓平仓 · ':'')+orderNames[preview.order.order_type]],['价格',preview.order.price?'$'+Number(preview.order.price).toFixed(preview.order.price>=1?2:4):'按订单类型成交'],['触发价',preview.order.aux_price?money(preview.order.aux_price):'—'],['时段',preview.order.session||'沿用原单'],['有效期',preview.order.time_in_force||'沿用原单']].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{preview.order.security_type==='OPTION'&&<p className="trade-lock-note">期权 · {preview.order.option_type} · 到期 {preview.order.expiry} · 行权价 {money(preview.order.strike_price)} · {preview.order.qty} 张 × {preview.order.multiplier} × 每股权利金；估算不含费用。</p>}{preview.order.protection&&<div className="trade-lock-note">成交后止损：{preview.order.protection.name} · {preview.order.protection.percent}% · {orderNames[preview.order.protection.mode]}{preview.order.protection.mode==='STOP_LIMIT'?` · 美元容限 $${preview.order.protection.tolerance}`:''}。按新增成交均价计算，存在未保护时间；提交失败需人工处理。</div>}<p className="trade-small">{preview.order.order_type!=='NORMAL'?'止损、市价和移动止损均不保证成交价格。':''} 确认后提交至券商，提交成功不代表已成交。</p><div className="trade-modal-actions"><button onClick={()=>{desk.reset();setPreview(null)}} disabled={busy}>返回修改</button><button className="trade-primary" disabled={!expiry?.submit} onClick={()=>void perform(()=>execute(preview))}>{expiry?.expired?'预览已过期':busy?'正在提交…':`确认提交 · ${expiry?.seconds} 秒`}</button></div></section></div>}
   {shortcut&&<div className="trade-modal-backdrop"><section className="trade-modal" role="dialog" aria-modal="true" aria-label={shortcut==='close'?'平仓设置':'快捷止损设置'}><h2>{symbol} · {shortcut==='close'?'全部持仓平仓':'设置卖出止损'}</h2><p>持仓 {currentPosition?.qty||0} 股 · 可卖 {currentPosition?.can_sell_qty||0} 股</p>{shortcut==='close'?<><label>平仓方式<select aria-label="平仓方式" value={closeKind} onChange={e=>setCloseKind(e.target.value)}><option value="NORMAL">限价平仓 · 可能不成交</option>{!selectedOption&&<option value="MARKET">市价平仓 · 仅常规时段 / 可能滑点</option>}</select></label>{closeKind==='NORMAL'&&<>{stockTicket&&priceSourceField(true)}<label>卖出最低价（USD）<input aria-label="平仓限价" type="number" readOnly={followClose} step={Number(closePrice)<1?'0.0001':'0.01'} value={closePrice} onChange={e=>setClosePrice(e.target.value)}/></label><label>平仓交易时段<select aria-label="平仓交易时段" value={closeSession} onChange={e=>setCloseSession(e.target.value)}><option value="RTH">常规时段</option>{env==='REAL'&&!selectedOption&&<><option value="ETH">盘前 + 盘中 + 盘后</option><option value="OVERNIGHT">仅夜盘</option><option value="ALL">24 小时</option></>}</select></label></>}<p className="trade-small">整笔持仓卖出，当日有效。有未结束买单、已有止损占用数量或持仓变化时会阻止提交，请先在订单中处理。不会自动撤销现有保护。</p>{Number(currentPosition?.can_sell_qty)<Number(currentPosition?.qty)&&<div className="trade-error">可卖数量不足以平仓。请处理相关卖单 / 止损，并确认撤单完成。<button onClick={()=>{setShortcut(null);setTab('orders')}}>查看订单</button></div>}</>:<><label>套用命名方案<select aria-label="套用止损方案" defaultValue="" onChange={e=>{if(e.target.value!=='')setStopConfig({...prefs.templates[Number(e.target.value)]})}}><option value="">自定义</option>{prefs.templates.map((t,i)=><option key={i} value={i}>{t.name}</option>)}</select></label><label>止损比例 %<input aria-label="快捷止损比例" type="number" step="0.1" value={stopConfig.percent} onChange={e=>setStopConfig({...stopConfig,percent:Number(e.target.value)})}/></label><label>止损方式<select aria-label="快捷止损方式" value={stopConfig.mode} onChange={e=>setStopConfig({...stopConfig,mode:e.target.value})}><option value="STOP">止损市价 · 可能滑点</option><option value="STOP_LIMIT">止损限价 · 可能不成交</option></select></label>{stopConfig.mode==='STOP_LIMIT'&&<label>美元容限<input aria-label="快捷止损容限" type="number" min="0" step="0.01" value={stopConfig.tolerance} onChange={e=>setStopConfig({...stopConfig,tolerance:Number(e.target.value)})}/></label>}<p className="trade-small">以券商持仓成本 {money(currentPosition?.cost_price_valid?currentPosition.cost_price:null)} 计算触发价，对当前可卖整股挂 GTC / RTH 止损。已有止损占用的数量不会重复挂单。</p></>}<div className="trade-modal-actions"><button onClick={()=>setShortcut(null)}>取消</button><button className="trade-primary" disabled={busy||!canTrade||!currentPosition||(shortcut==='close'&&(Number(currentPosition.can_sell_qty)<Number(currentPosition.qty)||(closeKind==='NORMAL'&&Number(closePrice)<=0)))} onClick={submitShortcut}>{quick?'直接提交':'预览订单'}</button></div></section></div>}

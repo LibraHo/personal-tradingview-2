@@ -227,22 +227,37 @@ pub extern "C" fn desk_status() {
         }
     }
 }
+pub(super) fn order_actions(key: &str) -> (bool, bool) {
+    let cancel = yes("enabled") && one_of(&format!("{key}.order_status"), order_types::ACTIVE);
+    let modify = cancel && one_of(&format!("{key}.order_type"), order_types::MODIFIABLE);
+    (cancel, modify)
+}
+
+pub(super) fn journal_actions(key: &str) -> (bool, bool) {
+    let unresolved = pending(&format!("{key}.state"));
+    let acknowledge =
+        unresolved && !yes("busy") && num("now") - num(&format!("{key}.created")) >= 60.;
+    (unresolved, acknowledge)
+}
+
 #[no_mangle]
 pub extern "C" fn desk_order_row() {
-    if yes("enabled") && one_of("order.order_status", order_types::ACTIVE) {
+    let (cancel, modify) = order_actions("order");
+    if cancel {
         flag("cancel");
-        if one_of("order.order_type", order_types::MODIFIABLE) {
-            flag("modify");
-        }
+    }
+    if modify {
+        flag("modify");
     }
 }
 #[no_mangle]
 pub extern "C" fn desk_journal_row() {
-    if pending("row.state") {
+    let (unresolved, acknowledge) = journal_actions("row");
+    if unresolved {
         flag("pending");
-        if !yes("busy") && num("now") - num("row.created") >= 60. {
-            flag("acknowledge");
-        }
+    }
+    if acknowledge {
+        flag("acknowledge");
     }
 }
 #[no_mangle]
@@ -416,6 +431,7 @@ pub extern "C" fn desk_expiry() {
 }
 #[no_mangle]
 pub extern "C" fn desk_result() {
+    text("status", super::ledger::operation_state(&field("state")));
     text(
         "operation",
         if eq("kind", "CANCEL") {

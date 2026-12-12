@@ -50,11 +50,12 @@ function componentActions(dir) {
     ${old?declarations(option,['cents']):'const cents=ticketCents;'}
     ${declarations(option,['stopRequested','stopLimit','stopValid','send'])}
     ${declarations(stock,['order','usePosition','stopPosition','templateBuy','templateStop','submitShortcut'])}
+    ${old?'':declarations(stock,['cancelOrder'])}
     const callbacks={
       order:()=>order(side), fraction:()=>usePosition(currentPosition,fraction),
       stop:()=>stopPosition(currentPosition,percent), templateBuy:()=>templateBuy(template),
       templateStop:()=>templateStop(currentPosition,template), closeStock:submitShortcut,
-      cancel:${button(stock,'撤单')}, option:()=>send(side,qty,close),
+      cancel:${old?button(stock,'撤单'):'()=>cancelOrder(o)'}, option:()=>send(side,qty,close),
       holdingStop:${button(option,'给已有持仓挂止损')},
       stopState:()=>events.push([stopRequested,stopValid,stopLimit]),
     };

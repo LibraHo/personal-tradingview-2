@@ -39,7 +39,10 @@ fn request(kind: usize) -> String {
 
 #[no_mangle]
 pub extern "C" fn option_code() -> bool {
-    let value = field("code");
+    is_option(&field("code"))
+}
+
+pub(super) fn is_option(value: &str) -> bool {
     let Some(suffix) = value.strip_prefix("US.") else {
         return false;
     };

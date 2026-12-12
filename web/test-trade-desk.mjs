@@ -132,3 +132,36 @@ assert.ok(!other.preview(other.request(other.generation(),access),preview).immed
   assert.equal(panel.finish(Q.Size,size.token,true,{reply:{qty:42}}).accepted,false);
   assert.equal(panel.finish(Q.Quote,quote.token,true,{reply:{code}}).accepted,false);
 }
+
+// Disabled commands have no callable slot. User and broker data stay text.
+{
+ const stock={code:'US.BRK.B',stock_name:'</strong><button data-slot="0">',qty:4,can_sell_qty:3,cost_price_valid:true,cost_price:100,nominal_price:101};
+ const option={code:'US.SPY261016C500000',qty:2,can_sell_qty:0};
+ const order={code:stock.code,order_id:'98765432109876543210',order_status:'SUBMITTED',order_type:'NORMAL',last_err_msg:'<img onerror=alert(1)>'};
+ const template={name:'cost & <stop>'};
+ const held={id:'A',config:template,state:'PAUSED',message:'check first'};
+ const pending={id:'J',created:41,kind:'PLACE',state:'UNKNOWN',payload:{code:stock.code,qty:1,side:'BUY'}};
+ const fields={...access,enabled:true,realEnabled:true,env:'REAL',busy:false,prefs:{stops:[2.5],templates:[template]},
+  snapshot:{positions:[stock,option],orders:[order],protections:[held]},journal:[]};
+ const view=desk.ledger({...fields,tab:'positions'});
+ const slot=(view,kind)=>Object.keys(view.kinds).find(key=>view.kinds[key]===kind);
+ assert.equal(view.rows[slot(view,'resume')],held);
+ assert.equal(view.rows[slot(view,'template')],stock);
+ assert.equal(view.args[slot(view,'template')],template);
+ assert.equal(view.args[slot(view,'stop')],2.5);
+ assert.deepEqual(Object.keys(view.kinds).filter(k=>view.kinds[k]==='sell').map(k=>view.args[k]),[.25,.5,1]);
+ assert.match(view.html,/&lt;button/);
+ assert.match(view.html,/cost &amp; &lt;stop&gt;/);
+ assert.match(view.html,/期权止损请在期权面板设置/);
+ const orders=desk.ledger({...fields,tab:'orders'});
+ assert.equal(orders.rows[slot(orders,'cancel')],order);
+ assert.equal(orders.rows[slot(orders,'modify')],order);
+ assert.ok(orders.html.includes(order.order_id)&&!orders.html.includes('<img'));
+ const locked=desk.ledger({...fields,tab:'orders',enabled:false,realEnabled:false});
+ assert.deepEqual(Object.values(locked.kinds),['positions','orders','journal']);
+ const journal=now=>desk.ledger({...fields,journal:[pending],tab:'journal',now});
+ assert.equal(slot(journal(100),'acknowledge'),undefined);
+ const after=journal(101);
+ assert.equal(after.rows[slot(after,'acknowledge')],pending);
+ assert.ok(after.html.includes('结果待核对'));
+}

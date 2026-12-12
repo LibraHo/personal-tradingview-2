@@ -1,11 +1,12 @@
 //! Build browser preview requests. Only the caller can send the returned object.
 //! The host supplies ECMAScript property access, Number and toFixed intrinsics.
+mod ledger;
 mod option_panel;
 mod terminal;
 
 #[link(wasm_import_module = "ticket")]
 extern "C" {
-    fn get_text(key: *const u8, len: usize, out: *mut u8, capacity: usize) -> usize;
+    fn get_text(key: *const u8, len: usize, out: *mut u8, capacity: usize, format: u32) -> usize;
     fn get_number(p: *const u8, n: usize) -> f64;
     fn get_bool(p: *const u8, n: usize) -> bool;
     fn equals(p: *const u8, n: usize, v: *const u8, m: usize) -> bool;
@@ -19,8 +20,18 @@ extern "C" {
 }
 
 fn field(key: &str) -> String {
+    formatted(key, 0)
+}
+
+fn formatted(key: &str, format: u32) -> String {
     let read = |bytes: &mut [u8]| unsafe {
-        get_text(key.as_ptr(), key.len(), bytes.as_mut_ptr(), bytes.len())
+        get_text(
+            key.as_ptr(),
+            key.len(),
+            bytes.as_mut_ptr(),
+            bytes.len(),
+            format,
+        )
     };
     let mut short = [0; 96];
     let len = read(&mut short);
