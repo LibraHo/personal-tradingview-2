@@ -28,11 +28,17 @@ export function installPaneModel(model:Host,kernel:ReturnType<typeof plotGeometr
  const createPane=paneFactory(model,model[f.scale],kernel,dev);
  panes.forEach(pane=>createPane(pane));
  const required=(p:Host|null)=>{if(p===null)throw Error('Value is null');return p};
+ function drop(index:number){
+  const [pane]=panes.splice(index,1);
+  const cursor=model[dev?'_internal_crosshairSource':'Vd']();
+  if(cursor[dev?'_internal_pane':'Kn']()===pane)model[dev?'_internal_clearCurrentPosition':'Zd']();
+  pane[f.destroy]();
+ }
  function edit(op:number,from:number,to=0){
   switch(kernel.pane_edit(op,panes.length,from,to)){
    case -1:throw Error('Assertion failed: Invalid pane index');
    case 0:return;
-   case 1:panes.splice(from,1);break;
+   case 1:drop(from);break;
    case 2:[panes[from],panes[to]]=[panes[to],panes[from]];break;
    case 3:{const [pane]=panes.splice(from,1);panes.splice(to,0,pane);break}
   }
@@ -58,7 +64,9 @@ export function installPaneModel(model:Host,kernel:ReturnType<typeof plotGeometr
  };
  model[f.prune]=(pane:Host)=>{
   if(pane[f.preserve]()||!kernel.pane_prune(false,pane[f.sources]().length,panes.length))return false;
-  panes.splice(model[f.index](pane),1);model[f.full]();return true;
+  const index=model[f.index](pane);
+  if(index<0)return false;
+  drop(index);model[f.full]();return true;
  };
  model[f.side]=()=>{
   const options=model[f.options],preferred=options.defaultVisiblePriceScaleId;

@@ -196,9 +196,9 @@ export function installChartContainer(chart:IChartApi,parent:HTMLElement,kernel:
  host[key('element','Mv')]=chart.chartElement;
  host[key('paneSize','AM')]=chart.paneSize;
  host[key('takeScreenshot','TM')]=(top=false)=>chart.takeScreenshot(top,true);
- let cursor:string|undefined;
+ let cursor:string|null=null;
  host[key('getCursorOverrideStyle','EM')]=()=>cursor;
- host[key('setCursorStyle','BM')]=(value?:string)=>{
+ host[key('setCursorStyle','BM')]=(value:string|null)=>{
   cursor=value;
   if(value)root.style.cursor=value;
   else root.style.removeProperty('cursor');

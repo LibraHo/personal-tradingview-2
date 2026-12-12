@@ -37,7 +37,6 @@ export function installPriceLabelLayout(chart:IChartApi,kernel:ReturnType<typeof
  if(typeof paint!=='function')throw Error('Unsupported chart paint host');
  function attach(axis:Host|null){
   if(!axis||attached.has(axis))return;
-  if(typeof axis[f.fix]!=='function')throw Error('Unsupported price label host');
   const align:Fix=(views,options,center)=>{
    const size=axis[f.size] as {height:number}|null;
    if(!size||!views.length)return;

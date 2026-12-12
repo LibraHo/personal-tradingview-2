@@ -42,3 +42,31 @@ pub extern "C" fn pane_crosshair_coordinate(value: f64, size: f64) -> f64 {
 pub extern "C" fn pane_prevent_scroll(touch: bool, long_tap: bool, tracking: bool) -> bool {
     (touch && long_tap) || tracking
 }
+
+/// Order is significant. Mouse input leaves touch tracking, updates scroll
+/// before projecting the cursor, then publishes clicks at the new location.
+#[no_mangle]
+pub extern "C" fn pane_pointer_actions(event: u32, attached: bool) -> u32 {
+    if !attached {
+        return 0;
+    }
+    const MOUSE: u32 = 1;
+    const PRESS: u32 = 2;
+    const DRAG: u32 = 4;
+    const RELEASE: u32 = 8;
+    const PROJECT: u32 = 16;
+    const CLEAR: u32 = 32;
+    const CLICK: u32 = 64;
+    const DOUBLE: u32 = 128;
+    match event {
+        0 | 1 => MOUSE | PROJECT,
+        2 => MOUSE | PRESS | PROJECT,
+        3 => MOUSE | DRAG | PROJECT,
+        4 => MOUSE | RELEASE,
+        5 => MOUSE | CLEAR,
+        6 => MOUSE | PROJECT | CLICK,
+        7 => CLICK,
+        8 | 9 => DOUBLE,
+        _ => 0,
+    }
+}

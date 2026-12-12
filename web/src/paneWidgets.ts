@@ -1,3 +1,5 @@
+import {paneSurface} from './paneSurface';
+import {priceWidgets} from './priceWidget';
 import {chartPainter} from './chartPainter';
 import type {plotGeometry} from './plotGeometry';
 
@@ -72,14 +74,44 @@ function separator(kernel:Kernel, f:typeof development, host:Host, model:Host, u
   };
 }
 
-// The first pane supplies the Canvas/event host constructor. Every subsequent pane and separator
-// is inserted, rebound and released according to the Rust plan for this model snapshot.
+// All pane canvases use the same factory. Only the low-level mouse and touch
+// adapter is shared with the detached initializer.
 export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolean){
   const f=dev?development:production;
   const widgets:Host[]=host[f.widgets],separators:Host[]=host[f.separators];
-  const Widget=widgets[0].constructor as new(host:Host,pane:Host)=>Host;
+  const Input=widgets[0][f.mouse].constructor;
+  const Credit=widgets[0][dev?'_private__attributionLogoWidget':'Wm']?.constructor;
+  let credited:Host|undefined,credit:Host|undefined;
+  function updateCredit(){
+    const last=widgets.at(-1);
+    if(!Credit)return;
+    if(credited!==last){
+      credit?.[dev?'_internal_removeElement':'Xv']();
+      credited=last;
+      credit=last?new Credit(last[dev?'_private__paneCell':'tw'],host):undefined;
+    }
+    credit?.[f.update]();
+  }
+  const surface=paneSurface(host,model,Input,kernel,dev);
   const painter=chartPainter(host,model,kernel,dev);
-  widgets.forEach(painter.pane);
+  const bindAxes=priceWidgets(model,kernel,dev);
+  function create(pane:Host){
+    const widget=surface(pane);
+    bindAxes(widget);
+    painter.pane(widget);
+    widget[f.click]()[f.subscribe](host[f.onClick].bind(host,widget),host);
+    widget[f.doubleClick]()[f.subscribe](host[f.onDouble].bind(host,widget),host);
+    return widget;
+  }
+  widgets.forEach((old,index)=>{
+    const pane=old[f.state](),widget=create(pane);
+    old[f.element]().replaceWith(widget[f.element]());
+    pane[dev?'_internal_onDestroyed':'mu']()[f.unsubscribe](old);
+    old[dev?'_private__state':'Jm']=null;
+    old[f.destroy]();
+    widgets[index]=widget;
+  });
+  updateCredit();
   painter.time(host[f.time]);
   host[f.sync]=()=>{
     const panes:Host[]=model[f.panes](),table:HTMLElement=host[f.table],time=host[f.time];
@@ -100,11 +132,7 @@ export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolea
           table.removeChild(removed[f.element]());removed[f.destroy]();break;
         }
         case 2:{
-          const widget=new Widget(host,panes[i]);
-          painter.pane(widget);
-          widget[f.click]()[f.subscribe](host[f.onClick].bind(host,widget),host);
-          widget[f.doubleClick]()[f.subscribe](host[f.onDouble].bind(host,widget),host);
-          widgets.push(widget);break;
+          widgets.push(create(panes[i]));break;
         }
         case 3:{
           const divider=separator(kernel,f,host,model,widgets[i],widgets[i+1]);
@@ -118,6 +146,7 @@ export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolea
         }
       }
     }
+    updateCredit();
     time[f.element]().style.display=host[f.options].timeScale.visible?'':'none';
     host[f.adjust]();
   };

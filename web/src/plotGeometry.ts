@@ -47,6 +47,8 @@ type Engine=FormatKernel & {
  paint_split(normal:boolean,enabled:boolean,member:boolean):boolean;
  paint_corner(level:number,dirty:boolean,width:number,height:number):boolean;
  paint_border(thickness:number,ratio:number,minimum:boolean):number;
+ axis_input(event:number,dragging:boolean,enabled:boolean,empty:boolean,relative:boolean,reset:boolean):number;
+ axis_widget(visible:boolean,present:boolean,hasSeries:boolean):number;
  price_axis_padding(font:number,side:number):number;
  chart_price_action(action:number,automatic:boolean):number;
  chart_frame_request(action:number):number;
@@ -64,6 +66,7 @@ type Engine=FormatKernel & {
  frame_next(stage:number,level:number,pendingFull:boolean):number;
  pane_drag_unit(total:number,height:number):number;
  pane_drag_top(top:number,total:number,unit:number,delta:number):number;
+ pane_pointer_actions(event:number,attached:boolean):number;
  pane_touch_action(event:number,attached:boolean,tracking:boolean,visible:boolean,exit:boolean,onEnd:boolean):number;
  pane_track_coordinate(original:number,anchor:number,current:number):number;
  pane_crosshair_coordinate(value:number,size:number):number;

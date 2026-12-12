@@ -108,6 +108,11 @@ try{
  const move=event=>moved.push(event);
  chart.subscribeCrosshairMove(move);
  const hostModel=widget[dev?'_private__model':'sn'];
+ const right=child[dev?'_internal_rightPriceAxisWidget':'Pw']();
+ for(const obj of [hostModel,widget,child,right,chart.timeScale()[dev?'_private__timeScale':'ia']]){
+  check(Object.getPrototypeOf(obj)===Object.prototype,'unexpected host prototype');
+ }
+ check(panel.getHTMLElement().querySelector('#tv-attr-logo'),'credit on bottom pane');
  hostModel[dev?'_private__crosshairMoved':'wd'][fire](null,null,null);
  chart.unsubscribeCrosshairMove(move);
  check(moved.length===1&&moved[0].seriesData.size===0&&moved[0].logical===undefined,'cursor leave');
@@ -178,7 +183,26 @@ try{
  axis.resetTimeScale();
  chart.takeScreenshot();
  check(axis.getVisibleLogicalRange().to===63,'fixed right after reset');
+ const hitCanvas=chart.panes()[0].getHTMLElement().cells[1].querySelector('canvas:last-child');
+ const rect=hitCanvas.getBoundingClientRect(),hits=[];
+ chart.subscribeClick(e=>hits.push(e));
+ const x=axis.timeToCoordinate(long[53].time);
+ for(const type of ['mouseenter','mousedown','mouseup']){
+  hitCanvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,view:window,button:0,sourceCapabilities:new InputDeviceCapabilities({firesTouchEvents:false}),
+   clientX:rect.left+x,clientY:rect.top+30}));
+ }
+ check(hits.length===1&&hits[0].time===long[53].time&&hits[0].paneIndex===0,'canvas mouse click '+JSON.stringify([hits.map(h=>[h.time,h.paneIndex]),x,rect.width]));
+ const extra=chart.addPane(true),extraPlot=addIndicatorPlot(chart,engine,true,{},extra.paneIndex());
+ extraPlot.setData([{time:long.at(-1).time+60,value:8}]);
+ let releases=0;
+ extra.attachPrimitive({detached(){releases++}});
+ chart.takeScreenshot();
+ chart.removePane(extra.paneIndex());
+ chart.takeScreenshot();
+ check(releases===1&&chart.panes().length===1&&extra.getHTMLElement()===null,'removed pane lifecycle');
+ check(chart.panes()[0].getHTMLElement().querySelector('#tv-attr-logo'),'credit follows surviving pane');
  chart.removeSeries(base);chart.remove();
+ check(!document.querySelector('#plot canvas'),'dispose canvases');
  document.body.dataset.result='1';
 }catch(error){document.body.dataset.error=error.stack||String(error)}
 })();

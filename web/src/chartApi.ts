@@ -21,7 +21,7 @@ const production:typeof development={
 };
 
 // Take ownership before the first series or external listener is installed.
-// Widgets retain their canvas bindings and DOM input handlers.
+// Existing event subscriptions must be detached before replacing the surfaces.
 export function chartApi(bootstrap:IChartApi,axis:IHorzScaleBehavior<Time>,kernel:ReturnType<typeof plotGeometry>,dev:boolean):IChartApi{
  const f=dev?development:production,initial=bootstrap as unknown as Host;
  const widget:Host=initial[f.widget],model:Host=widget[f.model],time:Host=model[f.time],timeWidget:Host=widget[f.timeWidget];
@@ -62,7 +62,15 @@ export function chartApi(bootstrap:IChartApi,axis:IHorzScaleBehavior<Time>,kerne
    pane[f.preserve](keep);
    return api[f.pane](pane);
   },
-  removePane:(index:number)=>model[f.remove](index),
+  removePane(index:number){
+   const panes=model[f.panes](),pane=panes[index];
+   if(!pane||panes.length===1)return model[f.remove](index);
+   // Remove each series through the data layer, so its timestamps and event
+   // rows disappear too. The final removal can prune the pane on its own.
+   for(const handle of api[f.pane](pane).getSeries())api.removeSeries(handle);
+   const current=panes.indexOf(pane);
+   if(current>=0)model[f.remove](current);
+  },
   swapPanes:(first:number,second:number)=>model[f.swap](first,second),
   remove(){
    try{widget[f.destroy]()}
