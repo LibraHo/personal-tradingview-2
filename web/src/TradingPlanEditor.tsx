@@ -1,3 +1,4 @@
+import {candidateGroups,planAvailability,planFields} from './planCandidates';
 import {sessionBars} from './chartFeed';
 import { planDraftModel } from './planDraftModel';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -76,7 +77,6 @@ const entryStrategies = {
   other: { label: '其他', icon: Pencil, field: '自定义入场条件', placeholder: '写下要观察什么，以及什么情况出现时考虑入场。' },
 } as const;
 type EntryStrategy = keyof typeof entryStrategies;
-const strategyKeys = Object.keys(entryStrategies) as EntryStrategy[];
 const optionalNumber = (value: string) => (value === '' ? null : Number(value));
 const amount = (value: number | null) =>
   value === null
@@ -148,11 +148,10 @@ export default function TradingPlanEditor({
   }>({ key: '', bars: {}, issues: {}, loading: true });
   const initialContext = useRef({ bars: initialBars, period, symbol, mode });
   const details = draft.details;
-  const strategy = details.strategy ?? 'indicator';
-  const board = strategy === 'limit_up';
-  const indicatorEntry = strategy === 'indicator';
+  const fields=useMemo(()=>planFields(market,details.strategy,details.structure_mode),
+    [market,details.strategy,details.structure_mode]);
+  const {strategy,board,indicatorEntry,autoStructure}=fields;
   const entryField = entryStrategies[strategy];
-  const autoStructure = details.structure_mode === 'auto';
   const following = details.risk.defense_reference;
   const indicatorGroups = useRef({entry: details.entry, exit: details.exit});
   const patch = (values: Partial<Draft>) => {
@@ -230,12 +229,14 @@ export default function TradingPlanEditor({
     void load();
     return () => controller.abort();
   }, [canonical, dataKey, requests, refresh]);
+  const conditions=useMemo(()=>[...details.entry.items,...details.exit.items],[details.entry,details.exit]);
+  const available=useMemo(()=>planAvailability(data.key,dataKey,Object.keys(data.bars),conditions.map(c=>c.period),board,!!following),
+    [data.key,dataKey,data.bars,conditions,board,following]);
   const estimates = useMemo(() => {
     const output: Record<string, PlanEstimate> = {};
-    if (data.key !== dataKey) return output;
-    for (const condition of [...details.entry.items, ...details.exit.items]) {
-      const bars = data.bars[condition.period];
-      if (!bars) continue;
+    for (const index of available.estimates) {
+      const condition=conditions[index];
+      const bars = data.bars[condition.period]!;
       try {
         output[condition.id] = estimatePlanCondition(bars, condition);
       } catch (cause) {
@@ -249,9 +250,9 @@ export default function TradingPlanEditor({
       }
     }
     return output;
-  }, [data, dataKey, details.entry, details.exit]);
+  }, [data.bars, conditions, available.estimates]);
   const references = useMemo(() => {
-    if (board || data.key !== dataKey) return [];
+    if (!available.references) return [];
     try {
       return planReferencePrices(
         data.bars[referencePeriod] || [],
@@ -262,12 +263,15 @@ export default function TradingPlanEditor({
     } catch {
       return [];
     }
-  }, [board, data, dataKey, referencePeriod, details.risk.entry_price, indicators]);
-  const structure = useMemo(() => structureReferences(data.key === dataKey ? data.bars[draft.period] || [] : [], draft.period),
-    [data, dataKey, draft.period]);
+  }, [available.references, data.bars, referencePeriod, details.risk.entry_price, indicators]);
+  const structure = useMemo(() => structureReferences(available.current ? data.bars[draft.period] || [] : [], draft.period),
+    [data.bars, available.current, draft.period]);
   const candidateStructure = useMemo(() => referencePeriod === draft.period ? structure :
-    structureReferences(data.key === dataKey ? data.bars[referencePeriod] || [] : [], referencePeriod),
-    [structure,referencePeriod,draft.period,data,dataKey]);
+    structureReferences(available.current ? data.bars[referencePeriod] || [] : [], referencePeriod),
+    [structure,referencePeriod,draft.period,data.bars,available.current]);
+  const candidates=useMemo(()=>candidateGroups(draft.period,referencePeriod,autoStructure,candidateStructure,
+    references,structureLabels,details.levels),
+    [draft.period,referencePeriod,autoStructure,candidateStructure,references,details.levels]);
   const snapshotDetails = useMemo(() => planDraftModel<PlanDetails & {levels: PlanLevels}>('snapshot', {
     details, period: draft.period, canonical, reference: referencePeriod, structure, references,
     labels: structureLabels, defaults: emptyPlanLevels,
@@ -275,9 +279,9 @@ export default function TradingPlanEditor({
   }), [details, draft.period, canonical, referencePeriod, structure, references, plan]);
   const levels = snapshotDetails.levels;
   const followedPrice = useMemo(() => {
-    if (!following || data.key !== dataKey) return null;
+    if (!following || !available.follow) return null;
     return followedDefense(data.bars[following.period] || [], following, details.risk.entry_price);
-  }, [data, dataKey, following, details.risk.entry_price]);
+  }, [data.bars, available.follow, following, details.risk.entry_price]);
   const stop = following ? followedPrice : draft.stop == null ? null : planPrice(draft.stop);
   const risk = planRiskValues(details.risk.entry_price, stop, details.risk.qty, details.risk.budget);
   function changeDefense(kind:'manual'|'fixed'|'reference',price:number|null,label?:string,track?:PlanRisk['defense_reference']){
@@ -489,7 +493,7 @@ export default function TradingPlanEditor({
               {Object.entries(periodNames).map(([key,title])=><option key={key} value={key}>{title}收盘</option>)}
             </select>
           </label>
-          {market === 'US' && (
+          {fields.sessions && (
             <label>
               行情时段
               <select
@@ -529,7 +533,7 @@ export default function TradingPlanEditor({
               </div>}
               {fillFailure && <div className="plan-fill-error" role="alert">{fillFailure}</div>}
               <fieldset className="plan-entry-mode" aria-label="入场方式">
-                {strategyKeys.filter(key => key !== 'limit_up' || market === 'CN').map(key => {
+                {fields.strategies.map(key => {
                   const {label, icon: Icon} = entryStrategies[key];
                   return <label key={key}>
                     <input type="radio" name="entry-strategy" checked={strategy === key} onChange={()=>changeStrategy(key)}/>
@@ -587,13 +591,9 @@ export default function TradingPlanEditor({
             <section className="plan-section">
               <div className="plan-section-heading"><h3>目标与缺口</h3></div>
               <div className="plan-risk-fields">
-                {([
-                  ...(!autoStructure ? [['platform_high','前期平台上沿'],['platform_low','前期平台下沿']] : []),
-                  ['gap_up', '前期向上缺口'], ['gap_down', '前期向下缺口'],
-                  ['take_profit', '止盈位'],
-                ] as [keyof PlanLevels, string][]).map(([key, label]) => {
+                {fields.levelFields.map(([key, label]) => {
                   return <label key={key}>{label}
-                  <input aria-label={label} type="number" min="0.00000001" step="any"
+                  <input aria-label={label} type="number" min={fields.positiveMin} step="any"
                     value={levels[key] ?? ''}
                     onChange={e => patchLevels({[key]: optionalNumber(e.target.value)})}/>
                 </label>})}
@@ -602,7 +602,7 @@ export default function TradingPlanEditor({
             <section className="plan-section">
               <div className="plan-section-heading">
                 <h3>风险与防守</h3>
-                <small>{market === 'CN' ? '金额单位为人民币' : '金额单位为美元'}</small>
+                <small>{fields.currency}</small>
               </div>
               <div className="plan-risk-fields">
                 <label>
@@ -610,7 +610,7 @@ export default function TradingPlanEditor({
                   <input
                     aria-label="入场参考价"
                     type="number"
-                    min="0.00000001"
+                    min={fields.positiveMin}
                     step="any"
                     value={details.risk.entry_price ?? ''}
                     onChange={(e) => patchRisk({ entry_price: optionalNumber(e.target.value) })}
@@ -621,7 +621,7 @@ export default function TradingPlanEditor({
                   <input
                     aria-label="计划防守价"
                     type="number"
-                    min="0.00000001"
+                    min={fields.positiveMin}
                     step="any"
                     value={stop == null ? '' : editingStop && !following ? stop : displayPlanPrice(stop)}
                     onBlur={()=>setEditingStop(false)}
@@ -637,7 +637,7 @@ export default function TradingPlanEditor({
                   <input
                     aria-label="计划股数"
                     type="number"
-                    min="0.00000001"
+                    min={fields.positiveMin}
                     step="any"
                     value={details.risk.qty ?? ''}
                     onChange={(e) => patchRisk({ qty: optionalNumber(e.target.value) })}
@@ -648,7 +648,7 @@ export default function TradingPlanEditor({
                   <input
                     aria-label="单笔风险预算"
                     type="number"
-                    min="0.00000001"
+                    min={fields.positiveMin}
                     step="any"
                     value={details.risk.budget ?? ''}
                     onChange={(e) => patchRisk({ budget: optionalNumber(e.target.value) })}
@@ -659,8 +659,8 @@ export default function TradingPlanEditor({
                   <input
                     aria-label="计划仓位上限"
                     type="number"
-                    min="0.01"
-                    max={100}
+                    min={fields.positionMin}
+                    max={fields.positionMax}
                     step="any"
                     value={details.risk.max_position_percent ?? ''}
                     onChange={(e) => patchRisk({ max_position_percent: optionalNumber(e.target.value) })}
@@ -778,27 +778,16 @@ export default function TradingPlanEditor({
                 {periodNames[key as PlanPeriod]} · {message}
               </p>
             ))}
-            {[
-              {name:'结构高低与平台',rows:candidateStructure},
-              ...(!autoStructure && referencePeriod===draft.period ? [{name:'已记录的结构价位',
-                rows:Object.entries(structureLabels).flatMap(([key,label])=> {
-                  const price=details.levels?.[key as keyof PlanLevels];
-                  return price ? [{label,price,period:draft.period,bar_time:0}] : [];
-                })}] : []),
-              {name:'均线与通道',rows:references.filter(r=>r.condition && r.condition.source!=='SIXPULSE')},
-              {name:'信号触发价',rows:references.filter(r=>r.condition?.source==='SIXPULSE')},
-              {name:'波动与防守',rows:references.filter(r=>!r.condition)},
-            ].filter(group=>group.rows.length).map(group=>
-              <details key={group.name} className="plan-candidate-group" open={group.name==='结构高低与平台' || undefined}>
+            {candidates.map(group=>
+              <details key={group.name} className="plan-candidate-group" open={group.open || undefined}>
                 <summary>{group.name}<small>{group.rows.length}</small></summary>
-                {group.rows.map(row=><div className="plan-reference-row" key={row.label}>
+                {group.rows.map(({row,source})=><div className="plan-reference-row" key={row.label}>
                   <div><span>{row.label}</span><strong>{displayPlanPrice(row.price)}</strong></div>
                   <button type="button" onClick={()=>useDefense(row.price,periodNames[row.period]+' · '+row.label)}>设为防守</button>
                   <button type="button" onClick={()=>patchLevels({take_profit:row.price})}>设为止盈</button>
-                  {references.includes(row) && <button type="button" onClick={()=>{
-                    const source=references.find(r=>r.label===row.label);
+                  {source && <button type="button" onClick={()=>{
                     useDefense(row.price,periodNames[row.period]+' · '+row.label,
-                      {period:row.period,label:row.label,condition:source?.condition});
+                      {period:row.period,label:row.label,condition:source.condition});
                   }}>跟随防守</button>}
                 </div>)}
               </details>)}

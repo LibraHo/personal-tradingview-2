@@ -1,0 +1,161 @@
+//! Indicator parameter editor. The host keeps the raw JSON and patches only
+//! edited fields so unknown user settings survive a round trip.
+use crate::scan_panel::{items, string};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+
+const PERIOD_LIMIT: u16 = 2000;
+const AVERAGES: [u16; 3] = [5, 10, 20];
+const MACD: [u16; 3] = [12, 26, 9];
+
+fn basic(key: &str) -> Value {
+    let (label, fallback, decimal) = match key {
+        "fast" => ("快线周期", MACD[0], false),
+        "slow" => ("慢线周期", MACD[1], false),
+        "signal" => ("信号周期", MACD[2], false),
+        "smoothK" => ("K 平滑周期", 3, false),
+        "smoothD" => ("D 平滑周期", 3, false),
+        "stddev" => ("标准差倍数", 2, true),
+        "multiplier" => ("止损倍数", 2, true),
+        _ => ("计算周期", 14, false),
+    };
+    json!({"key":key,"label":label,"fallback":fallback,"min":if decimal{0.01}else{1.0},
+        "max":if decimal{100}else{PERIOD_LIMIT},"step":if decimal{0.1}else{1.0}})
+}
+
+fn catalog() -> Value {
+    let groups = json!([
+     {"name":"MACD","keys":["fast","slow","signal"],"labels":["快线","慢线","信号"]},
+     {"name":"KDJ","keys":["kdjPeriod","smoothK","smoothD"],"labels":["窗口","K 平滑","D 平滑"]},
+     {"name":"RSI","keys":["rsiFast","rsiSlow"],"labels":["快线","慢线"]},
+     {"name":"LWR","keys":["lwrPeriod","lwrSmooth1","lwrSmooth2"],"labels":["窗口","一次平滑","二次平滑"]},
+     {"name":"BBI","keys":["bbi1","bbi2","bbi3","bbi4"],"labels":["周期 1","周期 2","周期 3","周期 4"]},
+     {"name":"MTM","keys":["mtmFast","mtmFastSmooth","mtmSlow","mtmSlowSmooth"],"labels":["快线","快线平滑","慢线","慢线平滑"]}
+    ]);
+    // Pairs preserve insertion order in parameter JSON and in the form.
+    let defaults = json!({
+       "ORB5":[["lineWidth",2],["lineStyle",2],["extend","day"],["showHigh",true],["showLow",true],["showLabels",true]],
+       "EMA":[["periods",AVERAGES]],"SMA":[["periods",AVERAGES]],
+       "MACD":[["fast",MACD[0]],["slow",MACD[1]],["signal",MACD[2]]],
+       "VWAP":[["reset","session"]],"BBI":[["periods",[3,6,12,24]]],
+       "BOLL":[["period",20],["stddev",2]],"ATR":[["period",14],["multiplier",2]],
+       "DMI":[["period",14]],"RSI":[["period",14]],"VOLUME":[["period",20]]
+    });
+    let fields: Value = [
+        "period",
+        "fast",
+        "slow",
+        "signal",
+        "smoothK",
+        "smoothD",
+        "multiplier",
+        "stddev",
+    ]
+    .into_iter()
+    .map(|k| (k.to_owned(), basic(k)))
+    .collect();
+    json!({"defaults":defaults,"fields":fields,"sixPulseGroups":groups,"lists":["EMA","SMA","BBI"],
+ "presets":[AVERAGES,[5,10,20,60],[12,26]],"lineWidths":[1,2,3,4]})
+}
+
+fn numeric(d: &Value) -> Value {
+    let key = string(&d["key"]);
+    let field = basic(key);
+    let v = d["value"].as_f64().unwrap_or(f64::NAN);
+    // Legacy factor controls advertise max=100 but accept positive typed
+    // values up to 2000 on blur, just like the period controls.
+    if !v.is_finite()
+        || v <= 0.0
+        || v > f64::from(PERIOD_LIMIT)
+        || (field["step"].as_f64() == Some(1.) && v.fract() != 0.)
+    {
+        return json!({"error":format!("{}请输入有效正数",string(&field["label"]))});
+    }
+    if d["name"] == "MACD"
+        && match key {
+            "fast" => d["slow"].as_f64().is_some_and(|slow| v >= slow),
+            "slow" => d["fast"].as_f64().is_some_and(|fast| v <= fast),
+            _ => false,
+        }
+    {
+        return json!({"error":"MACD 慢线周期须大于快线周期"});
+    }
+    json!({"value":v})
+}
+
+fn periods(d: &Value) -> Value {
+    // The list editor and indicator engine must preserve the same ordering
+    // and count duplicates towards the limit before discarding them.
+    let plan = crate::indicator_rules::view(&json!({"op":"averages","periods":d["values"]}));
+    if plan.get("error").is_some() {
+        return json!({"error":"请输入 1–2000 的整数周期，最多 12 条"});
+    }
+    let values = items(&plan["lines"])
+        .iter()
+        .map(|pair| &pair[1])
+        .collect::<Vec<_>>();
+    json!({"value":values,"remove":"period"})
+}
+
+fn advanced(d: &Value) -> Value {
+    let mut customized = false;
+    let fields:Vec<_>=items(&d["fields"]).iter().map(|f|{
+  let decimal=f["step"].is_number();
+  let v=f["current"].as_f64();
+  customized|=v!=f["value"].as_f64();
+  json!({"min":f["min"].as_f64().unwrap_or(if decimal{0.001}else{1.0}),
+      "max":f["max"].as_f64().unwrap_or(f64::from(PERIOD_LIMIT)),"step":f["step"].as_f64().unwrap_or(1.0)})
+ }).collect();
+    json!({"fields":fields,"customized":customized,"sixPulse":matches!(string(&d["name"]),"SIXPULSE"|"SIXPULSE_SIGNAL")})
+}
+
+fn toggle(d: &Value) -> Value {
+    let name = string(&d["name"]);
+    let mut enabled: Vec<_> = items(&d["enabled"]).iter().map(string).collect();
+    if enabled.contains(&name) {
+        enabled.retain(|&v| v != name)
+    } else {
+        enabled.push(name)
+    }
+    let count = enabled.len() as u64;
+    if count == 0 {
+        return json!({"error":"至少保留一项指标"});
+    }
+    let enter = d["enter"].as_u64().unwrap_or(1).min(count);
+    let leave = d["leave"]
+        .as_u64()
+        .unwrap_or(1)
+        .max(count - enter + 1)
+        .min(count);
+    json!({"value":{"enabled":enabled,"enterReds":enter,"exitGreens":leave}})
+}
+
+thread_local! {static BUFFER:RefCell<Vec<u8>>=RefCell::default();}
+#[no_mangle]
+pub extern "C" fn parameter_input(size: usize) -> *mut u8 {
+    BUFFER.with_borrow_mut(|b| {
+        b.resize(size, 0);
+        b.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn parameter_output() -> *const u8 {
+    BUFFER.with_borrow(|b| b.as_ptr())
+}
+#[no_mangle]
+pub extern "C" fn parameter_event() -> usize {
+    BUFFER.with_borrow_mut(|b| {
+        let d: Value = serde_json::from_slice(b).unwrap_or_default();
+        let result = match string(&d["op"]) {
+            "catalog" => catalog(),
+            "number" => numeric(&d),
+            "periods" => periods(&d),
+            "advanced" => advanced(&d),
+            "toggle" => toggle(&d),
+            _ => Value::Null,
+        };
+        b.clear();
+        serde_json::to_writer(&mut *b, &result).unwrap();
+        b.len()
+    })
+}

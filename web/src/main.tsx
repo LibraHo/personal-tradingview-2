@@ -1,3 +1,4 @@
+import {recoverWorkspace,mergeDrawingMarkets,transition,radarScope,panelView,type Page} from './workspaceNavigation';
 import {readTemplates,templateUpdate,putTemplates,type Templates} from './workspaceTemplates';
 import {drawingEdits,copyDrawingRow,pasteDrawingRow,type DrawingClipboard,type DrawingSnapshot} from './drawingEdits';
 import {chartFocus,gridLayout,patchChart,symbolMarket,chartTarget,tradingEntry,type Tile} from './workspaceTiles';
@@ -916,6 +917,11 @@ function restoreMarket(raw:any,market:Market):MarketWorkspace {
     ...base,chartAppearance:normalizeCandleAppearance(raw?.chartAppearance,market),...watchlist,
     ...marketDisplay(market,raw),
     indicators:Array.isArray(raw?.indicators)?distinctIndicators(raw.indicators.filter((ind:Indicator)=>tdxAvailable(ind.name,market)),periods):base.indicators,
+    ...readWorkspaceDrawings(raw),
+  };
+}
+function readWorkspaceDrawings(raw:any){
+  return {
     drawings:normalizeDrawingRecords(raw?.drawings,'horizontal'),
     trends:normalizeDrawingRecords(raw?.trends,'trend'),
     fibos:normalizeDrawingRecords(raw?.fibos,'fib'),
@@ -924,22 +930,14 @@ function restoreMarket(raw:any,market:Market):MarketWorkspace {
   };
 }
 function restoreWorkspace(raw:any):WorkspaceV2 {
-  return {
-    activeMarket:raw?.activeMarket==='CN'?'CN':'US',
-    markets:{US:restoreMarket(raw?.markets?.US||raw,'US'),CN:restoreMarket(raw?.markets?.CN,'CN')},
-  };
+  return recoverWorkspace(raw,restoreMarket);
 }
-
 function mergeRemoteDrawings(current:WorkspaceV2,raw:any):WorkspaceV2{
- if(!raw?.markets)return current;
- const markets={...current.markets};
- for(const market of ['US','CN'] as Market[]){const value=raw.markets[market];if(!value)continue;markets[market]={...markets[market],drawings:normalizeDrawingRecords(value.drawings,'horizontal'),trends:normalizeDrawingRecords(value.trends,'trend'),fibos:normalizeDrawingRecords(value.fibos,'fib'),measures:normalizeDrawingRecords(value.measures,'measure'),drawingsHidden:value.drawingsHidden||{}}}
- return {...current,markets};
+  return mergeDrawingMarkets<MarketWorkspace>(current,raw,readWorkspaceDrawings);
 }
 function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const [entry]=useState(()=>workspaceEntry(location.search,secureChart,periods));
-  const [workspaceView,setWorkspaceView]=useState<'chart'|'radar'|'emotion'|'scanner'|'api'|'review'|'flow'>(entry.view);
-  const showReview=workspaceView==='review',showApi=workspaceView==='api',showScanner=workspaceView==='scanner',showRadar=workspaceView==='radar'||workspaceView==='emotion';
+  const [workspaceView,setWorkspaceView]=useState<Page>(entry.view);
   const [emotionBoard,setEmotionBoard]=useState<RadarItem|null>(null);
   const [watchTile,setWatchTile]=useState<Tile|null>(null);
   const [scanSelection,setScanSelection]=useState<{id:string;name:string;symbols:string[]}|null>(null);
@@ -1001,7 +999,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   function applyAnalysisDrawings(batch:AnalysisDrawingBatch) {
     if (!analysisChart) return;
     const {symbol,period}=analysisChart;
-    const market:Market=symbol.startsWith('US.')?'US':'CN';
+    const market=symbolMarket(symbol);
     const key=symbol+':'+period;
     let full=false;
     flushSync(()=>setState(previous=>{
@@ -1041,7 +1039,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       const tiles=patchChart(ws.tiles,0,{symbol:item.symbol,period:target.period,fillHistory});
       return {...previous,activeMarket:target.market,markets:{...previous.markets,[target.market]:{...ws,mode:target.mode,tiles}}};
     });
-    setActive(0);setWorkspaceView('chart');
+    setActive(0);openTab('chart');
   }
   function favoriteRadar(item:RadarItem){
     const target=symbolMarket(item.symbol);
@@ -1054,8 +1052,8 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   }
   function scanRadar(name:string,items:RadarItem[]){
     setStockNames(names=>({...names,...Object.fromEntries(items.map(item=>[item.symbol,item.name]))}));
-    setScanSelection({id:'radar-selection-'+Date.now(),name,symbols:items.map(item=>item.symbol)});
-    setWorkspaceView('scanner');
+    setScanSelection(radarScope(name,items,Date.now()));
+    setWorkspaceView(transition(workspaceView,market,'scan').page);
   }
   const [sync]=useState(createWorkspaceSync);
   const currentWorkspace=useRef(state),saveQueue=useRef(Promise.resolve()),syncMounted=useRef(true);
@@ -1075,6 +1073,19 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const [customName,setCustomName]=useState(''),[customFormula,setCustomFormula]=useState(catalog.formula),[customInputs,setCustomInputs]=useState(catalog.inputs),[customLanguage,setCustomLanguage]=useState<'formula'|'python'>('formula'),[customPane,setCustomPane]=useState<'main'|'separate'>('separate'),[customError,setCustomError]=useState('');
   const [quotes,setQuotes]=useState<Record<string,StockQuote>>({}),[quotesStale,setQuotesStale]=useState(false),[quoteError,setQuoteError]=useState('');
   const market=state.activeMarket,ws=state.markets[market];
+  const panel=useMemo(()=>panelView(workspaceView,market,ws.groups,scanSelection,emotionBoard?.symbol),
+    [workspaceView,market,ws.groups,scanSelection,emotionBoard?.symbol]);
+  const {showReview,showApi,showScanner,showRadar}=panel;
+  function openTab(next:Page){
+    const plan=transition(workspaceView,market,'tab',next);
+    if(plan.clearScan)setScanSelection(null);
+    if(plan.clearBoard)setEmotionBoard(null);
+    setWorkspaceView(plan.page);
+  }
+  function openBoard(item:RadarItem|null){
+    setEmotionBoard(item);
+    setWorkspaceView(transition(workspaceView,market,'board').page);
+  }
 
   const focus=useMemo(()=>chartFocus(market,ws,active,secureChart),[market,ws.groups,ws.selectedGroupId,ws.tiles,ws.mode,active]);
   const selectedGroup=ws.groups[focus.selected],featured=ws.groups[focus.featured];
@@ -1104,7 +1115,6 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     fetch('/api/settings/workspace',{signal:controller.signal}).then(async r=>{
       if(!r.ok)throw Error('工作区读取失败');
       const data=await r.json();
-      if(!data.value||typeof data.value!=='object'||Array.isArray(data.value))throw Error('工作区数据无效');
       if(controller.signal.aborted)return;
       const restored=restoreWorkspace(data.value);
       const groups={US:JSON.stringify(restored.markets.US.groups),CN:JSON.stringify(restored.markets.CN.groups)};
@@ -1203,16 +1213,17 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       const data=await r.json();
       if(!r.ok)throw Error(data.detail||'读取失败');
       const restored=restoreWorkspace(data.value);
-      if(restored.activeMarket==='CN'&&workspaceView==='flow')setWorkspaceView('chart');
+      setWorkspaceView(current=>transition(current,market,'import',restored.activeMarket).page);
       setState(restored);
       setImportMessage(`已导入：美股 ${data.summary.US.groups} 组 / ${data.summary.US.symbols} 只，A 股 ${data.summary.CN.groups} 组 / ${data.summary.CN.symbols} 只`);
     }catch(e:any){setImportMessage(String(e.message||e))}
     finally{setImportingGroups(false)}
   };
   const switchMarket=(next:Market)=>{
-    setScanSelection(null);
-    if(next===market)return;
-    if(workspaceView==='flow')setWorkspaceView('chart');
+    const plan=transition(workspaceView,market,'market',next);
+    if(plan.clearScan)setScanSelection(null);
+    if(!plan.changeMarket)return;
+    if(plan.page!==workspaceView)setWorkspaceView(plan.page);
     setState(old=>{
       const target=old.markets[next];
       const workspace=watchlistAction(target,{kind:'switchMarket',fallback:freshMarket(next).tiles[0].symbol});
@@ -1319,15 +1330,15 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     <header><div className="brand"><div className="brand-mark"><Activity size={20}/></div><div><strong>NAS MARKET</strong><small>私人多市场看盘终端</small></div></div>
       <div className="current-instrument" aria-label="当前查看股票"><span>当前查看</span><strong title={stockNames[current.symbol]||quotes[current.symbol]?.name||current.symbol}>{stockNames[current.symbol]||quotes[current.symbol]?.name||current.symbol.replace('US.','')}</strong><code>{current.symbol}</code><small>图 {active+1} · {periodLabel(current.period)}</small></div>
       <nav className="market-navigation" aria-label="工作区视图">
-        <select className="workspace-view-select" aria-label="切换工作区" value={workspaceView} onChange={e=>{setWorkspaceView(e.target.value as typeof workspaceView);if(e.target.value==='scanner')setScanSelection(null);if(e.target.value==='emotion')setEmotionBoard(null)}}>
+        <select className="workspace-view-select" aria-label="切换工作区" value={workspaceView} onChange={e=>openTab(e.target.value as Page)}>
           <option value="chart">图表</option>{workspaceView==='flow'&&<option hidden value="flow">订单流与期权成交量</option>}<option value="radar">板块雷达</option><option value="emotion">市场情绪</option><option value="scanner">行情监控</option><option value="review">每日复盘</option><option value="api">API 管理</option>
         </select>
-        <button aria-pressed={workspaceView==='chart'} onClick={()=>setWorkspaceView('chart')}>图表</button>
-        <button aria-pressed={workspaceView==='radar'} onClick={()=>setWorkspaceView('radar')}>板块雷达</button>
-        <button aria-pressed={workspaceView==='emotion'} onClick={()=>{setEmotionBoard(null);setWorkspaceView('emotion')}}>市场情绪</button>
-        <button aria-pressed={showScanner} onClick={()=>{setScanSelection(null);setWorkspaceView('scanner')}}>行情监控</button>
-        <button aria-pressed={showReview} onClick={()=>setWorkspaceView('review')}>每日复盘</button>
-        <button aria-pressed={showApi} onClick={()=>setWorkspaceView('api')}>API 管理</button>
+        <button aria-pressed={workspaceView==='chart'} onClick={()=>openTab('chart')}>图表</button>
+        <button aria-pressed={workspaceView==='radar'} onClick={()=>openTab('radar')}>板块雷达</button>
+        <button aria-pressed={workspaceView==='emotion'} onClick={()=>openTab('emotion')}>市场情绪</button>
+        <button aria-pressed={showScanner} onClick={()=>openTab('scanner')}>行情监控</button>
+        <button aria-pressed={showReview} onClick={()=>openTab('review')}>每日复盘</button>
+        <button aria-pressed={showApi} onClick={()=>openTab('api')}>API 管理</button>
       </nav>
       <div className="workspace-actions"><button className="secondary" aria-label="设置" disabled={!ready} onClick={()=>setSettingsTab('indicators')}><Settings2 size={16}/> 设置</button><div className="layout-picker"><LayoutGrid size={15}/>{[1,2,4].map(n=><button key={n} className={ws.layout===n?'chosen':''} onClick={()=>changeLayout(n)}>{n}</button>)}</div></div><div className="header-right"><button className="watch-toggle" aria-label="切换自选侧栏" aria-expanded={!watchCollapsed} onClick={toggleWatch}>自选</button><button className="connection" aria-label="OpenD 连接与登录" aria-describedby="active-chart-stream" title="OpenD 连接与当前图行情订阅" onClick={()=>setSettingsTab('connection')}>{status.opend_connected?<><span className="dot green"/> OpenD 已连接</>:status.last_error?<><span className="dot red"/> OpenD 连接异常</>:<><span className="dot idle"/> OpenD 按需连接</>}<span className="header-stream-host" ref={setStreamHost}/></button><ThemeToggle/><button className="icon-button" aria-label="刷新行情" title="刷新行情" onClick={()=>setRefresh(x=>x+1)}><RotateCw size={17}/></button></div>
     </header>
@@ -1361,11 +1372,11 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       <div className="side-bottom"><div className="resource"><span>实时订阅</span><strong>{status.active_streams||0} / {status.max_streams||32}</strong></div><p>行情来源：{status.provider||'加载中'}。美股交易使用独立 HTTPS 入口。</p></div>
     </aside><main className={workspaceView!=='chart'?"workspace-panel-view":undefined}>
 
-      {workspaceView==='flow'&&market==='US'&&<MarketFlowPanel symbol={current.symbol} onBack={()=>setWorkspaceView('chart')}/>}
+      {panel.showFlow&&<MarketFlowPanel symbol={current.symbol} onBack={()=>openTab('chart')}/>}
       {showApi&&<ApiManagement/>}
       {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,undefined,target,true)}/></Suspense>}
-      {showRadar&&<MarketRadar key={market} market={market} view={workspaceView==='emotion'?'emotion':'radar'} emotionBoard={emotionBoard&&symbolMarket(emotionBoard.symbol)===market?emotionBoard:null} onShowEmotion={item=>{setEmotionBoard(item);setWorkspaceView('emotion')}} favorites={ws.groups.filter(g=>g.id==='radar-favorites').flatMap(g=>g.symbols)} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
-      {showScanner&&<ScannerPanel key={market+":"+(scanSelection?.id||'watchlists')} market={market} groups={[...ws.groups.map(g=>({...g,id:market+":"+g.id})),...(scanSelection?[scanSelection]:[])]} savedGroups={savedScanGroups[market]} initialScope={scanSelection?.id} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>setWorkspaceView('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
+      {showRadar&&<MarketRadar key={market} market={market} view={workspaceView==='emotion'?'emotion':'radar'} emotionBoard={panel.showBoard?emotionBoard:null} onShowEmotion={openBoard} favorites={panel.favorites} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
+      {showScanner&&<ScannerPanel key={panel.scannerKey} market={market} groups={panel.scanGroups} savedGroups={savedScanGroups[market]} initialScope={scanSelection?.id} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>openTab('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
       <div className="chart-view" hidden={workspaceView!=='chart'}>
 
 
@@ -1380,7 +1391,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       </div>
       {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{sync.retry();setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(focus.hasCharts?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment},i)} onFillHistory={fillHistory=>setTile({fillHistory},i)} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} active={active===i} onActivate={()=>setActive(i)} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>({...w,drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>({...w,trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>({...w,fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>({...w,measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
         <div className="empty-watchlist"><strong>{selectedGroup.name}还是空的</strong><p>在左侧输入股票代码，就能开始看盘。</p><small>{market==='US'?'示例：AAPL、US.SNDK':'示例：SH.600519、SZ.000001'}</small></div>)}
-      {focus.quick&&<div className="market-trade-strip"><div><strong>{current?.symbol||'US.SNDK'}</strong><span>当前图表 · 快捷交易</span></div><div className="market-trade-buttons"><button className="buy" onClick={()=>openTrading(current?.symbol||'US.SNDK','buy')}>买入</button><button className="close" onClick={()=>openTrading(current?.symbol||'US.SNDK','close')}>平仓</button><button className="stop" onClick={()=>openTrading(current?.symbol||'US.SNDK','stop')}>设置止损</button><button onClick={()=>openTrading(current?.symbol||'US.SNDK','options')}>期权</button><button className="strategy-entry" onClick={()=>openTrading(current?.symbol||'US.SNDK','strategy')}>自定义策略</button><button aria-label="订单流与期权成交量" title="订单流与期权成交量" onClick={()=>setWorkspaceView('flow')}>订单流<span className="flow-entry-detail">与期权成交量</span></button></div><small>图内交易面板 · 自定义快捷方案 · 实盘需解锁</small></div>}
+      {focus.quick&&<div className="market-trade-strip"><div><strong>{current?.symbol||'US.SNDK'}</strong><span>当前图表 · 快捷交易</span></div><div className="market-trade-buttons"><button className="buy" onClick={()=>openTrading(current?.symbol||'US.SNDK','buy')}>买入</button><button className="close" onClick={()=>openTrading(current?.symbol||'US.SNDK','close')}>平仓</button><button className="stop" onClick={()=>openTrading(current?.symbol||'US.SNDK','stop')}>设置止损</button><button onClick={()=>openTrading(current?.symbol||'US.SNDK','options')}>期权</button><button className="strategy-entry" onClick={()=>openTrading(current?.symbol||'US.SNDK','strategy')}>自定义策略</button><button aria-label="订单流与期权成交量" title="订单流与期权成交量" onClick={()=>openTab('flow')}>订单流<span className="flow-entry-detail">与期权成交量</span></button></div><small>图内交易面板 · 自定义快捷方案 · 实盘需解锁</small></div>}
       {focus.dock&&showStrategies&&<Suspense fallback={<p>正在打开策略编辑器…</p>}><StrategyPanel symbol={current?.symbol||'US.SNDK'} period={current?.period||'5m'} mode={ws.mode} indicators={ws.indicators} onClose={()=>setShowStrategies(false)} onOpenTrading={()=>openTrading(current?.symbol||'US.SNDK','overview')}/></Suspense>}
       {market==='CN'&&<div className="market-trade-strip market-trade-readonly"><strong>A 股 · 看盘模式</strong><small>当前平台未开放 A 股交易</small></div>}
     {focus.dock&&tradeDock&&<section ref={tradeDockRef} className="chart-trade-dock" aria-label="图内交易面板"><div className="chart-trade-dock-head"><strong>快捷交易</strong><button onClick={()=>setDockSymbol(current?.symbol||dockSymbol)} disabled={market!=='US'}>带入当前图表</button><button onClick={()=>setTradeDock(false)} aria-label="关闭图内交易">×</button></div><TradeTerminal embedded productRequest={dockRequest} chartSymbol={dockSymbol} onSessionEnd={onSessionEnd}/></section>}

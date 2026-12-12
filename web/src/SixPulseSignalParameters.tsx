@@ -1,3 +1,4 @@
+import {toggleVote} from './indicatorParameterModel';
 import {useState} from 'react';
 import {sixPulseRows} from './sixpulse';
 import {signalSettings} from './sixpulseSignals';
@@ -6,8 +7,10 @@ export default function SixPulseSignalParameters({params,onChange}:{params:strin
  const [issue,setIssue]=useState('');let input:Record<string,unknown>={};try{input=JSON.parse(params)||{}}catch{}
  let cfg;try{cfg=signalSettings(input)}catch{cfg=signalSettings({})}
  const patch=(next:Record<string,unknown>)=>{try{const merged={...input,...next};signalSettings(merged);onChange(JSON.stringify(merged));setIssue('')}catch(e){setIssue(String(e).replace(/^Error: /,''))}};
- const toggle=(name:string)=>{const enabled=cfg.enabled.includes(name)?cfg.enabled.filter(x=>x!==name):[...cfg.enabled,name];if(!enabled.length){setIssue('至少保留一项指标');return}
-  const enter=Math.min(cfg.enter,enabled.length),leave=Math.min(enabled.length,Math.max(cfg.leave,enabled.length-enter+1));patch({enabled,enterReds:enter,exitGreens:leave});
+ const toggle=(name:string)=>{
+  const action=toggleVote(cfg,name);
+  if('error' in action){setIssue(action.error);return}
+  patch(action.value);
  };
  return <div className="indicator-parameters"><div className="sixpulse-level-control"><label><input type="checkbox" aria-label="六脉主图 显示转色价位" checked={input.showLevels!==false} onChange={e=>patch({showLevels:e.target.checked})}/>显示当前 K 线转色价位</label><small>短横线标出各项转红或转绿的价格，六红、三绿边界加粗。按当前高低点试算，行情变化时更新。</small></div><strong>上下车提示规则</strong><p>只计算已勾选项；可以不看 RSI。改变参与项时，门槛会自动调整到有效范围。</p><div className="sixpulse-votes">{sixPulseRows.map(name=><label key={name}><input type="checkbox" aria-label={`六脉主图 参与 ${name}`} checked={cfg.enabled.includes(name)} onChange={()=>toggle(name)}/>{name}</label>)}</div><div className="parameter-grid">
   {([['enterReds','上车至少几红',cfg.enter],['exitGreens','下车至少几绿',cfg.leave]] as const).map(([key,label,value])=><label key={key}>{label}<input type="number" aria-label={label} key={`${key}:${value}:${cfg.enabled.length}`} min={1} max={cfg.enabled.length} step={1} defaultValue={value} onBlur={e=>{if(!e.target.value){setIssue('请输入门槛');return}patch({[key]:Number(e.target.value)})}}/></label>)}

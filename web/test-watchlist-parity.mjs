@@ -15,7 +15,7 @@ function handlers(path,model={}){
  }
  const source=`return function run(state,action){
   let current=state;
-  const {watchlistAction,watchSymbol,watchGroupName}=model;
+  const {watchlistAction,watchSymbol,watchGroupName,symbolMarket,transition}=model;
   const {activeMarket:market}=current, ws=current.markets[market];
   const {active=0,name='',target='',confirm=true}=action;
   const newSymbol='',newGroupName=name,editingGroup=target,groupDraft=name,workspaceView='flow';
@@ -51,7 +51,7 @@ function handlers(path,model={}){
  return Function('model',js)(model);
 }
 
-const model=await loadTS('watchlistModel');
+const model={...await loadTS('watchlistModel'),...await loadTS('workspaceTiles'),...await loadTS('workspaceNavigation')};
 const native=handlers(new URL('./src/main.tsx',import.meta.url),model);
 const reference=process.env.NAS_MARKET_V1_REFERENCE;
 const legacy=reference&&handlers(resolve(reference,'web/src/main.tsx'));
