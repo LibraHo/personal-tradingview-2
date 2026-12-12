@@ -55,6 +55,10 @@ pub fn market_dispatch<'py>(
                 host.call_method1(method, (request,))
             }
         }
+        "archive_wake" if args.is_empty() => host
+            .getattr("app")?
+            .getattr("state")?
+            .call_method0("archive_wake"),
         "time_grid" => {
             if args.len() != 5 {
                 return Err(invalid(py));

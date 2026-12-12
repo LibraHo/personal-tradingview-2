@@ -444,14 +444,20 @@ impl Chart {
                     };
                     let query = req.uri().query().unwrap_or("").to_owned();
                     match tokio::task::spawn_blocking(move || {
-                        route.handle(
+                        let result = route.handle(
                             &chart.config.database,
                             credential.as_deref(),
                             &query,
                             &chart.config.public_origin,
                             &chart.config.scanner,
                             body.as_deref(),
-                        )
+                        );
+                        if route.archive_sync() {
+                            if let Some(Ok(reply)) = &result {
+                                crate::archive_status::notify(&chart.socket, reply);
+                            }
+                        }
+                        result
                     })
                     .await
                     {
@@ -1134,6 +1140,47 @@ mod tests {
                 assert_eq!(body["items"].as_array().unwrap().len(), 6)
             }
         }
+    }
+
+    #[tokio::test]
+    async fn archive_sync_authorizes_coalesces_and_wakes_only_after_commit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        db.execute_batch("CREATE TABLE scan_tokens(digest TEXT, scopes TEXT, revoked INTEGER)").unwrap();
+        for (token, scope) in [("view", "review:read"), ("edit", "review:write")] {
+            db.execute("INSERT INTO scan_tokens VALUES(?,?,0)", rusqlite::params![
+                nas_market_trading::gateway::owner(token), serde_json::json!([scope]).to_string()
+            ]).unwrap();
+        }
+        let wakes = UnixListener::bind(dir.path().join("scanner.sock")).unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        for (path, token, status) in [
+            ("/api/v1/review/ledger/broker/sync", "view", 403),
+            ("/api/review/ledger/opend/sync?start=2025-01-01", "", 422),
+            ("/api/review/ledger/broker/sync?start=2025-01-01&end=2025-04-01", "", 422),
+            ("/api/v1/review/ledger/broker/sync?start=2025-01-01&end=2025-03-31", "edit", 200),
+            ("/api/review/ledger/opend/sync", "", 200),
+            ("/api/review/ledger/broker/sync?start=2025-02-01&end=2025-02-01", "", 409),
+        ] {
+            let request = Request::post(path).header("x-user", "user")
+                .header("authorization", format!("Bearer {token}")).body(Full::new(Bytes::new())).unwrap();
+            let res = client.send_request(request).await.unwrap();
+            assert_eq!(res.status(), status, "{path}");
+            let data: serde_json::Value = serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            if status == 200 {
+                assert_eq!(data["state"], "queued");
+                let (mut stream, _) = tokio::time::timeout(std::time::Duration::from_secs(2), wakes.accept()).await.unwrap().unwrap();
+                let mut msg = vec![0; stream.read_u32().await.unwrap() as usize];
+                stream.read_exact(&mut msg).await.unwrap();
+                assert_eq!(msg, br#"["archive_wake",[]]"#);
+                stream.write_all(b"\x00\xc8null").await.unwrap();
+            } else if status != 409 {
+                assert!(!nas_market_storage::archive_status::initialized(&db, "opend").unwrap());
+            }
+        }
+        let span: String = db.query_row("SELECT range_start||'/'||range_end FROM ledger_broker_sync", [], |r|r.get(0)).unwrap();
+        assert_eq!(span, "2025-01-01/2025-03-31");
     }
 
     #[tokio::test]

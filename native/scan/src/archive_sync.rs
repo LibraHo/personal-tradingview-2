@@ -85,17 +85,13 @@ pub fn archive_enqueue(
 ) -> PyResult<bool> {
     begin(db)?;
     archive_schema(db, provider)?;
-    let row = one(
-        db,
-        "SELECT state,range_start,range_end FROM ledger_broker_sync WHERE provider=?",
-        provider,
-    )?;
+    let row = one(db, journal::READ_RANGE, provider)?;
     let state = row.get_item("state")?;
     if state.eq("queued")? || state.eq("running")? {
         return Ok(start.is_none()
             || (row.get_item("range_start")?.eq(start)? && row.get_item("range_end")?.eq(end)?));
     }
-    db.call_method1("execute", ("UPDATE ledger_broker_sync SET state='queued',message='等待同步',range_start=?,range_end=? WHERE provider=?", (start,end,provider)))?;
+    db.call_method1("execute", (journal::ENQUEUE, (start, end, provider)))?;
     Ok(true)
 }
 

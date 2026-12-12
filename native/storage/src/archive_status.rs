@@ -13,6 +13,10 @@ pub const IMPORT_SYNC: &str = "INSERT OR IGNORE INTO ledger_broker_sync
 pub const IMPORT_ACCOUNTS: &str = "INSERT OR IGNORE INTO ledger_broker_accounts
     SELECT 'opend',account,through,as_of FROM ledger_opend_accounts";
 pub const INIT_SYNC: &str = "INSERT OR IGNORE INTO ledger_broker_sync(provider,state,message) VALUES(?,'idle','等待券商同步')";
+pub const READ_RANGE: &str =
+    "SELECT state,range_start,range_end FROM ledger_broker_sync WHERE provider=?";
+pub const ENQUEUE: &str =
+    "UPDATE ledger_broker_sync SET state='queued',message='等待同步',range_start=?,range_end=? WHERE provider=?";
 pub const READ_SYNC: &str =
     "SELECT state,message,last_success FROM ledger_broker_sync WHERE provider=?";
 pub const READ_ACCOUNTS: &str =

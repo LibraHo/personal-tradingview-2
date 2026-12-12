@@ -22,6 +22,7 @@ pub struct Sources {
 enum Operation {
     Markets,
     ArchiveStatus,
+    ArchiveSync,
     Review(crate::review_routes::Route),
     ReviewEdit(crate::review_edits::Edit),
     PlanEdit(crate::scanner_plans::Edit),
@@ -62,6 +63,8 @@ impl Route {
                 } else {
                     Operation::Review(crate::review_routes::Route::parse(&suffix, agent)?)
                 }
+            } else if method == Method::POST && matches!(suffix.as_ref(), "ledger/broker/sync" | "ledger/opend/sync") {
+                Operation::ArchiveSync
             } else {
                 Operation::ReviewEdit(crate::review_edits::Edit::parse(method, &suffix, agent)?)
             };
@@ -128,10 +131,14 @@ impl Route {
         }
     }
 
+    pub fn archive_sync(&self) -> bool {
+        matches!(self.operation, Operation::ArchiveSync)
+    }
+
     fn writes(&self) -> bool {
         matches!(
             self.operation,
-            Operation::PlanEdit(_) | Operation::Delete(_) | Operation::Issue | Operation::Revoke(_)
+            Operation::ArchiveSync | Operation::PlanEdit(_) | Operation::Delete(_) | Operation::Issue | Operation::Revoke(_)
         )
     }
 
@@ -166,7 +173,7 @@ impl Route {
             let mut db = nas_market_storage::open_wal(path)?;
             // A deletion and its scope check see the same row state.
             let mut initialize_archive = false;
-            if matches!(self.operation, Operation::ArchiveStatus) {
+            if matches!(self.operation, Operation::ArchiveStatus | Operation::ArchiveSync) {
                 let Some(provider) = &configuration.archive_provider else { return Ok(None) };
                 db.busy_timeout(std::time::Duration::from_secs(30))?;
                 initialize_archive = provider.needs_init(&db)?;
@@ -185,6 +192,10 @@ impl Route {
                 }
             }
             let reply = match &self.operation {
+                Operation::ArchiveSync => {
+                    let Some(provider) = &configuration.archive_provider else { return Ok(None) };
+                    provider.enqueue(&tx, query)?
+                }
                 Operation::ArchiveStatus => {
                     let Some(provider) = &configuration.archive_provider else { return Ok(None) };
                     Some(provider.status(&tx, query)?)

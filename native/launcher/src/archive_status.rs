@@ -38,3 +38,98 @@ impl Provider {
         Ok(json_reply(&data))
     }
 }
+
+/// The authorized caller holds an immediate transaction until the queued
+/// range and its public receipt have both been read.
+impl Provider {
+    pub fn enqueue(&self, db: &Connection, query: &str) -> rusqlite::Result<Option<Reply>> {
+        use chrono::NaiveDate;
+        use nas_market_storage::monitor_clock::{local, market_zone};
+        let mut market = None;
+        let mut start = None;
+        let mut end = None;
+        for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+            match key.as_ref() {
+                "market" => market = Some(value),
+                "start" => start = Some(value),
+                "end" => end = Some(value),
+                _ => {}
+            }
+        }
+        // Unusual date spellings and combined model errors use the schema
+        // validator. Nothing has been written at this point.
+        let parse = |raw: &str| {
+            let date = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
+            (date.to_string() == raw && (1..=9999).contains(&chrono::Datelike::year(&date)))
+                .then_some(date)
+        };
+        let (start, end) = match (start, end) {
+            (None, None) => (None, None),
+            (a, b) => {
+                let (first, last) = (a.as_deref().and_then(parse), b.as_deref().and_then(parse));
+                if a.is_some() != first.is_some() || b.is_some() != last.is_some() {
+                    return Ok(None);
+                }
+                (first, last)
+            }
+        };
+        if market.is_some_and(|v| v != "US") {
+            return self.status(db, query).map(Some);
+        }
+        if !self.enabled {
+            return Ok(Some(Reply::detail(409, "当前未启用券商账户归档")));
+        }
+        let Some(today) = local(crate::trade_http::now(), market_zone(true)) else {
+            return Ok(None);
+        };
+        match (start, end) {
+            (None, None) => {}
+            (Some(a), Some(b)) if a <= b && b <= today.date_naive() && (b - a).num_days() < 90 => {}
+            _ => {
+                return Ok(Some(Reply::detail(
+                    422,
+                    "请选择不超过 90 天、截至美东今天的完整起止日期",
+                )))
+            }
+        }
+        let start = start.map(|d| d.to_string());
+        let end = end.map(|d| d.to_string());
+        if self.needs_init(db)? {
+            journal::read(db, &self.source, self.interval_seconds)?;
+        }
+        let (state, first, last): (String, Option<String>, Option<String>) =
+            db.query_row(journal::READ_RANGE, [&self.source], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
+        if matches!(state.as_str(), "queued" | "running") {
+            if start.is_some() && (start != first || end != last) {
+                return Ok(Some(Reply::detail(
+                    409,
+                    "已有同步任务，请等待完成后再补拉指定日期",
+                )));
+            }
+        } else {
+            db.execute(journal::ENQUEUE, rusqlite::params![start, end, self.source])?;
+        }
+        self.status(db, query).map(Some)
+    }
+}
+
+/// This is only an early wake-up. The durable queue survives lost notifications
+/// and is polled by the worker even after a restart.
+pub fn notify(socket: &std::path::Path, reply: &Reply) {
+    if reply.code != 200
+        || !serde_json::from_str::<serde_json::Value>(&reply.json)
+            .is_ok_and(|v| v["state"] == "queued")
+    {
+        return;
+    }
+    let path = socket.with_file_name("scanner.sock");
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            crate::broker_read::exchange(&path, br#"["archive_wake",[]]"#),
+        )
+        .await;
+    });
+}
