@@ -149,6 +149,7 @@ mod monitor_timing;
 mod plan_draft;
 mod operator_login;
 mod scan_history;
+mod scan_history_html;
 mod security_search;
 mod watch_quote;
 mod watchlist;

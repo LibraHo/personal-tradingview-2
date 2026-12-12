@@ -1,44 +1,75 @@
-import {useMemo} from 'react';
-import {historyRows,jobButtons,type Operation} from './scanHistoryModel';
+import {useLayoutEffect,useMemo,useRef} from 'react';
+import {controlsHtml,historyHtml,historyRows,type Operation} from './scanHistoryModel';
 
-const formatter = new Intl.DateTimeFormat('zh-CN', {
-  timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
-  hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false,
-});
-export const formatScanTime = (value?:number) => value ? formatter.format(new Date(value*1000)) : '—';
+export {formatScanTime} from './scanHistoryModel';
 type Job = Record<string,any>;
 type Control = (id:string,action:Operation)=>void;
 
-function Controls({id,buttons,busy,onControl}:{id:string;buttons:ReturnType<typeof jobButtons>;busy:boolean;onControl:Control}) {
-  return <div className="scan-job-actions" role="group" aria-label="任务操作">
-    {buttons.map(([action,label])=><button key={action} disabled={busy} onClick={()=>onControl(id,action)}>{label}</button>)}
-  </div>;
+function pressed(target:EventTarget|null){
+  return target instanceof HTMLButtonElement && !target.disabled ? target : null;
 }
+
+// Keep the current row and action button in the DOM when polling or reordering jobs.
+// In particular the scroll container and keyboard focus survive price/status refreshes.
+function sync(parent:Element, source:Element) {
+  const key=(node:Node)=>node instanceof HTMLElement
+    ? node.dataset.action ?? (node.tagName==='TR'?node.querySelector('.scan-job-id')?.textContent:null)
+    : null;
+  const keyed=new Map(Array.from(parent.childNodes).flatMap(node=>{
+    const id=key(node);return id!=null?[[id,node] as const]:[];
+  }));
+  let cursor=parent.firstChild;
+  for(const next of Array.from(source.childNodes)){
+    const id=key(next);
+    const old=id!=null?keyed.get(id):cursor&&key(cursor)==null?cursor:null;
+    if(!old||old.nodeName!==next.nodeName){
+      parent.insertBefore(next,cursor);
+      continue;
+    }
+    if(old!==cursor)parent.insertBefore(old,cursor);
+    cursor=old.nextSibling;
+    if(old.isEqualNode(next))continue;
+    if(old instanceof Element && next instanceof Element){
+      for(const name of old.getAttributeNames())if(!next.hasAttribute(name))old.removeAttribute(name);
+      for(const {name,value} of Array.from(next.attributes))if(old.getAttribute(name)!==value)old.setAttribute(name,value);
+      sync(old,next);
+    }else old.nodeValue=next.nodeValue;
+  }
+  while(cursor){const after=cursor.nextSibling;parent.removeChild(cursor);cursor=after}
+}
+
+function useMarkup<T extends HTMLElement>(html:string) {
+  const ref=useRef<T>(null);
+  useLayoutEffect(()=>{
+    const source=document.createElement('div');
+    source.innerHTML=html;
+    sync(ref.current!,source);
+  },[html]);
+  return ref;
+}
+
 export function JobControls({job,busy,onControl}:{job:Job;busy:boolean;onControl:Control}) {
-  return <Controls id={job.id} buttons={jobButtons(job.status)} busy={busy} onControl={onControl}/>;
+  const root=useMarkup<HTMLDivElement>(controlsHtml(job.status,busy));
+  return <div ref={root} className="scan-job-actions" role="group" aria-label="任务操作" onClick={event=>{
+    const action=pressed(event.target)?.dataset.action;
+    if(action)onControl(job.id,action as Operation);
+  }}/>;
 }
 
 export default function ScanJobHistory({jobs,selectedId,busy,onSelect,onControl,hasMore,isOlder,onOlder,onLatest}:{
   jobs:Job[];selectedId?:string;busy:boolean;hasMore:boolean;isOlder:boolean;onOlder:()=>void;onLatest:()=>void;onSelect:(id:string)=>void;onControl:Control;
 }) {
   const rows=useMemo(()=>historyRows(jobs),[jobs]);
-  return <section className="scan-job-history" aria-label="扫描任务记录">
-    <h3>扫描记录 <small>北京时间 · 本页 {jobs.length} 次</small></h3>
-    {!jobs.length?<p>还没有扫描任务。提交后会在这里记录时间、进度和参数。</p>:
-      <div className="scan-job-history-table"><table className="market-table">
-        <thead><tr><th>方案 / 任务</th><th>触发来源 / 范围 / 条件</th><th>状态 / 进度</th><th>创建 / 开始</th><th>完成时间</th><th>操作</th></tr></thead>
-        <tbody>{rows.map(job=><tr key={job.id} className={selectedId===job.id?'selected':''}>
-          <td><button className="scan-job-link" disabled={busy} onClick={()=>onSelect(job.id)}>{job.name}</button>
-            <small>{job.market}</small>
-            <small className="scan-job-id">{job.id}</small></td>
-          <td><strong>{job.source}</strong><small>{job.scope}</small><small>{job.conditions}</small>{job.missing&&<small>有指定分组缺失</small>}</td>
-          <td><strong>{job.status}</strong><small>{job.progress}</small><small>{job.error}</small>
-            {job.push!==null&&<small>{job.push}</small>}<small>{job.current}</small></td>
-          <td>{formatScanTime(job.created)}<small>开始 {formatScanTime(job.started)}</small></td>
-          <td>{formatScanTime(job.finished)}</td>
-          <td><Controls buttons={job.controls} id={job.id} busy={busy} onControl={onControl}/></td>
-        </tr>)}</tbody>
-      </table></div>}
-    {(hasMore||isOlder)&&<div className="scan-job-actions"><button disabled={busy||!isOlder} onClick={onLatest}>最新记录</button><button disabled={busy||!hasMore} onClick={onOlder}>更早记录</button></div>}
-  </section>;
+  const html=useMemo(()=>historyHtml(rows,selectedId,busy,hasMore,isOlder),[rows,selectedId,busy,hasMore,isOlder]);
+  const root=useMarkup<HTMLElement>(html);
+  return <section ref={root} className="scan-job-history" aria-label="扫描任务记录" onClick={event=>{
+    const button=pressed(event.target),action=button?.dataset.action;
+    if(action==='older'){onOlder();return}
+    if(action==='latest'){onLatest();return}
+    const index=button?.closest<HTMLElement>('tr[data-index]')?.dataset.index;
+    if(index===undefined||!action)return;
+    const id=rows[Number(index)].id;
+    if(action==='select')onSelect(id);
+    else onControl(id,action as Operation);
+  }}/>;
 }

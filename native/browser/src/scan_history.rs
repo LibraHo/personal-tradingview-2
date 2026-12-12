@@ -266,6 +266,9 @@ pub extern "C" fn scan_history_view(kind: u32) -> *const u8 {
             2 => json!(controls(data.as_str().unwrap_or(""))),
             3 => json!(status(data.as_str().unwrap_or(""))),
             4 => json!(phase(data.as_str().unwrap_or(""))),
+            6 => Value::String(crate::scan_history_html::history(&data)),
+            7 => Value::String(crate::scan_history_html::controls(&data)),
+            8 => Value::String(crate::scan_history_html::receipts(&data)),
             _ => json!(source(&data)),
         };
         b.output.clear();

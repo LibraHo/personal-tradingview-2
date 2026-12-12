@@ -34,3 +34,20 @@ export const jobButtons=(status:string)=>project<Button[]>(2,status??'');
 export const jobStatus=(status:string)=>project<string>(3,status??'');
 export const jobPhase=(phase:string)=>project<string|null>(4,phase??'');
 export const scanSourceText=(job:Job)=>project<string>(5,{source:job.source,monitor_id:job.monitor_id});
+
+const formatter = new Intl.DateTimeFormat('zh-CN',{
+  timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
+  hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false,
+});
+export const formatScanTime = (value?:number) => value ? formatter.format(new Date(value*1000)) : '—';
+
+export function historyHtml(rows:HistoryRow[], selectedId:string|undefined, busy:boolean, hasMore:boolean, isOlder:boolean) {
+  return project<string>(6,{selectedId,busy,hasMore,isOlder,rows:rows.map(row=>({...row,
+    created:formatScanTime(row.created),started:formatScanTime(row.started),finished:formatScanTime(row.finished)}))});
+}
+export const controlsHtml=(status:string,busy:boolean)=>project<string>(7,{actions:jobButtons(status),busy});
+export function receiptsHtml(job:Job) {
+  const audit=signalAudit(job);
+  return project<string>(8,{...audit,signals:audit.signals.map(signal=>({...signal,
+    detected:formatScanTime(signal.detected),deliveries:signal.deliveries.map(d=>({...d,updated:formatScanTime(d.updated)}))}))});
+}

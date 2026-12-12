@@ -8,7 +8,7 @@ MOCK = r"""<script>
 const net=fetch.bind(window);
 window.historyRequests=[];
 const codes=['running','paused','cancelled','completed','unknown','queued','pausing','cancelling','failed','interrupted','partial'];
-const jobs=codes.map((status,i)=>({id:'job'+i,plan_name:'方案 <'+i+'>',market:['US','CN','mixed'][i%3],
+const jobs=codes.map((status,i)=>({id:'job'+i,plan_name:i===10?'方案 <b>保留文本</b>':'方案 <'+i+'>',market:['US','CN','mixed'][i%3],
  live:i%2===0,source:['browser','api','monitor','legacy'][i%4],monitor_id:i<5?'m':null,
  status,created:1794453412+i,started:i?0:1794453420,finished:i===2?1794453500:null,
  current_symbol:i===0?'US.AAPL':null,current_period:i===0?'1d':null,done:i,total:i%2?0:12,
@@ -55,11 +55,14 @@ REPLAY = r"""(async()=>{
  const table=()=>document.querySelector('.scan-job-history'),row=i=>table()?.querySelectorAll('tbody tr')[i];
  await until(()=>row(10));
  const snap=()=>({text:table().innerText,buttons:all('button',table()).map(n=>[n.textContent,n.disabled]),selected:all('tr.selected',table()).map(n=>n.rowIndex),size:[table().offsetWidth,table().offsetHeight]});
- const history=[snap()],audits=[];
+ const history=[snap()],audits=[],focus=[];
+ if(row(10).querySelector('td b'))throw Error('job name parsed as markup');
  const audit=()=>document.querySelector('[aria-label="本次推送记录"]');
  for(const i of [0,1,2,3,4]){
-   row(i).querySelector('.scan-job-link').click();
+   const link=row(i).querySelector('.scan-job-link');
+   link.focus({preventScroll:true});link.click();
    await until(()=>row(i)?.className==='selected'&&audit());
+   focus.push([document.activeElement===link,link===row(i).querySelector('.scan-job-link')]);
    audits.push({text:audit().innerText,items:all('li',audit()).map(n=>n.textContent),size:[audit().offsetWidth,audit().offsetHeight]});
  }
  for(const [op,after] of [['暂停任务','继续任务'],['继续任务','暂停任务'],['取消任务',null]]){
@@ -69,7 +72,7 @@ REPLAY = r"""(async()=>{
  }
  button('更早记录',table()).click();await until(()=>table()&&!row(0)&&button('最新记录',table())&&!button('最新记录',table()).disabled);history.push(snap());
  button('最新记录',table()).click();await until(()=>row(10));history.push(snap());
- return {history,audits,requests:window.historyRequests};
+ return {history,audits,focus,requests:window.historyRequests};
 })()"""
 
 def main():
