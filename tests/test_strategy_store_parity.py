@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import threading
 import unittest
 from unittest.mock import patch
@@ -43,9 +44,7 @@ def replay(path):
 
 class StrategyStorageParity(unittest.TestCase):
     def setUp(self):
-        from app.strategy_store import StrategyStore, _native_store
-        if _native_store is None:
-            self.skipTest('native strategy storage disabled')
+        from app.strategy_store import StrategyStore
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = str(Path(temp.name)/'monitor.db')
@@ -85,6 +84,46 @@ class StrategyStorageParity(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("DROP TRIGGER reject_event")
         self.assertTrue(restarted.claim(sid,300,True,rev))
+
+    def test_grant_audit_failure_replacement_and_saved_revision(self):
+        from app.strategy_store import StrategyStore
+        from test_strategies import config
+        sid=self.store.save(config())['id']
+        self.store.start(sid,True,{'bar_time':100})
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TRIGGER reject_grant BEFORE INSERT ON strategy_events WHEN NEW.kind='ARMED' BEGIN SELECT RAISE(ABORT,'audit failure'); END")
+        with self.assertRaisesRegex(sqlite3.IntegrityError,'audit failure'):
+            self.store.arm(sid,'fixture','sim','SIMULATE',time.time()+90)
+        self.assertIsNone(self.store.get(sid)['arm'])
+        with sqlite3.connect(self.path) as db:
+            db.execute('DROP TRIGGER reject_grant')
+        self.store.arm(sid,'fixture','sim','SIMULATE',time.time()+90)
+        previous=self.store.arms[sid]
+        self.store.arm(sid,'another','sim','SIMULATE',time.time()+90)
+        self.assertTrue(previous['cancelled'])
+        self.assertNotIn('owner',self.store.get(sid)['arm'])
+        current=self.store.arms[sid]
+        StrategyStore(self.path).save({**config(),'id':sid})
+        self.assertIsNone(self.store.get(sid)['arm'])
+        self.assertTrue(current['cancelled'])
+
+    def test_custom_sqlite_parameters_compatible_with_existing_connections(self):
+        from test_strategies import config
+        class Identifier:
+            def __init__(self,text):self.text=text
+            def __conform__(self,protocol):return self.text
+        with patch.dict(sqlite3.adapters):
+            sqlite3.register_adapter(str,lambda value:value+' *' if value=='已保存 · 未监控' else value)
+            item=self.store.save(config())
+            self.assertEqual(item['status'],'已保存 · 未监控 *')
+            key=Identifier(item['id'])
+            self.assertEqual(self.store.get(key)['id'],item['id'])
+            self.store.start(key,True,{'bar_time':50})
+            self.assertTrue(self.store.claim(key,60,True))
+            self.store.event(key,'MARK','fixture',{'ok':True})
+            self.assertEqual([r['kind'] for r in self.store.events(key)],['MARK','SKIPPED'])
+            self.store.delete(key)
+            self.assertEqual(self.store.list(),[])
 
     def test_monitor_caps_under_concurrent_writes(self):
         from app.strategy_store import StrategyStore

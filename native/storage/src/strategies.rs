@@ -3,6 +3,22 @@
 use rusqlite::{params, types::Value, Connection, OpenFlags, Result, TransactionBehavior};
 use std::{path::Path, time::Duration};
 
+pub const LIST_IDS: &str = "SELECT id FROM strategies ORDER BY updated DESC";
+pub const GET: &str = "SELECT * FROM strategies WHERE id=?";
+pub const EVENTS: &str = "SELECT * FROM strategy_events WHERE strategy_id=? ORDER BY id DESC LIMIT 50";
+pub const COUNT: &str = "SELECT COUNT(*) FROM strategies";
+pub const COUNT_ACTIVE: &str = "SELECT COUNT(*) FROM strategies WHERE enabled AND id != ?";
+pub const SAVE: &str = "INSERT INTO strategies VALUES(?,?,0,0,?,1,?)
+      ON CONFLICT(id) DO UPDATE SET config=excluded.config,enabled=0,last_bar=0,status=excluded.status,revision=revision+1,updated=excluded.updated";
+pub const START: &str = "UPDATE strategies SET enabled=?,last_bar=?,status=?,revision=revision+1,updated=? WHERE id=?";
+pub const DELETE: &str = "DELETE FROM strategies WHERE id=?";
+pub const DELETE_EVENTS: &str = "DELETE FROM strategy_events WHERE strategy_id=?";
+pub const ADD_EVENT: &str = "INSERT INTO strategy_events(strategy_id,created,kind,message,detail) VALUES(?,?,?,?,?)";
+pub const PRUNE: &str = "DELETE FROM strategy_events WHERE id NOT IN (SELECT id FROM strategy_events ORDER BY id DESC LIMIT 1000)";
+pub const UPDATE_STATUS: &str = "UPDATE strategies SET status=? WHERE id=?";
+pub const CLAIM: &str = "UPDATE strategies SET last_bar=? WHERE id=? AND enabled=1 AND last_bar<?";
+pub const CLAIM_REVISION: &str = "UPDATE strategies SET last_bar=? WHERE id=? AND enabled=1 AND last_bar<? AND revision=?";
+
 pub fn open(path: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(
         path,
@@ -27,15 +43,14 @@ pub fn save(
 ) -> Result<bool> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if new
-        && tx.query_row("SELECT COUNT(*) FROM strategies", [], |r| {
+        && tx.query_row(COUNT, [], |r| {
             r.get::<_, usize>(0)
         })? >= 16
     {
         return Ok(false);
     }
-    tx.execute("INSERT INTO strategies VALUES(?,?,0,0,'已保存 · 未监控',1,?)
-      ON CONFLICT(id) DO UPDATE SET config=excluded.config,enabled=0,last_bar=0,status=excluded.status,revision=revision+1,updated=excluded.updated",
-        params![id,config,updated])?;
+    tx.execute(SAVE,
+        params![id,config,"已保存 · 未监控",updated])?;
     tx.commit()?;
     Ok(true)
 }
@@ -50,7 +65,7 @@ pub fn start(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if enabled != 0
         && tx.query_row(
-            "SELECT COUNT(*) FROM strategies WHERE enabled AND id != ?",
+            COUNT_ACTIVE,
             [id],
             |r| r.get::<_, usize>(0),
         )? >= 8
@@ -62,7 +77,7 @@ pub fn start(
     } else {
         "已暂停"
     };
-    tx.execute("UPDATE strategies SET enabled=?,last_bar=?,status=?,revision=revision+1,updated=? WHERE id=?",
+    tx.execute(START,
         params![enabled,baseline,status,updated,id])?;
     tx.commit()?;
     Ok(true)
@@ -70,8 +85,8 @@ pub fn start(
 
 pub fn delete(db: &mut Connection, id: &str) -> Result<()> {
     let tx = db.transaction()?;
-    tx.execute("DELETE FROM strategies WHERE id=?", [id])?;
-    tx.execute("DELETE FROM strategy_events WHERE strategy_id=?", [id])?;
+    tx.execute(DELETE, [id])?;
+    tx.execute(DELETE_EVENTS, [id])?;
     tx.commit()
 }
 
@@ -84,12 +99,12 @@ pub struct Event<'a> {
 
 fn append(db: &Connection, id: &str, event: &Event<'_>) -> Result<()> {
     db.execute(
-        "INSERT INTO strategy_events(strategy_id,created,kind,message,detail) VALUES(?,?,?,?,?)",
+        ADD_EVENT,
         params![id, event.created, event.kind, event.message, event.detail],
     )?;
-    db.execute("DELETE FROM strategy_events WHERE id NOT IN (SELECT id FROM strategy_events ORDER BY id DESC LIMIT 1000)", [])?;
+    db.execute(PRUNE, [])?;
     db.execute(
-        "UPDATE strategies SET status=? WHERE id=?",
+        UPDATE_STATUS,
         params![event.message, id],
     )?;
     Ok(())
@@ -110,8 +125,8 @@ pub fn claim(
 ) -> Result<bool> {
     let tx = db.transaction()?;
     let count = match revision {
-        Some(rev) => tx.execute("UPDATE strategies SET last_bar=? WHERE id=? AND enabled=1 AND last_bar<? AND revision=?",params![bar,id,bar,rev])?,
-        None => tx.execute("UPDATE strategies SET last_bar=? WHERE id=? AND enabled=1 AND last_bar<?",params![bar,id,bar])?,
+        Some(rev) => tx.execute(CLAIM_REVISION,params![bar,id,bar,rev])?,
+        None => tx.execute(CLAIM,params![bar,id,bar])?,
     };
     if count > 0 {
         if let Some(event) = missed {
@@ -135,10 +150,10 @@ pub struct Records {
 
 pub fn records(db: &Connection, query: Query<'_>) -> Result<Records> {
     let (sql, id) = match query {
-        Query::Get(id) => ("SELECT * FROM strategies WHERE id=?", Some(id)),
-        Query::Ids => ("SELECT id FROM strategies ORDER BY updated DESC", None),
+        Query::Get(id) => (GET, Some(id)),
+        Query::Ids => (LIST_IDS, None),
         Query::Events(id) => (
-            "SELECT * FROM strategy_events WHERE strategy_id=? ORDER BY id DESC LIMIT 50",
+            EVENTS,
             Some(id),
         ),
     };

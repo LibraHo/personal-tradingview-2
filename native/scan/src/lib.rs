@@ -139,6 +139,7 @@ mod strategy_commands;
 mod strategy_config;
 mod strategy_monitor;
 mod strategy_order;
+mod strategy_registry;
 mod strategy_store;
 mod symbol_search;
 mod symbol_snapshot;
@@ -1169,6 +1170,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<history_request::BarsRequest>()?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
+    module.add_class::<strategy_registry::StrategyRegistry>()?;
     module.add_class::<strategy_commands::StrategyCommands>()?;
     module.add_class::<job_store::ScanJobSession>()?;
     module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;
