@@ -136,14 +136,13 @@ impl Route {
         db: &mut Connection,
         query: &str,
     ) -> rusqlite::Result<Option<Reply>> {
-        let fields: IndexMap<_, _> = form_urlencoded::parse(query.as_bytes()).collect();
-        let Some(market) = fields
-            .get("market")
-            .map(|s| s.as_ref())
-            .filter(|s| matches!(*s, "CN" | "US"))
-        else {
-            return Ok(None);
-        };
+        let mut fields: IndexMap<_, _> = form_urlencoded::parse(query.as_bytes()).collect();
+        match crate::review_input::read(self, &mut fields) {
+            Some(Ok(())) => {}
+            Some(Err(reply)) => return Ok(Some(reply)),
+            None => return Ok(None),
+        }
+        let market = fields["market"].as_ref();
         if let Self::Ledger(route) = self {
             return route.read(path, db, market, &fields).unwrap_or(Ok(None));
         }

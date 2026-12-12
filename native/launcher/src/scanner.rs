@@ -151,11 +151,17 @@ impl Route {
         configuration: &Sources,
         body: Option<&[u8]>,
     ) -> Option<Result<Reply, rusqlite::Error>> {
-        // FastAPI decodes JSON syntax before dependencies. Delegate unusual
-        // encodings and schema errors with the original body intact.
+        // A malformed JSON document fails before authentication. Journal schema
+        // validation follows authentication and also handles null or absent bodies.
         let object = if self.needs_body() {
-            let text = stored(Value::Blob(body?.to_vec()), false)?;
-            Some(serde_json::from_str::<IndexMap<String, Box<RawValue>>>(&text).ok()?)
+            let wire=body?;
+            if matches!(self.operation,Operation::ReviewEdit(_)) {
+                if !wire.is_empty(){serde_json::from_slice::<&RawValue>(wire).ok()?;}
+                None
+            } else {
+                let text = stored(Value::Blob(wire.to_vec()), false)?;
+                Some(serde_json::from_str::<IndexMap<String, Box<RawValue>>>(&text).ok()?)
+            }
         } else {
             None
         };

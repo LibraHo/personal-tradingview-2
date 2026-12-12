@@ -1371,6 +1371,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn review_validation_without_a_worker() {
+        use serde_json::{json, Value};
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        db.execute_batch("CREATE TABLE scan_tokens(id TEXT PRIMARY KEY,digest TEXT,scopes TEXT,revoked INTEGER)").unwrap();
+        db.execute(
+            "INSERT INTO scan_tokens VALUES ('reader',?,'[\"review:read\"]',0)",
+            [nas_market_trading::gateway::owner("reader")],
+        ).unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        for (method, path, input, expected) in [
+            ("GET", "dashboard", "", json!([["query","market"],["query","day"]])),
+            ("GET", "ledger/book?market=XX&limit=0&offset=-1&kind=s", "",
+                json!([["query","market"],["query","limit"],["query","offset"],["query","kind"]])),
+            ("GET", "ledger/plans/x/daily?market=US&before=2023-02-29&limit=366", "",
+                json!([["query","before"],["query","limit"]])),
+            ("GET", "ledger/backlinks?market=CN&id=bad", "", json!([["query","kind"],["query","id"]])),
+            ("POST", "ledger/reconcile", r#"{"opend_id":" "}"#,
+                json!([["query","market"],["body","manual_id"],["body","broker_fill_id"]])),
+            ("PUT", "ledger/plans/p/fills/f?market=CN", r#"{"revision":0}"#, json!([["body","revision"]])),
+            ("PUT", "days/2026-01-01?market=CN",
+                r#"{"revision":-1,"traded":"bad","violations":[1],"symbols":[{}]}"#,
+                json!([["body","revision"],["body","traded"],["body","violations",0],["body","symbols",0,"symbol"]])),
+            ("POST", "rules?market=US", r#"{"title":"","other":1}"#, json!([["body","title"],["body","other"]])),
+            ("PUT", "weeks/2026-01-01?market=CN", "null", json!([["body"]])),
+        ] {
+            let req = Request::builder().method(method).uri(format!("/api/review/{path}"))
+                .header("x-user","desk").header("origin","http://desk").header("host","desk")
+                .header("content-type","application/json").body(Full::new(Bytes::from_static(input.as_bytes()))).unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), 422,"{path}");
+            let data: Value = serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            let issues = data["detail"].as_array().unwrap();
+            assert_eq!(json!(issues.iter().map(|v| &v["loc"]).collect::<Vec<_>>()), expected,"{path}");
+            if path.starts_with("ledger/book") {
+                assert_eq!(issues[1],json!({"type":"greater_than_equal","loc":["query","limit"],
+                    "msg":"Input should be greater than or equal to 1","input":"0","ctx":{"ge":1}}));
+            }
+        }
+        let req = Request::put("/api/v1/review/days/2026-01-01")
+            .header("authorization","Bearer reader").header("content-type","application/json")
+            .body(Full::new(Bytes::from_static(b"{}"))).unwrap();
+        assert_eq!(client.send_request(req).await.unwrap().status(),403);
+        let tables:i64=db.query_row("SELECT count(*) FROM sqlite_master WHERE name LIKE 'review_%' OR name LIKE 'ledger_%'",[],|r|r.get(0)).unwrap();
+        assert_eq!(tables,0);
+        let req = Request::put("/api/review/days/2026-01-01?market=US")
+            .header("x-user","desk").header("origin","http://desk").header("host","desk")
+            .header("content-type","application/json")
+            .body(Full::new(Bytes::from_static(br#"{"revision":"0.0","traded":"off","context":"journal"}"#))).unwrap();
+        let res = client.send_request(req).await.unwrap();
+        assert_eq!(res.status(),200);
+        let data: Value=serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(data["traded"],false);
+        assert_eq!(data["revision"],1);
+    }
+
+    #[tokio::test]
     async fn ledger_reads_initialize_their_tables_without_a_worker() {
         let dir = tempfile::tempdir().unwrap();
         let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();

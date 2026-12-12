@@ -7,7 +7,7 @@ use nas_market_storage::{
     review_write::{self, Entry},
 };
 use rusqlite::Connection;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use std::{
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -64,70 +64,6 @@ fn clock() -> f64 {
         .unwrap_or_default()
         .as_secs_f64()
 }
-fn bounded<'a>(s: &'a Value, min: usize, max: usize) -> Option<&'a str> {
-    s.as_str()
-        .filter(|s| (min..=max).contains(&s.chars().count()))
-}
-fn normalized(body: &Fields, week: bool, require_revision: bool, partial: bool) -> Option<Fields> {
-    let mut values = if week {
-        json!({"revision":0,"focus_rule_id":"","action":"","summary":""})
-    } else {
-        json!({"revision":0,"traded":true,"violations":[],"symbols":[],"context":"","reason":"","lesson":"","plan":""})
-    };
-    let out = values.as_object_mut()?;
-    if body.keys().any(|k| !out.contains_key(k))
-        || require_revision && !body.contains_key("revision")
-        || !week && !partial && !body.contains_key("traded")
-    {
-        return None;
-    }
-    for (k, v) in body {
-        match k.as_str() {
-            "revision" => {
-                v.as_i64().filter(|n| (0..i64::MAX).contains(n))?;
-            }
-            "traded" => {
-                v.as_bool()?;
-            }
-            "violations" => {
-                v.as_array()
-                    .filter(|vs| vs.len() <= 100 && vs.iter().all(Value::is_string))?;
-            }
-            "symbols" => {
-                let mut rows = Vec::new();
-                for item in v.as_array().filter(|vs| vs.len() <= 50)? {
-                    let raw = item.as_object()?;
-                    if raw
-                        .keys()
-                        .any(|s| !matches!(s.as_str(), "symbol" | "name" | "note"))
-                    {
-                        return None;
-                    }
-                    let code = bounded(raw.get("symbol")?, 1, 24)?;
-                    let name = match raw.get("name") {
-                        Some(s) => bounded(s, 0, 80)?,
-                        None => "",
-                    };
-                    let note = match raw.get("note") {
-                        Some(s) => bounded(s, 0, 2000)?,
-                        None => "",
-                    };
-                    rows.push(json!({"symbol":code,"name":name,"note":note}));
-                }
-                out.insert(k.clone(), Value::Array(rows));
-                continue;
-            }
-            "focus_rule_id" => {
-                bounded(v, 0, 64)?;
-            }
-            _ => {
-                bounded(v, 0, 5000)?;
-            }
-        }
-        out.insert(k.clone(), v.clone());
-    }
-    Some(std::mem::take(out))
-}
 fn merge_day(old: &str, changes: &Fields) -> Option<String> {
     let old: Value = serde_json::from_str(old).ok()?;
     let mut base = Fields::new();
@@ -147,7 +83,7 @@ fn merge_day(old: &str, changes: &Fields) -> Option<String> {
         base.insert("violations".into(), Value::Array(ids));
     }
     base.extend(changes.clone());
-    Some(Value::Object(normalized(&base, false, true, false)?).to_string())
+    crate::review_form::merged(base)
 }
 fn ensure(db: &mut Connection) -> rusqlite::Result<()> {
     review::ensure_schema(db)?;
@@ -177,24 +113,21 @@ impl Edit {
         body: &[u8],
     ) -> Option<rusqlite::Result<Option<Reply>>> {
         let fields = form_urlencoded::parse(query.as_bytes()).collect::<indexmap::IndexMap<_, _>>();
+        let body = match crate::review_form::input(self, &fields, body)? {
+            Ok(body) => body,
+            Err(reply) => return Some(Ok(Some(reply))),
+        };
         let market = fields.get("market")?.as_ref();
-        if !matches!(market, "US" | "CN") {
-            return None;
-        }
         if let Self::Ledger(edit) = self {
             return edit.run(path, db, market, body);
         }
-        let body: Fields = serde_json::from_slice(body).ok()?;
         match self {
             Self::Ledger(_) => unreachable!(),
             Self::Rule(id) => {
-                let title = bounded(body.get("title")?, 1, 120)?.trim_matches(|c: char| {
+                let title = body.get("title")?.as_str()?.trim_matches(|c: char| {
                     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
                 });
                 let change = if id.is_some() {
-                    if body.len() != 3 {
-                        return None;
-                    }
                     SaveRule::Update {
                         active: body.get("active")?.as_bool()?,
                         revision: body
@@ -203,9 +136,6 @@ impl Edit {
                             .filter(|n| (1..i64::MAX).contains(n))?,
                     }
                 } else {
-                    if body.len() != 1 {
-                        return None;
-                    }
                     SaveRule::Add { created: clock() }
                 };
                 if title.is_empty() {
@@ -222,12 +152,8 @@ impl Edit {
                 )
             }
             Self::Entry {
-                day,
-                week,
-                partial,
-                agent,
+                day, week, partial, ..
             } => {
-                let data = normalized(&body, *week, *agent, *partial)?;
                 if *partial && body.len() == 1 {
                     return Some(Ok(Some(Reply::detail(422, "请提供至少一个复盘字段"))));
                 }
@@ -240,11 +166,11 @@ impl Edit {
                 } else {
                     day.clone()
                 };
-                let revision = data["revision"].as_i64()?;
+                let revision = body["revision"].as_i64()?;
                 let payload = if *partial {
                     String::new()
                 } else {
-                    Value::Object(data).to_string()
+                    serde_json::to_string(&body).ok()?
                 };
                 let entry = Entry {
                     path,

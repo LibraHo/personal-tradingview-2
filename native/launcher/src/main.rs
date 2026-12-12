@@ -40,6 +40,8 @@ mod plan_model;
 mod public_settings;
 mod report_archive;
 mod review_edits;
+mod review_input;
+mod review_form;
 mod review_routes;
 mod scanner;
 mod scanner_jobs;

@@ -206,7 +206,7 @@ impl Edit {
         path: &Path,
         db: &mut Connection,
         market: &str,
-        wire: &[u8],
+        data: Map<String, Value>,
     ) -> Option<rusqlite::Result<Option<Reply>>> {
         if let Self::DeletePlan(id) = self {
             return Some(
@@ -215,7 +215,6 @@ impl Edit {
                     .map(outcome),
             );
         }
-        let data: Map<String, Value> = serde_json::from_slice(wire).ok()?;
         if let Self::Plan(id) = self {
             return save_plan(path, db, market, id.as_deref(), data);
         }
@@ -227,29 +226,16 @@ impl Edit {
         }
         let payload;
         let op = match self {
-            Self::Reconcile => {
-                if data.len() != 2 {
-                    return None;
-                }
-                let manual = text(data.get("manual_id")?, 128)?;
-                let broker = text(
-                    data.get("broker_fill_id")
-                        .or_else(|| data.get("opend_id"))?,
-                    128,
-                )?;
-                Change::Reconcile { manual, broker }
-            }
-            Self::Link { plan, fill, unlink } => {
-                if data.len() != 1 {
-                    return None;
-                }
-                Change::Link {
-                    plan,
-                    fill,
-                    revision: revision(&data)?,
-                    unlink: *unlink,
-                }
-            }
+            Self::Reconcile => Change::Reconcile {
+                manual: data.get("manual_id")?.as_str()?,
+                broker: data.get("broker_fill_id")?.as_str()?,
+            },
+            Self::Link { plan, fill, unlink } => Change::Link {
+                plan,
+                fill,
+                revision: revision(&data)?,
+                unlink: *unlink,
+            },
             Self::Review(fill) => {
                 payload = canonical(&review(&data)?).ok()?;
                 Change::Review {
