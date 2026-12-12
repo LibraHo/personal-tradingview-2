@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.indicators import INPUTS, check_inputs
-from app.market_data import MarketData, ProviderStreams, load_provider
+from app.market_data import MarketData, ProviderStreams, load_provider, normalize_bar
 from app.hour_bars import aggregate_hours
 from app.scan_engine import series
 
@@ -96,6 +96,49 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual((chart['adjustment'], chart['bars'][-1]['close']), ('qfq',20))
         self.assertEqual((actual['adjustment'], actual['bars'][-1]['close']), ('none',40))
         self.assertEqual(main.read_bars(tuple(self.query.values()),1,1)[0]['close'],20)
+
+    def test_cancelled_read_restores_price_basis_and_revision_in_same_task(self):
+        async def check():
+            entered = asyncio.Event()
+
+            @main.scoped
+            async def read(symbol, period, adjustment=None):
+                self.assertEqual(self.feed.adjustment, 'none')
+                self.assertEqual(main._scope.get(), 'test_prices/none/stable')
+                entered.set()
+                await asyncio.Event().wait()
+
+            async def client():
+                try:
+                    await read('US.TEST', '5m', adjustment='none')
+                except asyncio.CancelledError:
+                    return self.feed.adjustment, main._scope.get()
+                self.fail('request was not cancelled')
+
+            task = asyncio.create_task(client())
+            await asyncio.wait_for(entered.wait(), 1)
+            self.assertEqual(self.feed.adjustment, 'qfq')
+            task.cancel()
+            self.assertEqual(await task, ('qfq', None))
+
+        asyncio.run(check())
+
+    def test_live_batch_preserves_order_and_does_not_publish_failed_write(self):
+        key = tuple(self.query.values())
+        rows = [normalize_bar(r, key, 'qfq') for r in self.provider.fetch_bars(key, 1, None, 'qfq')[-2:]]
+        queue = asyncio.Queue()
+        with patch.dict(main.listeners, {key: {queue}}):
+            with patch.object(main, 'save_bars', side_effect=RuntimeError('write failed')):
+                with self.assertRaisesRegex(RuntimeError, 'write failed'):
+                    asyncio.run(main.publish(key, rows))
+            self.assertTrue(queue.empty())
+            main.init_db()
+            asyncio.run(main.publish(key, rows))
+        events = [queue.get_nowait() for _ in rows]
+        self.assertTrue(queue.empty())
+        self.assertEqual([e['bar']['time'] for e in events], [row['time'] for row in rows])
+        self.assertEqual({e['series_revision'] for e in events}, {main.scope_for(*key[:2])})
+        self.assertEqual([e['bar'] for e in events], main.read_bars(key, 1, 2))
 
     def test_cache_coverage_isolated_by_source_basis_and_revision(self):
         main.init_db()

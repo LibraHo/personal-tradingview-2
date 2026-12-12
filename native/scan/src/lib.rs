@@ -679,6 +679,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chart_stream::chart_key, module)?)?;
     module.add_class::<chart_stream::ChartStream>()?;
     module.add_class::<stream_maintenance::StreamMaintenance>()?;
+    module.add_function(wrap_pyfunction!(chart_stream::stream_update, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::stream_bars, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::stream_publish, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::stream_notify, module)?)?;
@@ -1533,6 +1534,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(history_request::history_admit, module)?)?;
     module.add_function(wrap_pyfunction!(history_request::history_receipt, module)?)?;
     module.add_class::<history_page::HistoryPage>()?;
+    module.add_function(wrap_pyfunction!(history_scope::scoped_history, module)?)?;
     module.add_function(wrap_pyfunction!(history_scope::history_scope, module)?)?;
     module.add_function(wrap_pyfunction!(history_scope::history_prices, module)?)?;
     module.add_function(wrap_pyfunction!(history_scope::history_metadata, module)?)?;

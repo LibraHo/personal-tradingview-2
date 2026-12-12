@@ -286,6 +286,38 @@ pub fn stream_bars<'py>(
     Ok(bars)
 }
 
+/// Persist the complete filtered batch before notifying any subscriber.
+#[pyfunction]
+pub fn stream_update<'py>(
+    app: &Bound<'py, PyAny>,
+    key: &Bound<'py, PyAny>,
+    rows: &Bound<'py, PyAny>,
+) -> PyResult<crate::scan_io::ScanRequest> {
+    let feed = app
+        .getattr("market_data")?
+        .call_method1("for_market", (key.get_item(0)?, "live"))?;
+    let bars = stream_bars(
+        app.py(),
+        &feed,
+        key,
+        rows,
+        &app.getattr("LONG_PERIODS")?,
+        &app.getattr("session_fields")?,
+    )?;
+    let save = app
+        .getattr("asyncio")?
+        .call_method1("to_thread", (app.getattr("save_bars")?, key, &bars))?
+        .unbind();
+    let (app, key, bars) = (app.clone().unbind(), key.clone().unbind(), bars.unbind());
+    Ok(crate::scan_io::ScanRequest::new(move |io| async move {
+        io.wait(save).await?;
+        Python::with_gil(|py| {
+            stream_publish(app.bind(py), key.bind(py), bars.bind(py).as_any())?;
+            Ok(py.None())
+        })
+    }))
+}
+
 #[pyfunction]
 pub fn stream_publish(
     app: &Bound<'_, PyAny>,
@@ -296,14 +328,9 @@ pub fn stream_publish(
     let symbol = key.get_item(0)?;
     let period = key.get_item(1)?;
     let mode = key.get_item(2)?;
+    let rows = PyList::empty(py);
     for bar in bars.try_iter()? {
         let bar = bar?;
-        let event = PyDict::new(py);
-        event.set_item("type", "bar")?;
-        event.set_item(
-            "series_revision",
-            app.call_method1("scope_for", (&symbol, &period))?,
-        )?;
         let row = PyDict::new(py);
         for (k, v) in [("symbol", &symbol), ("period", &period), ("mode", &mode)] {
             if bar.contains(k)? {
@@ -314,7 +341,26 @@ pub fn stream_publish(
             row.set_item(k, v)?;
         }
         row.call_method1("update", (bar,))?;
-        event.set_item("bar", app.call_method1("row_to_bar", (row,))?)?;
+        rows.append(row)?;
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let revision = app.call_method1("scope_for", (&symbol, &period))?;
+    let projected = crate::history_access::project(
+        app,
+        &symbol,
+        &period,
+        &revision,
+        rows.as_any(),
+        false,
+        false,
+    )?;
+    for row in projected.try_iter()? {
+        let event = PyDict::new(py);
+        event.set_item("type", "bar")?;
+        event.set_item("series_revision", &revision)?;
+        event.set_item("bar", row?)?;
         app.call_method1("notify_stream", (key, event))?;
     }
     Ok(())

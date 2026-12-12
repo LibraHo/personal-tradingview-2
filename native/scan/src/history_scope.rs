@@ -135,3 +135,79 @@ pub fn history_freshness(result: &Obj<'_>, provider: &Obj<'_>, info: &Obj<'_>) -
     }
     Ok(())
 }
+
+// Register cleanup on the calling task's ExitStack. Cancellation can drop an
+// in-flight Rust future without polling it again, so the task must unwind both
+// ContextVars itself. Nested refreshes reuse the original revision.
+#[pyfunction]
+pub fn scoped_history<'py>(
+    app: &Obj<'py>,
+    stack: &Obj<'py>,
+    arguments: &Bound<'py, PyDict>,
+    function: &Obj<'py>,
+    positional: &Bound<'py, pyo3::types::PyTuple>,
+    keywords: &Bound<'py, PyDict>,
+) -> PyResult<crate::scan_io::ScanRequest> {
+    use pyo3::exceptions::{PyException, PyValueError};
+    let py = app.py();
+    let (symbol, period) = if let Some(key) = arguments.get_item("key")? {
+        (key.get_item(0)?, key.get_item(1)?)
+    } else {
+        (
+            arguments.as_any().get_item("symbol")?,
+            arguments.call_method1("get", ("period",))?,
+        )
+    };
+    let adjustment = arguments.call_method1("get", ("adjustment",))?;
+    let prices = app.call_method1("chart_prices", (&symbol, adjustment))?;
+    stack.call_method1("enter_context", (prices,))?;
+    let revision = match app.call_method1("scope_for", (&symbol, &period)) {
+        Err(e) if e.is_instance_of::<PyValueError>(py) => {
+            let failure = http_error(py, 400, Some(&e.value(py).str()?.to_string()));
+            failure.set_cause(py, Some(e));
+            return Err(failure);
+        }
+        result => result?,
+    };
+    let scope = app.getattr("_scope")?;
+    let reset = scope.getattr("reset")?;
+    let token = scope.call_method1("set", (&revision,))?;
+    stack.call_method1("callback", (reset, token))?;
+    let pending = function.call(positional, Some(keywords))?.unbind();
+    let app = app.clone().unbind();
+    let (symbol, period, revision) = (symbol.unbind(), period.unbind(), revision.unbind());
+    Ok(crate::scan_io::ScanRequest::new(move |io| async move {
+        let result = io.wait(pending).await?;
+        let archive = Python::with_gil(|py| -> PyResult<_> {
+            let app = app.bind(py);
+            let Some((provider, callback, code)) = history_metadata(
+                &app.getattr("market_data")?,
+                result.bind(py),
+                symbol.bind(py),
+                period.bind(py),
+                revision.bind(py),
+            )?
+            else {
+                return Ok(None);
+            };
+            let read = app
+                .getattr("asyncio")?
+                .call_method1("to_thread", (callback, code))?;
+            Ok(Some((provider.unbind(), read.unbind())))
+        })?;
+        if let Some((provider, read)) = archive {
+            let info = io.wait(read).await;
+            Python::with_gil(|py| {
+                let result = result.bind(py);
+                let provider = provider.bind(py);
+                match info.and_then(|value| history_freshness(result, provider, value.bind(py))) {
+                    Err(e) if e.is_instance_of::<PyException>(py) => {
+                        history_freshness(result, provider, py.None().bind(py))
+                    }
+                    outcome => outcome,
+                }
+            })?;
+        }
+        Ok(result)
+    }))
+}

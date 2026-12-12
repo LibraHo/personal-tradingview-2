@@ -9,7 +9,7 @@ import re
 import sqlite3
 import sys
 import time
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, wraps
 from datetime import datetime, timedelta, timezone
@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from .market_data import (CAPABILITIES, MarketRoutes, DisabledFeed, RoutedStreams, QuotePermissionError, market_of)
 from .broker_provider import broker_config
 from .indicators import calculate, check_inputs
-from nasmarket_scan_native import indicator_worker, market_access, public_entry_html, chart_key, market_session_fields, ChartStream, StreamMaintenance, stream_bars, stream_publish, stream_notify
+from nasmarket_scan_native import indicator_worker, market_access, public_entry_html, chart_key, market_session_fields, ChartStream, StreamMaintenance, stream_update, stream_notify
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
 from . import drawing_api, native_cache, scan_calendar
@@ -34,7 +34,7 @@ from .entry_urls import https_origin
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
 from nasmarket_scan_native import (
-    history_scope, history_prices, history_metadata, history_freshness,
+    history_scope, history_prices, scoped_history,
     quote_status, quote_retry, quote_feature, quote_search, quote_chip_summary, names_request, snapshot_request,
     history_refresh, history_tail,
     OpeningSession, chart_evaluation, chart_indicator_bars, chart_indicator_result, chart_formula,
@@ -206,42 +206,14 @@ def scoped(function):
     async def call(*args, **kwargs):
         bound = parameters.bind(*args, **kwargs)
         bound.apply_defaults()
-        args_by_name = bound.arguments
-        if 'key' in args_by_name:
-            symbol, period = args_by_name['key'][:2]
-        else:
-            symbol, period = args_by_name['symbol'], args_by_name.get('period')
-        with chart_prices(symbol, args_by_name.get('adjustment')):
-            return await run(symbol, period, args, kwargs)
-
-    async def run(symbol, period, args, kwargs):
-        try:
-            scope = scope_for(symbol, period)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        token = _scope.set(scope)
-        try:
-            result = await function(*args, **kwargs)
-            read = history_metadata(market_data, result, symbol, period, scope)
-            if read is not None:
-                provider, callback, code = read
-                try:
-                    info = await asyncio.to_thread(callback, code)
-                    history_freshness(result, provider, info)
-                except Exception:
-                    history_freshness(result, provider, None)
-            return result
-        finally:
-            _scope.reset(token)
+        with ExitStack() as stack:
+            return await drive(scoped_history(sys.modules[__name__], stack, bound.arguments, function, args, kwargs))
     return call
 
 
 @scoped
 async def publish(key, bars):
-    feed = market_data.for_market(key[0], 'live')
-    bars = stream_bars(feed, key, bars, LONG_PERIODS, session_fields)
-    await asyncio.to_thread(save_bars, key, bars)
-    stream_publish(sys.modules[__name__], key, bars)
+    await drive(stream_update(sys.modules[__name__], key, bars))
 
 
 def notify_stream(key, item):

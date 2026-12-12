@@ -193,9 +193,28 @@ pub fn decode_history<'py>(
         projection.fields(d, take(d, pyo3::intern!(py, "extra_fields"))?)?;
         take(d, pyo3::intern!(py, "scope"))?;
         let end = projection.provider(d, take(d, pyo3::intern!(py, "origin"))?, rows.len() > 1)?;
-        // HTTP and live producers can supply floats or custom numeric timestamps.
-        // Their original datetime conversion is handled by the shared session callback.
-        projection.session(d, end, None)?;
+        // Exact integer timestamps share the SQLite session path. Custom
+        // numbers and float timestamps keep their host datetime conversion.
+        let known = if native_sessions {
+            let stamp = d.as_any().get_item(pyo3::intern!(py, "time"))?;
+            let symbol = d.as_any().get_item(pyo3::intern!(py, "symbol"))?;
+            let period = d.as_any().get_item(pyo3::intern!(py, "period"))?;
+            match (
+                stamp.downcast_exact::<pyo3::types::PyInt>(),
+                symbol.downcast_exact::<PyString>(),
+                period.downcast_exact::<PyString>(),
+            ) {
+                (Ok(time), Ok(symbol), Ok(period)) => Some((
+                    symbol.to_cow()?.starts_with("US."),
+                    matches!(period.to_cow()?.as_ref(), "1d" | "1w" | "1mo"),
+                    time.extract::<i64>()?,
+                )),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        projection.session(d, end, known)?;
     }
     Ok(rows)
 }
