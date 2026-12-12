@@ -690,6 +690,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     worker_transport::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        worker_dispatch::analysis_dispatch,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(worker_dispatch::market_dispatch, module)?)?;
     module.add_function(wrap_pyfunction!(
         worker_dispatch::broker_read_dispatch,

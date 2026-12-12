@@ -4,10 +4,15 @@ import json
 import tempfile
 import unittest
 from datetime import date
+from functools import partial
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from nasmarket_scan_native import analysis_dispatch
+from app import market_analysis
 from fastapi.encoders import jsonable_encoder
 from starlette.responses import JSONResponse
 
@@ -30,6 +35,41 @@ class WorkerTransportTests(unittest.IsolatedAsyncioTestCase):
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def test_analysis_shares_the_application_queue_and_validation(self):
+        app = FastAPI()
+        path = '/api/market-analysis'
+        market_analysis.install(app, None, path, synchronous=False)
+        client = TestClient(app)
+        handlers = app.state.analysis_handlers
+        bad = {'symbol': 'US.AAPL', 'period': 'bad', 'indicators': ['unknown']}
+        good = {'symbol': 'US.AAPL', 'period': '1d'}
+        with patch.object(market_analysis, 'analysis_report', return_value={'text': 'fixture'}):
+            async with await worker_socket(self.path, partial(analysis_dispatch, handlers)):
+                failure = await self.request(['submit', [bad, None]])
+                self.assertEqual(int.from_bytes(failure[:2], 'big'), 422)
+                self.assertEqual(json.loads(failure[2:]), client.post(path + '/jobs', json=bad).json())
+                for fields in [['sync', [good]], ['submit', [good]], ['cancel', ['id']]]:
+                    self.assertEqual((await self.request(fields))[:2], (422).to_bytes(2, 'big'))
+                submitted = await self.request(['submit', [good, None]])
+                key = json.loads(submitted[2:])['id']
+                for _ in range(50):
+                    result = await self.request(['poll', [key]])
+                    if json.loads(result[2:])['state'] != 'running':
+                        break
+                    await asyncio.sleep(.01)
+                self.assertEqual(json.loads(result[2:])['result'], {'text': 'fixture'})
+                self.assertEqual(json.loads(result[2:]), client.get(path + '/jobs/' + key).json())
+
+    async def test_analysis_tls_validation_hides_input(self):
+        app = FastAPI()
+        market_analysis.install(app, None)
+        dispatch = partial(analysis_dispatch, app.state.analysis_handlers)
+        async with await worker_socket(self.path, dispatch):
+            for fields in [['sync', [{'unexpected': 'private'}]], ['submit', [{}, None]]]:
+                response = await self.request(fields)
+                self.assertEqual(int.from_bytes(response[:2], 'big'), 422)
+                self.assertEqual(json.loads(response[2:]), {'detail': '请求字段或格式不正确'})
 
     async def test_worker_json_and_status(self):
         calls = []

@@ -3,6 +3,7 @@ use std::env;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 mod agent_settings;
+mod analysis_http;
 mod analysis_read;
 mod archive_status;
 mod api_inventory;

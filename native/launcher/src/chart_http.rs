@@ -310,6 +310,12 @@ impl Chart {
                     return Ok(res);
                 }
             }
+            if path.starts_with("/api/market-analysis/") && matches!(self.access(&req), Some(Access::Allow)) {
+                if let Some(reply) = crate::analysis_http::serve(&mut req, &self.socket, false).await {
+                    return Ok(reply);
+                }
+            }
+            let path = req.uri().path();
             if let Some(route) = crate::scanner_worker::Route::parse(
                 req.method(), path, req.uri().query().unwrap_or(""),
             ) {

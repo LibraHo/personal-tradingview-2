@@ -533,6 +533,9 @@ impl Trade {
         }
         let mut req = req.map(BodyExt::boxed_unsync);
         if admitted {
+            if let Some(reply) = crate::analysis_http::serve(&mut req, &self.socket, true).await {
+                return reply;
+            }
             if let Some(cookie) = req.headers().get("cookie")
                 .and_then(|value| value.to_str().ok())
                 .and_then(session_cookie)

@@ -169,7 +169,12 @@ async def serve(role, host, port):
         app = main.app
         archive_provider = app.state.archive_provider
     if socket:
+        from functools import partial
+        from nasmarket_scan_native import analysis_dispatch
         from starlette.responses import JSONResponse
+        # The two supervised services share a directory, but never a job registry.
+        analysis_path = Path(socket).with_suffix('.analysis.sock')
+        analysis = partial(analysis_dispatch, app.state.analysis_handlers)
         # Capture the routes installed for this provider configuration before wrapping ASGI.
         schema = JSONResponse(app.openapi()).body.decode('utf-8')
     if not secure:
@@ -214,6 +219,7 @@ async def serve(role, host, port):
     if secure and socket:
         # This socket has no public TCP route. The directory is unique to the supervised pair.
         async with (
+            await worker_socket(analysis_path, analysis),
             await login_reset_socket(Path(socket).with_name('login-reset.sock'), app_prepare, app_logout),
             await broker_read_socket(Path(socket).with_name('broker-read.sock'), app_rpc, strategy_reads),
             await broker_command_socket(Path(socket).with_name('broker-command.sock'), app_rpc, strategies, strategy_writes),
@@ -221,6 +227,7 @@ async def serve(role, host, port):
             await server.serve()
     elif socket:
         async with (
+            await worker_socket(analysis_path, analysis),
             await worker_socket(Path(socket).with_name('scanner.sock'), market_worker(main)),
             await quote_stream_socket(Path(socket).with_name('quote-stream.sock'), main),
         ):

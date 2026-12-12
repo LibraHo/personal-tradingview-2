@@ -179,3 +179,56 @@ pub fn broker_write_dispatch<'py>(
     }
     rpc_call(rpc, method, &args)
 }
+
+// Use the installed request model so that both transports enforce the same
+// indicator, timeframe and watch-instruction constraints.
+#[pyfunction]
+pub fn analysis_dispatch<'py>(
+    handlers: &Obj<'py>,
+    method: &str,
+    values: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    let py = handlers.py();
+    let count = match method {
+        "submit" => 2,
+        "poll" => 1,
+        "sync" if handlers.contains("sync")? => 1,
+        "fibonacci" if handlers.contains("fibonacci")? => 3,
+        _ => return Err(invalid(py)),
+    };
+    let args = validated(values, count)?;
+    if matches!(method, "submit" | "sync") {
+        let model = py
+            .import("app.market_analysis")?
+            .getattr("AnalysisRequest")?;
+        match model.call_method1("model_validate", (args.get_item(0)?,)) {
+            Ok(body) => args.set_item(0, body)?,
+            Err(err) => {
+                if !err.is_instance(py, &py.import("pydantic")?.getattr("ValidationError")?) {
+                    return Err(err);
+                }
+                // The TLS service never reflects invalid input. Chart clients
+                // expect FastAPI's field locations, including the body prefix.
+                if handlers.contains("sync")? {
+                    return Err(invalid(py));
+                }
+                let options = pyo3::types::PyDict::new(py);
+                options.set_item("include_url", false)?;
+                let errors = err.value(py).call_method("errors", (), Some(&options))?;
+                let detail = py
+                    .import("fastapi.encoders")?
+                    .call_method1("jsonable_encoder", (errors,))?;
+                for entry in detail.try_iter()? {
+                    entry?
+                        .get_item("loc")?
+                        .call_method1("insert", (0, "body"))?;
+                }
+                return Err(PyErr::from_value(
+                    py.import("fastapi")?
+                        .call_method1("HTTPException", (422, detail))?,
+                ));
+            }
+        }
+    }
+    thread(&handlers.get_item(method)?, &args)
+}

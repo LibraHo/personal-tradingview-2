@@ -21,6 +21,18 @@ pub struct Read {
     query: Query,
 }
 
+pub(super) fn archive_token(req: &Request<Body>) -> Option<&str> {
+    let token = req.headers().get("x-analysis-archive")?.to_str().ok()?;
+    if token.len() != 64
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return None;
+    }
+    Some(token)
+}
+
 impl Read {
     pub fn parse(req: &Request<Body>, prefix: &str) -> Option<Self> {
         if req.method() != Method::GET {
@@ -49,14 +61,7 @@ impl Read {
             }
             Query::Job(id.into_owned())
         };
-        let token = req.headers().get("x-analysis-archive")?.to_str().ok()?;
-        if token.len() != 64
-            || !token
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-        {
-            return None;
-        }
+        let token = archive_token(req)?;
         Some(Self {
             owner: nas_market_trading::sha256_hex(token.as_bytes()),
             query,
