@@ -107,6 +107,7 @@ mod opend_quotes;
 mod opend_receive;
 mod opend_session;
 mod opend_socket;
+mod opend_static;
 mod opend_streams;
 mod opend_trade_quote;
 mod opend_transport;

@@ -18,11 +18,15 @@ struct StaticRequest {
     query: StaticQuery,
 }
 pub fn static_request(code: Security, firm: Option<i32>) -> Vec<u8> {
+    static_batch(0, 0, vec![code], firm)
+}
+/// Query one directory by market and kind, or a set of explicit securities.
+pub fn static_batch(market: i32, kind: i32, codes: Vec<Security>, firm: Option<i32>) -> Vec<u8> {
     StaticRequest {
         query: StaticQuery {
-            market: 0,
-            kind: 0,
-            codes: vec![code],
+            market,
+            kind,
+            codes,
             header: firm.map(|v| Header { firm: Some(v) }),
         },
     }

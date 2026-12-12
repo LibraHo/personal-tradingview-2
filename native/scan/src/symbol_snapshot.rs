@@ -69,21 +69,32 @@ pub fn directory_replace(
 ) -> PyResult<()> {
     let names = PyList::empty(py);
     let kinds = PyList::empty(py);
-    for row in frame.call_method1("to_dict", ("records",))?.try_iter()? {
-        let row = row?;
-        let code = row.call_method1("get", ("code", ""))?.str()?;
-        let name = row.call_method1("get", ("name",))?;
-        let name = if name.is_truthy()? {
-            name.str()?.call_method0("strip")?.extract::<String>()?
-        } else {
-            String::new()
-        };
-        if !name.is_empty()
-            && eligible(py, &code.extract::<String>()?, exchange, kind)?
-            && !row.call_method1("get", ("delisting", false))?.is_truthy()?
-        {
-            names.append((&code, name, now))?;
-            kinds.append((code, kind))?;
+    if let Ok(page) = frame.downcast::<crate::opend_static::Names>() {
+        for (code, name, active) in &page.borrow().rows {
+            let name =
+                name.trim_matches(|c: char| c.is_whitespace() || (28..=31).contains(&(c as u32)));
+            if *active && !name.is_empty() && eligible(py, code, exchange, kind)? {
+                names.append((code, name, now))?;
+                kinds.append((code, kind))?;
+            }
+        }
+    } else {
+        for row in frame.call_method1("to_dict", ("records",))?.try_iter()? {
+            let row = row?;
+            let code = row.call_method1("get", ("code", ""))?.str()?;
+            let name = row.call_method1("get", ("name",))?;
+            let name = if name.is_truthy()? {
+                name.str()?.call_method0("strip")?.extract::<String>()?
+            } else {
+                String::new()
+            };
+            if !name.is_empty()
+                && eligible(py, &code.extract::<String>()?, exchange, kind)?
+                && !row.call_method1("get", ("delisting", false))?.is_truthy()?
+            {
+                names.append((&code, name, now))?;
+                kinds.append((code, kind))?;
+            }
         }
     }
     if names.is_empty() {
@@ -359,17 +370,14 @@ pub fn directory_refresh(
         let opts = PyDict::new(py);
         opts.set_item("market", &exchange)?;
         opts.set_item("stock_type", stock_type)?;
-        let response =
-            bridge
-                .call_method0("ensure")?
-                .call_method("get_stock_basicinfo", (), Some(&opts))?;
+        let (status, frame) = crate::opend_static::query(&bridge.call_method0("ensure")?, &opts)?;
         bridge.setattr("last_activity", time.call_method0("monotonic")?)?;
-        if response.get_item(0)?.ne(ok)? {
+        if status.ne(ok)? {
             return Err(pyo3::exceptions::PyRuntimeError::new_err(
                 "证券目录请求失败",
             ));
         }
-        response.get_item(1)
+        Ok(frame)
     })?;
     directory_replace(
         py,

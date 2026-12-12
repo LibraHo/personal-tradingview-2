@@ -120,6 +120,8 @@ pub struct Basic {
     pub kind: Option<i32>,
     #[prost(string, required, tag = "5")]
     pub name: String,
+    #[prost(bool, optional, tag = "7")]
+    pub delisting: Option<bool>,
 }
 #[derive(Clone, PartialEq, Message)]
 pub struct Terms {

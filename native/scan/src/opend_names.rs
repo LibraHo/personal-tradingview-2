@@ -3,7 +3,7 @@ use crate::python_db::{with_connection, with_manager};
 use pyo3::{
     exceptions::PyException,
     prelude::*,
-    types::{PyDict, PyList, PyTuple},
+    types::{PyDict, PyList},
 };
 
 type Obj<'py> = Bound<'py, PyAny>;
@@ -60,29 +60,33 @@ fn refresh(
     let kwargs = PyDict::new(py);
     kwargs.set_item("market", exchange)?;
     kwargs.set_item("code_list", codes)?;
-    let reply =
-        bridge
-            .call_method0("ensure")?
-            .call_method("get_stock_basicinfo", (), Some(&kwargs))?;
-    let (status, frame): (Obj, Obj) =
-        PyTuple::new(py, reply.try_iter()?.collect::<PyResult<Vec<_>>>()?)?.extract()?;
+    let (status, frame) = crate::opend_static::query(&bridge.call_method0("ensure")?, &kwargs)?;
     if status.ne(success)? {
         return Ok(());
     }
     let rows = PyList::empty(py);
     let found = PyDict::new(py);
-    for row in frame.call_method1("to_dict", ("records",))?.try_iter()? {
-        let row = row?;
-        if row.call_method1("get", ("name",))?.is_truthy()? {
-            let code = row.get_item("code")?.str()?;
-            let name = row.call_method1("get", ("name",))?;
-            let name = if name.is_truthy()? {
-                name.str()?
-            } else {
-                pyo3::types::PyString::new(py, "")
-            };
-            rows.append((&code, &name, clock.call_method0("time")?))?;
-            found.set_item(code, name)?;
+    if let Ok(page) = frame.downcast::<crate::opend_static::Names>() {
+        for (code, name, _) in &page.borrow().rows {
+            if !name.is_empty() {
+                rows.append((code, name, clock.call_method0("time")?))?;
+                found.set_item(code, name)?;
+            }
+        }
+    } else {
+        for row in frame.call_method1("to_dict", ("records",))?.try_iter()? {
+            let row = row?;
+            if row.call_method1("get", ("name",))?.is_truthy()? {
+                let code = row.get_item("code")?.str()?;
+                let name = row.call_method1("get", ("name",))?;
+                let name = if name.is_truthy()? {
+                    name.str()?
+                } else {
+                    pyo3::types::PyString::new(py, "")
+                };
+                rows.append((&code, &name, clock.call_method0("time")?))?;
+                found.set_item(code, name)?;
+            }
         }
     }
     with_connection(&bridge.getattr("connect_db")?, |db| {
