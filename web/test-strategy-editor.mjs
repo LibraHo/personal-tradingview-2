@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
-const {catalog,initial,importChart,lineOptions,newIndicatorSource,armState}=await loadTS('strategyEditor');
+const {catalog,initial,importChart,lineOptions,newIndicatorSource,armState,sourceParameters,strategyLifetimes}=await loadTS('strategyEditor');
 
 const draft=initial('US.AAPL','1d','regular');
 assert.equal(draft.period,'60m');
@@ -32,3 +32,23 @@ assert.equal(state('456',true,false,123.5).request,null);
 assert.equal(state('missing').request,null);
 assert.equal(armState('example','456',accounts,{...unlock,acc_id:'999'},true,false,123).request,null);
 assert.deepEqual(state('456').request,{id:'example',acc_id:'456',env:'REAL',confirm:'ARM STRATEGY'});
+
+assert.deepEqual(sourceParameters('BBI','3, 6,12,500').params.periods,[3,6,12,500]);
+for(const raw of ['','3,','3.1','501','1,2,3,4,5,6,7,8,9'])assert.ok(sourceParameters('BBI',raw).error);
+assert.deepEqual(sourceParameters('PYTHON','{"fast":7,"slow":26}').params.inputs,{fast:7,slow:26});
+for(const raw of ['{','null','[]','{"1a":1}','{"v":true}','{"v":1000001}'])assert.ok(sourceParameters('PYTHON',raw).error);
+
+const saved={id:'example',revision:2,enabled:true};
+const running={...saved,id:'running',arm:{expires:125}};
+const timers=(now,rows=[saved,running])=>strategyLifetimes(rows,saved,unlock,now);
+assert.deepEqual(timers(123),{active:['running'],next:123.5,valid:true});
+assert.deepEqual(timers(123.5),{active:['running'],next:125,valid:true});
+assert.deepEqual(timers(125),{active:[],next:null,valid:true});
+for(const rows of [[],[{...saved,revision:3}],[{...saved,enabled:false}],[{...saved,arm:{expires:126}}]]){
+ assert.equal(timers(123,rows).valid,false);
+}
+const consent=state('456',false).consent;
+assert.equal(state('456',consent).confirmed,true);
+assert.equal(state('456',consent,false,123.5).confirmed,false);
+assert.equal(state('123',consent).request,null);
+assert.equal(armState('example','456',accounts,{...unlock,expires:130},consent,false,123).request,null);

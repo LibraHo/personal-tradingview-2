@@ -3,6 +3,7 @@
 //! custom scripts remain in the original host snapshot.
 use crate::scan_panel::{items, string};
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 
 fn restore(d: &Value) -> Value {
     if d["valid"] != true {
@@ -43,6 +44,61 @@ fn navigate(d: &Value) -> Value {
         "clearBoard":action=="tab"&&next=="emotion"})
 }
 
+// Import is a server-side merge. Its workspace can predate local edits to
+// charts and other groups, so only adopt rows owned by the requested feed.
+// Row indices keep labels (including unpaired UTF-16 units) in the host.
+fn imported(d: &Value) -> Value {
+    let prefixes: Vec<_> = items(&d["providers"])
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|name| {
+            if name == "opend" {
+                "moomoo-".to_owned()
+            } else {
+                format!("feed-{name}-")
+            }
+        })
+        .collect();
+    let keyed = |key: &str| {
+        items(&d[key])
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (string(&g["id"]), (i, items(&g["symbols"]))))
+            .collect::<HashMap<_, _>>()
+    };
+    let before = keyed("before");
+    let local = keyed("local");
+    let mut edits = Vec::new();
+    for (remote, row) in items(&d["remote"]).iter().enumerate() {
+        let id = string(&row["id"]);
+        if !prefixes.iter().any(|prefix| {
+            id.strip_prefix(prefix)
+                .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        }) {
+            continue;
+        }
+        let Some(&(index, current)) = local.get(id) else {
+            if !before.contains_key(id) {
+                edits.push(json!({"remote":remote}));
+            }
+            continue;
+        };
+        let old = before.get(id).map_or(&[][..], |(_, codes)| *codes);
+        let original: HashSet<_> = old.iter().map(string).collect();
+        let present: HashSet<_> = current.iter().map(string).collect();
+        let mut seen = HashSet::new();
+        let merged: Vec<_> = items(&row["symbols"])
+            .iter()
+            .map(string)
+            .filter(|s| !original.contains(s) || present.contains(s))
+            .chain(current.iter().map(string).filter(|s| !original.contains(s)))
+            .filter(|s| seen.insert(*s))
+            .collect();
+        edits.push(json!({"index":index,"symbols":merged}));
+    }
+    Value::Array(edits)
+}
+
 fn panel(d: &Value) -> Value {
     let view = string(&d["view"]);
     let market = string(&d["market"]);
@@ -59,18 +115,19 @@ fn panel(d: &Value) -> Value {
     let scope = d["selection"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .unwrap_or("watchlists");
+        .filter(|_| d["origin"].is_null() || d["origin"] == market);
     let board = string(&d["board"]);
     let board_market = if board.starts_with("US.") { "US" } else { "CN" };
     json!({"showReview":view=="review","showApi":view=="api","showScanner":view=="scanner",
         "showRadar":matches!(view,"radar"|"emotion"),"showFlow":view=="flow"&&market=="US",
         "showBoard":market==board_market&&!board.is_empty(),"favorites":favorites,
-        "scanner":scanner,"scannerKey":format!("{market}:{scope}")})
+        "scanner":scanner,"initialScope":scope,"scannerKey":format!("{market}:{}",scope.unwrap_or("watchlists"))})
 }
 
 pub(super) fn view(d: &Value) -> Value {
     match string(&d["op"]) {
         "restore" => restore(d),
+        "import" => imported(d),
         "navigate" => navigate(d),
         "panel" => panel(d),
         "scan" => json!(format!("radar-selection-{}", d["now"])),

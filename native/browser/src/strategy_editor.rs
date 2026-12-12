@@ -121,6 +121,71 @@ fn options(d: &Value) -> Value {
     Value::Array(out)
 }
 
+// Keep partial text in the editor, but only apply valid fields to a draft.
+fn parameters(d: &Value) -> Value {
+    let raw = string(&d["raw"]);
+    if d["name"] == "BBI" {
+        let periods = raw
+            .split(',')
+            .map(|part| {
+                part.trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| (1.0..=500.0).contains(v) && v.fract() == 0.0)
+                    .map(|v| v as u16)
+            })
+            .collect::<Option<Vec<_>>>();
+        return match periods {
+            Some(values) if (1..=8).contains(&values.len()) => json!({"params":{"periods":values}}),
+            _ => json!({"error":"BBI 周期须为 1–8 个 1 到 500 之间的整数"}),
+        };
+    }
+    let Ok(Value::Object(inputs)) = serde_json::from_str(raw) else {
+        return json!({"error":"Python 参数须为 JSON 对象"});
+    };
+    if inputs.len() > 20 {
+        return json!({"error":"Python 参数不得超过 20 项"});
+    }
+    for (key, value) in &inputs {
+        if !(1..=32).contains(&key.len())
+            || !key.as_bytes()[0].is_ascii_alphabetic()
+            || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return json!({"error":"参数名须以字母开头，只能使用字母、数字和下划线，最长 32 位"});
+        }
+        if !value
+            .as_f64()
+            .is_some_and(|number| number.abs() <= 1_000_000.)
+        {
+            return json!({"error":format!("参数 {key} 须为有限数字，绝对值不超过 100 万")});
+        }
+    }
+    json!({"params":{"inputs":inputs}})
+}
+
+// The server is authoritative. Locally expire what was last reported even
+// when the next polling response is delayed or the tab was suspended.
+fn lifetimes(d: &Value) -> Value {
+    let now = d["now"].as_f64().unwrap_or(f64::INFINITY);
+    let future = |v: &Value| v.as_f64().filter(|expiry| *expiry > now);
+    let mut next = future(&d["unlock"]);
+    let mut active = Vec::new();
+    let target = &d["target"];
+    let mut valid = target.is_null();
+    for row in items(&d["rows"]) {
+        if let Some(expiry) = future(&row["expires"]) {
+            active.push(&row["id"]);
+            next = Some(next.map_or(expiry, |v| v.min(expiry)));
+        } else if row["enabled"] == true
+            && row["id"] == target["id"]
+            && row["revision"] == target["revision"]
+        {
+            valid = true;
+        }
+    }
+    json!({"active":active,"next":next,"valid":valid})
+}
+
 fn arm(d: &Value) -> Value {
     let acc = string(&d["acc"]);
     let env = items(&d["accounts"])
@@ -135,13 +200,14 @@ fn arm(d: &Value) -> Value {
             .as_f64()
             .zip(d["now"].as_f64())
             .is_some_and(|(expiry, now)| expiry > now);
-    let ok = !acc.is_empty()
-        && (env == "SIMULATE" || live)
-        && d["confirmed"] == true
-        && d["busy"] == false
-        && d["id"].is_string();
+    let eligible = !acc.is_empty() && (env == "SIMULATE" || live) && !string(&d["id"]).is_empty();
+    let consent = eligible
+        .then(|| json!([d["id"], acc, env, live.then_some(&unlock["expires"])]).to_string());
+    let confirmed =
+        eligible && (d["confirmed"] == true || d["confirmed"].as_str() == consent.as_deref());
+    let ok = confirmed && d["busy"] == false;
     let request = ok.then(|| json!({"id":d["id"],"acc_id":acc,"env":env,"confirm":"ARM STRATEGY"}));
-    json!({"locked":env=="REAL"&&!live,"request":request})
+    json!({"locked":env=="REAL"&&!live,"request":request,"consent":consent,"confirmed":confirmed})
 }
 
 pub(super) fn view(d: &Value) -> Value {
@@ -151,6 +217,8 @@ pub(super) fn view(d: &Value) -> Value {
         "import" => import(d),
         "options" => options(d),
         "arm" => arm(d),
+        "parameters" => parameters(d),
+        "lifetimes" => lifetimes(d),
         "source" => {
             let params = if d["name"] == "PYTHON" {
                 json!({"code":"fast = EMA(C, PARAMS[\"fast\"])\nslow = EMA(C, PARAMS[\"slow\"])\nresult = {\"差值\": fast - slow}","inputs":{"fast":12,"slow":26}})

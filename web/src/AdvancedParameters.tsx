@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {advancedCatalog,advancedParams} from './advancedCatalog';
+import {advancedCatalog,editAdvanced} from './advancedCatalog';
 import {tdxCatalog} from './tdxIndicators';
 import './sixpulse-parameters.css';
 
@@ -10,7 +10,7 @@ export default function AdvancedParameters({name,params,onChange}:{name:string;p
  const item=advancedCatalog[name],current=editableParameters(params);
  const {fields,customized,sixPulse}=advancedForm(name,item.fields,current);
  const source=tdxCatalog[name]?.source;
- const field=(f:typeof fields[number],label=f.label)=><label key={f.key}>{label}<input type="number" aria-label={`${name} ${f.label}`} key={`${f.key}:${String(current[f.key]??f.value)}`} defaultValue={f.current} min={f.min} max={f.max} step={f.step} onBlur={e=>{try{if(!e.target.value)throw Error('请输入有效数值');const next={...current,[f.key]:Number(e.target.value)};advancedParams(name,next);onChange(JSON.stringify(next));setIssue('')}catch(error){setIssue(String(error).replace(/^Error: /,''))}}}/></label>;
+ const field=(f:typeof fields[number],label=f.label)=><label key={f.key}>{label}<input type="number" aria-label={`${name} ${f.label}`} key={`${f.key}:${String(current[f.key]??f.value)}`} defaultValue={f.current} min={f.min} max={f.max} step={f.step} onBlur={e=>{try{onChange(editAdvanced(name,current,f.key,e.target.value));setIssue('')}catch(error){setIssue(String(error).replace(/^Error: /,''))}}}/></label>;
  if(source)return <><p>{item.description}</p><p><a href={source} target="_blank" rel="noreferrer">查看原始指标说明</a></p></>;
  return <>{sixPulse?<div className="sixpulse-parameters">
   <p className="sixpulse-caption">{name==='SIXPULSE'?'六项指标共同观察多空方向；未收线时信号会变化。':'各项计算周期独立设置，默认使用 Mai 参数。'}</p>

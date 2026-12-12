@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
 
-const {recoverWorkspace,mergeDrawingMarkets,transition,radarScope,panelView}=await loadTS('workspaceNavigation');
+const {recoverWorkspace,mergeDrawingMarkets,mergeImportedGroups,transition,radarScope,panelView}=await loadTS('workspaceNavigation');
 const legacy={symbols:['US.AAPL'],name:'legacy\ud800'};
 const restore=(source,market)=>({source,market});
 const initial=recoverWorkspace(legacy,restore);
@@ -36,3 +36,24 @@ assert.deepEqual(scan.scanGroups[0],{...group,id:'US:radar-favorites'});
 assert.deepEqual(scan.favorites,group.symbols);
 assert.equal(panelView('emotion','CN',[],null,'US.BK1').showBoard,false);
 assert.equal(panelView('emotion','US',[],null,'US.BK1').showBoard,true);
+
+const usSelection=radarScope('美股临时',[{symbol:'US.SPY'}],42,'US');
+const switched=panelView('scanner','CN',[],usSelection);
+assert.equal(switched.scannerKey,'CN:watchlists');
+assert.equal(switched.initialScope,null);
+assert.deepEqual(switched.scanGroups,[]);
+assert.equal(panelView('scanner','US',[],usSelection).initialScope,usSelection.id);
+const imported={id:'moomoo-0123456789abcdef',name:'源',symbols:['US.A','US.B']};
+const erased={...imported,id:'moomoo-1111111111111111'};
+const added={...imported,id:'moomoo-abcdabcdabcdabcd'};
+const foreign={...imported,id:'feed-sim-0123456789abcdef'};
+const before=[group,imported,erased];
+const local=[group,{...imported,name:'我的组',symbols:['US.B','US.NEW']}];
+const incoming=[{...group,symbols:[]},{...imported,symbols:['US.C','US.A']},erased,added,foreign];
+const merged=mergeImportedGroups(before,local,incoming,['opend']);
+assert.deepEqual(merged,[group,{...local[1],symbols:['US.C','US.NEW']},added]);
+assert.equal(merged[0],group);
+assert.deepEqual(local[1].symbols,['US.B','US.NEW']);
+assert.deepEqual(mergeImportedGroups([],[],incoming,['sim']),[foreign]);
+assert.deepEqual(mergeImportedGroups([imported],[imported],[{...imported,symbols:[]}],['opend'])[0].symbols,[]);
+console.log('Market-scoped temporary scans and in-flight watchlist import edits passed');

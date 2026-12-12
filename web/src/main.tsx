@@ -1,4 +1,4 @@
-import {recoverWorkspace,mergeDrawingMarkets,transition,radarScope,panelView,type Page} from './workspaceNavigation';
+import {recoverWorkspace,mergeDrawingMarkets,mergeImportedGroups,transition,radarScope,panelView,type Page} from './workspaceNavigation';
 import {readTemplates,templateUpdate,putTemplates,type Templates} from './workspaceTemplates';
 import {drawingEdits,drawingAction,canFinishPattern,copyDrawingRow,pasteDrawingRow,type DrawingClipboard,type DrawingSnapshot} from './drawingEdits';
 import {chartFocus,gridLayout,patchChart,symbolMarket,chartTarget,tradingEntry,type Tile} from './workspaceTiles';
@@ -1057,7 +1057,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   }
   function scanRadar(name:string,items:RadarItem[]){
     setStockNames(names=>({...names,...Object.fromEntries(items.map(item=>[item.symbol,item.name]))}));
-    setScanSelection(radarScope(name,items,Date.now()));
+    setScanSelection(radarScope(name,items,Date.now(),market));
     setWorkspaceView(transition(workspaceView,market,'scan').page);
   }
   const [sync]=useState(createWorkspaceSync);
@@ -1211,18 +1211,33 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     return()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',poll)};
   },[ready,sync]);
   const updateMarket=(fn:(w:MarketWorkspace)=>MarketWorkspace)=>setState(old=>({...old,markets:{...old.markets,[old.activeMarket]:fn(old.markets[old.activeMarket])}}));
-  const importGroups=async()=>{
+  const importGroups=()=>{
+    if(!ready||importingGroups)return;
+    const before=ws.groups;
     setImportingGroups(true);setImportMessage('');
-    try{
-      const r=await fetch('/api/watchlists/import?market='+market,{method:'POST'});
-      const data=await r.json();
-      if(!r.ok)throw Error(data.detail||'读取失败');
-      const restored=restoreWorkspace(data.value);
-      setWorkspaceView(current=>transition(current,market,'import',restored.activeMarket).page);
-      setState(restored);
-      setImportMessage(`已导入：美股 ${data.summary.US.groups} 组 / ${data.summary.US.symbols} 只，A 股 ${data.summary.CN.groups} 组 / ${data.summary.CN.symbols} 只`);
-    }catch(e:any){setImportMessage(String(e.message||e))}
-    finally{setImportingGroups(false)}
+    // A pending PUT must finish before the server merges the imported lists.
+    // Publish the merge before allowing subsequent autosaves to run.
+    saveQueue.current=saveQueue.current.catch(()=>{}).then(async()=>{
+      if(!syncMounted.current)return;
+      try{
+        const r=await fetch('/api/watchlists/import?market='+market,{method:'POST'});
+        const data=await r.json();
+        if(!r.ok)throw Error(data.detail||'读取失败');
+        if(!syncMounted.current)return;
+        const incoming=data.value?.markets?.[market];
+        if(!Array.isArray(incoming?.groups)||!Array.isArray(data.providers))throw Error('自选分组格式无效');
+        const remote=restoreWatchlist(incoming,market,freshMarket(market),periods).groups;
+        sync.retry();
+        flushSync(()=>setState(current=>{
+          const local=current.markets[market];
+          const groups=mergeImportedGroups(before,local.groups,remote,data.providers);
+          return {...current,markets:{...current.markets,[market]:{...local,groups}}};
+        }));
+        setSavedScanGroups(old=>({...old,[market]:JSON.stringify(remote)}));
+        setImportMessage(`已导入：美股 ${data.summary.US.groups} 组 / ${data.summary.US.symbols} 只，A 股 ${data.summary.CN.groups} 组 / ${data.summary.CN.symbols} 只`);
+      }catch(e:any){if(syncMounted.current)setImportMessage(String(e.message||e))}
+      finally{if(syncMounted.current)setImportingGroups(false)}
+    });
   };
   const switchMarket=(next:Market)=>{
     const plan=transition(workspaceView,market,'market',next);
@@ -1360,7 +1375,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
           <div className="group-manager-current"><span>{selectedGroup.name}</span>{selectedGroup.id!=='featured'&&<div><button onClick={()=>{setEditingGroup(selectedGroup.id);setGroupDraft(selectedGroup.name)}}>重命名</button><button onClick={()=>deleteGroup(selectedGroup.id)}>删除</button></div>}</div>
           {editingGroup===selectedGroup.id&&<input className="group-edit" aria-label="分组名称" value={groupDraft} autoFocus onChange={e=>setGroupDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')renameGroup();if(e.key==='Escape')setEditingGroup('')}} onBlur={renameGroup}/>}
           <div className="add-group"><input aria-label="新分组名称" value={newGroupName} onChange={e=>setNewGroupName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addGroup()} placeholder="新建分组"/><button title="创建分组" onClick={addGroup}><Plus size={15}/></button></div>
-          <button className="moomoo-import" onClick={importGroups} disabled={importingGroups||status.capabilities?.watchlists===false} title={status.capabilities?.watchlists===false?'当前数据源未提供自选分组':undefined}>{importingGroups?'正在同步…':'从 '+(status.routes?.[market]?.watchlists||'行情源')+' 同步分组'}</button>
+          <button className="moomoo-import" onClick={importGroups} disabled={!ready||importingGroups||status.capabilities?.watchlists===false} title={status.capabilities?.watchlists===false?'当前数据源未提供自选分组':undefined}>{importingGroups?'正在同步…':'从 '+(status.routes?.[market]?.watchlists||'行情源')+' 同步分组'}</button>
           {importMessage&&<div className="quote-notice" title={importMessage}>{importMessage}</div>}
           {groupError&&<div className="side-error">{groupError}</div>}
         </div>}
@@ -1381,7 +1396,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       {showApi&&<ApiManagement/>}
       {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,undefined,target,true)}/></Suspense>}
       {showRadar&&<MarketRadar key={market} market={market} view={workspaceView==='emotion'?'emotion':'radar'} emotionBoard={panel.showBoard?emotionBoard:null} onShowEmotion={openBoard} favorites={panel.favorites} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
-      {showScanner&&<ScannerPanel key={panel.scannerKey} market={market} groups={panel.scanGroups} savedGroups={savedScanGroups[market]} initialScope={scanSelection?.id} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>openTab('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
+      {showScanner&&<ScannerPanel key={panel.scannerKey} market={market} groups={panel.scanGroups} savedGroups={savedScanGroups[market]} initialScope={panel.initialScope??undefined} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>openTab('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
       <div className="chart-view" hidden={workspaceView!=='chart'}>
 
 

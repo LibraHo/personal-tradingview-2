@@ -195,6 +195,19 @@ pub(super) fn view(d: &Value) -> Value {
     let period = string(&d["period"]);
     match string(&d["op"]) {
         "reply" => reply(d),
+        // One schedule per URL. A denied tick stream must not throttle a
+        // different feed, or retry every second alongside a healthy VWAP.
+        "schedule" => {
+            let minimum = d["interval"].as_u64().unwrap_or(30_000);
+            let retry = d["retry"].as_u64().unwrap_or(0).min(i32::MAX as u64);
+            let wait = match d["status"].as_u64().unwrap_or(0) {
+                401 | 403 | 429 => retry.max(30_000),
+                503 => retry.max(5_000),
+                _ if d["ok"] != true => 5_000,
+                _ => 0,
+            };
+            json!({"delay":wait.max(minimum),"hold":wait,"timeout":30_000})
+        }
         "readout" => readout(d, flow, us, period),
         "groups" => groups(period, &d["dates"]),
         "catalog" => json!({"CAPITAL_FLOW":FLOW,"CLASSIFIED_VWAP":VWAP}),

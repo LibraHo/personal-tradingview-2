@@ -33,3 +33,38 @@ assert.deepEqual(toggleVote({enabled:['MACD','RSI'],enter:1,leave:2},'LWR').valu
 assert.deepEqual(toggleVote({enabled:['MACD','RSI'],enter:2,leave:2},'RSI').value,
  {enabled:['MACD'],enterReds:1,exitGreens:1});
 assert.match(toggleVote({enabled:['MACD'],enter:1,leave:1},'MACD').error,/保留/);
+
+const {advancedCatalog,advancedDefaults,advancedParams,editAdvanced}=await loadTS('advancedCatalog');
+const {signalSettings}=await loadTS('sixpulseSignals');
+assert.deepEqual(advancedDefaults.KDJ_CANDLE,{period:9,smoothK:3,smoothD:3});
+assert.deepEqual(advancedDefaults.KDJ,{...advancedDefaults.KDJ_CANDLE,adhesionSpread:6,adhesionBars:3});
+assert.deepEqual(advancedParams('MSIGM8',{bufferRate:0}),{fast:12,slow:26,signal:9,validBars:8,bufferRate:0});
+assert.equal(advancedParams('CUSTOM',{}),null);
+assert.equal(advancedParams('SAR',{increment:0.0001}).increment,0.0001);
+assert.throws(()=>editAdvanced('SAR',{maximum:0.05},'increment','0.051'),/不得大于最大加速/);
+assert.throws(()=>editAdvanced('MSIGM8',{},'bufferRate',''),/请输入有效数值/);
+const stored={enabled:['KDJ','MTM'],confirm:'live',extra:{legacy:true},showLevels:false};
+assert.deepEqual(JSON.parse(editAdvanced('SIXPULSE_SIGNAL',stored,'mtmFast','8')),{...stored,mtmFast:8});
+assert.deepEqual(signalSettings(stored),{enabled:['KDJ','MTM'],enter:2,leave:2,confirm:'live'});
+for(const [name,params,issue] of [
+ ['EXPMA',{fast:50},/慢线周期/],['PPO',{slow:12},/慢线周期/],['SAR',{start:.3},/不得大于/],
+ ['SIXPULSE',{rsiSlow:5},/RSI、MTM/],['SIXPULSE_SIGNAL',{mtmFast:13},/RSI、MTM/],
+ ['SIXPULSE_SIGNAL',{enabled:['RSI','RSI']},/不重复/],['SIXPULSE_SIGNAL',{enabled:['RSI'],enterReds:2},/1–1/],
+ ['SIXPULSE_SIGNAL',{enterReds:3,exitGreens:3},/避免同根冲突/],['SIXPULSE_SIGNAL',{confirm:'bar'},/确认方式/],
+ ['KDJ',{adhesionSpread:null},/粘合最大间距/],['MSIGM8',{bufferRate:undefined},/非负数/]
+])assert.throws(()=>advancedParams(name,params),issue);
+
+if(process.env.NAS_MARKET_V1_REFERENCE){
+ const {loadFrozenTS}=await import('./test-load-ts.mjs');
+ const v1=await loadFrozenTS(process.env.NAS_MARKET_V1_REFERENCE,'advancedCatalog');
+ assert.deepEqual(advancedDefaults,v1.advancedDefaults);
+ const output=fn=>{try{return fn()}catch(e){return e.message}};
+ for(const [name,{fields}] of Object.entries(advancedCatalog)){
+  assert.deepEqual(fields,v1.advancedCatalog[name].fields,name);
+  assert.deepEqual(advancedParams(name,{}),v1.advancedParams(name,{}),name);
+  for(const {key,max=2000} of fields)for(const value of [0,.0001,1.5,max,max+1,Infinity,NaN,null,undefined,'3',true]){
+   const input={[key]:value};
+   assert.deepEqual(output(()=>advancedParams(name,input)),output(()=>v1.advancedParams(name,input)),name+' '+key+' '+String(value));
+  }
+ }
+}

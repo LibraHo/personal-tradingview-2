@@ -14,6 +14,9 @@ export const capitalLines=(name:string)=>[...(catalog[name]??catalog.CLASSIFIED_
 export const capitalDefaults=(name:string,symbol='SH.600519')=>capital<Record<string,any>>('defaults',{name,symbol});
 export const validThresholds=(params:object)=>capital<boolean>('thresholds',{params});
 export const capitalPoll=(symbol:string,period:string,names:string[])=>capital<number>('poll',{symbol,period,names});
+export function capitalSchedule(interval:number,status:number,ok:boolean,retry=0){
+ return capital<{delay:number;hold:number;timeout:number}>('schedule',{interval,status,ok,retry});
+}
 function checked<T extends object>(op:string,data:object){
  const result=capital<T|{error:string}>(op,data);
  if('error' in result)throw Error(result.error);

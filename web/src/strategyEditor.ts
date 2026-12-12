@@ -25,7 +25,19 @@ export function importChart(indicators:Indicator[]){
 export function lineOptions(sources:Source[],series?:string[]){
  return edit<{value:string;label:string}[]>('options',{sources:sources.map(({id,name,title,params})=>({id,name,title,code:params.code})),series});
 }
-export function armState(id:string|undefined,acc:string,accounts:Account[],unlock:Unlock|undefined,confirmed:boolean,busy:boolean,now=Date.now()/1000){
- return edit<{locked:boolean;request:Arm|null}>('arm',{id,acc,accounts:accounts.map(({acc_id,trd_env})=>({acc_id,trd_env})),
+export function armState(id:string|undefined,acc:string,accounts:Account[],unlock:Unlock|undefined,confirmed:boolean|string,busy:boolean,now=Date.now()/1000){
+ return edit<{locked:boolean;request:Arm|null;consent:string|null;confirmed:boolean}>('arm',{id,acc,accounts:accounts.map(({acc_id,trd_env})=>({acc_id,trd_env})),
   unlock:unlock&&{acc_id:unlock.acc_id,expires:unlock.expires},confirmed,busy,now});
+}
+
+export function sourceParameters(name:string,raw:string){
+ return edit<{params:Record<string,any>;error?:never}|{params?:never;error:string}>('parameters',{name,raw});
+}
+type StrategyVersion={id:string;revision:number};
+type SavedStrategy=StrategyVersion&{enabled:boolean;arm?:{expires:number}|null};
+export function strategyLifetimes(items:SavedStrategy[],target:StrategyVersion|null,unlock?:Unlock,now=Date.now()/1000){
+ const rows=items.map(({id,revision,enabled,arm})=>({id,revision,enabled,expires:arm?.expires}));
+ return edit<{next:number|null;active:string[];valid:boolean}>('lifetimes',{
+  rows,target:target&&{id:target.id,revision:target.revision},unlock:unlock?.expires,now,
+ });
 }

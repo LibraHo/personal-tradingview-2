@@ -364,9 +364,13 @@ pub extern "C" fn rankings_reply(ticket: u32, success: bool) -> bool {
             return false;
         }
         if success {
-            let Ok(snapshot) = serde_json::from_slice::<Value>(&s.input) else {
-                return false;
-            };
+            let snapshot = serde_json::from_slice::<Value>(&s.input).unwrap_or_default();
+            let key = if s.phase == 3 { "quotes" } else { "rows" };
+            if !snapshot["data"][key].is_array() {
+                s.error = "板块行情数据格式无效，请刷新重试".into();
+                s.phase = 0;
+                return true;
+            }
             s.page(&snapshot);
             s.order_rows();
         } else {

@@ -48,13 +48,17 @@ export function mountRankings(root:HTMLElement,core:View,market:string,actions:(
     controller?.abort();
     const active=controller=new AbortController();
     actions().onBusy(true);render();
+    let deadline:ReturnType<typeof setTimeout>|undefined;
     try{
       let next=request();
       while(next){
         const [path,args]=next;
+        deadline=setTimeout(()=>active.abort(),30000);
         const res=await fetch('/api/'+path+'?'+new URLSearchParams(args),{signal:active.signal});
         const data=await res.json();
-        if(active.signal.aborted)return;
+        clearTimeout(deadline);
+        if(controller!==active)return;
+        if(active.signal.aborted)throw Error('板块行情读取超时');
         if(!res.ok)throw Error(data.detail||'数据请求失败');
         const stamp=path==='quotes'?Date.now():data.updated&&1000*data.updated;
         put(JSON.stringify({data,updated:stamp?new Date(stamp).toLocaleString():''}));
@@ -62,10 +66,13 @@ export function mountRankings(root:HTMLElement,core:View,market:string,actions:(
         render();next=request();
       }
     }catch(error){
-      if(active.signal.aborted)return;
-      put(error instanceof Error?error.message:String(error));core.rankings_reply(id,false);render();
+      if(controller!==active)return;
+      put(active.signal.aborted?'板块行情读取超时':error instanceof Error?error.message:String(error));
+      core.rankings_reply(id,false);render();
+    }finally{
+      clearTimeout(deadline);
+      if(controller===active){controller=undefined;actions().onBusy(false)}
     }
-    actions().onBusy(false);
   }
   const update=(op:number,index=0)=>{core.rankings_action(op,index);render()};
   query.oninput=()=>{put(query.value);update(0)};
@@ -93,5 +100,5 @@ export function mountRankings(root:HTMLElement,core:View,market:string,actions:(
   };
   return {load:()=>{ticket=core.rankings_begin(market==='CN',-1);void load(ticket)},
     favorites:(symbols:string[])=>{put(JSON.stringify(symbols));update(6)},
-    dispose(){controller?.abort();root.onclick=null;root.onchange=null;kind.onchange=null;sort.onchange=null;query.oninput=null}};
+    dispose(){controller?.abort();controller=undefined;root.onclick=null;root.onchange=null;kind.onchange=null;sort.onchange=null;query.oninput=null}};
 }

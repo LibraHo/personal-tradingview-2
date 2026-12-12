@@ -23,6 +23,152 @@ fn basic(key: &str) -> Value {
         "max":if decimal{100}else{PERIOD_LIMIT},"step":if decimal{0.1}else{1.0}})
 }
 
+// Field order is the V1 form, exported JSON and validation order. The same
+// schema drives both the editor and computations loaded from a workspace.
+fn advanced_schema() -> Value {
+    let integer =
+        |key: &str, label: &str, value: u16| json!({"key":key,"label":label,"value":value});
+    let period = |n| integer("period", "计算周期", n);
+    let signal = |n| integer("signal", "信号周期", n);
+    let factor = |key: &str, label: &str, value: f64, max: u16| json!({"key":key,"label":label,"value":value,"step":0.01,"max":max});
+    let atr = |n| factor("multiplier", "ATR 倍数", n, 100);
+    let pair = |fast, slow| {
+        vec![
+            integer("fast", "快线周期", fast),
+            integer("slow", "慢线周期", slow),
+        ]
+    };
+    let mut ppo = pair(12, 26);
+    ppo.push(signal(9));
+    let mut kdj = vec![
+        period(9),
+        integer("smoothK", "K 平滑周期", 3),
+        integer("smoothD", "D 平滑周期", 3),
+    ];
+    let candle = kdj.clone();
+    kdj.push(json!({"key":"adhesionSpread","label":"粘合最大间距","value":6,"step":0.1,"max":100}));
+    kdj.push(integer("adhesionBars", "粘合连续根数", 3));
+    let boll = [period(20), factor("stddev", "标准差倍数", 2., 100)];
+    let six = [
+        ("fast", "MACD 快线", 8),
+        ("slow", "MACD 慢线", 13),
+        ("signal", "MACD 信号", 5),
+        ("kdjPeriod", "KDJ 窗口", 8),
+        ("smoothK", "K 平滑", 3),
+        ("smoothD", "D 平滑", 3),
+        ("rsiFast", "RSI 快线", 5),
+        ("rsiSlow", "RSI 慢线", 13),
+        ("lwrPeriod", "LWR 窗口", 13),
+        ("lwrSmooth1", "LWR 一次平滑", 3),
+        ("lwrSmooth2", "LWR 二次平滑", 3),
+        ("bbi1", "BBI 周期 1", 3),
+        ("bbi2", "BBI 周期 2", 6),
+        ("bbi3", "BBI 周期 3", 12),
+        ("bbi4", "BBI 周期 4", 24),
+        ("mtmFast", "MTM 快线", 5),
+        ("mtmFastSmooth", "MTM 快线二次平滑", 3),
+        ("mtmSlow", "MTM 慢线", 13),
+        ("mtmSlowSmooth", "MTM 慢线二次平滑", 8),
+    ]
+    .map(|(key, label, n)| integer(key, label, n));
+    json!({
+        "MSIGM8":[integer("fast","MACD 快线",12),integer("slow","MACD 慢线",26),integer("signal","MACD 信号",9),
+            integer("validBars","有效 K 线数",8),{"key":"bufferRate","label":"突破缓冲比例","value":0.0003,"step":0.0001,"min":0,"max":1}],
+        "SIXPULSE":six,"SIXPULSE_SIGNAL":six,"KDJ":kdj,"KDJ_CANDLE":candle,"MFI":[period(14)],
+        "KC":[period(20),integer("atrPeriod","ATR 周期",10),atr(2.)],"SUPERTREND":[period(10),atr(3.)],
+        "SAR":[factor("start","初始加速",0.02,1),factor("increment","加速步长",0.02,1),factor("maximum","最大加速",0.2,1)],
+        "STOCHRSI":[integer("rsiPeriod","RSI 周期",14),integer("period","随机窗口",14),
+            integer("smoothK","K 平滑周期",3),integer("smoothD","D 平滑周期",3)],
+        "HMA":[period(21)],"EXPMA":pair(12,50),"DEMA":[period(20)],"TEMA":[period(20)],
+        "TRIX":[period(15),signal(9)],"PPO":ppo,"AO":pair(5,34),"BIAS":[period(6)],
+        "CHO":pair(3,10),"BBW":boll,"BBP":boll,"AROON":[period(25)]
+    })
+}
+thread_local! {static ADVANCED:Value=advanced_schema();}
+
+fn validate_advanced(d: &Value) -> Value {
+    if d["empty"] == true {
+        return json!({"error":"请输入有效数值"});
+    }
+    let name = string(&d["name"]);
+    ADVANCED.with(|schema| {
+        let mut out = json!({});
+        for field in items(&schema[name]) {
+            let key = string(&field["key"]);
+            let input = d["input"].get(key).unwrap_or(&field["value"]);
+            let value = input.as_f64().unwrap_or(f64::NAN);
+            let max = field["max"].as_u64().unwrap_or(u64::from(PERIOD_LIMIT));
+            let fractional = field["step"].is_number();
+            let zero = field["min"] == 0;
+            // HTML step/min guide editing but do not quantize fractional values.
+            if !value.is_finite()
+                || value < 0.
+                || (!zero && value == 0.)
+                || value > max as f64
+                || (!fractional && value.fract() != 0.)
+            {
+                let label = string(&field["label"]);
+                let kind = if zero {
+                    "非负数"
+                } else if fractional {
+                    "正数"
+                } else {
+                    "整数"
+                };
+                return json!({"error":format!("{label}须为有效{kind}（≤{max}）")});
+            }
+            out[key] = input.clone();
+        }
+        let number = |key: &str| out[key].as_f64().unwrap_or(f64::NAN);
+        if number("fast") >= number("slow") {
+            return json!({"error":"慢线周期须大于快线周期"});
+        }
+        if matches!(name, "SIXPULSE" | "SIXPULSE_SIGNAL")
+            && (number("rsiFast") >= number("rsiSlow") || number("mtmFast") >= number("mtmSlow"))
+        {
+            return json!({"error":"RSI、MTM 慢线周期须大于快线周期"});
+        }
+        if name == "SAR"
+            && (number("start") > number("maximum") || number("increment") > number("maximum"))
+        {
+            return json!({"error":"初始加速和步长不得大于最大加速"});
+        }
+        json!({"values":out})
+    })
+}
+
+fn signal_settings(d: &Value) -> Value {
+    let rows = json!(["MACD", "KDJ", "RSI", "LWR", "BBI", "MTM"]);
+    let enabled = items(d.get("enabled").unwrap_or(&rows));
+    let n = enabled.len() as u64;
+    if n == 0
+        || n > 6
+        || enabled
+            .iter()
+            .enumerate()
+            .any(|(i, key)| !items(&rows).contains(key) || enabled[..i].contains(key))
+    {
+        return json!({"error":"请勾选至少一项不重复的六脉指标"});
+    }
+    let limit = |key: &str, default: u64| {
+        d.get(key)
+            .map_or(default.min(n), |v| v.as_u64().unwrap_or_default())
+    };
+    let enter = limit("enterReds", 5);
+    let leave = limit("exitGreens", 3);
+    if !(1..=n).contains(&enter) || !(1..=n).contains(&leave) {
+        return json!({"error":format!("提示门槛须为 1–{n} 的整数")});
+    }
+    if enter + leave <= n {
+        return json!({"error":"上车红数 + 下车绿数须大于参与指标数，避免同根冲突"});
+    }
+    let confirm = d.get("confirm").map_or("next_bar", string);
+    if !matches!(confirm, "next_bar" | "live") {
+        return json!({"error":"确认方式不正确"});
+    }
+    json!({"enabled":enabled,"enter":enter,"leave":leave,"confirm":confirm})
+}
+
 fn catalog() -> Value {
     let groups = json!([
      {"name":"MACD","keys":["fast","slow","signal"],"labels":["快线","慢线","信号"]},
@@ -54,7 +200,7 @@ fn catalog() -> Value {
     .into_iter()
     .map(|k| (k.to_owned(), basic(k)))
     .collect();
-    json!({"defaults":defaults,"fields":fields,"sixPulseGroups":groups,"lists":["EMA","SMA","BBI"],
+    json!({"advancedFields":ADVANCED.with(Clone::clone),"defaults":defaults,"fields":fields,"sixPulseGroups":groups,"lists":["EMA","SMA","BBI"],
  "presets":[AVERAGES,[5,10,20,60],[12,26]],"lineWidths":[1,2,3,4]})
 }
 
@@ -151,6 +297,8 @@ pub extern "C" fn parameter_event() -> usize {
             "number" => numeric(&d),
             "periods" => periods(&d),
             "advanced" => advanced(&d),
+            "validate_advanced" => validate_advanced(&d),
+            "signal_settings" => signal_settings(&d),
             "toggle" => toggle(&d),
             _ => Value::Null,
         };

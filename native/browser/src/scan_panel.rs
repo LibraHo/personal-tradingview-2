@@ -114,12 +114,12 @@ fn preset(d: &Value) -> Value {
 fn selection(d: &Value) -> Value {
     let mode = string(&d["scope"]);
     let chosen = items(&d["chosen"]);
-    let grouped = matches!(mode, "groups" | "all" | "favorites");
+
     let selected: Vec<_> = items(&d["groups"])
         .iter()
         .filter(|group| match mode {
             "groups" => chosen.contains(&group["id"]),
-            "all" => true,
+            "all" => !string(&group["id"]).starts_with("radar-selection-"),
             "favorites" => string(&group["id"]).ends_with(":radar-favorites"),
             _ => false,
         })
@@ -159,6 +159,9 @@ fn selection(d: &Value) -> Value {
         "symbols" | "members" => items(&target["symbols"]).is_empty(),
         _ => false,
     };
+    // A radar selection resolves to an explicit symbol snapshot, even
+    // when combined with named lists. It has no server group to wait for.
+    let grouped = matches!(string(&target["kind"]), "groups" | "all" | "favorites");
     let ready = if grouped {
         selected.iter().any(|g| !items(&g["symbols"]).is_empty())
     } else {

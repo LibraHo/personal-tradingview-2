@@ -1,12 +1,12 @@
 import {workspaceView} from './workspaceModel';
 
 type Market='US'|'CN';
-type Group={id:string;name:string;symbols:string[]};
+type Group={id:string;name:string;symbols:string[];origin?:Market};
 export type Page='chart'|'radar'|'emotion'|'scanner'|'api'|'review'|'flow';
 type Recovery={activeMarket:Market;US:number;CN:number;remote:Market[]};
 type Transition={page:Page;changeMarket:boolean;clearScan:boolean;clearBoard:boolean};
 type Panel={showReview:boolean;showApi:boolean;showScanner:boolean;showRadar:boolean;showFlow:boolean;
- showBoard:boolean;favorites:number[];scanner:string[];scannerKey:string};
+ showBoard:boolean;favorites:number[];scanner:string[];scannerKey:string;initialScope:string|null};
 
 function navigation<T>(op:string,data:object){
  return workspaceView<T>('navigation',{op,...data});
@@ -40,13 +40,25 @@ export function mergeDrawingMarkets<T extends object>(current:{activeMarket:Mark
 export function transition(current:Page,market:Market,action:'tab'|'market'|'import'|'scan'|'board',next?:Page|Market){
  return navigation<Transition>('navigate',{current,market,action,next});
 }
-export function radarScope(name:string,items:{symbol:string}[],now:number):Group{
- return {id:navigation<string>('scan',{now}),name,symbols:items.map(item=>item.symbol)};
+export function radarScope(name:string,items:{symbol:string}[],now:number,origin?:Market):Group{
+ return {id:navigation<string>('scan',{now}),name,origin,symbols:items.map(item=>item.symbol)};
 }
 export function panelView(view:Page,market:Market,groups:Group[],selection:Group|null,board?:string){
- const panel=navigation<Panel>('panel',{view,market,ids:groups.map(group=>group.id),selection:selection?.id,board});
+ const panel=navigation<Panel>('panel',{view,market,ids:groups.map(group=>group.id),selection:selection?.id,origin:selection?.origin,board});
  const scanGroups=groups.map((group,i)=>({...group,id:panel.scanner[i]}));
- if(selection)scanGroups.push(selection);
+ if(selection&&panel.initialScope)scanGroups.push(selection);
  const favorites=panel.favorites.flatMap(i=>groups[i].symbols);
  return {...panel,scanGroups,favorites};
+}
+
+export function mergeImportedGroups(before:Group[],local:Group[],remote:Group[],providers:string[]){
+ type Edit={index:number;symbols:string[]}|{remote:number};
+ const rows=(groups:Group[])=>groups.map(({id,symbols})=>({id,symbols}));
+ const edits=navigation<Edit[]>('import',{before:rows(before),local:rows(local),remote:rows(remote),providers});
+ const groups=local.slice();
+ for(const edit of edits){
+  if('remote' in edit)groups.push(remote[edit.remote]);
+  else groups[edit.index]={...groups[edit.index],symbols:edit.symbols};
+ }
+ return groups;
 }

@@ -37,6 +37,9 @@ const groups=p.groups([
 ],'US');
 assert.deepEqual(groups[0].symbols,['US.X']);
 const selection=p.selection({groups,scope:'groups',chosen:groups.map(g=>g.id),market:'US'});
+assert.equal(selection.grouped,false);
+assert.equal(p.selection({scope:'all',market:'US',groups:[groups[1]]}).ready,false);
+assert.equal(p.selection({scope:'all',market:'US',groups}).ready,true);
 assert.deepEqual(selection.target,{kind:'symbols',symbols:['US.X','US.Y'],market:'US'});
 assert.equal(p.selection({groups,scope:'groups',chosen:[],market:'US'}).ready,false);
 assert.deepEqual(p.selection({scope:'sectors',explicit:'sh.1，SZ.2  sh.3',market:'CN'}).target,

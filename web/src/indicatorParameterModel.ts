@@ -20,9 +20,9 @@ type Bounds={min:number;max:number;step:number};
 type Field={key:string;label:string;fallback:number}&Bounds;
 type Group={name:string;keys:string[];labels:string[]};
 type ErrorMessage={error:string};
-const catalog=view<{fields:Record<string,Field>;defaults:Record<string,[string,unknown][]>;
+const catalog=view<{advancedFields:Record<string,Advanced[]>;fields:Record<string,Field>;defaults:Record<string,[string,unknown][]>;
  sixPulseGroups:Group[];lists:string[];presets:number[][];lineWidths:number[]}>('catalog');
-export const {fields,sixPulseGroups,lists,presets,lineWidths}=catalog;
+export const {advancedFields,fields,sixPulseGroups,lists,presets,lineWidths}=catalog;
 export const standardDefaults=Object.fromEntries(Object.entries(catalog.defaults).map(([key,pairs])=>[key,Object.fromEntries(pairs)]));
 export function editableParameters(params:string):Record<string,any>{
  try{
@@ -52,4 +52,34 @@ export function advancedForm(name:string,fields:Advanced[],current:Record<string
 type Votes={enabled:string[];enter:number;leave:number};
 export function toggleVote(cfg:Votes,name:string){
  return view<ErrorMessage|{value:{enabled:string[];enterReds:number;exitGreens:number}}>('toggle',{...cfg,name});
+}
+
+// Keep unsupported JS values distinct from absent fields. Only known keys
+// cross the WASM boundary; the original JSON remains the edit source.
+export function advancedValues(name:string,input:Record<string,unknown>,empty=false){
+ const fields=advancedFields[name]??[];
+ const numbers:Record<string,number|null>={};
+ for(const {key} of fields){
+  if(Object.hasOwn(input,key)){
+   const v=input[key];numbers[key]=typeof v==='number'?v:null;
+  }
+ }
+ const result=view<ErrorMessage|{values:Record<string,number>}>('validate_advanced',{name,input:numbers,empty});
+ if('error' in result)throw Error(result.error);
+ // Preserve the catalog's order and the original signed zero for bufferRate.
+ return Object.fromEntries(fields.map(({key})=>[key,numbers[key]??result.values[key]]));
+}
+
+export function signalSettings(input:Record<string,unknown>){
+ const values:Record<string,unknown>={};
+ for(const key of ['enterReds','exitGreens','enabled','confirm']){
+  if(!Object.hasOwn(input,key))continue;
+  const v=input[key];
+  if(key==='enabled')values[key]=Array.isArray(v)?v.map(s=>typeof s==='string'&&/^[A-Z]+$/.test(s)?s:null):null;
+  else if(key==='confirm')values[key]=typeof v==='string'&&/^[a-z_]+$/.test(v)?v:null;
+  else values[key]=typeof v==='number'?v:null;
+ }
+ const result=view<ErrorMessage|(Votes&{confirm:string})>('signal_settings',values);
+ if('error' in result)throw Error(result.error);
+ return result;
 }

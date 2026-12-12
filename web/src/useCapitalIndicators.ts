@@ -1,3 +1,4 @@
+import {subscribeCapital} from './capitalSubscriptions';
 import {useEffect,useMemo,useState} from 'react';
 import type {Indicator} from './indicators';
 import {capitalRequest,capitalPoll,capitalReply,type CapitalReply,type CapitalResult} from './capitalFlow';
@@ -11,32 +12,16 @@ export function useCapitalIndicators(symbol:string,period:string,indicators:Indi
   return rows.map(ind=>({...ind,request:JSON.stringify([symbol,period,ind.name,ind.params])}));
  },[symbol,period,fingerprint]);
  useEffect(()=>{
-  const interval=capitalPoll(symbol,period,specs.map(ind=>ind.name));
-  let stopped=false,timer:ReturnType<typeof setTimeout>;
-  const controller=new AbortController();
-  const read=async(url:string):Promise<CapitalReply>=>{
-   const response=await fetch(url,{signal:controller.signal,cache:'no-store'});
-   return {ok:response.ok,data:await response.json()};
-  };
-  const poll=async()=>{
-   if(!document.hidden){
-    const requests=new Map<string,Promise<CapitalReply>>();
-    await Promise.all(specs.map(async ind=>{
-     let reply:CapitalReply;
-     try{
-      const url=capitalRequest(ind.name,ind.params,symbol,period);
-      if(!requests.has(url))requests.set(url,read(url));
-      reply=await requests.get(url)!;
-     }catch(e){
-      reply={ok:false,failure:e instanceof Error?e.message:String(e)};
-     }
-     if(!stopped)setResults(old=>({...old,[ind.id]:capitalReply(ind.request,old[ind.id],reply)}));
-    }));
+  const dispose=specs.map(ind=>{
+   const accept=(reply:CapitalReply)=>setResults(old=>({...old,[ind.id]:capitalReply(ind.request,old[ind.id],reply)}));
+   try{
+    const url=capitalRequest(ind.name,ind.params,symbol,period);
+    return subscribeCapital(url,capitalPoll(symbol,period,[ind.name]),accept);
+   }catch(error){
+    accept({ok:false,failure:error instanceof Error?error.message:String(error)});
    }
-   if(!stopped)timer=setTimeout(poll,interval);
-  };
-  if(specs.length)void poll();
-  return()=>{stopped=true;clearTimeout(timer);controller.abort()};
+  });
+  return ()=>dispose.forEach(stop=>stop?.());
  },[symbol,period,specs]);
  return useMemo(()=>Object.fromEntries(specs.map(ind=>[
   ind.id,results[ind.id]?.request===ind.request?results[ind.id]:undefined,
