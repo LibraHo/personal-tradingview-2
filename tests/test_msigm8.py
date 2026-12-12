@@ -145,3 +145,30 @@ class MSIGM8NativeParity(unittest.TestCase):
                             self.assertEqual(engine.call_count, 2)
                         self.assertEqual(json.dumps(got),json.dumps(old.calculate_msigm8(bars,params)))
                         self.assertEqual(json.dumps(signals),json.dumps(old.signals_from_histogram(bars,hist,valid,buffer)))
+
+    def test_scalar_histogram_contract(self):
+        from collections import UserDict
+        from decimal import Decimal
+        from fractions import Fraction
+        import importlib
+        from unittest.mock import patch
+        from app import msigm8
+        from test_order_preview_parity import legacy
+        old=importlib.import_module(legacy().__package__+'.msigm8')
+        def take(fn,*args):
+            try:return repr(fn(*args))
+            except Exception as e:return type(e).__name__,str(e)
+        with patch.object(msigm8,'native_msigm8',None):
+            for hist in ([2**95,2**95+3,2**95-8,2**95+4]*4,
+                         [Fraction(3,5),Fraction(-4,7),Fraction(3,5),Fraction(4,11)]*4,
+                         [Decimal('1.3'),Decimal('1.4'),Decimal('1.1')]*5,
+                         [float('nan'),float('inf'),-0.,7.,0.,1.]*3,[True,False,1,4]*3):
+                rows=[dict(high=x+1,low=x-1,close=x) for x in hist]
+                for size in (1,3,7,len(rows)):
+                    data=rows[:size]
+                    for bars in (data,tuple(data),[UserDict(row) for row in data], data+[{}]):
+                        for valid,rate in ((2,.0003),(0,0),(False,3),(4,None)):
+                            args=bars,hist[:size],valid,rate
+                            self.assertEqual(take(old.signals_from_histogram,*args),take(msigm8.signals_from_histogram,*args))
+                        params=dict(old.DEFAULTS,fast=2,slow=3,signal=2)
+                        self.assertEqual(take(old.calculate_msigm8,bars,params),take(msigm8.calculate_msigm8,bars,params))

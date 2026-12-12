@@ -1,3 +1,5 @@
+mod advanced_lines;
+mod advanced_numeric;
 mod agent_client;
 mod agent_settings;
 mod alpaca;
@@ -51,6 +53,7 @@ mod monitor_edits;
 mod monitor_notice;
 mod monitor_settings;
 mod monitor_views;
+mod msigm8_numeric;
 mod notification_bindings;
 mod notifications;
 mod opend_accounts;
@@ -103,6 +106,7 @@ mod scoped_api;
 mod session_compat;
 mod settings;
 mod sixpulse;
+mod sixpulse_numeric;
 mod strategy;
 mod strategy_config;
 mod strategy_monitor;
@@ -994,10 +998,44 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(job_store::save_job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_progress, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        sixpulse_numeric::sixpulse_settings,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(sixpulse_numeric::sixpulse_smooth, module)?)?;
+    module.add_function(wrap_pyfunction!(sixpulse_numeric::sixpulse_ratio, module)?)?;
+    module.add_function(wrap_pyfunction!(sixpulse_numeric::sixpulse_scalar, module)?)?;
+    module.add_function(wrap_pyfunction!(msigm8_numeric::msigm8_histogram, module)?)?;
+    module.add_function(wrap_pyfunction!(msigm8_numeric::msigm8_series, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        sixpulse_numeric::sixpulse_signal_values,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_boundary, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_lines, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_signals, module)?)?;
     module.add_function(wrap_pyfunction!(extra::msigm8, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        advanced_numeric::advanced_parameters,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        advanced_numeric::advanced_average,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(advanced_numeric::advanced_wma, module)?)?;
+    module.add_function(wrap_pyfunction!(advanced_numeric::advanced_rsi, module)?)?;
+    module.add_function(wrap_pyfunction!(advanced_numeric::advanced_atr, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        advanced_numeric::advanced_kdj_signals,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(advanced_numeric::advanced_nine, module)?)?;
+    module.add_function(wrap_pyfunction!(advanced_numeric::advanced_aroon, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        advanced_lines::advanced_scalar_lines,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(extra::advanced_indicator, module)?)?;
     module.add_function(wrap_pyfunction!(extra_numeric::extra_period, module)?)?;
     module.add_function(wrap_pyfunction!(extra_numeric::extra_average, module)?)?;

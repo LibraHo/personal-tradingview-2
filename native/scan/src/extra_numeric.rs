@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 type Obj<'py> = Bound<'py, PyAny>;
 type List<'py> = Bound<'py, PyList>;
 
-fn map<'py>(
+pub(super) fn map<'py>(
     values: &Obj<'py>,
     mut f: impl FnMut(usize, Obj<'py>) -> PyResult<Obj<'py>>,
 ) -> PyResult<List<'py>> {
@@ -21,7 +21,7 @@ fn map<'py>(
     }
     Ok(out)
 }
-fn column<'py>(rows: &Obj<'py>, key: &str) -> PyResult<List<'py>> {
+pub(super) fn column<'py>(rows: &Obj<'py>, key: &str) -> PyResult<List<'py>> {
     map(rows, |_, v| v.get_item(key))
 }
 

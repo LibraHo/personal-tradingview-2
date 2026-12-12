@@ -81,3 +81,73 @@ class AverageParity(unittest.TestCase):
         bar = dict(high=3.0, low=1.0, close=2.0, volume=2**53)
         bars = [bar, {**bar,'volume':1}, {**bar,'volume':-(2**53)}]
         self.assertEqual(outcome(indicators,bars,'VWAP',{},'never'),outcome(old,bars,'VWAP',{},'never'))
+
+class AdvancedScalarParity(unittest.TestCase):
+    def setUp(self):
+        self.old = importlib.import_module(legacy().__package__ + '.advanced_indicators')
+
+    def compare(self, name, *args):
+        def run(module):
+            try:
+                return repr(getattr(module, name)(*args))
+            except Exception as error:
+                return type(error).__name__, str(error)
+        with self.subTest(name=name, args=repr(args)[:120]):
+            self.assertEqual(run(self.old), run(current))
+
+    def test_validations_and_scalar_types(self):
+        from decimal import Decimal
+        from fractions import Fraction
+        for name, fields in current.DEFAULTS.items():
+            for key in fields:
+                for value in (True, 0, -1, .5, 1., 2000, float('inf'), float('nan'), 10**400, Decimal(2)):
+                    self.compare('parameters', name, {key: value})
+        for name in ('SIXPULSE_SIGNAL', 'SAR', 'EXPMA', 'unknown'):
+            for args in (None, [], {'enabled':[]}, {'increment':1}, {'fast':15,'slow':13}):
+                self.compare('parameters', name, args)
+        with patch.object(current, 'smooth', return_value=None):
+            for values in ([None, 1, -3, 0, None, 7], [2**92, 2**92-7, 0, -1],
+                           [Decimal('1.2'), Decimal('2.4'), None, Decimal('3')],
+                           [Fraction(2,7), Fraction(6,11), Fraction(9,4)],
+                           [float('nan'), float('inf'), -0., 2.], [], [True, False, 3]):
+                for n in (1, 2, 5, 0, -1, 2.5):
+                    for fn in ('ema','rma','wma','rsi'):
+                        self.compare(fn, values, n)
+                    bars=[dict(high=v,low=v,close=v) for v in values]
+                    self.compare('atr', bars, n)
+                ds=list(reversed(values))
+                self.compare('kdj_candle_signals', values, ds)
+                self.compare('kdj_candle_signals', values, ds[:2])
+        for line in ([0,2,3,0,1,-1,2]*4, [3.,2.,1.,4.,None]*5,
+                     [Decimal('1.1'),Decimal('2.2'),Decimal('3.4')]*4,
+                     [2**83,2**83+1,2**83-1]*4, [float('nan'),float('inf'),-0.]*4):
+            rows=[dict(close=v,high=v,low=v) for v in line]
+            for n in (1,2,5,2000):
+                for data in (rows,tuple(rows),rows+[{}]):
+                    for name in ('NINE','AROON'):
+                        self.compare('calculate_advanced', data, name, {'period':n})
+
+    def test_all_scalar_series_against_frozen_formulas(self):
+        from decimal import Decimal
+        from fractions import Fraction
+        from collections import UserDict
+        params = dict(period=3, fast=2, slow=4, rsiPeriod=3, signal=2,
+                      smoothK=2, smoothD=1, atrPeriod=3)
+        names = set(current.DEFAULTS) - {'MSIGM8','SIXPULSE','SIXPULSE_SIGNAL','NINE'}
+        def outcome(module, bars, name):
+            try:
+                return repr(module.calculate_advanced(bars, name, params))
+            except Exception as error:
+                return type(error).__name__, str(error)
+        with patch.object(current, 'native_advanced', None), patch.object(current, 'smooth', return_value=None):
+            for prices in ([0,-3,4,7,0,4,4,1,-6,8], [2**95,-2**95,1,0,5]*3,
+                           [Decimal('1.1'),Decimal('8.9'),Decimal('2.7'),Decimal('1.9')]*3,
+                           [Fraction(31,7),Fraction(11,7),Fraction(0),Fraction(-10,11)]*3,
+                           [float('inf'),float('nan'),-0.,7.2,-4.3,2.]*2,
+                           [True,False,4,3,1,2]*2):
+                rows = [dict(high=x+1, low=x-i%3, open=x, close=x, volume=i%5) for i,x in enumerate(prices)]
+                for name in sorted(names):
+                    for make in (lambda:rows, lambda:tuple(rows), lambda:iter(rows),
+                                 lambda:[UserDict(v) for v in rows], lambda:[*rows,{}]):
+                        with self.subTest(name=name, prices=repr(prices)[:50], container=make):
+                            self.assertEqual(outcome(self.old, make(), name), outcome(current, make(), name))

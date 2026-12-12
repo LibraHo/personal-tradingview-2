@@ -47,7 +47,7 @@ fn line<'py>(
     Ok(out)
 }
 
-fn pair<'py>(
+pub(super) fn pair<'py>(
     left: &Obj<'py>,
     right: &Obj<'py>,
     mut calculate: impl FnMut(Obj<'py>, Obj<'py>) -> PyResult<Obj<'py>>,
