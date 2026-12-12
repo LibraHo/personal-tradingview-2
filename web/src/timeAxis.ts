@@ -1,6 +1,7 @@
 import {chartCalendar} from './chartCalendar';
 import {installChartListeners} from './chartListeners';
 import {installChartSeries} from './chartSeries';
+import {installTimeScaleApi} from './timeScaleApi';
 import {installTimeline} from './chartTimeline';
 import {installPaneLayout} from './paneLayout';
 import {installPriceLabelLayout} from './priceLabelLayout';
@@ -40,6 +41,7 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
  installTickSelection(chart,module,axis);
  installPaneLines(chart,module);
  installMagnet(chart,module);
+ installTimeScaleApi(chart,axis,'_private__timeScale' in chart.timeScale());
  return chart;
 }
 

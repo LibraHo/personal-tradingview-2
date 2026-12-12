@@ -360,6 +360,53 @@ async function checkTimeBounds(charts,series){
  return count;
 }
 
+function checkTimeScaleApi(module){
+ const elements=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
+ const options={width:380,height:150,layout:{attributionLogo:false}};
+ const charts=[createChart(elements[0],options),createMarketChart(elements[1],module,options)];
+ const scales=charts.map(chart=>chart.timeScale()),series=charts.map(c=>c.addSeries(LineSeries));
+ const dev='_private__timeScale' in scales[0],field=dev?'_private__timeScale':'ia';
+ const rangeMethod=dev?'_internal_timeRangeForLogicalRange':'Cc';
+ let checks=0;
+ const normalize=n=>typeof n==='number'&&!Number.isFinite(n)?String(n):n;
+ function observe(fn){try{return ['ok',fn()]}catch(error){return [error.name,error.message]}}
+ function equal(label,fn){
+  const results=scales.map((axis,i)=>JSON.stringify(observe(()=>fn(axis,i)),(_,v)=>normalize(v)));
+  if(results[0]!==results[1])throw Error('time scale API '+label+' '+results.join(' / '));
+  checks++;
+ }
+ try{
+  for(const times of [[],[101],[101,103,107,120],['2024-02-01','2024-02-08','2024-02-29']]){
+   series.forEach(s=>s.setData(times.map((time,i)=>({time,value:i+1}))));
+   for(const from of [-Infinity,-8,-.5,0,.49,.5,1.5,9,Infinity,NaN]){
+    for(const to of [-Infinity,-1.5,-.5,.5,1,2,3.5,8,Infinity,NaN]){
+     equal('logical endpoints '+[from,to],axis=>{
+      const r=axis[field][rangeMethod]({from,to});
+      return [r.from.originalTime,r.to.originalTime];
+     });
+    }
+   }
+   for(const time of [99,101,102,140,'2024-02-09',{year:2024,month:2,day:8}]){
+    for(const nearest of [false,true])equal('nearest',axis=>axis.timeToIndex(time,nearest));
+    equal('coordinate',axis=>axis.timeToCoordinate(time));
+   }
+   for(const n of [-111.5,0,1,2.25,37,700]){
+    equal('coordinates',axis=>[axis.coordinateToTime(n),axis.coordinateToLogical(n),axis.logicalToCoordinate(n)]);
+   }
+   equal('size',axis=>[axis.width(),axis.height()]);
+   equal('bad viewport',axis=>axis.setVisibleLogicalRange({from:1,to:-1}));
+   equal('date range',axis=>axis.setVisibleRange({from:101,to:119}));
+   equal('scroll invalid',axis=>axis.scrollToPosition(Infinity,true));
+   equal('option copy',axis=>{
+    const saved=axis.options(),old=saved.barSpacing;
+    saved.barSpacing=-99;
+    return [old,axis.options().barSpacing];
+   });
+  }
+ }finally{charts.forEach(c=>c.remove());elements.forEach(e=>e.remove())}
+ return checks;
+}
+
 async function checkTimeWindow(module){
  const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
  const options={width:480,height:150,layout:{attributionLogo:false}};
@@ -1282,7 +1329,7 @@ async function checkTimeline(module,geometry){
    }
   }
   charts.forEach((c,i)=>{c[send]=originalSend[i]});
-  return steps.length*2+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkScaleLabels(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPublicPaneApi(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length*2+checkTimeScaleApi(module)+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkScaleLabels(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPublicPaneApi(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

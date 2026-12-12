@@ -10,6 +10,7 @@ type IndexEngine=CursorEngine & Parameters<typeof installTimeCoordinates>[1] & T
  timeline_resize(size:number):number;
  timeline_find(key:number,nearest:boolean):number;
  timeline_at(index:number):number;
+ timeline_boundary(index:number,upper:boolean):number;
 };
 
 export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,axis:IHorzScaleBehavior<Time>,key:(time:T)=>number,dev:boolean){
@@ -39,6 +40,20 @@ export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,axi
  host[fields.find]=(time:T,nearest=false)=>{
   const index=engine.timeline_find(key(time),nearest);
   return index<0?null:index;
+ };
+ const dateRange=dev?'_internal_timeRangeForLogicalRange':'Cc';
+ const indexRange=dev?'_internal_logicalRangeForTimeRange':'kc';
+ host[dateRange]=(range:{from:number;to:number})=>{
+  const from=points[engine.timeline_boundary(range.from,false)],to=points[engine.timeline_boundary(range.to,true)];
+  if(!from||!to)throw Error('Value is null');
+  return {from,to};
+ };
+ host[indexRange]=(range:{from:T;to:T})=>{
+  const from=engine.timeline_find(key(range.from),true);
+  if(from<0)throw Error('Value is null');
+  const to=engine.timeline_find(key(range.to),true);
+  if(to<0)throw Error('Value is null');
+  return {from,to};
  };
  registerTimeline(api,index=>{
   const original=points[index]?.originalTime;
