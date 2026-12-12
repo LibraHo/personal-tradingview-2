@@ -34,6 +34,7 @@ from .entry_urls import https_origin
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
 from nasmarket_scan_native import (
+    quote_feature, quote_search, quote_chip_summary, quote_codes, quote_snapshot_result,
     OpeningSession, ChartStrategy, chart_indicator_bars, chart_indicator_result, chart_formula,
     formula_validation, formula_message as python_validation_error,
 )
@@ -474,87 +475,38 @@ def trading_config(request: Request):
 
 @app.get('/api/depth')
 def depth(symbol: str):
-    symbol = symbol.upper()
-    if not re.fullmatch(r'US\.[A-Z][A-Z0-9.]{0,11}', symbol):
-        raise HTTPException(400, '盘口密集线目前只支持美股')
-    try:
-        return market_data.for_market(symbol,'depth').feature('depth')(symbol)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    except Exception:
-        raise HTTPException(503, '盘口连接异常；旧盘口线已停用')
+    return quote_feature(sys.modules[__name__], 'depth', symbol, ())
 
 
 @app.get('/api/order-flow')
 def order_flow(symbol: str):
-    symbol = symbol.upper()
-    if not re.fullmatch(r'US\.[A-Z][A-Z0-9.]{0,11}', symbol):
-        raise HTTPException(400, '逐笔面板目前只支持美股')
-    try:
-        return {'ticks': market_data.for_market(symbol,'ticks').feature('ticks')(symbol)}
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    except Exception:
-        raise HTTPException(503, '逐笔行情连接异常')
+    return quote_feature(sys.modules[__name__], 'ticks', symbol, ())
 
 
 @app.get('/api/capital-flow')
 def capital_flow(symbol: str, cycle: str = 'intraday'):
-    try:
-        return capital_service.flow(symbol, cycle)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    except Exception:
-        raise HTTPException(503, 'OpenD 资金流读取失败，请检查连接与行情权限')
+    return quote_feature(sys.modules[__name__], 'flow', symbol, (cycle,))
 
 
 @app.get('/api/classified-vwap')
 def classified_vwap(symbol: str, small: float | None = None, medium: float | None = None,
                     large: float | None = None, direction: str = 'all'):
-    try:
-        return capital_service.vwap(symbol, small, medium, large, direction)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    except Exception:
-        raise HTTPException(503, 'OpenD 分类 VWAP 读取失败，请检查逐笔权限与数据存储')
+    return quote_feature(sys.modules[__name__], 'vwap', symbol, (small, medium, large, direction))
 
 
 @app.get('/api/option-profile')
 def option_volume_profile(symbol: str, expiry: str = ''):
-    symbol = symbol.upper()
-    if not re.fullmatch(r'US\.[A-Z][A-Z0-9.]{0,11}', symbol):
-        raise HTTPException(400, '请输入美股或 ETF 代码')
-    if expiry:
-        try:
-            if datetime.strptime(expiry, '%Y-%m-%d').date().isoformat() != expiry:
-                raise ValueError
-        except ValueError:
-            raise HTTPException(400, '到期日格式应为 YYYY-MM-DD')
-    try:
-        return market_data.for_market(symbol,'option_profile').feature('option_profile')(symbol, expiry)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    except Exception:
-        raise HTTPException(503, '期权行情连接异常')
+    return quote_feature(sys.modules[__name__], 'option_profile', symbol, (expiry,))
 
 
 @app.get('/api/symbols/search')
 def search_symbols(q: str = '', market: str = 'CN', limit: int = 12):
-    if market not in ('CN', 'US') or len(q) > 32 or not 1 <= limit <= 20:
-        raise HTTPException(400, '请选择沪深或美股市场，关键词最多 32 字，最多返回 20 项')
-    if not q.strip():
-        return {'results': [], 'stale': False, 'source': 'nas_cache'}
-    try:
-        return market_data.for_market(market, 'search_symbols').feature('search_symbols')(q, limit, market)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc))
+    return quote_search(sys.modules[__name__], q, market, limit)
 
 
 @app.get('/api/symbols/names')
 async def symbol_names(symbols: str, prefer_cache: bool = False):
-    codes = list(dict.fromkeys(s.strip().upper() for s in symbols.split(',') if s.strip()))
-    if not codes or len(codes) > 100 or any(not SYMBOL_RE.fullmatch(code) for code in codes):
-        raise HTTPException(400, '股票代码无效，单次最多一百只')
+    codes = quote_codes(sys.modules[__name__], symbols, True)
     names = {}
     missing = []
     for feed, group in market_data.batches(codes, 'names'):
@@ -572,31 +524,16 @@ async def symbol_names(symbols: str, prefer_cache: bool = False):
 
 @app.get('/api/chips/summary')
 def chip_summary(market: str, offset: int = 0, limit: int = 20):
-    if market not in ('CN', 'US') or offset < 0 or not 1 <= limit <= 100:
-        raise HTTPException(400, '筹码查询需要 US 或 CN，分页数量为 1 至 100')
-    feed = market_data.for_market(market, 'chip_summary')
-    try:
-        read = feed.feature('chip_summary')
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    try:
-        page = read(market, offset, limit)
-        return {**page, 'provider': feed.provider.source_id, 'market': market,
-                'offset': offset, 'limit': limit, 'kind': 'snapshot'}
-    except Exception as exc:
-        raise HTTPException(502, f'{feed.provider.source_id} 筹码查询失败：{exc}') from exc
+    return quote_chip_summary(sys.modules[__name__], market, offset, limit)
 
 
 @app.get('/api/quotes')
 async def quotes(symbols: str):
-    codes = [s.strip().upper() for s in symbols.split(',') if s.strip()]
-    if not codes or len(codes) > 100 or any(not SYMBOL_RE.fullmatch(s) for s in codes):
-        raise HTTPException(400, '请输入 1 至 100 个有效股票代码')
+    app_module = sys.modules[__name__]
+    codes = quote_codes(app_module, symbols, False)
     try:
         data, stale = await asyncio.to_thread(market_data.snapshots, codes)
-        providers = {market_of(code):market_data.for_market(code,'snapshots').provider.source_id for code in codes}
-        return {'quotes':data, 'stale':stale, 'providers':providers,
-                'provider':next(iter(providers.values())) if len(set(providers.values())) == 1 else 'mixed', 'adjustment':'none'}
+        return quote_snapshot_result(app_module, codes, data, stale)
     except Exception as exc:
         raise HTTPException(503, f'报价快照不可用：{exc}')
 
