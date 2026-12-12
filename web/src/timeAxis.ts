@@ -85,7 +85,18 @@ function installTickSelection(chart:IChartApi,module:WebAssembly.Module,axis:IHo
  };
  // Retain the original time objects for localization and plugin callbacks.
  const records:Tick[]=[];
- let selected:Tick[]=[];
+ let selected:Tick[]|undefined;
+ function choose(spacing:number,width:number,check:boolean,withData:Map<number,unknown>,revision:number){
+  if(kernel.tick_registry_cached(id,spacing,width,check,revision))return;
+  if(check){
+   const pointer=kernel.tick_registry_present(id);
+   const present=new Uint8Array(kernel.memory.buffer,pointer,records.length);
+   for(const index of withData.keys())present[index]=1;
+  }
+  const pointer=kernel.tick_registry_build(id,spacing,width,check,revision);
+  selected=undefined;
+  return pointer;
+ }
  scale[fields.ticks]={
   [fields.configure](uniform:boolean){kernel.tick_registry_uniform(id,uniform)},
   [fields.update](points:Point[],first:number){
@@ -100,16 +111,45 @@ function installTickSelection(chart:IChartApi,module:WebAssembly.Module,axis:IHo
    kernel.tick_registry_update(id,first);
   },
   [fields.build](spacing:number,width:number,check:boolean,withData:Map<number,unknown>,revision:number){
-   if(kernel.tick_registry_cached(id,spacing,width,check,revision))return selected;
-   if(check){
-    const pointer=kernel.tick_registry_present(id);
-    const present=new Uint8Array(kernel.memory.buffer,pointer,records.length);
-    for(const index of withData.keys())present[index]=1;
-   }
-   const pointer=kernel.tick_registry_build(id,spacing,width,check,revision);
-   selected=Array.from(new Uint32Array(kernel.memory.buffer,pointer,kernel.tick_registry_count(id)),i=>records[i]);
-   return selected;
+   const ptr=choose(spacing,width,check,withData,revision);
+   if(selected)return selected;
+   const pointer=ptr??kernel.tick_registry_build(id,spacing,width,check,revision);
+   return selected=Array.from(new Uint32Array(kernel.memory.buffer,pointer,kernel.tick_registry_count(id)),i=>records[i]);
   }
+ };
+ const f=dev?{
+  marks:'_internal_marks',cache:'_private__timeMarksCache',empty:'_internal_isEmpty',spacing:'_private__barSpacing',
+  model:'_private__model',options:'_internal_options',range:'_internal_visibleStrictRange',present:'_private__indicesWithData',
+  revision:'_private__indicesWithDataUpdateId',width:'_private__width',base:'_internal_baseIndex',offset:'_private__rightOffset',
+  left:'_internal_left',right:'_internal_right',output:'_private__labels',
+ }:{
+  marks:'zl',cache:'sc',empty:'Zi',spacing:'oc',model:'sn',options:'N',range:'Ee',present:'ec',revision:'rc',
+  width:'k_',base:'Dc',offset:'lc',left:'Na',right:'bi',output:'hc',
+ };
+ const time=scale as Record<string,any>;
+ time[f.marks]=()=>{
+  if(time[f.empty]())return null;
+  if(time[f.cache]!==null)return time[f.cache];
+  const options=time[f.options](),spacing=time[f.spacing];
+  const {layout,handleScroll:scroll,handleScale:zoom}=time[f.model][f.options]();
+  const locked=!(scroll.horzTouchDrag||scroll.mouseWheel||scroll.pressedMouseMove||scroll.vertTouchDrag||
+   zoom.axisDoubleClickReset.time||zoom.axisPressedMouseMove.time||zoom.mouseWheel||zoom.pinch);
+  const width=kernel.tick_label_width(layout.fontSize,options.tickMarkMaxCharacterLength||8);
+  const range=time[f.range]();
+  if(range===null)return null;
+  choose(spacing,width,options.ignoreWhitespaceIndices,time[f.present],time[f.revision]);
+  const ptr=kernel.tick_visible(id,time[f.width],spacing,time[f.base]()+time[f.offset],range[f.left](),range[f.right](),
+   width,options.fixLeftEdge,options.fixRightEdge,locked);
+  // A formatter can change the active timeline or trigger a nested render.
+  const buffer=new Float64Array(kernel.memory.buffer,ptr,kernel.tick_visible_count(id)*3);
+  const visible=Array.from({length:buffer.length/3},(_,i)=>({
+   tick:records[buffer[i*3]],coord:buffer[i*3+1],needAlignCoordinate:!!buffer[i*3+2]
+  }));
+  const output=visible.map(({tick,coord,needAlignCoordinate})=>({
+   coord,needAlignCoordinate,label:time[fields.format](tick),weight:tick.weight
+  }));
+  time[f.output]=output;
+  return time[f.cache]=output;
  };
  const remove=chart.remove.bind(chart);
  chart.remove=()=>{

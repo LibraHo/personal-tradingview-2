@@ -19,8 +19,7 @@ export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,axi
   {scale:'ia',update:'Pt',find:'Mc'};
  // These are the time-scale hooks of the pinned Lightweight Charts 5.2.1 host.
  const host=(api as unknown as Record<string,Record<string,Function>>)[fields.scale];
- const update=host?.[fields.update];
- if(typeof update!=='function'||typeof host[fields.find]!=='function')throw Error('Unsupported chart timeline host');
+ if(typeof host?.[fields.find]!=='function')throw Error('Unsupported chart timeline host');
  const engine=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as IndexEngine;
  installTimeCoordinates(host,engine,dev);
  installCrosshairPosition(chart,engine,dev);
@@ -35,7 +34,11 @@ export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,axi
   const start=Number.isInteger(changed)&&changed>=0&&changed<=points.length&&changed<=next.length?changed:0;
   fill(next,start);
   points=next;
-  update.call(host,next,changed);
+  const scale=host as Record<string,any>;
+  scale[dev?'_private__visibleRangeInvalidated':'Xu']=true;
+  scale[dev?'_private__points':'Yu']=next;
+  scale[dev?'_private__tickMarks':'Ku'][dev?'_internal_setTimeScalePoints':'Au'](next,start);
+  scale[dev?'_private__correctOffset':'Rc']();
  };
  host[fields.find]=(time:T,nearest=false)=>{
   const index=engine.timeline_find(key(time),nearest);

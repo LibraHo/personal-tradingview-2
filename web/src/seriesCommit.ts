@@ -4,6 +4,7 @@ type Host=Record<string,any>;
 export type CommitKernel={
  memory:WebAssembly.Memory;
  series_offset_shift(base:number,next:number,oldFirst:number,newFirst:number,visible:boolean,replaced:boolean,followSpace:boolean,followNew:boolean):number;
+ series_union_nearest(index:number,count:number):number;
  series_union_begin():void;series_union_source(id:number):void;series_union_extra(index:number):void;
  series_union_count():number;series_union_data():number;
 };
@@ -38,6 +39,12 @@ export function installSeriesCommit(chart:Host,kernel:CommitKernel,dev:boolean,a
    if(shift)scale[f.setOffset](scale[f.offset]()-shift);
   }
   scale[f.setBase](next);
+ };
+ const indexAt=dev?'_internal_coordinateToIndex':'Vc',fraction=dev?'_private__coordinateToFloatIndex':'Bc';
+ scale[indexAt]=(x:number,skipGaps:boolean)=>{
+  const index=Math.ceil(scale[fraction](x));
+  if(!skipGaps||!scale[f.options]().ignoreWhitespaceIndices)return index;
+  return kernel.series_union_nearest(index,scale[dev?'_private__points':'Yu'].length);
  };
  scale[f.rebuild]=()=>{
   if(!scale[f.options]().ignoreWhitespaceIndices)return;

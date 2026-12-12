@@ -62,3 +62,53 @@ pub extern "C" fn time_window_resize(
         output.as_ptr()
     })
 }
+
+// Keep the order of operations used by the pointer and public time-scale
+// commands. Spacing must be bounded before the pixel offset is converted.
+#[no_mangle]
+pub extern "C" fn time_window_limit(value: f64, lower: f64, upper: f64) -> f64 {
+    let bounded = if value < lower { lower } else { value };
+    if bounded > upper {
+        upper
+    } else {
+        bounded
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn time_window_zoom(spacing: f64, scale: f64) -> f64 {
+    spacing + scale * (spacing / 10.)
+}
+
+#[no_mangle]
+pub extern "C" fn time_window_reanchor(offset: f64, before: f64, after: f64) -> f64 {
+    offset + (before - after)
+}
+
+#[no_mangle]
+pub extern "C" fn time_pixel_offset(offset: f64, old: f64, new: f64) -> f64 {
+    if old == 0. {
+        offset
+    } else {
+        offset * old / new
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn time_window_fix_left(offset: f64, left: f64) -> f64 {
+    if left < 0. {
+        offset - left - 1.
+    } else {
+        offset
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn time_conflation_factor(spacing: f64, ratio: f64, threshold: f64) -> u32 {
+    let limit = (1. / ratio) * threshold;
+    let mut factor = 1;
+    while factor < 512 && limit / spacing >= (factor * 2) as f64 {
+        factor *= 2;
+    }
+    factor
+}

@@ -101,7 +101,24 @@ try{
  chart.setCrosshairPosition(15,data[1].time,line);
  chart.takeScreenshot(true);
  chart.clearCrosshairPosition();
- chart.removeSeries(volume);chart.removeSeries(line);chart.removeSeries(base);chart.remove();
+ chart.removeSeries(volume);chart.removeSeries(line);
+ const axis=chart.timeScale(),ranges=[];
+ const listen=range=>ranges.push(range);
+ axis.subscribeVisibleLogicalRangeChange(listen);
+ const long=Array.from({length:64},(_,i)=>({...data[i%3],time:data[0].time+i*60}));
+ base.setData(long);
+ axis.applyOptions({timeVisible:true,ignoreWhitespaceIndices:true,fixLeftEdge:true,fixRightEdge:true});
+ axis.setVisibleLogicalRange({from:8,to:36});
+ chart.takeScreenshot();
+ const visible=axis.getVisibleRange();
+ check(visible?.from===long[8].time&&visible?.to===long[36].time,'visible time range '+JSON.stringify(visible));
+ check(ranges.length&&axis.coordinateToTime(axis.timeToCoordinate(long[12].time))===long[12].time,'time projection');
+ axis.unsubscribeVisibleLogicalRangeChange(listen);
+ axis.applyOptions({rightOffsetPixels:0,barSpacing:14,uniformDistribution:true});
+ axis.resetTimeScale();
+ chart.takeScreenshot();
+ check(axis.getVisibleLogicalRange().to===63,'fixed right after reset');
+ chart.removeSeries(base);chart.remove();
  document.body.dataset.result='1';
 }catch(error){document.body.dataset.error=error.stack||String(error)}
 })();

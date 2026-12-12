@@ -1,6 +1,7 @@
 // Map the timeline's indices onto the pane without reading a rounded visible range.
 import {installTimeWindow,type WindowEngine} from './timeWindow';
-type AxisKernel=WindowEngine & {
+import {installTimeScaleModel,type TimeModelKernel} from './timeScaleModel';
+type AxisKernel=WindowEngine & TimeModelKernel & {
  memory:WebAssembly.Memory;
  bar_x(width:number,spacing:number,right:number,index:number):number;
  float_index_at_x(width:number,spacing:number,right:number,x:number):number;
@@ -32,6 +33,7 @@ const production:typeof development={
 export function installTimeCoordinates(scale:Record<string,unknown>,engine:AxisKernel,dev:boolean){
  const f=dev?development:production;
  installTimeWindow(scale,engine,dev);
+ installTimeScaleModel(scale,engine,dev);
  const width=()=>Number(scale[f.width]),spacing=()=>Number(scale[f.spacing]);
  const right=()=>(scale[f.base] as ()=>number).call(scale)+Number(scale[f.offset]);
  const count=()=>(scale[f.points] as unknown[]).length;

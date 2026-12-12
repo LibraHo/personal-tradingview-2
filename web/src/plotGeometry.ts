@@ -145,6 +145,10 @@ type Engine=FormatKernel & {
  tick_registry_present(id:number):number;
  tick_registry_build(id:number,spacing:number,width:number,check:boolean,revision:number):number;
  tick_registry_count(id:number):number;
+ tick_label_width(font:number,characters:number):number;
+ tick_visible(id:number,width:number,spacing:number,right:number,first:number,last:number,
+  labelWidth:number,fixLeft:boolean,fixRight:boolean,locked:boolean):number;
+ tick_visible_count(id:number):number;
  time_tick_x(coord:number,ratio:number):number;
  time_tick_width(ratio:number):number;
  time_tick_height(length:number,ratio:number):number;

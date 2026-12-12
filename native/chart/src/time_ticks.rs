@@ -179,6 +179,7 @@ struct Build {
 struct Registry {
     labels: crate::time_label_cache::Labels,
     marks: Candidates,
+    visible: Vec<[f64; 3]>,
     uniform: bool,
     cached: Option<Build>,
 }
@@ -271,6 +272,53 @@ pub extern "C" fn tick_registry_build(
 #[no_mangle]
 pub extern "C" fn tick_registry_count(id: usize) -> usize {
     registry(id, |r| r.marks.selected.len())
+}
+
+#[no_mangle]
+pub extern "C" fn tick_label_width(font: f64, characters: f64) -> f64 {
+    (font + 4.) * 5. / 8. * if characters == 0. { 8. } else { characters }
+}
+
+/// Materialize only the visible subset of the selected timestamps. Return
+/// triples of logical index, CSS x position and edge-alignment flag.
+#[no_mangle]
+pub extern "C" fn tick_visible(
+    id: usize,
+    width: f64,
+    spacing: f64,
+    right: f64,
+    first: f64,
+    last: f64,
+    label_width: f64,
+    fix_left: bool,
+    fix_right: bool,
+    locked: bool,
+) -> *const [f64; 3] {
+    registry(id, |r| {
+        let distance = (label_width / spacing + 0.5).floor();
+        let low = first.max(first - distance);
+        let high = last.max(last - distance);
+        let begin = r.marks.selected.partition_point(|&i| f64::from(i) < low);
+        let end = r.marks.selected.partition_point(|&i| f64::from(i) <= high);
+        let tail = r.marks.weights.len() as f64 - 1. - distance;
+        let align = locked || spacing <= label_width / 2.;
+        r.visible.clear();
+        for &index in &r.marks.selected[begin..end] {
+            let i = f64::from(index);
+            let edge =
+                (i <= distance && (locked || fix_left)) || (i >= tail && (locked || fix_right));
+            r.visible.push([
+                i,
+                crate::viewport::bar_x(width, spacing, right, i),
+                u8::from(align && edge) as f64,
+            ]);
+        }
+        r.visible.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn tick_visible_count(id: usize) -> usize {
+    registry(id, |r| r.visible.len())
 }
 
 #[cfg(test)]

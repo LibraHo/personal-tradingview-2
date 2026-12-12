@@ -608,6 +608,32 @@ pub extern "C" fn series_union_source(id: u32) {
 pub extern "C" fn series_union_extra(index: f64) {
     FULFILLED.with_borrow_mut(|f| f.include(index));
 }
+/// Preserve the left-first tie break and stop at the first out-of-range
+/// probe, including the boundary behavior of a chart containing one bar.
+#[no_mangle]
+pub extern "C" fn series_union_nearest(index: f64, count: usize) -> f64 {
+    if count < 2 || !index.is_finite() {
+        return index;
+    }
+    FULFILLED.with_borrow(|f| {
+        let present = |i: f64| f.seen.contains(&if i == 0. { 0 } else { i.to_bits() });
+        if present(index) {
+            return index;
+        }
+        for step in 1..=count {
+            for candidate in [index - step as f64, index + step as f64] {
+                if present(candidate) {
+                    return candidate;
+                }
+                if candidate < 0. || candidate >= count as f64 {
+                    return index;
+                }
+            }
+        }
+        index
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn series_union_count() -> usize {
     FULFILLED.with_borrow(|f| f.ordered.len())
