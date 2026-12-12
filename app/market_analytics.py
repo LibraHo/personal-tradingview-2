@@ -12,13 +12,12 @@ from .scan_io import drive
 
 from nasmarket_scan_native import (
     analytics_board, analytics_cn, analytics_us, analytics_report, board_snapshot,
-    analytics_task, checked_limit_pool, cohort_ladder, limit_pool,
+    analytics_task, analytics_feeds, analytics_read_pool, cohort_ladder, limit_pool, limit_pool_params,
 )
 
 
 def _fetch_pool_page(endpoint, day, page):
-    params=dict(ut='7eea3edcaed734bea9cbfc24409ed989',dpt='wz.ztzt',Pageindex=page,pagesize=100,
-                sort='fund:asc' if endpoint=='getTopicDTPool' else 'zdp:desc' if endpoint=='getTopicQSPool' else 'fbt:asc',date=day.replace('-',''))
+    params = limit_pool_params(endpoint, day, page)
     url='https://push2ex.eastmoney.com/'+endpoint+'?'+urllib.parse.urlencode(params)
     req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':'https://quote.eastmoney.com/'})
     with urllib.request.urlopen(req,timeout=15) as response: return json.load(response)
@@ -53,20 +52,10 @@ class Analytics:
         self.service = service
         self.state, self.tasks = {}, {}
         self.board_lock = threading.Lock()
-        feed = getattr(getattr(service, 'main', None), 'market_data', None)
-        selected = select_feed(feed, 'CN', 'limit_pool')
-        if selected is not feed or (selected and callable(getattr(selected.provider, 'limit_pool', None))):
-            self.pool_source = selected.provider.source_id
-            # An explicit route must surface missing capabilities and permission errors.
-            self.pool_feed = selected
-        else:
-            self.pool_feed = None
-            self.pool_source = EastmoneyLimits.source_id
-        self.snapshot_feed = select_feed(feed, 'CN', 'snapshots')
+        self.pool_source, self.pool_feed, self.snapshot_feed = analytics_feeds(service, select_feed, EastmoneyLimits)
 
     def read_pool(self, kind, day):
-        method = self.pool_feed.feature('limit_pool') if self.pool_feed else EastmoneyLimits.limit_pool
-        return checked_limit_pool(method(kind, day), day, self.pool_source)
+        return analytics_read_pool(self, kind, day, EastmoneyLimits)
 
     def limit_board(self, day=None):
         return analytics_board(self, sys.modules[__name__], day)

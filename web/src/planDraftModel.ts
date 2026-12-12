@@ -28,3 +28,19 @@ export function createPlanHistory(){
  return (event:string,fields:Record<string,unknown>={})=>
   dispatch<HistoryEffect|null>(core,'history',{event,...fields});
 }
+
+type Operation={token:number;path:string;method:'PUT'|'POST';deadlineMs?:number};
+type Permission={canFill:boolean;canSave:boolean};
+export function createPlanOperations(){
+ const core=browserInstance() as unknown as Engine;
+ return {
+  begin(kind:'fill'|'save',{canFill,canSave}:Permission,planId?:string,revision?:number,currentRevision?:number){
+   return dispatch<Operation|{error:string}|null>(core,'operation',{
+    event:'begin',kind,canSave,canFill,planId,revision,currentRevision,
+   });
+  },
+  current(token:number){return dispatch<boolean>(core,'operation',{event:'current',token})},
+  finish(token:number){return dispatch<boolean>(core,'operation',{event:'finish',token})},
+  cancel(){dispatch(core,'operation',{event:'cancel'})},
+ };
+}

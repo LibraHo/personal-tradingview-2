@@ -91,6 +91,27 @@ pub fn scan_compare_point<'py>(
     x.rich_compare(&y, current)
 }
 
+/// Keep custom numeric classes and integers beyond the exact range of f64
+/// on the scalar path. Non-list sequences are valid scalar operands too.
+#[pyfunction]
+pub fn scan_compare_series<'py>(
+    left: &Bound<'py, PyAny>,
+    right: &Bound<'py, PyAny>,
+    op: &str,
+    vector: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    if !vector.is_none()
+        && left.is_exact_instance_of::<PyList>()
+        && right.is_exact_instance_of::<PyList>()
+    {
+        let states = vector.call1((left, right, op))?;
+        if !states.is_none() {
+            return Ok(states);
+        }
+    }
+    Ok(scan_compare_exact(left, right, op)?.into_any())
+}
+
 #[pyfunction]
 pub fn scan_compare_exact<'py>(
     left: &Bound<'py, PyAny>,

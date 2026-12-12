@@ -211,8 +211,68 @@ fn defense(d: &Value) -> Value {
     json!({"risk":risk,"stop":price})
 }
 
+// Each mounted editor owns an isolated WASM instance. Reserve a request
+// synchronously, before React has committed the disabled state of the form.
+#[derive(Default)]
+struct Operations {
+    serial: u64,
+    active: Option<u64>,
+}
+thread_local! {static OPERATIONS:std::cell::RefCell<Operations>=std::cell::RefCell::default();}
+
+impl Operations {
+    fn event(&mut self, d: &Value) -> Value {
+        let current = self.active.is_some() && self.active == d["token"].as_u64();
+        match string(&d["event"]) {
+            "cancel" => {
+                self.active = None;
+                Value::Null
+            }
+            "current" => json!(current),
+            "finish" => {
+                if current {
+                    self.active = None;
+                }
+                json!(current)
+            }
+            "begin" if self.active.is_none() => {
+                let mut request = match string(&d["kind"]) {
+                    "save" if d["canSave"] == true => {
+                        // Never rebase a dirty draft onto a newer server revision.
+                        if d["revision"] != d["currentRevision"] {
+                            return json!({"error":"此计划已有新版本，请先复制当前草稿，再重新打开计划核对。"});
+                        }
+                        match d["planId"].as_str() {
+                            Some(id) => json!({"path":format!("plans/{id}"),"method":"PUT"}),
+                            None => json!({"path":"plans","method":"POST"}),
+                        }
+                    }
+                    "fill" if d["canFill"] == true => {
+                        json!({"path":"autofill","method":"POST","deadlineMs":225000})
+                    }
+                    _ => return Value::Null,
+                };
+                self.serial += 1;
+                self.active = Some(self.serial);
+                request["token"] = json!(self.serial);
+                request
+            }
+            _ => Value::Null,
+        }
+    }
+}
+
+fn fill_request(d: &Value) -> Value {
+    let draft = &d["draft"];
+    json!({"request_id":d["id"],"symbol":d["canonical"],"period":draft["period"],
+        "side":draft["side"],"size":draft["size"],"stop":d["stop"],"details":d["snapshot"],
+        "last_close":d["lastClose"]})
+}
+
 pub fn dispatch(action: &str, input: &Value) -> Value {
     match action {
+        "operation" => OPERATIONS.with_borrow_mut(|ops| ops.event(input)),
+        "fill_request" => fill_request(input),
         "storage_key" => storage_key(input),
         "cache" => cache(input),
         "clear_cache" => json!(input["stored"] == cache(input)),

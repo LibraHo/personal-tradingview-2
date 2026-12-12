@@ -7,7 +7,7 @@ import time
 
 from nasmarket_scan_native import (
     RuleTimeline as _native_timeline, ScanRules as _native_scan_rules,
-    compare_series as _compare_numeric_series, scan_compare_exact, scan_compare_point,
+    compare_series as _compare_numeric_series, scan_compare_series, scan_compare_point,
     scan_evaluate, scan_graph_history, scan_operand, scan_operand_history,
     scan_rule_history, scan_validate_plan,
 )
@@ -16,7 +16,7 @@ from .sixpulse import DEFAULTS as SIX_DEFAULTS
 from .stock_watch_signals import STRUCTURE_LINES, structure_lines, DIVERGENCE_LINES, divergence_lines
 from .tdx_indicators import SPEC as TDX_SPEC
 
-_native_compare = _compare_numeric_series if os.getenv('NAS_MARKET_RUST_COMPARE') == '1' else None
+_native_compare = _compare_numeric_series if os.getenv('NAS_MARKET_RUST_COMPARE', '1') == '1' else None
 
 _catalog = json.loads(Path(__file__).with_name('scan_catalog.json').read_text())
 PERIODS = set(_catalog['periods'])
@@ -61,11 +61,7 @@ def compare(a, b, op, j):
 
 
 def compare_series(left, right, op):
-    if _native_compare is not None:
-        states = _native_compare(left, right, op)
-        if states is not None:
-            return states
-    return scan_compare_exact(left, right, op)
+    return scan_compare_series(left, right, op, _native_compare)
 
 
 def evaluate(data, plan, period, history_limit=None, *, strict=False, since=None):

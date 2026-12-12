@@ -23,6 +23,7 @@ mod basic_indicators;
 mod broker_access;
 mod broker_archive;
 mod broker_options;
+mod broker_provider;
 mod broker_rpc;
 mod calendar;
 mod capital;
@@ -48,6 +49,7 @@ mod history_read;
 mod history_request;
 mod history_scope;
 mod history_write;
+mod indicator_dispatch;
 mod hour_bars;
 mod indicator_input;
 mod indicator_worker;
@@ -682,6 +684,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_names::opend_cached_names, module)?)?;
     module.add_function(wrap_pyfunction!(opend_names::opend_names, module)?)?;
     module.add_function(wrap_pyfunction!(opend_session::opend_watchlists, module)?)?;
+    broker_provider::register(module)?;
     module.add_class::<broker_rpc::BrokerRpc>()?;
     module.add_function(wrap_pyfunction!(
         strategy_monitor::strategy_monitor,
@@ -756,6 +759,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_scope::scan_watchlists, module)?)?;
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_evaluate, module)?)?;
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_compare_point, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_evaluate::scan_compare_series, module)?)?;
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_compare_exact, module)?)?;
     module.add_function(wrap_pyfunction!(scan_operand::scan_operand, module)?)?;
     module.add_function(wrap_pyfunction!(scan_plan::scan_validate_plan, module)?)?;
@@ -847,6 +851,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(capital::vwap_minutes, module)?)?;
     module.add_function(wrap_pyfunction!(capital::vwap_daily, module)?)?;
     module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
+    module.add_function(wrap_pyfunction!(capital_service::capital_market_zone, module)?)?;
+    module.add_function(wrap_pyfunction!(capital_service::capital_ingest, module)?)?;
     module.add_function(wrap_pyfunction!(capital_service::capital_symbol, module)?)?;
     module.add_function(wrap_pyfunction!(capital_service::capital_quote, module)?)?;
     module.add_function(wrap_pyfunction!(capital_service::capital_vwap, module)?)?;
@@ -1342,6 +1348,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(analytics_task::analytics_task, module)?)?;
     module.add_class::<market_breadth::UsBreadth>()?;
     module.add_function(wrap_pyfunction!(market_breadth::breadth_totals, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_pool::analytics_feeds, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_pool::analytics_read_pool, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_pool::limit_pool_params, module)?)?;
     module.add_function(wrap_pyfunction!(limit_pool::limit_pool, module)?)?;
     module.add_function(wrap_pyfunction!(limit_ladder::limit_ladder, module)?)?;
     module.add_function(wrap_pyfunction!(limit_ladder::cohort_ladder, module)?)?;
@@ -1701,6 +1710,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(plan_boundary::plan_six_boundary, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_boundary, module)?)?;
+    indicator_dispatch::register(module)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_lines, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_signals, module)?)?;
     module.add_function(wrap_pyfunction!(extra::msigm8, module)?)?;

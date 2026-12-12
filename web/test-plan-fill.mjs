@@ -101,3 +101,37 @@ const holding=book('entry',{...manual,mode:'holding',kind:'stock'});
 assert.deepEqual(holding.body.rows,[{code:'US.AAPL',symbol:'US.AAPL',qty:2,kind:'stock'}]);
 assert.equal(holding.body.complete,false);
 console.log('Ledger pagination, broker dates, manual records and grouped revisions passed.');
+
+// The same event turn can dispatch two submits before React disables a form.
+const {createPlanOperations}=await loadTS('planDraftModel');
+const operations=createPlanOperations(),otherEditor=createPlanOperations();
+const ready={canFill:true,canSave:true};
+assert.equal(operations.begin('save',{...ready,canSave:false}),null);
+assert.equal(operations.begin('fill',{...ready,canFill:false}),null);
+const first=operations.begin('save',ready);
+assert.deepEqual([first.path,first.method],['plans','POST']);
+assert.equal(operations.begin('save',ready),null);
+assert.equal(operations.begin('fill',ready),null);
+const concurrent=otherEditor.begin('fill',ready);
+assert.deepEqual([concurrent.path,concurrent.method,concurrent.deadlineMs],['autofill','POST',225000]);
+assert.equal(otherEditor.begin('save',ready),null);
+operations.cancel();
+assert.equal(operations.current(first.token),false);
+assert.equal(otherEditor.current(concurrent.token),true);
+assert.equal(otherEditor.finish(concurrent.token),true);
+assert.equal(otherEditor.finish(concurrent.token),false);
+assert.match(operations.begin('save',ready,'record',2,3).error,/已有新版本/);
+const retry=operations.begin('save',ready,'record',2,2);
+assert.deepEqual([retry.method,retry.path],['PUT','plans/record']);
+assert.equal(operations.finish(first.token),false,'old save cannot release its replacement');
+assert.equal(operations.current(retry.token),true);
+assert.equal(operations.finish(retry.token),true);
+const autofillRequest=edit('fill_request',{id:'abc',canonical:'US.AAPL',draft,stop:9,snapshot:snapped,lastClose:null});
+assert.deepEqual(autofillRequest,{request_id:'abc',symbol:'US.AAPL',period:draft.period,side:draft.side,
+  size:draft.size,stop:9,details:snapped,last_close:null});
+const prior={id:'req',draft,revision:2};
+const stored=edit('cache',prior);
+assert.equal(edit('clear_cache',{...prior,stored}),true);
+assert.equal(edit('clear_cache',{...prior,stored,revision:3}),false);
+assert.equal(edit('clear_cache',{...prior,stored,draft:{...draft,size:'changed'}}),false);
+console.log('Plan submission exclusivity, stale revisions, linked cache and late replies passed.');

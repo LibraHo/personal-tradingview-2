@@ -1,9 +1,81 @@
 //! Eastmoney's page count refers to raw records. Coverage counts unique SH/SZ codes.
+use crate::market_routes::attr;
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
     types::{PyDict, PyInt, PyList, PyString},
 };
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+#[pyfunction]
+pub fn analytics_feeds<'py>(
+    service: &Obj<'py>,
+    select: &Obj<'py>,
+    fallback: &Obj<'py>,
+) -> PyResult<(Obj<'py>, Obj<'py>, Obj<'py>)> {
+    let py = service.py();
+    let feed = attr(service, "main")?
+        .map(|main| attr(&main, "market_data"))
+        .transpose()?
+        .flatten()
+        .unwrap_or_else(|| py.None().into_bound(py));
+    let selected = select.call1((&feed, "CN", "limit_pool"))?;
+    // Only an unconfigured single-feed setup may use the public fallback.
+    // An explicit route must report missing features and permission failures.
+    let routed = !selected.is(&feed)
+        || (selected.is_truthy()?
+            && attr(&selected.getattr("provider")?, "limit_pool")?
+                .is_some_and(|f| f.is_callable()));
+    let (source, pool) = if routed {
+        (
+            selected.getattr("provider")?.getattr("source_id")?,
+            selected,
+        )
+    } else {
+        (fallback.getattr("source_id")?, py.None().into_bound(py))
+    };
+    let snapshots = select.call1((feed, "CN", "snapshots"))?;
+    Ok((source, pool, snapshots))
+}
+
+#[pyfunction]
+pub fn analytics_read_pool<'py>(
+    host: &Obj<'py>,
+    kind: &Obj<'py>,
+    day: &Obj<'py>,
+    fallback: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let feed = host.getattr("pool_feed")?;
+    let method = if feed.is_truthy()? {
+        feed.call_method1("feature", ("limit_pool",))?
+    } else {
+        fallback.getattr("limit_pool")?
+    };
+    let result = method.call1((kind, day))?;
+    crate::limit_feedback::checked_limit_pool(&result, day, &host.getattr("pool_source")?)
+}
+
+#[pyfunction]
+pub fn limit_pool_params<'py>(
+    endpoint: &str,
+    day: &Obj<'py>,
+    page: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let sort = match endpoint {
+        "getTopicDTPool" => "fund:asc",
+        "getTopicQSPool" => "zdp:desc",
+        _ => "fbt:asc",
+    };
+    let params = PyDict::new(day.py());
+    params.set_item("ut", "7eea3edcaed734bea9cbfc24409ed989")?;
+    params.set_item("dpt", "wz.ztzt")?;
+    params.set_item("Pageindex", page)?;
+    params.set_item("pagesize", 100)?;
+    params.set_item("sort", sort)?;
+    params.set_item("date", day.call_method1("replace", ("-", ""))?)?;
+    Ok(params)
+}
 
 fn get<'py>(r: &Bound<'py, PyAny>, k: &str) -> PyResult<Bound<'py, PyAny>> {
     r.call_method1("get", (k,))

@@ -62,6 +62,9 @@ interface Engine {
   advanced_params(): number;
   advanced_opens(count: number): number;
   calculate_advanced(operation: number): number;
+  extra_catalog_ptr(): number;
+  extra_catalog_len(): number;
+  valid_extra_period(value: number): boolean;
   calculate_extra(operation: number, period: number, smoothK: number, smoothD: number): number;
   calculate(operation: number, period: number): void;
 }
@@ -100,6 +103,11 @@ function calculate(values: Series, period: number, operation: number): Series {
 export const ema = (values: Series, period: number) => calculate(values, period, 0);
 export const rma = (values: Series, period: number) => calculate(values, period, 1);
 export const sma = (values: Series, period: number) => calculate(values, period, 2);
+
+export const rollingSum = (values: Series, period: number) => calculate(values, period, 7);
+export const rollingAverage = (values: Series, period: number) => calculate(values, period, 8);
+export const rollingExtreme = (values: number[], period: number, high: boolean) =>
+  calculate(values, period, high ? 9 : 10);
 
 export const rsi = (closes: Series, period: number) => calculate(closes, period, 6);
 

@@ -3,8 +3,9 @@
 //! Python numeric operations for integer precision and overloaded arithmetic.
 use crate::{
     extra_numeric::{column, map},
-    sixpulse::{sixpulse_boundary, sixpulse_lines},
-    sixpulse_numeric::{sixpulse_scalar, sixpulse_smooth},
+    indicator_dispatch::calculate_sixpulse,
+    sixpulse::sixpulse_boundary,
+    sixpulse_numeric::sixpulse_smooth,
 };
 use pyo3::{
     prelude::*,
@@ -78,15 +79,7 @@ pub fn plan_six_boundary<'py>(
     if history.len()? < 2 {
         return Ok(none());
     }
-    let values = match history.downcast::<PyList>() {
-        Ok(rows) => sixpulse_lines(py, rows, &params, compensated)?,
-        Err(_) => None,
-    };
-    let values = if let Some(v) = values {
-        v
-    } else {
-        sixpulse_scalar(&history, &params)?
-    };
+    let values = calculate_sixpulse(&history, &params, compensated)?;
     let prior = |key: &str| tail(&values.as_any().get_item(key)?);
     let builtins = py.import("builtins")?;
     let close = column(&history, "close")?;

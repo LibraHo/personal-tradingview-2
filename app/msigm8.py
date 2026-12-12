@@ -4,9 +4,9 @@ DRAWLINE starts at the preceding pivot candle, once the turn is known.
 BUY/SELL preserve the unfiltered *_TRIGGER outputs in the supplied formula.
 """
 from nasmarket_scan_native import msigm8_histogram, msigm8_series
-from .indicator_math import native_msigm8
+from .indicator_math import native_msigm8, ADVANCED_DEFAULTS
 
-DEFAULTS = dict(fast=12, slow=26, signal=9, validBars=8, bufferRate=.0003)
+DEFAULTS = ADVANCED_DEFAULTS['MSIGM8']
 
 
 def signals_from_histogram(bars, histogram, valid_bars, buffer_rate):

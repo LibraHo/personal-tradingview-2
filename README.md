@@ -1,6 +1,6 @@
 # NAS Market V2
 
-V2 的目标是用 Rust 重写服务端、浏览器业务界面和 K 线引擎，保留 V1 的功能与交互。OpenD 继续独立运行。当前版本沿用 V1 的看盘和交易入口，已接入的 Rust 实现与仍待迁移的模块见设计文档。
+V2 的目标是用 Rust 重写服务端、浏览器业务界面和 K 线引擎，保留 V1 的功能与交互。OpenD 继续独立运行。当前版本沿用 V1 的看盘和交易入口。12 组功能已接入 Rust，239 条 HTTP 方法与路径组合和 2 个 WebSocket 入口已与 V1 清单核对。真实 NAS、OpenD 和账户联机验收仍需授权环境。
 
 主图由 V2 直接创建。自有 [Rust 图表引擎](native/chart/README.md) 通过 WASM 与浏览器的 Canvas 绑定协作。生产包不加载 Lightweight Charts，开发依赖保留其类型和对照样例。页面仍使用 React 和 TypeScript，部分服务仍经 Python 适配。
 

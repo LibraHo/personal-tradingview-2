@@ -24,6 +24,40 @@ class RadarTests(unittest.TestCase):
         with self.db:
             yield self.db
 
+    def test_explicit_pool_route_does_not_fall_back_on_permission_failure(self):
+        from app.market_analytics import Analytics
+        from unittest.mock import Mock
+        denied = SimpleNamespace(provider=SimpleNamespace(source_id='restricted'),
+                                 feature=Mock(side_effect=PermissionError('denied')))
+        snapshots = object()
+        routes = {'snapshots':snapshots, 'limit_pool':denied}
+        router = SimpleNamespace(for_market=lambda market, capability:routes[capability])
+        analytics = Analytics(SimpleNamespace(main=SimpleNamespace(market_data=router)))
+        self.assertIs(analytics.snapshot_feed, snapshots)
+        self.assertIs(analytics.pool_feed, denied)
+        self.assertEqual(analytics.pool_source, 'restricted')
+        with patch('app.market_analytics.pool') as fallback:
+            with self.assertRaisesRegex(PermissionError, 'denied'):
+                analytics.read_pool('up', '2026-12-11')
+            fallback.assert_not_called()
+        denied.feature.assert_called_once_with('limit_pool')
+
+    def test_single_feed_selects_pool_only_when_supported(self):
+        from app.market_analytics import Analytics
+        feed = SimpleNamespace(provider=SimpleNamespace(source_id='direct'))
+        service = SimpleNamespace(main=SimpleNamespace(market_data=feed))
+        analytics = Analytics(service)
+        self.assertIs(analytics.snapshot_feed, feed)
+        self.assertIsNone(analytics.pool_feed)
+        with patch('app.market_analytics.pool', return_value={'rows':[]}) as fallback:
+            self.assertEqual(analytics.read_pool('down', '2026-12-11')['source'], 'eastmoney')
+            fallback.assert_called_once_with('getTopicDTPool', '2026-12-11')
+        feed.provider.limit_pool = lambda kind, day:{'rows':[], 'trade_date':day}
+        feed.feature = lambda capability:getattr(feed.provider, capability)
+        analytics = Analytics(service)
+        self.assertIs(analytics.pool_feed, feed)
+        self.assertEqual(analytics.read_pool('up', '2026-12-11')['source'], 'direct')
+
     def test_limit_board_deduplicates_pools_and_keeps_same_day_snapshot(self):
         from app.market_analytics import Analytics
         from datetime import date, timedelta

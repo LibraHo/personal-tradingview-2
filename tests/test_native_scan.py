@@ -63,6 +63,14 @@ class NativeComparisonTests(unittest.TestCase):
                 expected = [legacy.compare(left, right, operator, i) for i in range(len(left))]
                 self.assertEqual(compare_series(left, right, operator), expected)
 
+    def test_non_list_operands_preserve_scalar_comparisons(self):
+        class PriceList(list):
+            def __getitem__(self, index):
+                return super().__getitem__(index) * 2
+        with patch.object(scan_engine, '_native_compare', side_effect=AssertionError):
+            self.assertEqual(scan_engine.compare_series((1, None, 3), (2, 2, 2), 'gt'), [False, None, True])
+            self.assertEqual(scan_engine.compare_series(PriceList([1, 2]), [2, 3], 'gt'), [False, True])
+
     def test_exact_python_fallback_for_large_integers_and_numeric_subclasses(self):
         class CustomPrice(float):
             pass

@@ -15,7 +15,7 @@ INPUTS = json.loads(Path(__file__).with_name('indicator_inputs.json').read_text(
 FIELD_NAMES = {'volume': '成交量（股）', 'turnover': '成交额', 'chip_winner_95': '逐根历史 WINNER(0.95×收盘价)', 'chip_cost_85': '逐根历史 COST(85)'}
 
 _native_bbi = _native_vwap = _native_sma = _native_bollinger = None
-if (os.getenv('NAS_MARKET_RUST_SMA') == '1'
+if (os.getenv('NAS_MARKET_RUST_SMA', '1') == '1'
         and sys.implementation.name == 'cpython'
         and sys.version_info[:2] in ((3, 11), (3, 12))):
     try:

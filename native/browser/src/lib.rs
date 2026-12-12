@@ -145,6 +145,8 @@ mod guide;
 mod entry;
 mod guide_text;
 mod indicator_controls;
+#[path = "../../indicators/src/parameters.rs"]
+mod indicator_schema;
 mod indicator_parameters;
 mod js_text;
 mod monitor_list;

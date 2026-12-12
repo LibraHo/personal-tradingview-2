@@ -59,7 +59,7 @@ class SixPulseParity(unittest.TestCase):
         from collections import UserDict
         from decimal import Decimal
         from fractions import Fraction
-        from unittest.mock import patch
+        from nasmarket_scan_native import sixpulse_scalar
         from test_order_preview_parity import legacy
         import importlib
         old=importlib.import_module(legacy().__package__+'.sixpulse')
@@ -67,19 +67,21 @@ class SixPulseParity(unittest.TestCase):
             try:return repr(fn(*args))
             except Exception as e:return type(e).__name__,str(e)
         params=dict(old.DEFAULTS, bbi1=2,bbi2=2,bbi3=2,bbi4=2,kdjPeriod=2,lwrPeriod=2)
-        with patch.object(sixpulse,'sixpulse_lines', return_value=None):
-            for line in ([2**63,2**63+1,-2**63,7]*3,[Decimal('2.1'),Decimal('3.4'),Decimal('1.0')]*4,
-                         [Fraction(2,7),Fraction(3,4),Fraction(-4,7)]*4,
-                         [float('nan'),float('inf'),-0.,8.,-3.,0.]*2,[True,False,2,3]*3):
-                rows=[dict(high=x+1,low=x-1,close=x) for x in line]
-                for make in (lambda:rows,lambda:tuple(rows),lambda:iter(rows),lambda:[UserDict(r) for r in rows],lambda:rows+[{}]):
-                    self.assertEqual(capture(old.calculate_sixpulse,make(),params),
-                                     capture(sixpulse.calculate_sixpulse,make(),params))
-                for n in (0,2,4,Fraction(2,3)):
-                    for exp in (False,True):
-                        self.assertEqual(capture(old.smooth,line,n,exp),capture(sixpulse.smooth,line,n,exp))
-                for v in (1,100,Fraction(1,3),None):
-                    self.assertEqual(capture(old.ratio,line,line[1:],v),capture(sixpulse.ratio,line,line[1:],v))
+        for line in ([2**63,2**63+1,-2**63,7]*3,[Decimal('2.1'),Decimal('3.4'),Decimal('1.0')]*4,
+                     [Fraction(2,7),Fraction(3,4),Fraction(-4,7)]*4,
+                     [float('nan'),float('inf'),-0.,8.,-3.,0.]*2,[True,False,2,3]*3):
+            rows=[dict(high=x+1,low=x-1,close=x) for x in line]
+            for make in (lambda:rows,lambda:tuple(rows),lambda:iter(rows),lambda:[UserDict(r) for r in rows],lambda:rows+[{}]):
+                # Exercise both the production dispatcher and the scalar kernel
+                # directly, including single-use iterators.
+                expected = capture(old.calculate_sixpulse, make(), params)
+                self.assertEqual(expected, capture(sixpulse.calculate_sixpulse, make(), params))
+                self.assertEqual(expected, capture(sixpulse_scalar, make(), params))
+            for n in (0,2,4,Fraction(2,3)):
+                for exp in (False,True):
+                    self.assertEqual(capture(old.smooth,line,n,exp),capture(sixpulse.smooth,line,n,exp))
+            for v in (1,100,Fraction(1,3),None):
+                self.assertEqual(capture(old.ratio,line,line[1:],v),capture(sixpulse.ratio,line,line[1:],v))
         for config in ({},{'enabled':[]},{'enabled':['KDJ','KDJ']},{'enterReds':'2'},
                        {'enabled':['MACD','RSI'],'enterReds':1,'exitGreens':1},{'confirm':'live'},
                        {'enabled':['KDJ'],'confirm':'live'}):

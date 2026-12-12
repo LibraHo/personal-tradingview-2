@@ -16,10 +16,36 @@ type Obj<'py> = Bound<'py, PyAny>;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("radar_sectors", PyTuple::new(module.py(), US_SECTORS)?)?;
+    module.add_function(wrap_pyfunction!(radar_select_feed, module)?)?;
+    module.add_function(wrap_pyfunction!(radar_market, module)?)?;
     module.add_function(wrap_pyfunction!(radar_request, module)?)?;
     module.add_function(wrap_pyfunction!(radar_trading_days, module)?)?;
     module.add_function(wrap_pyfunction!(radar_call, module)?)?;
     Ok(())
+}
+
+/// Embedded services may expose a single feed instead of a capability router.
+#[pyfunction]
+fn radar_select_feed<'py>(
+    feed: &Obj<'py>,
+    market: &Obj<'py>,
+    capability: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    match crate::market_routes::attr(feed, "for_market")? {
+        Some(route) => route.call1((market, capability)),
+        None => Ok(feed.clone()),
+    }
+}
+
+#[pyfunction]
+fn radar_market<'py>(market: &Obj<'py>, sdk: &Obj<'py>) -> PyResult<Obj<'py>> {
+    if market.eq("CN")? {
+        sdk.getattr("SH")
+    } else if market.eq("US")? {
+        sdk.getattr("US")
+    } else {
+        Err(PyValueError::new_err("市场须为 CN 或 US"))
+    }
 }
 
 #[pyfunction]

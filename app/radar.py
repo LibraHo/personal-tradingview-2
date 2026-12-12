@@ -5,6 +5,7 @@ from datetime import date
 import time
 
 from nasmarket_scan_native import (
+    radar_select_feed as select_feed, radar_market,
     GridRequest, radar_breadth as distribution_summary, radar_call, radar_request, radar_routed,
     radar_save_labels as save_labels, radar_sectors as US_SECTORS, radar_snapshot, radar_trading_days,
 )
@@ -30,9 +31,7 @@ class Radar:
     @staticmethod
     def market(market):
         from moomoo import Market
-        if market not in ('CN', 'US'):
-            raise ValueError('市场须为 CN 或 US')
-        return Market.SH if market == 'CN' else Market.US
+        return radar_market(market, Market)
 
     def catalog(self, market, kind):
         return radar_request(self, 'catalog', market, kind)
@@ -57,11 +56,6 @@ def bind_opend_radar(bridge, connect_db):
     for feature in ('catalog', 'members', 'heatmap', 'emotion', 'trading_days', 'trading_days_between'):
         setattr(bridge, feature, getattr(radar, feature))
     return radar
-
-
-def select_feed(feed, market, capability):
-    """A single MarketData is also a valid configuration for embedded callers."""
-    return feed.for_market(market, capability) if hasattr(feed, 'for_market') else feed
 
 
 class ProviderRadar:

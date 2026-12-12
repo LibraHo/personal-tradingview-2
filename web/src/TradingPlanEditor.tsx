@@ -1,7 +1,7 @@
 import {candidateGroups,planAvailability,planFields} from './planCandidates';
 import {sessionBars} from './chartFeed';
-import { planDraftModel } from './planDraftModel';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPlanOperations, planDraftModel } from './planDraftModel';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ChartNoAxesCombined, Check, Copy, Newspaper, Pencil, RefreshCw, Save, WandSparkles, Zap } from 'lucide-react';
 import type { Bar, Indicator } from './indicators';
 import type { ReviewMarket } from './reviewClient';
@@ -83,7 +83,12 @@ const amount = (value: number | null) =>
     ? '待定'
     : value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-export default function TradingPlanEditor({
+export default function TradingPlanEditor(props: Props) {
+  // A different ledger record owns a separate draft and request lifecycle.
+  return <PlanEditor key={JSON.stringify([props.market,props.plan?.id])} {...props}/>;
+}
+
+function PlanEditor({
   market,
   symbol,
   period = '1d',
@@ -91,12 +96,15 @@ export default function TradingPlanEditor({
   indicators = noIndicators,
   initialBars = noBars,
   limitUp = false,
-  plan,
+  plan: loadedPlan,
   onSaved,
   onCancel,
   onBusyChange,
   onContextChange,
 }: Props) {
+  // The draft, cache and update request must refer to the same base version.
+  const [plan] = useState(loadedPlan);
+  const [operations] = useState(createPlanOperations);
   const keyFor = (symbol:string,period:PlanPeriod) =>
     planDraftModel<string>('storage_key',{market,id:plan?.id,symbol,period,limitUp});
   const [initial] = useState(() => {
@@ -137,7 +145,7 @@ export default function TradingPlanEditor({
     return ()=>window.clearInterval(timer);
   },[filling,fillStarted]);
   const fillRequest = useRef<AbortController | null>(null);
-  useEffect(()=>()=>fillRequest.current?.abort(),[]);
+  useLayoutEffect(()=>()=>{operations.cancel();fillRequest.current?.abort()},[operations]);
   const [agentText, setAgentText] = useState(''),
     [agentInput, setAgentInput] = useState('');
   const [data, setData] = useState<{
@@ -320,7 +328,9 @@ export default function TradingPlanEditor({
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (busy || fillRequest.current || !quoteState.canSave) return;
+    const request=operations.begin('save',quoteState,plan?.id,plan?.revision,loadedPlan?.revision);
+    if (!request) return;
+    if ('error' in request) {setError(request.error);return}
     setBusy(true);
     setError('');
     try {
@@ -331,7 +341,7 @@ export default function TradingPlanEditor({
       });
       if (prepared.error) throw Error(prepared.error);
       const result = await ledgerRequest<Plan>(
-        market, plan ? 'plans/' + plan.id : 'plans', plan ? 'PUT' : 'POST', prepared.body,
+        market, request.path, request.method, prepared.body,
       );
       try {
         const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
@@ -341,35 +351,39 @@ export default function TradingPlanEditor({
       } catch {
         /* The saved server record is authoritative. */
       }
+      if (!operations.current(request.token)) return;
       setDirty(false);
       onSaved({ kind: 'plan', id: result.id, symbol: result.symbol });
     } catch (cause) {
-      setError((cause as Error).message);
+      if (operations.current(request.token)) setError((cause as Error).message);
     } finally {
-      setBusy(false);
+      if (operations.finish(request.token)) setBusy(false);
     }
   }
   async function fillForm() {
-    if (fillRequest.current || busy || !quoteState.canFill) return;
+    const request=operations.begin('fill',quoteState);
+    if (!request) return;
+    if ('error' in request) {setError(request.error);return}
     const controller = new AbortController();
     fillRequest.current = controller;
     const id = requestId();
-    const deadline = window.setTimeout(()=>controller.abort('timeout'),225000);
+    const deadline = window.setTimeout(()=>controller.abort('timeout'),request.deadlineMs);
     const started = Date.now();
     setFillStarted(started);setElapsed(0);setFillFailure('');
     setFilling(true);setNotice('');setError('');
     try {
-      const result = await ledgerRequest<{source:'local'|'openclaw';fields:FillFields;coverage:Coverage[]}>(market,'autofill','POST',
-        {request_id:id,symbol:canonical,period:draft.period,side:draft.side,size:draft.size,stop,details:snapshotDetails,last_close:quoteState.lastClose},
-        controller.signal);
-      if (controller.signal.aborted) return;
+      const body=planDraftModel('fill_request',{id,canonical,draft,stop,snapshot:snapshotDetails,lastClose:quoteState.lastClose});
+      const result = await ledgerRequest<{source:'local'|'openclaw';fields:FillFields;coverage:Coverage[]}>(
+        market,request.path,request.method,body,controller.signal);
+      if (!operations.current(request.token)) return;
+      controller.signal.throwIfAborted();
       const edit = planDraftModel<{patch?: Partial<Draft>; notice: string}>('fill', {
         draft, result, canonical, keys: Object.keys(result.fields), defaults: emptyPlanLevels,
       });
       if (edit.patch) patch(edit.patch);
       setNotice(edit.notice);
     } catch (cause) {
-      if (!controller.signal.aborted || controller.signal.reason==='timeout') {
+      if (operations.current(request.token)) {
         const failure = planDraftModel<{delivery?: string; message: string}>('fill_failure', {
           id, timeout: controller.signal.reason === 'timeout', reason: (cause as Error).message,
         });
@@ -378,10 +392,10 @@ export default function TradingPlanEditor({
       }
     } finally {
       window.clearTimeout(deadline);
-      if (!controller.signal.aborted || controller.signal.reason==='timeout') {
+      if (operations.finish(request.token)) {
+        fillRequest.current=null;
         setFilling(false);setFillRevision(n=>n+1);
       }
-      fillRequest.current=null;
     }
   }
 

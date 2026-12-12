@@ -112,6 +112,55 @@ pub extern "C" fn reserve_bars(count: usize) -> *mut Bar {
     })
 }
 
+// Use the kernel's operation numbers and actual line order. The editor lists
+// Vortex first and hides OBV's unused period, as in V1.
+fn extra_catalog() -> Vec<u8> {
+    let mut items = Vec::new();
+    for (index, (name, indicator)) in Indicator::ALL.into_iter().enumerate() {
+        let period = indicator.default_period();
+        let mut fields = vec![("period", period)];
+        match indicator {
+            Indicator::Stoch => fields.extend([
+                ("smoothK", Indicator::SMOOTHING),
+                ("smoothD", Indicator::SMOOTHING),
+            ]),
+            Indicator::Obv => fields.clear(),
+            _ => {}
+        }
+        let lines: Vec<_> = extra::calculate(
+            &[],
+            indicator,
+            period,
+            Indicator::SMOOTHING,
+            Indicator::SMOOTHING,
+            SumMode::Browser,
+        )
+        .into_iter()
+        .map(|line| line.0)
+        .collect();
+        items.push((name, index, lines, period, fields));
+    }
+    items.sort_by_key(|item| item.0 != "VORTEX");
+    serde_json::to_vec(&items).expect("static indicator definitions")
+}
+
+thread_local! { static EXTRA_CATALOG: Vec<u8> = extra_catalog(); }
+
+#[no_mangle]
+pub extern "C" fn extra_catalog_ptr() -> *const u8 {
+    EXTRA_CATALOG.with(|data| data.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn extra_catalog_len() -> usize {
+    EXTRA_CATALOG.with(Vec::len)
+}
+
+#[no_mangle]
+pub extern "C" fn valid_extra_period(value: f64) -> bool {
+    value.fract() == 0.0 && (1.0..=2000.0).contains(&value)
+}
+
 #[no_mangle]
 pub extern "C" fn calculate_extra(operation: usize, n: usize, k: usize, d: usize) -> *const f64 {
     let Some(&(_, indicator)) = Indicator::ALL.get(operation) else {

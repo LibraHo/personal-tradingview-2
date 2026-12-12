@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
@@ -73,6 +74,66 @@ class BrokerProviderTests(unittest.TestCase):
             self.assertEqual(config.source_id, 'fixture')
             self.assertEqual(config.capabilities, {'archive'})
             self.assertEqual(config.trading_broker().accounts(), [])
+
+    def test_selection_preserves_defaults_and_lazy_imports(self):
+        with patch.dict(os.environ, {'MARKET_DATA_PROVIDER': ' opend ', 'MARKET_DATA_ROUTES': '  ',
+                                     'BROKER_PROVIDER': ''}), \
+                patch('app.broker_provider._opend_factory', return_value=ArchiveFixture) as opend, \
+                patch('app.broker_provider.import_module') as external:
+            config = broker_config()
+            self.assertEqual(config.source_id, 'opend')
+            self.assertIs(config.trading_directory(self.root), self.root)
+            self.assertIs(config.factory, ArchiveFixture)
+            os.environ['MARKET_DATA_PROVIDER'] = '  '
+            self.assertEqual(broker_config().source_id, 'disabled')
+            os.environ['BROKER_PROVIDER'] = ' disabled '
+            self.assertEqual(broker_config().capabilities, frozenset())
+            for invalid in (' ', 'provider', ':make', 'provider:'):
+                with self.subTest(setting=invalid), self.assertRaisesRegex(ValueError, 'BROKER_PROVIDER'):
+                    os.environ['BROKER_PROVIDER'] = invalid
+                    broker_config()
+            opend.assert_called_once_with()
+            external.assert_not_called()
+
+    def test_external_factory_identity_and_capability_checks(self):
+        module = SimpleNamespace()
+        with patch.dict(os.environ, {'BROKER_PROVIDER': ' fixture:make '}), \
+                patch('app.broker_provider.import_module', return_value=module) as load:
+            name = 'a' + '0-_' * 15 + 'xy'
+            module.make = Mock(source_id=name, capabilities=['archive', 'archive'])
+            config = broker_config()
+            load.assert_called_once_with('fixture')
+            self.assertEqual(config.trading_directory(self.root), self.root / 'brokers' / ('source-' + name))
+            self.assertIsInstance(config.capabilities, frozenset)
+            self.assertEqual(config.trading_broker().accounts(), [])
+            module.make.assert_not_called()
+            for source in ('opend', 'disabled', 'A', 'a.b', 'a/b', '_a', '1a', name + 'x', None, 42):
+                module.make.source_id = source
+                with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'source_id'):
+                    broker_config()
+            module.make.source_id = 'fixture'
+            for caps in ([], ['trading', 'extra'], ['other']):
+                module.make.capabilities = caps
+                with self.subTest(caps=caps), self.assertRaisesRegex(ValueError, 'trading'):
+                    broker_config()
+            module.make = SimpleNamespace(source_id='fixture', capabilities=['trading'])
+            with self.assertRaisesRegex(ValueError, 'trading'):
+                broker_config()
+
+    def test_injected_instance_bypasses_provider_selection(self):
+        with patch.dict(os.environ, {'BROKER_PROVIDER': 'invalid'}):
+            default = object()
+            config = broker_config(default)
+            self.assertEqual(config.source_id, 'opend')
+            self.assertEqual(config.capabilities, {'trading', 'archive'})
+            self.assertIs(config.trading_broker(), default)
+            injected = SimpleNamespace(source_id='paper', capabilities=['trading'])
+            self.assertIs(broker_config(injected).trading_broker(), injected)
+            injected.capabilities = ['archive']
+            self.assertEqual(broker_config(injected).trading_broker().accounts(), [])
+            injected.source_id = '../unsafe'
+            with self.assertRaisesRegex(ValueError, 'source_id'):
+                broker_config(injected)
 
     def test_private_accounts_fills_cursors_and_legacy_migration(self):
         with self.connect() as db:

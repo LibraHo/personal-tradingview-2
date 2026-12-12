@@ -84,6 +84,27 @@ class CapitalFlowTests(unittest.TestCase):
         self.assertEqual(result['daily_points'][0]['values']['全部'],100)
         self.assertEqual(result['currency'],'USD')
 
+    def test_invalid_direction_is_rejected_before_ticks_or_storage(self):
+        connect = Mock(side_effect=AssertionError('unexpected database access'))
+        store = ClassifiedVwapStore(connect)
+        with self.assertRaisesRegex(ValueError, '成交方向'):
+            store.ingest('US.AAPL', None, direction='BUY')
+        with self.assertRaisesRegex(ValueError, '金额门槛'):
+            store.ingest('US.AAPL', None, thresholds=(2, 1, 3), direction='invalid')
+        connect.assert_not_called()
+
+    def test_direction_switch_reprojects_one_v1_checkpoint(self):
+        import json
+        rows = [tick(1), tick(2, price=300, direction='SELL')]
+        for direction, price in [('buy', 100), ('sell', 300), ('all', 200)]:
+            result = self.store.ingest('US.AAPL', rows, direction=direction, session_close=780)
+            self.assertEqual(result['sample_count'], 2)
+            self.assertEqual(result['points'][-1]['values']['全部'], price)
+            self.assertEqual(result['daily_points'][-1]['values']['全部'], price)
+        with self.connect() as db:
+            configs = [row[0] for row in db.execute('SELECT config FROM classified_vwap_state')]
+        self.assertEqual(configs, [json.dumps(dict(v=2, thresholds=(10000., 50000., 200000.), close=780))])
+
     def test_direction_filter_and_auction_offhours_exclusion(self):
         rows=[tick(1,direction='BUY'),tick(2,price=200,direction='SELL'),
               tick(3,price=300,direction='NEUTRAL'),

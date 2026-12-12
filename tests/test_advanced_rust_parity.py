@@ -9,6 +9,20 @@ from app import advanced_indicators as current
 from test_order_preview_parity import legacy
 
 
+class IndicatorCatalogParity(unittest.TestCase):
+    def test_shared_defaults_preserve_field_order_and_number_types(self):
+        from app import extra_indicators, msigm8, sixpulse
+        reference = legacy().__package__
+        for module in (current, extra_indicators, msigm8, sixpulse):
+            name = module.__name__.split('.')[-1]
+            old = importlib.import_module(reference + '.' + name)
+            self.assertEqual(json.dumps(module.DEFAULTS), json.dumps(old.DEFAULTS), name)
+        self.assertIs(current.DEFAULTS['SIXPULSE_SIGNAL'], sixpulse.DEFAULTS)
+        self.assertIs(current.DEFAULTS['KDJ_CANDLE'], current.DEFAULTS['KDJ'])
+        self.assertIs(current.DEFAULTS['MSIGM8'], msigm8.DEFAULTS)
+        self.assertNotIn('adhesionBars', current.DEFAULTS['KDJ'])
+
+
 @unittest.skipUnless(current.native_advanced, "requires Rust advanced indicators")
 class AdvancedParity(unittest.TestCase):
     def test_native_results_match_frozen_interpreter(self):

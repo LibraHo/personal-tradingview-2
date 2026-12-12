@@ -94,6 +94,17 @@ pub enum Indicator {
 }
 
 impl Indicator {
+    pub fn default_period(self) -> usize {
+        match self {
+            Self::Stoch | Self::Wr | Self::Obv | Self::Vortex => 14,
+            Self::Roc => 9,
+            Self::Mom => 10,
+            Self::Wma | Self::Vwma | Self::Dc | Self::Cci | Self::Cmf => 20,
+        }
+    }
+
+    pub const SMOOTHING: usize = 3;
+
     pub const ALL: [(&'static str, Self); 11] = [
         ("WMA", Self::Wma),
         ("VWMA", Self::Vwma),

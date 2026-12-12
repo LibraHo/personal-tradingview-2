@@ -1,17 +1,11 @@
 """Official OpenD money flow and partial, trade-weighted VWAP."""
-import json
 import threading
 import time
-from zoneinfo import ZoneInfo
 
 from nasmarket_scan_native import (
-    VwapBatch, capital_flow_points, capital_quote, capital_symbol, capital_vwap, vwap_checkpoint,
-    finite_number as finite, vwap_daily_points, vwap_minutes, vwap_thresholds as thresholds_for,
+    capital_ingest, capital_market_zone as market_zone, capital_flow_points, capital_quote, capital_symbol, capital_vwap,
+    finite_number as finite, vwap_daily_points, vwap_thresholds as thresholds_for,
 )
-
-
-def market_zone(symbol):
-    return ZoneInfo('America/New_York' if symbol.startswith('US.') else 'Asia/Shanghai')
 
 
 def normalize_flow(rows, symbol):
@@ -25,17 +19,7 @@ class ClassifiedVwapStore:
         self.lock = threading.Lock()
 
     def ingest(self, symbol, ticks, thresholds=None, direction='all', session_close=None):
-        limits = thresholds_for(symbol, thresholds)
-        if direction not in {'all', 'buy', 'sell'}:
-            raise ValueError('成交方向须为 all、buy 或 sell')
-        config = json.dumps(dict(v=2, thresholds=limits, close=session_close))
-        zone = market_zone(symbol)
-        batch = VwapBatch(ticks, zone)
-        with self.lock, self.connect_db() as db:
-            result = vwap_checkpoint(batch, db, symbol, config, limits, direction, session_close or 960, zone)
-        if batch.day is not None:
-            result['points'] = vwap_minutes(result['points'], batch.day, direction)
-        return result
+        return capital_ingest(self, symbol, ticks, thresholds, direction, session_close)
 
     @staticmethod
     def daily_points(db, symbol, limits, direction):

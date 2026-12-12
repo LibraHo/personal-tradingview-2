@@ -192,7 +192,7 @@ fn excluded(kind: &str) -> bool {
 #[pymethods]
 impl VwapBatch {
     #[new]
-    fn new(rows: &Bound<'_, PyAny>, zone: &Bound<'_, PyAny>) -> PyResult<Self> {
+    pub(crate) fn new(rows: &Bound<'_, PyAny>, zone: &Bound<'_, PyAny>) -> PyResult<Self> {
         let py = rows.py();
         let clock = LocalClock::new(zone)?;
         let mut batch = Self {

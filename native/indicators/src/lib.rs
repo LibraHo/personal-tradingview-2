@@ -1,5 +1,7 @@
 //! Numerical routines shared by the browser chart and the scan service.
 pub mod advanced;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod parameters;
 pub mod averages;
 pub mod bollinger;
 pub mod comparison;
@@ -354,6 +356,13 @@ mod browser {
                     .map(|value| Some(value.unwrap_or(100.0)))
                     .collect();
                 }
+                7 => values = crate::extra::rolling_sum(&values, period as usize),
+                8 => values = crate::extra::average(&values, period as usize),
+                9 | 10 if period >= 1.0 => {
+                    let prices: Vec<_> = points.iter().map(|point| point.value).collect();
+                    values = crate::extra::extreme(&prices, period as usize, operation == 9);
+                }
+                9 | 10 => values.fill(None),
                 _ => unreachable!(),
             }
             for (p, value) in points.iter_mut().zip(values) {

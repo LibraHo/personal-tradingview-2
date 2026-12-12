@@ -1,6 +1,9 @@
 //! Source selection, deadlines and cache policy for OpenD capital flow and classified VWAP.
 use crate::{
-    capital::capital_flow_points, market_data::finite_number, vwap_store::vwap_thresholds,
+    capital::{capital_flow_points, vwap_minutes, VwapBatch},
+    market_data::finite_number,
+    python_db::with_connection,
+    vwap_store::{vwap_checkpoint, vwap_thresholds},
 };
 use pyo3::{
     exceptions::{PyException, PyValueError},
@@ -114,7 +117,7 @@ pub fn capital_quote<'py>(
                 };
                 Ok((rows, price))
             })?;
-            let zone = app.call_method1("market_zone", (&symbol,))?;
+            let zone = capital_market_zone(py, &symbol.extract::<String>()?)?;
             let points = capital_flow_points(&rows, &zone)?;
             let data = PyDict::new(py);
             data.set_item("symbol", &symbol)?;
@@ -228,6 +231,74 @@ fn close_minute<'py>(service: &Obj<'py>, bridge: &Obj<'py>, day: &Obj<'py>) -> P
     })
 }
 
+fn validate_direction(direction: &Obj<'_>) -> PyResult<()> {
+    if !direction.eq("all")? && !direction.eq("buy")? && !direction.eq("sell")? {
+        return Err(PyValueError::new_err("成交方向须为 all、buy 或 sell"));
+    }
+    Ok(())
+}
+
+#[pyfunction]
+pub fn capital_market_zone<'py>(py: Python<'py>, symbol: &str) -> PyResult<Obj<'py>> {
+    let zone = crate::calendar::market_zone(symbol.starts_with("US."));
+    py.import("zoneinfo")?
+        .call_method1("ZoneInfo", (zone.name(),))
+}
+
+#[pyfunction]
+pub fn capital_ingest<'py>(
+    store: &Obj<'py>,
+    symbol: &str,
+    ticks: &Obj<'py>,
+    thresholds: &Obj<'py>,
+    direction: &Obj<'py>,
+    session_close: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = store.py();
+    let limits = vwap_thresholds(symbol, thresholds)?;
+    // Preserve the direct store's set-membership error for unhashable inputs.
+    direction.hash()?;
+    validate_direction(direction)?;
+    let direction = direction.extract::<String>()?;
+    // Keep the V1 SQLite key byte-for-byte. Direction is a projection of the
+    // same minute ledger, so switching it never re-ingests a trade.
+    let fields = PyDict::new(py);
+    fields.set_item("v", 2)?;
+    fields.set_item("thresholds", &limits)?;
+    fields.set_item("close", session_close)?;
+    let config = py
+        .import("json")?
+        .call_method1("dumps", (fields,))?
+        .extract::<String>()?;
+    let zone = capital_market_zone(py, symbol)?;
+    let batch = VwapBatch::new(ticks, &zone)?;
+    let close = if session_close.is_truthy()? {
+        session_close.clone()
+    } else {
+        960_i32.into_pyobject(py)?.into_any()
+    };
+    let result = locked(store, || {
+        with_connection(&store.getattr("connect_db")?, |db| {
+            vwap_checkpoint(
+                &batch,
+                db,
+                symbol,
+                &config,
+                limits.as_any(),
+                &direction,
+                &close,
+                &zone,
+            )
+        })
+    })?;
+    // Project after the write commits and the process-local lock is released.
+    if let Some(day) = &batch.day {
+        let rows = result.as_any().get_item("points")?;
+        result.set_item("points", vwap_minutes(rows.downcast()?, day, &direction)?)?;
+    }
+    Ok(result)
+}
+
 #[pyfunction]
 pub fn capital_vwap<'py>(
     service: &Obj<'py>,
@@ -243,9 +314,7 @@ pub fn capital_vwap<'py>(
     } else {
         vwap_thresholds(&code, thresholds)?
     };
-    if !direction.eq("all")? && !direction.eq("buy")? && !direction.eq("sell")? {
-        return Err(PyValueError::new_err("成交方向须为 all、buy 或 sell"));
-    }
+    validate_direction(direction)?;
     let bridge = service.getattr("bridge")?;
     let ticks = bridge
         .getattr("ticker_feed")?

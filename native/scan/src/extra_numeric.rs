@@ -1,5 +1,6 @@
 //! Numeric compatibility path for the eleven OHLCV indicators. Keep Python's integer
 //! precision, operand order, sentinels and version-specific sum on non-vector inputs.
+use nas_market_indicators::extra::Indicator;
 use pyo3::{
     exceptions::{PyIndexError, PyValueError},
     prelude::*,
@@ -142,7 +143,8 @@ pub fn extra_lines<'py>(
     let n = size.into_bound_py_any(py)?;
     if !fast.is_none() && bars.is_exact_instance_of::<PyList>() {
         let smoothing = if name == "STOCH" {
-            period("smoothK", 3).and_then(|k| Ok((k, period("smoothD", 3)?)))
+            period("smoothK", Indicator::SMOOTHING)
+                .and_then(|k| Ok((k, period("smoothD", Indicator::SMOOTHING)?)))
         } else {
             Ok((1, 1))
         };
@@ -350,10 +352,14 @@ pub fn extra_lines<'py>(
                 if name == "WR" {
                     result.set_item("main", raw)?;
                 } else {
-                    let k =
-                        extra_average(raw.as_any(), &period("smoothK", 3)?.into_bound_py_any(py)?)?;
-                    let d =
-                        extra_average(k.as_any(), &period("smoothD", 3)?.into_bound_py_any(py)?)?;
+                    let k = extra_average(
+                        raw.as_any(),
+                        &period("smoothK", Indicator::SMOOTHING)?.into_bound_py_any(py)?,
+                    )?;
+                    let d = extra_average(
+                        k.as_any(),
+                        &period("smoothD", Indicator::SMOOTHING)?.into_bound_py_any(py)?,
+                    )?;
                     result.set_item("k", k)?;
                     result.set_item("d", d)?;
                 }
