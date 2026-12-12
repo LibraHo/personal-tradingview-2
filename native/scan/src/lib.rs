@@ -63,6 +63,7 @@ mod macd_events;
 mod macd_lines;
 mod market_breadth;
 mod market_data;
+mod market_feed;
 mod market_flow;
 mod market_routes;
 mod monitor_clock;
@@ -1412,6 +1413,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         market_routes::market_batch_quotes,
         module
     )?)?;
+    module.add_class::<market_feed::MarketFeed>()?;
+    module.add_class::<market_feed::MarketRouter>()?;
     module.add_function(wrap_pyfunction!(market_routes::market_of, module)?)?;
     module.add_function(wrap_pyfunction!(market_routes::market_route_table, module)?)?;
     module.add_function(wrap_pyfunction!(market_routes::market_identities, module)?)?;

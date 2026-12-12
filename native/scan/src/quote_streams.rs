@@ -35,7 +35,18 @@ pub fn subscribe_provider(
     }
     let basis = market.getattr("adjustment")?;
     let subscribe = market.call_method1("feature", ("subscribe_bars",))?;
-    let emit = manager.call_method1("_emitter", (key, &basis))?;
+    // Capture the basis at subscribe time. SDK callbacks run outside the
+    // originating request context and may arrive synchronously during setup.
+    let py = manager.py();
+    let emit = py.import("functools")?.call_method1(
+        "partial",
+        (
+            wrap_pyfunction!(emit_quotes, py)?,
+            manager.getattr("publish")?,
+            key,
+            &basis,
+        ),
+    )?;
     let cancel = subscribe.call1((key, basis, emit))?;
     active.set_item(key, (cancel, clock.call0()?))?;
     Ok(())
@@ -125,4 +136,25 @@ pub fn routed_subscribe(streams: &Bound<'_, PyAny>, key: &Bound<'_, PyAny>) -> P
         .get_item(market_of(&symbol)?)?
         .call_method1("subscribe", (key,))?;
     Ok(())
+}
+
+#[pyfunction]
+fn emit_quotes<'py>(
+    publish: &Bound<'py, PyAny>,
+    key: &Bound<'py, PyAny>,
+    basis: &Bound<'py, PyAny>,
+    rows: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = publish.py();
+    let bars = crate::market_data::quote_bars(
+        py,
+        rows,
+        key,
+        basis,
+        &py.None().into_bound(py),
+        None,
+        None,
+        true,
+    )?;
+    publish.call1((key, bars))
 }
