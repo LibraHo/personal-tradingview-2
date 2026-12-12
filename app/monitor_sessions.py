@@ -1,19 +1,11 @@
 """Intersect recurring monitor windows with the exchange calendar. Timestamps are UTC seconds."""
 from dataclasses import dataclass
-import os
 from nasmarket_scan_native import (
+    monitor_windows as _native_windows, monitor_slot as _native_slot, monitor_fixed as _native_fixed,
     validate_windows, monitor_minute as minute, monitor_segments as market_segments,
     monitor_os_windows, monitor_os_fixed, monitor_symbol_market as market_of, monitor_scope_markets,
 )
 from zoneinfo import ZoneInfo
-
-_native_windows = _native_slot = _native_fixed = None
-if os.getenv('NAS_MARKET_RUST_SESSIONS', '1') != '0':
-    try:
-        from nasmarket_scan_native import (monitor_windows as _native_windows, monitor_slot as _native_slot,
-                                           monitor_fixed as _native_fixed)
-    except ImportError:
-        pass
 
 ZONES = {'CN': ZoneInfo('Asia/Shanghai'), 'US': ZoneInfo('America/New_York')}
 DEFAULTS = {'CN': [(570,690),(780,900)], 'US': [(570,960)]}

@@ -3,7 +3,31 @@ import {drawingStyle,type TrendDrawing} from './drawingTools';
 import {drawingBracket,projectDrawingTime,type DrawingGeometry} from './trendGeometry';
 
 // Operation order is shared with native/chart/src/trend_paint.rs.
-const enum TrendOp {Clip, Pen, Move, Line, Stroke, HandlePen, Circle}
+const enum TrendOp {Clip, Pen, Move, Line, Stroke, HandlePen, Circle, Solid}
+
+/** Paint a Rust command batch. The caller adds any labels before restoring the context. */
+export function drawStrokes(geometry:DrawingGeometry,count:number,ctx:CanvasRenderingContext2D,chart:IChartApi,color:string){
+ // Canvas or theme callbacks may paint another primitive on this chart instance.
+ const commands=new Float64Array(geometry.memory.buffer,geometry.trend_command_buffer(),count*4).slice();
+ ctx.save();
+ for(let i=0;i<commands.length;i+=4){
+  const op=commands[i],a=commands[i+1],b=commands[i+2],c=commands[i+3];
+  switch(op){
+   case TrendOp.Clip:ctx.beginPath();ctx.rect(0,0,a,b);ctx.clip();break;
+   case TrendOp.Pen:ctx.strokeStyle=color;ctx.lineWidth=a;ctx.setLineDash(b?[b,c]:[]);ctx.beginPath();break;
+   case TrendOp.Move:ctx.moveTo(a,b);break;
+   case TrendOp.Line:ctx.lineTo(a,b);break;
+   case TrendOp.Solid:ctx.setLineDash([]);ctx.beginPath();break;
+   case TrendOp.Stroke:ctx.stroke();break;
+   case TrendOp.HandlePen:{
+    const {background,textColor}=chart.options().layout;
+    ctx.fillStyle='color' in background?background.color:background.topColor;
+    ctx.strokeStyle=textColor;ctx.setLineDash([]);ctx.lineWidth=a;break;
+   }
+   case TrendOp.Circle:ctx.beginPath();ctx.arc(a,b,c,0,Math.PI*2);ctx.fill();ctx.stroke();break;
+  }
+ }
+}
 
 export function drawingTimeCoordinate(geometry:DrawingGeometry,chart:IChartApi,time:number,times:number[],step:number):number|null{
  const scale=chart.timeScale(),exact=scale.timeToCoordinate(time as UTCTimestamp);if(exact!==null)return exact;
@@ -27,25 +51,7 @@ export function trendExtension(geometry:DrawingGeometry,initial:TrendDrawing,sel
   target.useMediaCoordinateSpace(({context:ctx,mediaSize}:{context:CanvasRenderingContext2D;mediaSize:{width:number;height:number}})=>{
    const count=geometry.trend_commands(x1,y1,x2,y2,mediaSize.width,mediaSize.height,
     line.extend==='left'||line.extend==='both',line.extend==='right'||line.extend==='both',selected,style.lineWidth,style.lineStyle);
-   // Canvas or theme callbacks may paint another primitive on this chart instance.
-   const commands=new Float64Array(geometry.memory.buffer,geometry.trend_command_buffer(),count*4).slice();
-   ctx.save();
-   for(let i=0;i<commands.length;i+=4){
-    const op=commands[i],a=commands[i+1],b=commands[i+2],c=commands[i+3];
-    switch(op){
-     case TrendOp.Clip:ctx.beginPath();ctx.rect(0,0,a,b);ctx.clip();break;
-     case TrendOp.Pen:ctx.strokeStyle=style.color;ctx.lineWidth=a;ctx.setLineDash(b?[b,c]:[]);ctx.beginPath();break;
-     case TrendOp.Move:ctx.moveTo(a,b);break;
-     case TrendOp.Line:ctx.lineTo(a,b);break;
-     case TrendOp.Stroke:ctx.stroke();break;
-     case TrendOp.HandlePen:{
-      const {background,textColor}=chart.options().layout;
-      ctx.fillStyle='color' in background?background.color:background.topColor;
-      ctx.strokeStyle=textColor;ctx.setLineDash([]);ctx.lineWidth=a;break;
-     }
-     case TrendOp.Circle:ctx.beginPath();ctx.arc(a,b,c,0,Math.PI*2);ctx.fill();ctx.stroke();break;
-    }
-   }
+   drawStrokes(geometry,count,ctx,chart,style.color);
    ctx.restore();
   });
  }})};

@@ -1,5 +1,5 @@
 import {browserInstance} from './browserModel';
-import type {MeasureDrawing} from './drawingTools';
+import type {DrawingKind,DrawingStyle,MeasureDrawing} from './drawingTools';
 
 type Kernel={
  memory:WebAssembly.Memory;
@@ -10,12 +10,38 @@ type Kernel={
  measure_price_label(start:number,end:number):number;
  measure_slot_label(a:number,b:number):number;
  measure_label_len():number;
+ drawing_color(kind:number):number;
+ drawing_pen(kind:number,width:number,style:number):number;
+ drawing_anchors(kind:number,axis:number,t1:number,p1:number,t2:number,p2:number):boolean;
  drawing_ratio(r:number):boolean;
  drawing_fib_price(start:number,end:number,ratio:number):number;
 };
 let instance:Kernel;
 const core=()=>instance??=browserInstance() as unknown as Kernel;
 const decoder=new TextDecoder();
+
+const kinds={horizontal:0,trend:1,fib:2,measure:3};
+const number=(value:unknown)=>typeof value==='number'?value:NaN;
+
+export function drawingStyle(raw:DrawingStyle,kind:DrawingKind){
+ const k=core(),id=kinds[kind];
+ const color=typeof raw.color==='string'&&/^#[0-9a-f]{6}$/i.test(raw.color)
+  ?raw.color:decoder.decode(new Uint8Array(k.memory.buffer,k.drawing_color(id),7));
+ const pen=k.drawing_pen(id,Number(raw.lineWidth),raw.lineStyle==null?NaN:Number(raw.lineStyle));
+ return {color,lineWidth:(pen&255) as 1|2|3|4,lineStyle:(pen>>8) as 0|1|2,
+  visible:raw.visible!==false,timeframeScope:raw.timeframeScope==='all'?'all' as const:'current' as const};
+}
+
+export function validLevel(price:unknown){
+ return !!core().drawing_anchors(kinds.horizontal,0,0,number(price),0,0);
+}
+
+export function validAnchors(kind:DrawingKind,axis:unknown,points:any){
+ if(!Array.isArray(points)||points.length!==2)return false;
+ const [a,b]=points;
+ return !!core().drawing_anchors(kinds[kind],axis==='horizontal'?1:axis==='vertical'?2:0,
+  number(a?.time),number(a?.price),number(b?.time),number(b?.price));
+}
 
 export function drawingRatio(value:unknown):value is number {
  return typeof value==='number' && !!core().drawing_ratio(value);

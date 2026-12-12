@@ -4,10 +4,12 @@ import type {Bar} from './indicators';
 
 type Engine = {
   append(time:number, open:number, high:number, low:number, close:number):void;
-  draw(width:number, height:number, x:number, y:number):void;
+  day_paint(width:number, height:number):void;
   fit():void;
-  navigate(width:number, x:number, dx:number, factor:number):void;
-  scale_price(factor:number):void;
+  day_pointer_down(id:number,x:number,y:number):void;
+  day_pointer_move(id:number,x:number,y:number,width:number,height:number):void;
+  day_pointer_end(id:number,touch:boolean,leave:boolean):boolean;
+  day_wheel(width:number,height:number,x:number,dx:number,dy:number,mode:number):void;
 };
 
 let compiled:Promise<WebAssembly.Module>|undefined;
@@ -26,15 +28,12 @@ export async function renderDayCandles(host:HTMLElement, bars:Bar[], formatTime:
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none';
   const ctx = canvas.getContext('2d');
   if (!ctx) throw Error('浏览器无法创建 K 线画布');
-  let width = 0, height = 0, cursorX = -1, cursorY = -1, frame = 0;
+  let width = 0, height = 0, frame = 0;
   let ink = '', surface = '';
-  const pointer = new Map<number, {x:number;y:number}>();
   const instance = await WebAssembly.instantiate(module, {canvas:{
     rect(kind:number,x:number,y:number,w:number,h:number) {
       ctx.fillStyle = ['rgba(128,140,155,.18)','#26a69a','#ef5350','#8795a8'][kind];
-      const left = Math.max(0,x), top = Math.max(0,y);
-      const right = Math.min(width-65,x+w), bottom = Math.min(height-24,y+h);
-      if (right>left && bottom>top) ctx.fillRect(left,top,right-left,bottom-top);
+      ctx.fillRect(x,y,w,h);
     },
     label(kind:number,x:number,y:number,value:number) {
       const isTime = kind === 1 || kind === 2;
@@ -68,49 +67,32 @@ export async function renderDayCandles(host:HTMLElement, bars:Bar[], formatTime:
     ctx.font = '12px system-ui, sans-serif'; ctx.textBaseline = 'middle';
     const css = getComputedStyle(host);
     ink = css.color; surface = css.getPropertyValue('--panel').trim() || '#64748b';
-    engine.draw(width,height,cursorX,cursorY);
+    engine.day_paint(width,height);
   }
   function redraw() { if (!frame) frame = requestAnimationFrame(paint); }
   function position(event:PointerEvent) {
     const bounds = canvas.getBoundingClientRect();
     return {x:event.clientX-bounds.left,y:event.clientY-bounds.top};
   }
-  function distance() {
-    const [a,b] = pointer.values();
-    return b ? Math.hypot(a.x-b.x,a.y-b.y) : 0;
-  }
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
-    pointer.set(e.pointerId,position(e)); canvas.setPointerCapture(e.pointerId);
+    const {x,y}=position(e);
+    engine.day_pointer_down(e.pointerId,x,y);
+    canvas.setPointerCapture(e.pointerId);
   }, {signal});
   canvas.addEventListener('pointermove', e => {
-    const point = position(e), previous = pointer.get(e.pointerId);
-    cursorX = point.x; cursorY = point.y;
-    if (previous) {
-      const before = distance();
-      pointer.set(e.pointerId,point);
-      const after = distance();
-      if (before && after) {
-        const [a,b] = pointer.values();
-        engine.navigate(width,(a.x+b.x)/2,0,before/after);
-      } else if (previous.x >= width-65) {
-        engine.scale_price(Math.exp((point.y-previous.y)/110));
-      } else if (previous.y >= height-24) {
-        engine.navigate(width,previous.x,0,Math.exp((previous.x-point.x)/150));
-      } else engine.navigate(width,point.x,point.x-previous.x,1);
-    }
+    const {x,y}=position(e);
+    engine.day_pointer_move(e.pointerId,x,y,width,height);
     redraw();
   }, {signal});
-  for (const name of ['pointerup','pointercancel','lostpointercapture'] as const) {
-    canvas.addEventListener(name,e=>{ pointer.delete(e.pointerId); if (e.pointerType === 'touch') {cursorX=cursorY=-1;redraw()} },{signal});
+  for (const name of ['pointerup','pointercancel','lostpointercapture','pointerleave'] as const) {
+    canvas.addEventListener(name,e=>{
+      if(engine.day_pointer_end(e.pointerId,e.pointerType==='touch',name==='pointerleave'))redraw();
+    },{signal});
   }
-  canvas.addEventListener('pointerleave',()=>{if (!pointer.size) {cursorX=cursorY=-1;redraw()}},{signal});
   canvas.addEventListener('wheel',e=>{
     e.preventDefault();
-    let unit=1;
-    if (e.deltaMode===1) unit=16;
-    if (e.deltaMode===2) unit=height;
-    engine.navigate(width,e.clientX-canvas.getBoundingClientRect().left,-e.deltaX*unit,Math.exp(Math.max(-2,Math.min(2,e.deltaY*unit/240))));
+    engine.day_wheel(width,height,e.clientX-canvas.getBoundingClientRect().left,e.deltaX,e.deltaY,e.deltaMode);
     redraw();
   },{passive:false,signal});
   canvas.addEventListener('dblclick',()=>{engine.fit();redraw()},{signal});

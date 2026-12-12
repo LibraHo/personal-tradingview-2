@@ -2,13 +2,14 @@
 import asyncio
 from .entry_urls import event_chart_url
 from nasmarket_scan_native import (
+    notification_collect as _native_collect, notification_deliver as _native_deliver,
+    notification_recover as _native_recover, notification_collect_db, notification_deliver_db, notification_recover_db,
     monitor_start_message, notification_message, notification_send_webhook, operator_webhook_url,
     notification_legacy_route as legacy_route, notification_subscribed as subscribed,
     notification_monitor_routes, notification_channel_configs as channel_configs, notification_queue_signal, notification_set_routes,
 )
 import json
 import logging
-import os
 import sqlite3
 import re
 from pathlib import Path
@@ -19,15 +20,6 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from .monitor_sessions import scope_markets
-
-
-_native_collect = _native_deliver = _native_recover = None
-if os.getenv('NAS_MARKET_RUST_NOTIFICATIONS', '1') != '0':
-    try:
-        from nasmarket_scan_native import (notification_collect as _native_collect, notification_deliver as _native_deliver,
-                                           notification_recover as _native_recover)
-    except ImportError:
-        pass
 
 
 class Rejected(Exception):
@@ -83,27 +75,14 @@ def start_message(monitor):
     return monitor_start_message(monitor, time.time, scope_markets)
 
 
-def start_route_exists(db, event_id, channel):
-    return db.execute("""SELECT 1 FROM monitor_push_routes r, json_each(r.bindings) route
-        WHERE r.monitor_id=? AND route.key=?""",(event_id.removeprefix('started:'),channel)).fetchone() is not None
-
-
 def set_monitor_routes(db, monitor_id, ids, *, new_monitor=None):
     return notification_set_routes(db, monitor_id, ids, new_monitor, time.time, start_message, Notifications.enqueue)
 
 
-def pending_events(db, channel, through=None, limit=None):
-    sql = """SELECT e.cursor,e.payload,r.bindings FROM scan_events e
-        LEFT JOIN monitor_push_routes r ON r.monitor_id=e.monitor_id WHERE e.cursor>?"""
-    params = [channel['cursor']]
-    if through is not None:
-        sql += ' AND e.cursor<=?'
-        params.append(through)
-    sql += ' ORDER BY e.cursor'
-    if limit is not None:
-        sql += ' LIMIT ?'
-        params.append(limit)
-    return db.execute(sql,params)
+def pending_events(db, channel, through):
+    return db.execute("""SELECT e.cursor,e.payload,r.bindings FROM scan_events e
+        LEFT JOIN monitor_push_routes r ON r.monitor_id=e.monitor_id
+        WHERE e.cursor>? AND e.cursor<=? ORDER BY e.cursor""", (channel['cursor'], through))
 
 
 class Notifications:
@@ -115,22 +94,10 @@ class Notifications:
         with self.db() as db:
             db.execute(ROUTES_SCHEMA)
             db.executescript(CHANNEL_SCHEMA)
-            # A crash after sending but before committing acknowledgement is ambiguous.
-            if recover and self.path is not None and _native_recover is not None:
-                _native_recover(self.path, time.time(), sqlite3.DatabaseError)
-                return
-            if recover:
-                db.execute("UPDATE notification_outbox SET status='unknown',error='服务中断，无法确认接收端是否接收；请核对后再处理' WHERE status='sending'")
-                # Older workers could queue a retry after its subscription changed.
-                retries = db.execute("""SELECT o.id, c.payload, e.payload, r.bindings, e.cursor
-                    FROM notification_outbox o LEFT JOIN notification_channels c ON c.id=o.channel_id
-                    LEFT JOIN scan_events e ON e.event_id=o.event_id
-                    LEFT JOIN monitor_push_routes r ON r.monitor_id=e.monitor_id
-                    WHERE o.status='retry' AND o.event_id NOT LIKE 'test:%' AND o.event_id NOT LIKE 'started:%'""").fetchall()
-                for ident, channel, event, bindings, cursor in retries:
-                    if not channel or not event or not subscribed(json.loads(channel),json.loads(event),
-                                                                  json.loads(bindings) if bindings else None,cursor):
-                        db.execute("UPDATE notification_outbox SET status='cancelled',updated=? WHERE id=?",(time.time(),ident))
+            if recover and self.path is None:
+                notification_recover_db(db, time.time())
+        if recover and self.path is not None:
+            _native_recover(self.path, time.time(), sqlite3.DatabaseError)
 
     @staticmethod
     def public(row):
@@ -267,68 +234,17 @@ class Notifications:
                                 {'title':'NAS Market · 通知测试','body':'这是你在 NAS Market 设置页发起的测试消息。收到后即可启用所选监控的通知。'})
 
     def collect(self):
-        if self.path is not None and _native_collect is not None:
+        if self.path is not None:
             return _native_collect(self.path, prepare_notice, sqlite3.DatabaseError)
         with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            for row in db.execute('SELECT * FROM notification_channels').fetchall():
-                channel = json.loads(row['payload'])
-                if not channel['enabled']:
-                    continue
-                events = pending_events(db,row,limit=500).fetchall()
-                for position, payload, raw in events:
-                    event = json.loads(payload)
-                    if subscribed(channel,event,json.loads(raw) if raw else None,position):
-                        self.enqueue(db,channel['id'],event['event_id'],format_event(event))
-                if events:
-                    db.execute('UPDATE notification_channels SET cursor=? WHERE id=?', (events[-1]['cursor'],channel['id']))
+            notification_collect_db(db, prepare_notice)
 
     def deliver_one(self):
         now = time.time()
         day = datetime.fromtimestamp(now, ZoneInfo('Asia/Shanghai')).date().isoformat()
-        if self.path is not None and _native_deliver is not None:
+        if self.path is not None:
             return _native_deliver(self.path, now, day, dispatch, time.time, sqlite3.DatabaseError)
-        with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = db.execute("""SELECT o.*,c.payload,c.secret,c.budget_day,c.budget_used,e.payload AS event_payload, e.cursor AS event_cursor
-                FROM notification_outbox o JOIN notification_channels c ON c.id=o.channel_id
-                LEFT JOIN scan_events e ON e.event_id=o.event_id
-                WHERE o.status IN ('pending','retry') AND o.next_attempt<=? AND c.last_attempt<=?
-                AND (c.budget_day<>? OR c.budget_used<json_extract(c.payload,'$.daily_limit'))
-                AND (json_extract(c.payload,'$.enabled')=1 OR o.event_id LIKE 'test:%')
-                ORDER BY o.created LIMIT 1""", (now,now-2,day)).fetchone()
-            if row is None:
-                return
-            channel = json.loads(row['payload'])
-            used = row['budget_used'] if row['budget_day']==day else 0
-            db.execute("UPDATE notification_outbox SET status='sending',attempts=attempts+1,updated=? WHERE id=?", (now,row['id']))
-            db.execute('UPDATE notification_channels SET last_attempt=?,budget_day=?,budget_used=? WHERE id=?', (now,day,used+1,row['channel_id']))
-        attempts = row['attempts']+1
-        status, error, due = 'accepted', '', 0
-        outcome, detail = dispatch(row['secret'], row['payload'], row['message'], row['event_payload'])
-        if outcome == 'rejected':
-            status = 'retry' if attempts<3 else 'failed'
-            error, due = detail, now+60*attempts
-        elif outcome == 'http':
-            status = 'retry' if attempts<3 and detail in (429,502,503,504) else 'failed'
-            error, due = '接收端 HTTP 错误（%s）' % detail, now+60*attempts
-        elif outcome == 'unknown':
-            status, error = 'unknown', '请求结果未确认，请在接收端核对；未自动重发'
-        with self.db() as db:
-            if status == 'retry':
-                db.execute('BEGIN IMMEDIATE')
-                current = db.execute("SELECT coalesce(json_extract(payload,'$.routing_revision'),0) FROM notification_channels WHERE id=?",
-                                     (row['channel_id'],)).fetchone()
-                eligible = True
-                if row['event_payload']:
-                    event = json.loads(row['event_payload'])
-                    binding = db.execute('SELECT bindings FROM monitor_push_routes WHERE monitor_id=?',(event['monitor_id'],)).fetchone()
-                    eligible = subscribed(channel,event,json.loads(binding[0]) if binding else None,row['event_cursor'])
-                elif row['event_id'].startswith('started:'):
-                    eligible = start_route_exists(db,row['event_id'],row['channel_id'])
-                if not eligible or current is None or current[0] != channel.get('routing_revision',0):
-                    status, error, due = 'cancelled', '订阅已更改，已取消重试', 0
-            db.execute('UPDATE notification_outbox SET status=?,error=?,next_attempt=?,updated=? WHERE id=?', (status,error,due,time.time(),row['id']))
+        return notification_deliver_db(self.db, now, day, dispatch, time.time)
 
     def records(self):
         with self.db() as db:

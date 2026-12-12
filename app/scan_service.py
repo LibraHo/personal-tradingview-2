@@ -16,7 +16,7 @@ from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
     scan_execution_window, scan_execution_deadline, scan_job_summary_row, scan_hydrate_job, scan_push_audit,
     SCAN_PROGRESS_FIELDS as PROGRESS_FIELDS,
-    ScanExecution, needs_raw_prices,
+    ScanExecution, needs_raw_prices, scan_job_summaries, scan_plan_results,
     scan_market_sources, ScanLoadPlan, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
@@ -291,60 +291,10 @@ class ScanService:
         return scan_push_audit(job, self.db)
 
     def job_summaries(self, market='', plan_id='', status='', limit=100, cursor=None, include_mixed=False, monitor_id=''):
-        clauses, parameters = [], []
-        for key, value in [('market', market), ('plan_id', plan_id), ('status', status)]:
-            if value:
-                clauses.append('(market=? OR market IS NULL)' if key=='market' and include_mixed else key+'=?')
-                parameters.append(value)
-        if monitor_id:
-            clauses.append("json_extract(payload,'$.monitor_id')=?")
-            parameters.append(monitor_id)
-        if cursor:
-            try:
-                stamp, ident = cursor.rsplit(':', 1)
-                stamp = float(stamp)
-                if not __import__('math').isfinite(stamp) or stamp < 0 or not 1 <= len(ident) <= 128:
-                    raise ValueError()
-            except (ValueError, AttributeError):
-                raise ValueError('任务历史游标无效')
-            clauses.append('(created<? OR (created=? AND id<?))')
-            parameters.extend([stamp, stamp, ident])
-        query = 'SELECT payload FROM scan_job_history'
-        if clauses:
-            query += ' WHERE ' + ' AND '.join(clauses)
-        query += ' ORDER BY created DESC,id DESC LIMIT ?'
-        with self.db() as db:
-            db.execute('BEGIN')
-            rows = [json.loads(r[0]) for r in db.execute(query, (*parameters, limit))]
-            audited = {row['id']: row for row in rows if row.get('push_audit_version')}
-            if audited:
-                for row in audited.values():
-                    row['push_counts'] = {}
-                has_outbox = db.execute("SELECT 1 FROM sqlite_master WHERE name='notification_outbox'").fetchone()
-                join = ' LEFT JOIN notification_outbox o USING(event_id)' if has_outbox else ''
-                status = "coalesce(o.status,'skipped')" if has_outbox else "'skipped'"
-                for job_id, state, count in db.execute(
-                        f'SELECT s.job_id,{status},count(*) FROM scan_run_signals s{join} '
-                        'WHERE s.job_id IN (SELECT value FROM json_each(?)) GROUP BY 1,2', (dump(list(audited)),)):
-                    audited[job_id]['push_counts'][state] = count
-            queued = db.execute("SELECT id FROM scan_job_history WHERE status='queued' ORDER BY queued,id").fetchall()
-        positions = {row[0]: index + 1 for index, row in enumerate(queued)}
-        return [self.job_view(row, queue_positions=positions) for row in rows]
+        return scan_job_summaries(self, (market, plan_id, status, monitor_id), limit, cursor, include_mixed)
 
     def plan_results(self, plan, max_age_seconds=86400):
-        fingerprint = self.fingerprint(plan)
-        with self.db() as db:
-            row = db.execute("SELECT id FROM scan_jobs WHERE json_extract(payload,'$.fingerprint')=? OR (json_extract(payload,'$.plan.id')=? AND json_extract(payload,'$.plan.version')=? AND json_extract(payload,'$.monitor_snapshot.follow_watchlists')=0 AND coalesce(json_extract(payload,'$.market_feed'),'')=? AND coalesce(json_extract(payload,'$.timing_version'),1)=?) ORDER BY json_extract(payload,'$.created') DESC LIMIT 1", (fingerprint, plan['id'], plan.get('version'), self.feed_identity(), self.timing_version(plan))).fetchone()
-        if not row:
-            return {'status': 'not_started', 'ready': False, 'fresh': False, 'job_id': None,
-                    'plan_id': plan['id'], 'plan_version': plan.get('version'), 'retry_after_seconds': None}
-        job = self.job_view(row[0])
-        age = max(0, time.time() - job['finished']) if job.get('finished') else None
-        return {**job, 'fresh': bool(job['status']=='completed' and job.get('reuse_before',0)>time.time() and age is not None and age <= max_age_seconds),
-                'age_seconds': round(age) if age is not None else None,
-                'results': [value for value in job.get('results', []) if value.get('status') == 'matched'],
-                'result_complete': job['status'] == 'completed' and not job.get('excluded_markets') and job['done'] == job['total'],
-                'requested_plan_id': plan['id'], 'requested_plan_version': plan.get('version')}
+        return scan_plan_results(self, plan, max_age_seconds, time.time)
 
     def queue_job(self, ident, monitor=None):
         previous = self.runners.get(ident)
@@ -478,32 +428,8 @@ class ScanService:
             raise ValueError('操作须为 pause、resume 或 cancel')
         if action == 'resume' and job.get('monitor_id') and validity_status(self.get('monitors', job['monitor_id']), now) != 'active':
             raise JobConflict('此监控已失效，无法继续')
-        if native_cache.job_command is not None and type(state) is str and type(action) is str:
-            if not native_cache.job_command(job, state, action, now, JobConflict):
-                return self.job_view(job)
-        elif action == 'resume':
-            if state in ('queued', 'running'):
-                return self.job_view(job)
-            if state not in ('paused', 'interrupted', 'pausing'):
-                raise JobConflict('只有暂停或中断的任务可以继续')
-            if state == 'pausing':
-                job['status'] = 'running'
-            else:
-                job.update(status='queued', phase='queued', queued_at=now, finished=None, error=None)
-        elif action == 'pause':
-            if state in ('paused', 'pausing'):
-                return self.job_view(job)
-            if state not in ('queued', 'running'):
-                raise JobConflict('当前任务不能暂停')
-            job['status'] = 'paused' if state == 'queued' else 'pausing'
-            if job['status'] == 'paused':
-                job.update(phase='paused', paused_at=now)
-        else:
-            if state in TERMINAL_STATUSES:
-                return self.job_view(job)
-            job['status'] = 'cancelling' if state in ('running', 'pausing', 'cancelling') else 'cancelled'
-            if job['status'] == 'cancelled':
-                job.update(phase='cancelled', finished=now)
+        if not native_cache.job_command(job, state, action, now, JobConflict):
+            return self.job_view(job)
         job.setdefault('controls', []).append({'action': action, 'time': now})
         self.put('jobs', job)
         if job['status'] == 'cancelled' and job.get('monitor_id'):

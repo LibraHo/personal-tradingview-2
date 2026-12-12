@@ -4,6 +4,20 @@ use nas_market_storage::{notifications as store, open_wal};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::path::PathBuf;
 
+pub(super) fn outcome(result: &Bound<'_, PyAny>) -> PyResult<store::Outcome> {
+    Ok(match result.get_item(0)?.extract::<String>()?.as_str() {
+        "accepted" => store::Outcome::Accepted,
+        "unknown" => store::Outcome::Unknown,
+        "http" => store::Outcome::Http(result.get_item(1)?.extract()?),
+        "rejected" => store::Outcome::Rejected(result.get_item(1)?.extract()?),
+        _ => {
+            return Err(PyValueError::new_err(
+                "invalid notification transport outcome",
+            ))
+        }
+    })
+}
+
 #[pyfunction]
 pub fn notification_recover(
     py: Python<'_>,
@@ -32,17 +46,7 @@ pub fn notification_deliver(
         .map_err(|e| sqlite_error(db_error, e))?;
     let Some(item) = item else { return Ok(()) };
     let result = send.call1((&item.secret, &item.config, &item.message, &item.event))?;
-    let outcome = match result.get_item(0)?.extract::<String>()?.as_str() {
-        "accepted" => store::Outcome::Accepted,
-        "unknown" => store::Outcome::Unknown,
-        "http" => store::Outcome::Http(result.get_item(1)?.extract()?),
-        "rejected" => store::Outcome::Rejected(result.get_item(1)?.extract()?),
-        _ => {
-            return Err(PyValueError::new_err(
-                "invalid notification transport outcome",
-            ))
-        }
-    };
+    let outcome = outcome(&result)?;
     let updated = clock.call0()?.extract()?;
     py.allow_threads(|| store::finish(&mut open_wal(&path)?, &item, outcome, now, updated))
         .map_err(|e| sqlite_error(db_error, e))

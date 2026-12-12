@@ -1,12 +1,16 @@
 """Post-close observations for journal plans. Never places or modifies an order."""
 import asyncio
 import logging
-import os
 import json
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from nasmarket_scan_native import DailyReview, plan_reference_sessions, plan_merge_daily
+from nasmarket_scan_native import (
+    DailyReview, plan_reference_sessions, plan_merge_daily,
+    plan_session as _native_session, plan_slots as _native_slots,
+    plan_reference as _native_reference, plan_series as _native_series,
+    plan_outcome as _native_outcome, plan_summary as _native_summary,
+)
 
 from . import ledger
 from .plan_follow import defense_value
@@ -14,16 +18,6 @@ from .plan_follow import defense_value
 LOG = logging.getLogger(__name__)
 ZONES = {'CN': ZoneInfo('Asia/Shanghai'), 'US': ZoneInfo('America/New_York')}
 LOOKBACK = 30
-
-_native_session = _native_slots = _native_reference = _native_series = _native_outcome = _native_summary = None
-if os.getenv('NAS_MARKET_RUST_PLAN_CALENDAR', '1') != '0':
-    try:
-        from nasmarket_scan_native import (plan_session as _native_session, plan_slots as _native_slots,
-                                           plan_reference as _native_reference, plan_series as _native_series,
-                                           plan_outcome as _native_outcome, plan_summary as _native_summary)
-    except ImportError:
-        pass
-
 
 def session(market, day, kind):
     if _native_session and type(market) is str and type(day) is str and type(kind) is str:

@@ -125,7 +125,82 @@ mod browser {
     use super::*;
     use std::cell::RefCell;
 
-    thread_local! { static STATE: RefCell<Chart> = RefCell::new(Chart::default()); }
+    #[derive(Default)]
+    struct Input {
+        // Pointer insertion order determines the two pinch anchors.
+        active: Vec<(i32, f64, f64)>,
+        cursor: Option<(f64, f64)>,
+    }
+
+    impl Input {
+        fn distance(&self) -> f64 {
+            match self.active.as_slice() {
+                [(_, ax, ay), (_, bx, by), ..] => (ax - bx).hypot(ay - by),
+                _ => 0.,
+            }
+        }
+    }
+
+    thread_local! {
+        static STATE: RefCell<Chart> = RefCell::new(Chart::default());
+        static INPUT: RefCell<Input> = RefCell::new(Input::default());
+    }
+
+    #[no_mangle]
+    pub extern "C" fn day_pointer_down(id: i32, x: f64, y: f64) {
+        INPUT.with_borrow_mut(|input| {
+            if let Some(p) = input.active.iter_mut().find(|p| p.0 == id) {
+                *p = (id, x, y);
+            } else {
+                input.active.push((id, x, y));
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn day_pointer_move(id: i32, x: f64, y: f64, width: f64, height: f64) {
+        INPUT.with_borrow_mut(|input| {
+            input.cursor = Some((x, y));
+            let Some(index) = input.active.iter().position(|p| p.0 == id) else { return };
+            let before = input.distance();
+            let (_, px, py) = input.active[index];
+            input.active[index] = (id, x, y);
+            let after = input.distance();
+            if before > 0. && after > 0. {
+                navigate(width, (input.active[0].1 + input.active[1].1) / 2., 0., before / after);
+            } else if px >= width - AXIS {
+                scale_price(((y - py) / 110.).exp());
+            } else if py >= height - FOOT {
+                navigate(width, px, 0., ((px - x) / 150.).exp());
+            } else {
+                navigate(width, x, x - px, 1.);
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn day_pointer_end(id: i32, touch: bool, leave: bool) -> bool {
+        INPUT.with_borrow_mut(|input| {
+            if !leave {
+                input.active.retain(|p| p.0 != id);
+            }
+            let hide = if leave { input.active.is_empty() } else { touch };
+            if hide { input.cursor = None; }
+            hide
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn day_wheel(width: f64, height: f64, x: f64, dx: f64, dy: f64, mode: u32) {
+        let unit = match mode { 1 => 16., 2 => height, _ => 1. };
+        navigate(width, x, -dx * unit, (dy * unit / 240.).clamp(-2., 2.).exp());
+    }
+
+    #[no_mangle]
+    pub extern "C" fn day_paint(width: f64, height: f64) {
+        let (x, y) = INPUT.with_borrow(|input| input.cursor.unwrap_or((-1., -1.)));
+        draw(width, height, x, y);
+    }
     #[link(wasm_import_module = "canvas")]
     extern "C" {
         fn rect(kind: u32, x: f64, y: f64, w: f64, h: f64);
@@ -166,7 +241,15 @@ mod browser {
                 w,
                 h,
                 (x, y),
-                |k, x, y, w, h| unsafe { rect(k, x, y, w, h) },
+                |k, x, y, rw, rh| {
+                    let left = x.max(0.);
+                    let top = y.max(0.);
+                    let right = (w - AXIS).min(x + rw);
+                    let bottom = (h - FOOT).min(y + rh);
+                    if right > left && bottom > top {
+                        unsafe { rect(k, left, top, right - left, bottom - top) }
+                    }
+                },
                 |k, x, y, v| unsafe { label(k, x, y, v) },
             )
         });

@@ -1,5 +1,16 @@
 name: V1 parity
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Run the optional full scan benchmark
+        type: boolean
+        default: false
+concurrency:
+  group: parity-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 permissions:
   contents: read
 jobs:
@@ -88,11 +99,14 @@ jobs:
           python scripts/check_chart_settings_http.py
           python scripts/check_trade_login_http.py
           python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
+          NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1 python -m unittest discover -s tests -v
+      - name: Benchmark V1 and current V2 on the same SQLite snapshot
+        if: github.event_name == 'workflow_dispatch' && inputs.benchmark
+        run: |
           for period in 1d 120m 240m; do
             python scripts/benchmark_scan_jobs.py --v1 "$NAS_MARKET_V1_REFERENCE" --period "$period" \
-              --reader native/cache/target/release/nas-market-cache --symbols 16 --rounds 1
+              --symbols 16 --rounds 1
           done
-          NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1 python -m unittest discover -s tests -v
       - run: |
           export PYTHONPATH="$PWD"
           for test in web/test-*.mjs; do

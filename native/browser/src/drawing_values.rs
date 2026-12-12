@@ -104,3 +104,54 @@ pub extern "C" fn drawing_ratio(ratio: f64) -> bool {
 pub extern "C" fn drawing_fib_price(start: f64, end: f64, ratio: f64) -> f64 {
     end + (start - end) * ratio
 }
+
+// Horizontal, trend, Fibonacci and measurement drawings, respectively.
+const COLORS: [&str; 4] = ["#c6d6e7", "#e3b76b", "#739dde", "#40bba8"];
+
+#[no_mangle]
+pub extern "C" fn drawing_color(kind: u32) -> *const u8 {
+    COLORS.get(kind as usize).unwrap_or(&COLORS[2]).as_ptr()
+}
+
+// Low byte is the stroke width, high byte the Canvas dash mode.
+#[no_mangle]
+pub extern "C" fn drawing_pen(kind: u32, width: f64, style: f64) -> u32 {
+    let solid = matches!(kind, 1 | 3);
+    let width = match width {
+        1. | 2. | 3. | 4. => width as u32,
+        _ if solid => 2,
+        _ => 1,
+    };
+    let style = match style {
+        0. | 1. | 2. => style as u32,
+        _ if solid => 0,
+        _ => 2,
+    };
+    width | (style << 8)
+}
+
+#[no_mangle]
+pub extern "C" fn drawing_anchors(
+    kind: u32,
+    axis: u32,
+    t1: f64,
+    p1: f64,
+    t2: f64,
+    p2: f64,
+) -> bool {
+    if !p1.is_finite() || p1 <= 0. {
+        return false;
+    }
+    if kind == 0 {
+        return true;
+    }
+    if !t1.is_finite() || !t2.is_finite() || !p2.is_finite() || p2 <= 0. {
+        return false;
+    }
+    match (kind, axis) {
+        (1 | 2, _) => t1 != t2,
+        (3, 1) => t1 != t2 && p1 == p2,
+        (3, 2) => t1 == t2 && p1 != p2,
+        _ => false,
+    }
+}

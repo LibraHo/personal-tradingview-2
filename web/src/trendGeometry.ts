@@ -4,7 +4,7 @@ export type TimeSample={time:number;x:number};
 export type DrawingGeometry={
  memory:WebAssembly.Memory;
  measure_rows(horizontal:boolean,width:number,full:number,dates:number):number;
- measure_visible(ax:number,ay:number,bx:number,by:number,width:number,height:number):boolean;
+ measure_commands(ax:number,ay:number,bx:number,by:number,width:number,height:number,horizontal:boolean,selected:boolean,lineWidth:number,lineStyle:number):number;
  measure_box(horizontal:boolean,ax:number,ay:number,bx:number,by:number,width:number,height:number,textWidth:number,rows:number):number;
  drawing_grid_begin(size:number,target:number):number;
  drawing_grid_sample(value:number):number;

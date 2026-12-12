@@ -126,16 +126,18 @@ async def broker_socket(path, dispatch):
     return await asyncio.start_unix_server(receive, path=path)
 
 
-async def broker_read_socket(path, rpc):
+async def broker_read_socket(path, rpc, strategy_reads):
     from fastapi import HTTPException
     from pydantic import TypeAdapter, ValidationError
     price_type = TypeAdapter(float)
-    arguments = {'state': 1, 'accounts': 0, 'preferences': 0, 'journal': 2,
+    arguments = {'strategy_list': 0, 'strategy_events': 1, 'state': 1, 'accounts': 0, 'preferences': 0, 'journal': 2,
                  'snapshot': 2, 'quote': 1, 'option_chain': 2, 'nearest_option': 3, 'option_size': 6}
 
     async def dispatch(method, args):
         if not isinstance(args, list) or arguments.get(method) != len(args):
             raise HTTPException(422, '请求字段或格式不正确')
+        if method in strategy_reads:
+            return await strategy_reads[method](*args)
         if method in ('option_chain', 'nearest_option', 'option_size'):
             index = 2 if method == 'option_size' else 0
             if not args[index].isascii():
@@ -150,14 +152,17 @@ async def broker_read_socket(path, rpc):
     return await broker_socket(path, dispatch)
 
 
-async def broker_command_socket(path, rpc, strategies):
+async def broker_command_socket(path, rpc, strategies, strategy_writes):
     from fastapi import HTTPException
-    arguments = {'unlock': 3, 'lock': 0, 'preview': 2, 'commit': 3, 'reconcile': 1,
-                 'acknowledge_unknown': 2, 'resume_protection': 2, 'preferences': 1}
+    arguments = {name: 2 if name == 'strategy_arm' else 1 for name in strategy_writes}
+    arguments.update({'unlock': 3, 'lock': 0, 'preview': 2, 'commit': 3, 'reconcile': 1,
+                 'acknowledge_unknown': 2, 'resume_protection': 2, 'preferences': 1})
 
     async def dispatch(method, args):
         if not isinstance(args, list) or arguments.get(method) != len(args):
             raise HTTPException(422, '请求字段或格式不正确')
+        if method in strategy_writes:
+            return await strategy_writes[method](*args)
         if method == 'lock':
             strategies.disarm_all()
         if method in ('reconcile', 'acknowledge_unknown', 'resume_protection'):
@@ -175,6 +180,7 @@ async def serve(role, host, port):
         from .trade_api import app
         app_prepare, app_logout, app_rpc = app.state.prepare_login, app.state.finish_logout, app.state.broker_rpc
         strategies = app.state.strategies
+        strategy_reads, strategy_writes = app.state.strategy_reads, app.state.strategy_writes
         broker_source = app.state.engine.config.source_id
         if not socket:
             options.update(ssl_cert=Path(os.getenv('TRADING_TLS_CERT','/tls/cert.pem')),
@@ -229,8 +235,8 @@ async def serve(role, host, port):
         # This socket has no public TCP route. The directory is unique to the supervised pair.
         async with (
             await login_reset_socket(Path(socket).with_name('login-reset.sock'), app_prepare, app_logout),
-            await broker_read_socket(Path(socket).with_name('broker-read.sock'), app_rpc),
-            await broker_command_socket(Path(socket).with_name('broker-command.sock'), app_rpc, strategies),
+            await broker_read_socket(Path(socket).with_name('broker-read.sock'), app_rpc, strategy_reads),
+            await broker_command_socket(Path(socket).with_name('broker-command.sock'), app_rpc, strategies, strategy_writes),
         ):
             await server.serve()
     else:

@@ -1,4 +1,4 @@
-import {drawingRatio,fibPrice} from './drawingValues';
+import {drawingRatio,drawingStyle,fibPrice,validAnchors,validLevel} from './drawingValues';
 import type {DrawingGeometry} from './trendGeometry';
 export type DrawingPoint={time:number;price:number};
 export type DrawingKind='horizontal'|'trend'|'fib'|'measure';
@@ -17,13 +17,7 @@ export type TrendDrawing=DrawingStyle&{id:string;points:DrawingPoint[];extend?:'
 export type FibDrawing=DrawingStyle&{id?:string;points:DrawingPoint[];levels?:number[];levelColors?:Record<string,string>};
 export type DrawingSelection={kind:DrawingKind;id:string};
 export function newDrawingId(){return `d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`}
-export function drawingStyle(raw:DrawingStyle,kind:DrawingKind){
- const solid=kind==='trend'||kind==='measure';
- const fallback={color:kind==='horizontal'?'#c6d6e7':kind==='trend'?'#e3b76b':kind==='measure'?'#40bba8':'#739dde',lineWidth:(solid?2:1) as 1|2|3|4,lineStyle:(solid?0:2) as 0|1|2};
- return {color:typeof raw.color==='string'&&/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color:fallback.color,
-  lineWidth:([1,2,3,4].includes(Number(raw.lineWidth))?Number(raw.lineWidth):fallback.lineWidth) as 1|2|3|4,
-  lineStyle:([0,1,2].includes(Number(raw.lineStyle))&&raw.lineStyle!=null?Number(raw.lineStyle):fallback.lineStyle) as 0|1|2,visible:raw.visible!==false,timeframeScope:raw.timeframeScope==='all'?'all' as const:'current' as const};
-}
+export {drawingStyle};
 export {drawingsForPeriod,updateDrawingRecords} from './drawingScope';
 export function normalizeDrawingRecords(value:unknown,kind:'horizontal'):Record<string,HorizontalDrawing[]>;
 export function normalizeDrawingRecords(value:unknown,kind:'trend'):Record<string,TrendDrawing[]>;
@@ -40,17 +34,12 @@ export function normalizeDrawingRecords(value:unknown,kind:DrawingKind):Record<s
    const base={id,...drawingStyle(raw,kind)};
    if(kind==='horizontal'){
     const price=typeof item==='number'?item:raw.price;
-    return Number.isFinite(price)&&price>0?[{...base,price}]:[];
+    return validLevel(price)?[{...base,price}]:[];
    }
    const points=Array.isArray(item)?item:raw.points;
-   if(!Array.isArray(points)||points.length!==2||points.some(p=>!p||!Number.isFinite(p.time)||!Number.isFinite(p.price)||p.price<=0))return [];
-   const clean=points.map(p=>({time:p.time,price:p.price}));
-   if(kind==='measure'){
-    const [a,b]=clean;
-    if(raw.axis==='vertical'?a.time!==b.time||a.price===b.price:raw.axis!=='horizontal'||a.time===b.time||a.price!==b.price)return [];
-    return [{...base,axis:raw.axis,points:clean}];
-   }
-   if(points[0].time===points[1].time)return [];
+   if(!validAnchors(kind,raw.axis,points))return [];
+   const clean=points.map((p:DrawingPoint)=>({time:p.time,price:p.price}));
+   if(kind==='measure')return [{...base,axis:raw.axis,points:clean}];
    return [{...base,points:clean,...(kind==='trend'?{extend:['left','right','both'].includes(raw.extend)?raw.extend:'none'}:{}),...(kind==='fib'?{...(Array.isArray(raw.levels)?{levels:raw.levels.filter(drawingRatio)}:{}),levelColors:normalizeLevelColors(raw.levelColors)}:{})}];
   });return [key,rows];
  }));

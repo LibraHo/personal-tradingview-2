@@ -9,6 +9,47 @@ use rusqlite::{
 pub const SCHEMA: &str = include_str!("scan_schema.sql");
 pub const QUEUE_SCHEMA: &str = include_str!("scan_queue_schema.sql");
 
+pub const QUEUED_IDS: &str = "SELECT id FROM scan_job_history WHERE status='queued' ORDER BY queued,id";
+pub const LATEST_PLAN_JOB: &str =
+    "SELECT id FROM scan_jobs WHERE json_extract(payload,'$.fingerprint')=? OR (
+        json_extract(payload,'$.plan.id')=? AND json_extract(payload,'$.plan.version')=? AND
+        json_extract(payload,'$.monitor_snapshot.follow_watchlists')=0 AND
+        coalesce(json_extract(payload,'$.market_feed'),'')=? AND coalesce(json_extract(payload,'$.timing_version'),1)=?)
+        ORDER BY json_extract(payload,'$.created') DESC LIMIT 1";
+
+pub fn delivery_counts(outbox: bool) -> &'static str {
+    if outbox {
+        "SELECT s.job_id,coalesce(o.status,'skipped'),count(*) FROM scan_run_signals s
+         LEFT JOIN notification_outbox o USING(event_id)
+         WHERE s.job_id IN (SELECT value FROM json_each(?)) GROUP BY 1,2"
+    } else {
+        "SELECT s.job_id,'skipped',count(*) FROM scan_run_signals s
+         WHERE s.job_id IN (SELECT value FROM json_each(?)) GROUP BY 1,2"
+    }
+}
+
+/// Parameters follow the order of the enabled filters. No user-provided SQL.
+pub fn history_page(filters: [bool; 4], mixed: bool, cursor: bool) -> String {
+    let predicates = [
+        if mixed { "(market=? OR market IS NULL)" } else { "market=?" },
+        "plan_id=?",
+        "status=?",
+        "json_extract(payload,'$.monitor_id')=?",
+    ];
+    let mut clauses: Vec<_> = predicates.into_iter().zip(filters)
+        .filter_map(|(clause, enabled)| enabled.then_some(clause)).collect();
+    if cursor {
+        clauses.push("(created<? OR (created=? AND id<?))");
+    }
+    let mut query = String::from("SELECT payload FROM scan_job_history");
+    if !clauses.is_empty() {
+        query.push_str(" WHERE ");
+        query.push_str(&clauses.join(" AND "));
+    }
+    query.push_str(" ORDER BY created DESC,id DESC LIMIT ?");
+    query
+}
+
 pub const PROGRESS_FIELDS: [&str; 7] = [
     "phase",
     "phase_started_at",
@@ -185,7 +226,7 @@ pub fn queue_rows(db: &Connection, query: QueueQuery) -> Result<Vec<Vec<Value>>>
         QueueQuery::Startup => ("SELECT id,json_extract(payload,'$.monitor_id') FROM scan_jobs
             WHERE json_extract(payload,'$.status')='queued'
             ORDER BY coalesce(json_extract(payload,'$.queued_at'),json_extract(payload,'$.created')),id", vec![]),
-        QueueQuery::Positions => ("SELECT id FROM scan_job_history WHERE status='queued' ORDER BY queued,id",vec![]),
+        QueueQuery::Positions => (QUEUED_IDS,vec![]),
     };
     let mut stmt = db.prepare_cached(sql)?;
     let count = stmt.column_count();

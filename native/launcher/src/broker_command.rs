@@ -20,6 +20,7 @@ pub enum Command {
     Acknowledge,
     Resume,
     Presets,
+    Strategy(&'static str),
 }
 enum Parsed {
     Call(&'static str, Vec<Box<RawValue>>),
@@ -37,6 +38,12 @@ fn field(fields: &Fields, key: &str) -> Option<String> {
 impl Command {
     pub fn route(method: &Method, path: &str) -> Option<Self> {
         match (method, path.strip_prefix("/api/trade/")?) {
+            (&Method::POST, "strategies/save") => Some(Self::Strategy("strategy_save")),
+            (&Method::POST, "strategies/test") => Some(Self::Strategy("strategy_test")),
+            (&Method::POST, "strategies/start") => Some(Self::Strategy("strategy_start")),
+            (&Method::POST, "strategies/delete") => Some(Self::Strategy("strategy_delete")),
+            (&Method::POST, "strategies/arm") => Some(Self::Strategy("strategy_arm")),
+            (&Method::POST, "strategies/disarm") => Some(Self::Strategy("strategy_disarm")),
             (&Method::POST, "lock") => Some(Self::Lock),
             (&Method::POST, "unlock") => Some(Self::Unlock),
             (&Method::POST, "preview") => Some(Self::Preview),
@@ -61,6 +68,14 @@ impl Command {
         let with_default = |key: &str| fields.get(key).cloned().unwrap_or_else(|| string(""));
         match self {
             Self::Lock => unreachable!(),
+            Self::Strategy(method) => {
+                let raw = serde_json::value::to_raw_value(&fields).expect("strategy object");
+                let mut args = vec![raw];
+                if *method == "strategy_arm" {
+                    args.push(string(owner));
+                }
+                Call(method, args)
+            }
             Self::Preview | Self::Presets => {
                 let raw = serde_json::value::to_raw_value(&fields).expect("preserve broker object");
                 if matches!(self, Self::Presets) {
@@ -169,6 +184,21 @@ impl Command {
 mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;
+    #[test]
+    fn strategy_arm_uses_the_session_owner() {
+        let route = "/api/trade/strategies/arm";
+        assert!(Command::route(&Method::GET, route).is_none());
+        let command = Command::route(&Method::POST, route).unwrap();
+        let body = br#"{"owner":"supplied","acc_id":123456789123456789123}"#;
+        let Parsed::Call("strategy_arm", args) = command.parse(body, "fixture", "authenticated")
+        else {
+            panic!("expected arm command");
+        };
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0].get().as_bytes(), body);
+        assert_eq!(args[1].get(), r#""authenticated""#);
+    }
+
     #[tokio::test]
     async fn rejected_input_and_lost_reply_do_not_reissue_a_command() {
         let dir = tempfile::tempdir().unwrap();

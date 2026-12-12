@@ -1,4 +1,5 @@
 import type {ISeriesPrimitive,SeriesAttachedParameter,Time} from 'lightweight-charts';
+import {drawStrokes} from './TrendExtensions';
 import type {DrawingGeometry} from './trendGeometry';
 import {drawingStyle,measureLabel,type MeasureDrawing} from './drawingTools';
 
@@ -15,18 +16,10 @@ export function measureLine(geometry:DrawingGeometry,initial:MeasureDrawing,sele
    const x1=timeToX(a.time),x2=timeToX(b.time),y1=series.priceToCoordinate(a.price),y2=series.priceToCoordinate(b.price);
    if(x1===null||x2===null||y1===null||y2===null)return;
    target.useMediaCoordinateSpace(({context:ctx,mediaSize:{width,height}})=>{
-    if(!geometry.measure_visible(x1,y1,x2,y2,width,height))return;
-    ctx.save();
-    ctx.strokeStyle=style.color;
-    ctx.lineWidth=style.lineWidth+(selected?1:0);
-    ctx.setLineDash(style.lineStyle===1?[1,3]:style.lineStyle===2?[6,4]:[]);
-    ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
-    ctx.setLineDash([]);ctx.beginPath();
-    const horizontal=line.axis==='horizontal',dx=horizontal?0:5,dy=horizontal?5:0;
-    for(const [x,y] of [[x1,y1],[x2,y2]]){
-     ctx.moveTo(x-dx,y-dy);ctx.lineTo(x+dx,y+dy);
-    }
-    ctx.stroke();
+    const horizontal=line.axis==='horizontal';
+    const n=geometry.measure_commands(x1,y1,x2,y2,width,height,horizontal,selected,style.lineWidth,style.lineStyle);
+    if(!n)return;
+    drawStrokes(geometry,n,ctx,chart,style.color);
     ctx.font='12px system-ui, sans-serif';
     const fullWidth=ctx.measureText(label).width;
     const [count,dates]=horizontal?label.split(' · '):[label,''];

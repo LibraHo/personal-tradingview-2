@@ -1,22 +1,14 @@
 """History-page adapter for OpenD 3103 on the existing SDK connection."""
-import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from nasmarket_scan_native import opend_history_pages
+from nasmarket_scan_native import (opend_history_pages, opend_history_request as _native_request,
+                                   opend_history_page as _native_page)
 from .opend_wire import pack_quote
-
-_native_request = _native_page = None
-if os.getenv('NAS_MARKET_RUST_QUOTES','1') != '0':
-    try:
-        from nasmarket_scan_native import (opend_history_request as _native_request,
-                                           opend_history_page as _native_page)
-    except ImportError:
-        pass
 
 
 def supported(ctx):
-    if _native_request is None or _native_page is None or not callable(getattr(type(ctx),'_get_sync_query_processor',None)):
+    if _native_page is None or not callable(getattr(type(ctx),'_get_sync_query_processor',None)):
         return False
     from moomoo import OpenQuoteContext
     return (getattr(getattr(ctx,'request_history_kline',None),'__func__',None) is OpenQuoteContext.request_history_kline

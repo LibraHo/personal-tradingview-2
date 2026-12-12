@@ -261,13 +261,13 @@ pub(super) fn read(
     let Some((hash, timing)) = fingerprint(&plan, scope, workspace, feed) else {
         return Ok(None);
     };
-    let job:Option<String>=db.query_row(
-        "SELECT id FROM scan_jobs WHERE json_extract(payload,'$.fingerprint')=? OR (
-        json_extract(payload,'$.plan.id')=? AND json_extract(payload,'$.plan.version')=? AND
-        json_extract(payload,'$.monitor_snapshot.follow_watchlists')=0 AND
-        coalesce(json_extract(payload,'$.market_feed'),'')=? AND coalesce(json_extract(payload,'$.timing_version'),1)=?)
-        ORDER BY json_extract(payload,'$.created') DESC LIMIT 1",
-        params![hash,plan_id,number,feed,timing],|r|r.get(0)).optional()?;
+    let job: Option<String> = db
+        .query_row(
+            nas_market_storage::jobs::LATEST_PLAN_JOB,
+            params![hash, plan_id, number, feed, timing],
+            |r| r.get(0),
+        )
+        .optional()?;
     let job = if let Some(id) = job {
         let Some(checkpoint) = nas_market_storage::jobs::read_checkpoint(db, &id)? else {
             return Ok(None);

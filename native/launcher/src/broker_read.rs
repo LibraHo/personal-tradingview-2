@@ -26,6 +26,8 @@ struct Query {
 impl Query {
     fn route(path: &str) -> Option<Self> {
         let (method, fields, shape): (_, &[_], _) = match path.strip_prefix("/api/trade/")? {
+            "strategies" => ("strategy_list", &[], Shape::Value),
+            "strategies/events" => ("strategy_events", &["id"], Shape::Value),
             "state" => ("state", &[], Shape::Value),
             "accounts" => ("accounts", &[], Shape::Accounts),
             "presets" => ("preferences", &[], Shape::Value),
@@ -155,6 +157,13 @@ mod tests {
         let socket = dir.path().join("http.sock");
         let listener = UnixListener::bind(dir.path().join("broker-read.sock")).unwrap();
         let fixtures = [
+            (
+                "strategies/events",
+                "id=first&id=second",
+                serde_json::json!(["strategy_events", ["second"]]),
+                r#"{"events":[]}"#,
+                r#"{"events":[]}"#,
+            ),
             (
                 "state",
                 "",

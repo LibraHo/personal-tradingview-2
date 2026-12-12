@@ -1,15 +1,9 @@
 """Read-only book and tick queries on the existing OpenD quote connection."""
 from functools import partial
-import os
 
-_native_request = _native_book = _native_ticks = _native_state = None
-if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
-    try:
-        from nasmarket_scan_native import (opend_flow_request as _native_request,
-                                           opend_book_page as _native_book,
-                                           opend_ticker_page as _native_ticks, opend_state_page as _native_state)
-    except ImportError:
-        pass
+from nasmarket_scan_native import (opend_flow_request as _native_request,
+                                   opend_book_page as _native_book,
+                                   opend_ticker_page as _native_ticks, opend_state_page as _native_state)
 
 from .opend_wire import pack_quote
 

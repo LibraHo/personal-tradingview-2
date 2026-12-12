@@ -292,7 +292,7 @@ def compare(args, directory):
                                 'NAS_MARKET_RUST_SESSIONS': '1' if mode in SESSION_MODES else '0'}, text=True)
 
     invoke('seed', ROOT)
-    modes = ['v1', 'python', 'native', 'inprocess', 'sessions'] + (['reader'] if args.reader else [])
+    modes = ['v1', 'sessions'] + (['reader'] if args.reader else [])
     if args.previous_v2:
         modes = ['v1','previous-v2','sessions']
     if args.compare_batch:

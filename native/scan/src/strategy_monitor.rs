@@ -124,3 +124,44 @@ pub fn strategy_poll_receipt(
     }
     Ok(())
 }
+
+/// A failed evaluation or a rejected authorization invalidates the current
+/// grant. Do not duplicate an unchanged failure on every scheduler tick.
+#[pyfunction]
+pub fn strategy_poll_failure(
+    store: &Bound<'_, PyAny>,
+    id: &Bound<'_, PyAny>,
+    error: &Bound<'_, PyAny>,
+    http_error: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    use pyo3::exceptions::{PyException, PyValueError};
+    let py = store.py();
+    let message = if error.is_instance(http_error)? {
+        error.getattr("detail")?.str()?
+    } else if error.is_instance_of::<PyValueError>() {
+        error.str()?
+    } else {
+        store.call_method1("revoke", (id,))?;
+        if let Err(e) = store.call_method1(
+            "event",
+            (id, "ERROR", "策略执行异常，自动执行已关闭；请核对流水"),
+        ) {
+            if !e.is_instance_of::<PyException>(py) {
+                return Err(e);
+            }
+        }
+        return Ok(());
+    };
+    let report = || -> PyResult<()> {
+        store.call_method1("revoke", (id,))?;
+        let current = store.call_method1("get", (id,))?;
+        if current.get_item("status")?.ne(&message)? {
+            store.call_method1("event", (id, "ERROR", message))?;
+        }
+        Ok(())
+    };
+    match report() {
+        Err(e) if e.is_instance_of::<PyValueError>(py) => Ok(()),
+        result => result,
+    }
+}

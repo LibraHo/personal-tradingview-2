@@ -1,5 +1,7 @@
 # 完整手动扫描对照
 
+日常提交不自动运行完整扫描基准。手动启动 V1 parity 时选中 benchmark，或运行下方命令，可比较冻结 V1 和当前 V2。下文的历史 V2 数据记录各次优化的效果，均属于同一产品的开发提交。
+
 本次用旧仓库提交 `5f5afaa38c7dd43f97323f96c4aa56a508d37760` 对照 V2 的 `d38788d`。旧版取自 Git 中的原始文件，V2 包含此前云端优化的缓存解码和时段标注。
 
 ## 输入和验收口径
@@ -27,12 +29,10 @@ Linux x86-64，CPython 3.12.14。四种配置均命中相同的 16 个标的。�
 在 V2 根目录运行。需要已安装项目依赖及 release 版 Rust 扫描扩展的 CPython 3.11 或 3.12 环境。参数 `--v1` 指向上述提交的干净检出目录。
 
 ```bash
-cargo build --manifest-path native/cache/Cargo.toml --release --locked
-.venv/bin/python scripts/benchmark_scan_jobs.py --v1 /path/to/clean-v1 \
-  --reader native/cache/target/release/nas-market-cache
+.venv/bin/python scripts/benchmark_scan_jobs.py --v1 /path/to/clean-v1
 ```
 
-省略 `--reader` 会跳过回环 HTTP 服务。当前脚本仍会对照 V1、V2 Python、Rust 计算内核、进程内 SQLite，以及进程内 SQLite 加 Rust 时段标注。CI 在当前 V2 检出上使用 16 个标的对照各后端，避免依赖其他私有仓库。
+默认只运行 V1 与当前 V2。显式传入 `--reader` 才会加测独立 Rust 缓存服务。手动触发的 CI 基准对每个周期使用 16 个标的。
 
 ## 进程内读取和时段迁移后的六轮对照
 

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlencode
 
-from nasmarket_scan_native import (BarsRequest, HistoryPage, history_days, history_needs_refresh, history_refresh_span, history_admit, history_receipt,
+from nasmarket_scan_native import (job_command, BarsRequest, HistoryPage, history_days, history_needs_refresh, history_refresh_span, history_admit, history_receipt,
                                    adapted_history_rows, cached_bars, covering_start, decode_history, history_page_days, history_status, initialize_history,
                                    persist_bars, prune_history, remember_window, save_sync_state, sync_state)
 
@@ -30,13 +30,13 @@ if os.getenv('NAS_MARKET_RUST_HISTORY_WRITE', '1') != '0':
         pass
 
 
-read_job = save_job_progress = save_job_checkpoint = job_session = job_control_state = job_command = job_queue_rows = job_submit = None
+read_job = save_job_progress = save_job_checkpoint = job_session = job_control_state = job_queue_rows = job_submit = None
 if os.getenv('NAS_MARKET_RUST_JOBS', '1') != '0':
     try:
         from nasmarket_scan_native import ScanJobSession, bind_sqlite, job_checkpoint, save_job_progress as _save_progress
         from nasmarket_scan_native import save_job_checkpoint as _save_checkpoint
         bind_sqlite()
-        from nasmarket_scan_native import job_control_state, job_command, job_queue_rows, job_submit
+        from nasmarket_scan_native import job_control_state, job_queue_rows, job_submit
         save_job_checkpoint = _save_checkpoint
         read_job, save_job_progress, job_session = job_checkpoint, _save_progress, ScanJobSession
     except (ImportError, OSError):

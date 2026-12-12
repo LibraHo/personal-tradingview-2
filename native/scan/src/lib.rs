@@ -66,6 +66,7 @@ mod monitor_settings;
 mod monitor_views;
 mod msigm8_numeric;
 mod notification_bindings;
+mod notification_embedded;
 mod notifications;
 mod opend_accounts;
 mod opend_broker;
@@ -130,6 +131,7 @@ mod scan_load;
 mod scan_operand;
 mod scan_plan;
 mod scan_restart;
+mod scan_results;
 mod scan_scheduler;
 mod scan_scope;
 mod scan_session_gate;
@@ -143,6 +145,7 @@ mod sixpulse_numeric;
 mod strategy;
 mod strategy_commands;
 mod strategy_config;
+mod strategy_market;
 mod strategy_monitor;
 mod strategy_order;
 mod strategy_registry;
@@ -801,6 +804,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "SCAN_PROGRESS_FIELDS",
         pyo3::types::PyTuple::new(module.py(), nas_market_storage::jobs::PROGRESS_FIELDS)?,
     )?;
+    module.add_function(wrap_pyfunction!(scan_results::scan_job_summaries, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_results::scan_plan_results, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_job_summary_row, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_hydrate_job, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_push_audit, module)?)?;
@@ -848,6 +853,18 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<scan_execution::ScanExecution>()?;
     module.add_function(wrap_pyfunction!(scan_execution::needs_raw_prices, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
+    module.add_function(wrap_pyfunction!(
+        notification_embedded::notification_collect_db,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_embedded::notification_recover_db,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_embedded::notification_deliver_db,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         notifications::notification_collect,
         module
@@ -1149,6 +1166,14 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(archive_sync::archive_account, module)?)?;
     module.add_function(wrap_pyfunction!(archive_sync::archive_accounts, module)?)?;
     module.add_function(wrap_pyfunction!(archive_sync::archive_once, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        strategy_market::strategy_market_evaluate,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        strategy_monitor::strategy_poll_failure,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         strategy_monitor::strategy_poll_signal,
         module

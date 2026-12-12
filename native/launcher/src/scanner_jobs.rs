@@ -83,8 +83,7 @@ fn hydrate(data: Checkpoint) -> Option<Object> {
 }
 
 fn positions(db: &Connection) -> rusqlite::Result<HashMap<String, usize>> {
-    let mut stmt =
-        db.prepare("SELECT id FROM scan_job_history WHERE status='queued' ORDER BY queued,id")?;
+    let mut stmt = db.prepare(nas_market_storage::jobs::QUEUED_IDS)?;
     let ids = stmt.query_map([], |row| row.get::<_, String>(0))?;
     ids.enumerate().map(|(i, id)| Ok((id?, i + 1))).collect()
 }
@@ -297,19 +296,8 @@ fn push_counts(db: &Connection, jobs: &mut [Object]) -> rusqlite::Result<Option<
     if audited.is_empty() {
         return Ok(Some(()));
     }
-    let (join, state) = if has_outbox(db)? {
-        (
-            "LEFT JOIN notification_outbox o USING(event_id)",
-            "coalesce(o.status,'skipped')",
-        )
-    } else {
-        ("", "'skipped'")
-    };
     let ids = serde_json::to_string(&audited.keys().collect::<Vec<_>>()).unwrap();
-    let mut stmt = db.prepare(&format!(
-        "SELECT s.job_id,{state},count(*) FROM scan_run_signals s {join}
-        WHERE s.job_id IN (SELECT value FROM json_each(?)) GROUP BY 1,2"
-    ))?;
+    let mut stmt = db.prepare(nas_market_storage::jobs::delivery_counts(has_outbox(db)?))?;
     let mut rows = stmt.query([ids])?;
     while let Some(row) = rows.next()? {
         let Some((_, counts)) = audited.get_mut(&row.get::<_, String>(0)?) else {
@@ -325,7 +313,10 @@ fn push_counts(db: &Connection, jobs: &mut [Object]) -> rusqlite::Result<Option<
     Ok(Some(()))
 }
 
-pub(super) fn checkpoint_view(db: &Connection, checkpoint: Checkpoint) -> rusqlite::Result<Option<Object>> {
+pub(super) fn checkpoint_view(
+    db: &Connection,
+    checkpoint: Checkpoint,
+) -> rusqlite::Result<Option<Object>> {
     let Some(mut job) = hydrate(checkpoint) else {
         return Ok(None);
     };
@@ -373,7 +364,9 @@ pub fn get(db: &Connection, key: &str, query: &str, receipt: bool) -> Output {
     let Some(checkpoint) = jobs::read_checkpoint(db, &id)? else {
         return Ok(Some(missing()));
     };
-    let Some(mut job) = checkpoint_view(db, checkpoint)? else { return Ok(None); };
+    let Some(mut job) = checkpoint_view(db, checkpoint)? else {
+        return Ok(None);
+    };
     if summary {
         for name in ["results", "targets", "monitor_snapshot", "scope_snapshot"] {
             job.shift_remove(name);
@@ -418,19 +411,19 @@ pub fn list(db: &Connection, query: &str) -> Output {
     if !matches!(param("market"), "" | "CN" | "US") {
         return Ok(Some(Reply::detail(422, "市场须为 CN 或 US")));
     }
-    let mut predicates = Vec::new();
-    let mut params = Vec::new();
-    for key in ["market", "plan_id", "status", "monitor_id"] {
-        if !param(key).is_empty() {
-            predicates.push(match key {
-                "market" if mixed => "(market=? OR market IS NULL)".into(),
-                "monitor_id" => "json_extract(payload,'$.monitor_id')=?".into(),
-                other => format!("{other}=?"),
-            });
-            params.push(Value::Text(param(key).into()));
-        }
-    }
-    if let Some(cursor) = fields.get("cursor").filter(|v| !v.is_empty()) {
+    let filters = ["market", "plan_id", "status", "monitor_id"].map(param);
+    let cursor = fields.get("cursor").filter(|v| !v.is_empty());
+    let query = nas_market_storage::jobs::history_page(
+        filters.map(|v| !v.is_empty()),
+        mixed,
+        cursor.is_some(),
+    );
+    let mut params: Vec<_> = filters
+        .into_iter()
+        .filter(|v| !v.is_empty())
+        .map(|v| Value::Text(v.into()))
+        .collect();
+    if let Some(cursor) = cursor {
         let Some((stamp, id)) = cursor.rsplit_once(':') else {
             return Ok(Some(Reply::detail(422, "任务历史游标无效")));
         };
@@ -440,21 +433,13 @@ pub fn list(db: &Connection, query: &str) -> Output {
         if !stamp.is_finite() || stamp < 0. || !(1..=128).contains(&id.chars().count()) {
             return Ok(Some(Reply::detail(422, "任务历史游标无效")));
         }
-        predicates.push("(created<? OR (created=? AND id<?))".into());
         params.extend([
             Value::Real(stamp),
             Value::Real(stamp),
             Value::Text(id.into()),
         ]);
     }
-    let predicate = if predicates.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", predicates.join(" AND "))
-    };
-    let mut stmt = db.prepare(&format!(
-        "SELECT payload FROM scan_job_history{predicate} ORDER BY created DESC,id DESC LIMIT ?"
-    ))?;
+    let mut stmt = db.prepare(&query)?;
     params.push(Value::Integer(limit as i64 + 1));
     let mut jobs = Vec::new();
     for cell in stmt.query_map(params_from_iter(params), |r| r.get(0))? {

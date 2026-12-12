@@ -15,7 +15,7 @@ import time
 import httpx
 from fastapi.testclient import TestClient
 from check_combined_launch import certificate
-from broker_command_fixtures import replay as replay_commands
+from broker_command_fixtures import replay as replay_commands, strategy_market
 from agent_gateway_fixtures import replay as replay_agent
 from archive_http_fixtures import OWNER, seed_reports, archive_requests
 
@@ -358,6 +358,15 @@ def replay_drawing_gateway(client, database):
 
 
 def compare_simulated_commands(repo, root, trade_api, binary, cert, env):
+    from unittest.mock import patch
+    with strategy_market() as (url, requests), patch.dict(os.environ, MARKET_INTERNAL_URL=url, NO_PROXY='127.0.0.1', no_proxy='127.0.0.1'):
+        compare_commands(repo, root, trade_api, binary, cert, {**env, 'MARKET_INTERNAL_URL':url,
+                                                              'NO_PROXY':'127.0.0.1', 'no_proxy':'127.0.0.1'})
+        assert [r['lease'] for r in requests[:3]] == [False, False, True]
+        assert requests[:3] == requests[3:]
+
+
+def compare_commands(repo, root, trade_api, binary, cert, env):
     fixtures = str(repo/'tests')
     sys.path.insert(0, fixtures)
     from broker_tls_fixture import Paper
