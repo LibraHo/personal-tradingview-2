@@ -13,6 +13,7 @@ use std::{
 pub struct Query {
     pub request: Vec<u8>,
     shape: Shape,
+    pub cache: Option<crate::radar_cache::Request>,
 }
 enum Shape {
     Direct,
@@ -202,6 +203,7 @@ impl Query {
         };
         Some(Self {
             request: serde_json::to_vec(&command).ok()?,
+            cache: crate::radar_cache::Request::parse(&command),
             shape,
         })
     }

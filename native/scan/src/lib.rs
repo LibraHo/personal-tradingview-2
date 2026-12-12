@@ -129,6 +129,7 @@ mod quote_http;
 mod quote_status;
 mod quote_streams;
 mod radar;
+mod radar_provider;
 mod review;
 mod review_db;
 mod review_embedded;
@@ -1254,6 +1255,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<limit_feedback::CohortFeedback>()?;
     module.add_function(wrap_pyfunction!(radar::radar_rows, module)?)?;
     module.add_function(wrap_pyfunction!(radar::radar_breadth, module)?)?;
+    radar_provider::register(module)?;
+    module.add_function(wrap_pyfunction!(radar::radar_snapshot, module)?)?;
+    module.add_function(wrap_pyfunction!(radar::radar_save_labels, module)?)?;
+    module.add_function(wrap_pyfunction!(radar::radar_routed, module)?)?;
     module.add_function(wrap_pyfunction!(radar::radar_cache, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_history::opend_history_request,

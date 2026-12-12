@@ -315,7 +315,7 @@ impl Chart {
             ) {
                 match self.access(&req) {
                     Some(Access::Allow) => {
-                        if let Some(res) = route.serve(&self.config.database, &self.socket, &mut req).await {
+                        if let Some(res) = route.serve(&self.config.database, &self.socket, &mut req, self.config.scanner.scanner_feed.as_deref()).await {
                             return Ok(res);
                         }
                     }
@@ -727,6 +727,48 @@ mod tests {
         tokio::spawn(conn);
         let physical = format!("127.0.0.1 {} 127.0.0.1 {}", peer.port(), local.port());
         (sender, stop, physical)
+    }
+
+    #[tokio::test]
+    async fn fresh_radar_and_calendar_require_access_but_no_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        use nas_market_storage::radar;
+        db.execute(radar::CREATE, []).unwrap();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 3).unwrap();
+        let (first, end) = radar::calendar_window(day, "5m").unwrap();
+        let calendar = radar::calendar_key("CN", first, end);
+        for (key, body) in [
+            ("catalog:CN:industry", r#"{"source":"OpenD 板块目录","rows":[{"symbol":"SH.BK1","name":"行业"}]}"#),
+            (&calendar, r#"{"days":{"2026-11-03":"WHOLE"}}"#),
+        ] {
+            db.execute(radar::SAVE, rusqlite::params![key, crate::trade_http::now(), body]).unwrap();
+        }
+        let feed = r#"{"CN":{"catalog":"opend","trading_days":"opend"},"US":{"catalog":"opend"}}"#;
+        let (mut client, _stop, _) = fixture_with_feed(dir.path(), feed).await;
+        let catalog = "/api/radar/catalog";
+        for (path, authenticated, expected) in [
+            (catalog, false, 401),
+            ("/api/v1/sectors", true, 401),
+            (catalog, true, 200),
+            ("/api/radar/catalog?market=US&kind=etf", true, 200),
+            ("/api/chart/time-grid?symbol=SH.600000&period=5m&mode=regular&day=2026-11-03", true, 200),
+        ] {
+            let mut req = Request::get(path);
+            if authenticated { req = req.header("x-user", "operator"); }
+            let res = client.send_request(req.body(Full::new(Bytes::new())).unwrap()).await.unwrap();
+            assert_eq!(res.status(), expected, "{path}");
+            let data: serde_json::Value = serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            if expected == 200 {
+                if path.contains("time-grid") {
+                    assert_eq!(data["times"].as_array().unwrap().len(), 48);
+                } else {
+                    assert_eq!(data["provider"], "opend");
+                    assert_eq!(data["stale"], false);
+                    assert_eq!(data["rows"].as_array().unwrap().len(), if path == catalog {1} else {11});
+                }
+            }
+        }
     }
 
     #[tokio::test]

@@ -27,6 +27,7 @@ mod ledger_routes;
 mod legacy_json;
 mod market_forward;
 mod market_read;
+mod radar_cache;
 mod market_stream;
 mod monitor_input;
 mod monitor_read;

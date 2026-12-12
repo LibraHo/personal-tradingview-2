@@ -277,6 +277,7 @@ impl Route {
         db: &Path,
         socket: &Path,
         req: &mut Request<Body>,
+        manifest: Option<&str>,
     ) -> Option<Response<Body>> {
         let mut bytes = Bytes::new();
         if matches!(
@@ -308,6 +309,20 @@ impl Route {
         }
         if let Err(reply) = self.check(db, req.headers()).await? {
             return Some(reject(reply));
+        }
+        if let (Action::Query(query), Some(manifest)) = (&self.action, manifest) {
+            if let Some(cache) = query.cache.clone() {
+                let path = db.to_owned();
+                let manifest = manifest.to_owned();
+                let hit = tokio::task::spawn_blocking(move || {
+                    cache.read(&path, &manifest, crate::trade_http::now())
+                }).await;
+                if let Ok(Some(raw)) = hit {
+                    if let Some(data) = query.project(db, raw).await {
+                        return Some(response(StatusCode::OK, "application/json", data));
+                    }
+                }
+            }
         }
         if matches!(self.action, Action::Monitors | Action::Monitor) {
             let id = matches!(self.action, Action::Monitor).then(|| self.id.clone());

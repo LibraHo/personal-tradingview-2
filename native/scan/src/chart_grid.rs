@@ -221,13 +221,8 @@ impl GridRequest {
         } else {
             "CN"
         };
-        let first = anchor.with_day(1).ok_or_else(invalid)?;
-        let horizon = if matches!(period.as_str(), "1d" | "1w" | "1mo" | "240m") {
-            365
-        } else {
-            90
-        };
-        let end = first + Duration::days(horizon);
+        let (first, end) =
+            nas_market_storage::radar::calendar_window(anchor, &period).ok_or_else(invalid)?;
         let provider = if external.is_none() {
             radar.clone()
         } else {

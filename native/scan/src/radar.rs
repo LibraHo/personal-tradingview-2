@@ -200,9 +200,28 @@ pub fn radar_cache<'py>(
     write: &Bound<'py, PyAny>,
     clock: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyDict>> {
+    cached(
+        py,
+        ttl,
+        read.call0()?,
+        fetch,
+        |at, payload| write.call1((at, payload)).map(drop),
+        clock,
+    )
+}
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+fn cached<'py>(
+    py: Python<'py>,
+    ttl: &Obj<'py>,
+    row: Obj<'py>,
+    fetch: &Obj<'py>,
+    write: impl FnOnce(&Obj<'py>, &Obj<'py>) -> PyResult<()>,
+    clock: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
     use pyo3::exceptions::PyException;
     let json = py.import("json")?;
-    let row = read.call0()?;
     let cached = |error: Option<&PyErr>| -> PyResult<Bound<'py, PyDict>> {
         let payload = json.call_method1("loads", (row.get_item(1)?,))?;
         let out = PyDict::new(py);
@@ -221,7 +240,7 @@ pub fn radar_cache<'py>(
     let refresh = || -> PyResult<Bound<'py, PyDict>> {
         let payload = fetch.call0()?;
         let updated = clock.call0()?;
-        write.call1((&updated, &payload))?;
+        write(&updated, &payload)?;
         let out = PyDict::new(py);
         // Map unpacking in V1 rejects non-mapping values after committing the JSON.
         mapping_extend(&out, &payload)?;
@@ -245,4 +264,119 @@ fn mapping_extend<'py>(out: &Bound<'py, PyDict>, payload: &Bound<'py, PyAny>) ->
     // Use dict.update to retain arbitrary mapping keys and their original insertion order.
     out.call_method1("update", (payload,))?;
     Ok(())
+}
+
+#[pyfunction]
+pub fn radar_snapshot<'py>(
+    db: &Obj<'py>,
+    key: &Obj<'py>,
+    ttl: &Obj<'py>,
+    fetch: &Obj<'py>,
+    clock: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use crate::python_db::with_connection;
+    use nas_market_storage::radar::{CREATE, READ, SAVE};
+    let py = db.py();
+    let row = with_connection(db, |conn| {
+        conn.call_method1("execute", (CREATE,))?;
+        conn.call_method1("execute", (READ, (key,)))?
+            .call_method0("fetchone")
+    })?;
+    cached(
+        py,
+        ttl,
+        row,
+        fetch,
+        |at, payload| {
+            with_connection(db, |conn| {
+                let opts = PyDict::new(py);
+                opts.set_item("allow_nan", false)?;
+                let data = py
+                    .import("json")?
+                    .call_method("dumps", (payload,), Some(&opts))?;
+                conn.call_method1("execute", (SAVE, (key, at, data)))?;
+                Ok(())
+            })
+        },
+        clock,
+    )
+}
+
+#[pyfunction]
+pub fn radar_save_labels<'py>(
+    db: &Obj<'py>,
+    source: &Obj<'py>,
+    capability: &Obj<'py>,
+    labels: &Obj<'py>,
+) -> PyResult<()> {
+    if !labels.is_truthy()? {
+        return Ok(());
+    }
+    crate::python_db::with_connection(db, |conn| {
+        conn.call_method1("execute",("CREATE TABLE IF NOT EXISTS scan_symbol_labels(source TEXT, capability TEXT, symbol TEXT, name TEXT, PRIMARY KEY(source,capability,symbol))",))?;
+        let entries = PyList::empty(db.py());
+        for row in labels.call_method0("items")?.try_iter()? {
+            let (symbol, name): (Obj, Obj) = row?.extract()?;
+            if name.is_truthy()? {
+                entries.append((source, capability, symbol, name))?;
+            }
+        }
+        conn.call_method1(
+            "executemany",
+            (
+                "INSERT OR REPLACE INTO scan_symbol_labels VALUES(?,?,?,?)",
+                entries,
+            ),
+        )?;
+        Ok(())
+    })
+}
+
+#[pyfunction]
+pub fn radar_routed<'py>(
+    service: &Obj<'py>,
+    capability: &str,
+    scope: &Obj<'py>,
+    args: &Bound<'py, pyo3::types::PyTuple>,
+    select: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = service.py();
+    let feed = select.call1((service.getattr("market_data")?, scope, capability))?;
+    let params = pyo3::types::PyTuple::new(
+        py,
+        std::iter::once(scope.clone())
+            .chain(args.iter())
+            .collect::<Vec<_>>(),
+    )?;
+    let result = feed.call_method1("feature", (capability,))?.call1(params)?;
+    let id = feed.getattr("provider")?.getattr("source_id")?;
+    let source = result.call_method1("get", ("source",))?;
+    let out = PyDict::new(py);
+    mapping_extend(&out, &result)?;
+    out.set_item("provider", &id)?;
+    out.set_item(
+        "source",
+        if source.is_truthy()? {
+            source
+        } else {
+            id.clone()
+        },
+    )?;
+    if capability == "catalog"
+        && id.ne("opend")?
+        && !result.call_method1("get", ("stale",))?.is_truthy()?
+    {
+        let labels = PyDict::new(py);
+        for row in result.get_item("rows")?.try_iter()? {
+            let row = row?;
+            labels.set_item(row.get_item("symbol")?, row.call_method1("get", ("name",))?)?;
+        }
+        radar_save_labels(
+            &service.getattr("cache")?.getattr("connect_db")?,
+            &id,
+            "catalog".into_pyobject(py)?.as_any(),
+            labels.as_any(),
+        )?;
+    }
+    Ok(out)
 }
