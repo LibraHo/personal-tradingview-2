@@ -4,7 +4,7 @@ import threading
 import time
 from functools import lru_cache
 
-from nasmarket_scan_native import OpenDSockets, OpenDTransport, opend_context_start, opend_connect_quote, opend_handshake_ready, opend_query, opend_receive
+from nasmarket_scan_native import OpenDLifecycle, OpenDSockets, OpenDTransport, opend_context_start, opend_connect_quote, opend_handshake_ready, opend_query, opend_receive
 
 
 _manager_lock = threading.Lock()
@@ -45,6 +45,27 @@ def _receiver_class(factory):
         def __init__(self, host, port, is_encrypt=None, is_async_connect=False, ai_type=0):
             opend_context_start(self, open_context_base, _socket_manager, host, port,
                                 is_encrypt, is_async_connect, ai_type)
+
+        def close(self, reason=open_context_base.CloseReason.Close):
+            return OpenDLifecycle.close(self, open_context_base, reason)
+
+        def _connect_sync(self):
+            return OpenDLifecycle.connect(self, open_context_base)
+
+        def _init_connect_sync(self):
+            return OpenDLifecycle.initialize(self, open_context_base)
+
+        def on_connect(self, conn_id, conn_info):
+            return OpenDLifecycle.connected(self, open_context_base, conn_info)
+
+        def on_disconnect(self, conn_id, reason, msg):
+            return OpenDLifecycle.disconnected(self, open_context_base, reason, msg)
+
+        def _wait_reconnect(self, wait_reconnect_interval=6):
+            return OpenDLifecycle.schedule(self, open_context_base, wait_reconnect_interval)
+
+        def _reconnect(self):
+            return OpenDLifecycle.reconnect(self, open_context_base)
 
     class Context(factory, NativeBase):
         def _send_init_connect_sync(self):

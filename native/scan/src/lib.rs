@@ -72,6 +72,7 @@ mod opend_fills;
 mod opend_funds;
 mod opend_handshake;
 mod opend_history;
+mod opend_lifecycle;
 mod opend_options;
 mod opend_order_flow;
 mod opend_orders;
@@ -856,6 +857,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_receive::opend_receive, module)?)?;
     module.add_class::<opend_transport::OpenDTransport>()?;
     module.add_class::<opend_socket::OpenDSockets>()?;
+    module.add_class::<opend_lifecycle::OpenDLifecycle>()?;
     module.add_function(wrap_pyfunction!(opend_socket::opend_context_start, module)?)?;
     module.add_function(wrap_pyfunction!(opend_handshake::opend_init_body, module)?)?;
     module.add_function(wrap_pyfunction!(opend_handshake::opend_keep_body, module)?)?;
