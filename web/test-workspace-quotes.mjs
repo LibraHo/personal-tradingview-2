@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {loadTS} from './test-load-ts.mjs';
+const {quoteSymbols,quoteRequests,snapshots,searchStockNames}=await loadTS('workspaceQuotes');
+const tiles=[{symbol:'US.X',contract:true},{symbol:'US.Y',contract:false},{symbol:'US.Z',contract:false}];
+const tickers=Array.from({length:100},(_,i)=>'US.'+i);
+const key=quoteSymbols(tiles,2,['US.Y','',...tickers]);
+assert.equal(key,['US.Y',...tickers].join(','));
+assert.deepEqual(quoteRequests('US',key),{batches:[['US.Y',...tickers.slice(0,99)].join(','),'US.99'],lookup:false,interval:20000});
+assert.deepEqual(quoteRequests('CN','SH.600519'),{batches:['SH.600519'],lookup:true,interval:20000});
+assert.deepEqual(quoteRequests('CN','').batches,[]);
+const last={symbol:'US.Y',name:'Y',price:123.456789,extra:'unchanged'};
+const {quotes,stale}=snapshots([{quotes:[{symbol:'US.Y',name:'old'},{symbol:'US.X',name:'X'}],stale:true},{quotes:[last]}]);
+assert.equal(stale,true);
+assert.equal(quotes['US.Y'],last);
+assert.deepEqual(Object.entries(searchStockNames([{symbols:['US.Z','US.Y']}],quotes,{'US.X':'override'})),[['US.Z','US.Z'],['US.Y','Y'],['US.X','override']]);
+assert.throws(()=>snapshots([{}]),/快照不可用/);

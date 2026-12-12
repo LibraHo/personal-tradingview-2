@@ -1,4 +1,5 @@
-import {workspaceEntry,createWorkspaceSync,marketDisplay,analysisMode,drawingSelection} from './workspaceModel';
+import {lookupNames,subscribeQuotes,quoteSymbols,quoteRequests,searchStockNames} from './workspaceQuotes';
+import {workspaceView as projectWorkspace,workspaceEntry,createWorkspaceSync,marketDisplay,analysisMode,drawingSelection} from './workspaceModel';
 import WatchQuotes from './WatchQuotes';
 import type {StockQuote} from './watchQuoteRows';
 import {watchlistAction,watchSymbol,watchGroupName,restoreWatchlist} from './watchlistModel';
@@ -943,20 +944,9 @@ type MarketWorkspace = {
 };
 type WorkspaceV2 = {activeMarket:Market; markets:Record<Market,MarketWorkspace>};
 
-const baseIndicators:Indicator[] = [
-  {id:'volume',name:'VOLUME',params:'{"period":20}',visible:true},
-  {id:'vwap',name:'VWAP',params:'{"reset":"session"}',visible:true},
-  {id:'macd',name:'MACD',params:'{"fast":12,"slow":26,"signal":9}',visible:true},
-  {id:'bbi',name:'BBI',params:'{"periods":[3,6,12,24]}',visible:true},
-];
 const freshMarket = (market:Market):MarketWorkspace => ({
+  ...projectWorkspace<Omit<MarketWorkspace,'chartAppearance'>>('defaults',{market}),
   chartAppearance:defaultCandleAppearance(market),
-  groups:[{id:'featured',name:'精选',symbols:market==='US'?['US.SNDK','US.SNXX','US.SNDQ']:[]}],
-  selectedGroupId:'featured',layout:1,mode:market==='US'?'all':'regular',
-  tiles:market==='US'?
-    [{symbol:'US.SNDK',period:'5m'},{symbol:'US.SNXX',period:'15m'},{symbol:'US.SNDQ',period:'60m'},{symbol:'US.SNDK',period:'1m'}]:
-    [{symbol:'SH.600519',period:'5m'},{symbol:'SZ.000001',period:'15m'},{symbol:'SH.600519',period:'60m'},{symbol:'SZ.000001',period:'1m'}],
-  indicators:baseIndicators.map(x=>({...x})),drawings:{},trends:{},fibos:{},measures:{},drawingsHidden:{},
 });
 const initialV2:WorkspaceV2={activeMarket:'US',markets:{US:freshMarket('US'),CN:freshMarket('CN')}};
 function restoreMarket(raw:any,market:Market):MarketWorkspace {
@@ -1116,54 +1106,23 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const current=ws.tiles[active]||ws.tiles[0];
   const contractChart=!!fillHistoryFor(current)?.contract;
   const drawingViews=useMemo(()=>ws.tiles.map(tile=>({horizontal:drawingsForPeriod(ws.drawings,tile.symbol,tile.period),trends:drawingsForPeriod(ws.trends,tile.symbol,tile.period),fibos:drawingsForPeriod(ws.fibos,tile.symbol,tile.period),measures:drawingsForPeriod(ws.measures,tile.symbol,tile.period)})),[ws.drawings,ws.trends,ws.fibos,ws.measures,ws.tiles]);
-  const searchNames=useMemo(()=>{
-    const known:Record<string,string>={};
-    for(const group of ws.groups)for(const symbol of group.symbols)known[symbol]=symbol;
-    for(const q of Object.values(quotes))if(q.name)known[q.symbol]=q.name;
-    return {...known,...stockNames};
-  },[ws.groups,quotes,stockNames]);
-  const quoteSymbols=[...new Set([...ws.tiles.slice(0,ws.layout).filter(t=>!fillHistoryFor(t)?.contract).map(t=>t.symbol),...selectedGroup.symbols].filter(Boolean))].join(',');
+  const searchNames=useMemo(()=>searchStockNames(ws.groups,quotes,stockNames),[ws.groups,quotes,stockNames]);
+  const requestedSymbols=useMemo(()=>quoteSymbols(
+    ws.tiles.map(t=>({symbol:t.symbol,contract:!!fillHistoryFor(t)?.contract})),ws.layout,selectedGroup.symbols
+  ),[ws.tiles,ws.layout,selectedGroup.symbols]);
+  const quotePlan=useMemo(()=>quoteRequests(market,requestedSymbols),[market,requestedSymbols]);
   useEffect(()=>{
-    if(!ready||market!=='CN'||!quoteSymbols)return;
-    const controller=new AbortController();
-    const read=async(codes:string[],preferCache:boolean)=>{
-      const r=await fetch('/api/symbols/names?symbols='+encodeURIComponent(codes.join(','))+(preferCache?'&prefer_cache=true':''),{signal:controller.signal});
-      if(!r.ok)throw Error('名称读取失败');
-      const data=await r.json();
-      if(!controller.signal.aborted)setStockNames(old=>({...old,...data.names}));
-      return data.missing as string[]|undefined;
-    };
-    const symbols=quoteSymbols.split(',');
-    for(let i=0;i<symbols.length;i+=100){
-      void read(symbols.slice(i,i+100),true).then(missing=>{
-        if(missing?.length&&!controller.signal.aborted)return read(missing,false);
-      }).catch(()=>{});
-    }
-    return ()=>controller.abort();
-  },[ready,market,quoteSymbols]);
-
+    if(!ready||!quotePlan.batches.length)return;
+    return lookupNames(quotePlan,names=>setStockNames(old=>({...old,...names})));
+  },[ready,quotePlan]);
   useEffect(()=>{
     setQuotes({});setQuotesStale(false);setQuoteError('');
-    if(!ready||!quoteSymbols)return;
-    let cancelled=false,busy=false;
-    const controller=new AbortController();
-    const load=()=>{
-      if(busy||document.visibilityState!=='visible')return;
-      busy=true;
-      const chunks=quoteSymbols.split(',').reduce<string[][]>((all,s,i)=>{if(i%100===0)all.push([]);all[all.length-1].push(s);return all},[]);
-      Promise.all(chunks.map(async chunk=>{
-        const r=await fetch(`/api/quotes?symbols=${encodeURIComponent(chunk.join(','))}`,{signal:controller.signal});
-        if(!r.ok)throw Error((await r.json()).detail||'快照不可用');
-        return r.json();
-      }))
-        .then(data=>{if(!cancelled){setQuotes(Object.fromEntries(data.flatMap(x=>x.quotes as StockQuote[]).map((q:StockQuote)=>[q.symbol,q])));setQuotesStale(data.some(x=>x.stale));setQuoteError('')}})
-        .catch(e=>{if(!cancelled)setQuoteError(String(e.message||e))}).finally(()=>{busy=false});
-    };
-    load();
-    const timer=setInterval(load,20000);
-    document.addEventListener('visibilitychange',load);
-    return()=>{cancelled=true;controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',load)};
-  },[ready,market,selectedGroup.id,quoteSymbols]);
+    if(!ready||!quotePlan.batches.length)return;
+    return subscribeQuotes(quotePlan,({quotes,stale})=>{
+      setQuotes(quotes);setQuotesStale(stale);setQuoteError('');
+    },setQuoteError);
+  },[ready,selectedGroup.id,quotePlan]);
+
 
   useEffect(()=>{
     const controller=new AbortController();

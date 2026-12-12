@@ -237,6 +237,11 @@ pub extern "C" fn workspace_view() -> *const u8 {
         let d:Value=serde_json::from_slice(&w.input).unwrap_or_default();
         let result=match string(&d["event"]){
             "entry"=>entry(&d),
+            "defaults"=>crate::workspace_defaults::market(d["market"]=="US"),
+            "quote_symbols"=>crate::workspace_quotes::symbols(&d),
+            "quote_requests"=>crate::workspace_quotes::requests(&d),
+            "quote_snapshots"=>crate::workspace_quotes::snapshots(&d),
+            "quote_names"=>crate::workspace_quotes::names(&d),
             "duplicate"=>json!(duplicate(&d)),
             "indicators"=>indicators(&d),
             "append"=>append(&d),
