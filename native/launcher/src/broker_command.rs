@@ -103,20 +103,10 @@ impl Command {
                 ) else {
                     return invalid();
                 };
-                if id.is_empty()
-                    || id.len() > 96
-                    || !id.as_bytes()[0].is_ascii_alphanumeric()
-                    || !id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+                if let Err((code, detail)) =
+                    nas_market_trading::gateway::validate_unlock(source, &id, &confirm)
                 {
-                    return invalid();
-                }
-                if source == "opend" && (id.len() > 25 || !id.bytes().all(|b| b.is_ascii_digit())) {
-                    return Reject(422, "OpenD 账号格式无效");
-                }
-                if confirm != "UNLOCK REAL" {
-                    return Reject(400, "请确认本次实盘账号");
+                    return Reject(code, detail);
                 }
                 Call(
                     "unlock",
@@ -255,6 +245,27 @@ mod tests {
         assert_eq!(args.len(), 2);
         assert_eq!(args[0].get().as_bytes(), body);
         assert_eq!(args[1].get(), r#""authenticated""#);
+    }
+
+    #[test]
+    fn unlock_checks_provider_and_requires_explicit_confirmation() {
+        let parse = |source: &str, id: &str, confirm: &str| {
+            let input = serde_json::json!({"acc_id":id,"password":"fixture","confirm":confirm});
+            Command::Unlock.parse(input.to_string().as_bytes(), source, "owner")
+        };
+        assert!(matches!(parse("opend", "1", ""), Parsed::Reject(400, _)));
+        assert!(matches!(
+            parse("opend", &"1".repeat(26), "UNLOCK REAL"),
+            Parsed::Reject(422, _)
+        ));
+        assert!(matches!(
+            parse("opend", &"1".repeat(25), "UNLOCK REAL"),
+            Parsed::Call("unlock", _)
+        ));
+        assert!(matches!(
+            parse("fixture", "user:1", "UNLOCK REAL"),
+            Parsed::Call("unlock", _)
+        ));
     }
 
     #[tokio::test]

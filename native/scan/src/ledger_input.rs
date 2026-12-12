@@ -3,7 +3,7 @@ use nas_market_storage::ledger_instrument;
 use pyo3::{
     exceptions::PyKeyError,
     prelude::*,
-    types::{PyDict, PyInt, PySet},
+    types::{PyDict, PyInt, PyList, PySet},
 };
 
 type Obj<'py> = Bound<'py, PyAny>;
@@ -108,6 +108,53 @@ pub fn ledger_manual_fields<'py>(
         payload.set_item(key, body.getattr(key)?)?;
     }
     Ok((fields, payload))
+}
+
+// Keep the V1 JSON encoder for sorted Unicode keys, float spelling and
+// arbitrary-size integers. Historic receipts are keyed by these exact bytes.
+#[pyfunction]
+pub fn ledger_digest(value: &Obj<'_>, module: &Obj<'_>) -> PyResult<String> {
+    let raw = module.call_method1("dump", (value,))?;
+    Ok(nas_market_trading::sha256_hex(
+        raw.call_method0("encode")?.extract()?,
+    ))
+}
+
+#[pyfunction]
+pub fn ledger_snapshot_fingerprint<'py>(
+    as_of: &Obj<'py>,
+    complete: &Obj<'py>,
+    source: &Obj<'py>,
+    rows: &Obj<'py>,
+    module: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    let py = as_of.py();
+    // Broker corrections may have the same snapshot time and position rows.
+    // They must still pass through the execution import on every sync.
+    if nas_market_storage::ledger::broker_source(&source.extract::<String>()?) {
+        return Ok(py.None().into_bound(py));
+    }
+    let values = PyList::new(py, [as_of, complete, source, rows])?;
+    Ok(ledger_digest(&values, module)?
+        .into_pyobject(py)?
+        .into_any())
+}
+
+#[pyfunction]
+pub fn ledger_reconcile_fields<'py>(value: &Obj<'py>) -> PyResult<Obj<'py>> {
+    if let Ok(fields) = value.downcast::<PyDict>() {
+        // Match the native review form: both names together remain an extra
+        // field error, and Pydantic still validates the original scalar.
+        if !fields.contains("broker_fill_id")? {
+            if let Some(old) = fields.get_item("opend_id")? {
+                let normalized = fields.copy()?;
+                normalized.del_item("opend_id")?;
+                normalized.set_item("broker_fill_id", old)?;
+                return Ok(normalized.into_any());
+            }
+        }
+    }
+    Ok(value.clone())
 }
 
 #[pyfunction]

@@ -1,5 +1,4 @@
 """Persistent plans, broker fills and account position snapshots for the trading journal."""
-import hashlib
 import json
 import re
 import sqlite3
@@ -21,6 +20,7 @@ from nasmarket_scan_native import (
     ledger_embedded_review, ledger_embedded_reconcile,
     ledger_new_fill, ledger_embedded_manual, ledger_receipt, ledger_remember,
     ledger_schema, ledger_validate_symbol as validate_symbol, ledger_check_instrument,
+    ledger_digest, ledger_snapshot_fingerprint, ledger_reconcile_fields,
     ledger_manual_fields, ledger_trade_fields, ledger_plan_fields as plan_fields, ledger_snapshot_rows,
     ledger_book as _native_book, ledger_read_record,
     ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan,
@@ -84,7 +84,7 @@ def canonical_json(raw):
 
 
 def digest(value):
-    return hashlib.sha256(dump(value).encode('utf8')).hexdigest()
+    return ledger_digest(value, _host)
 
 
 class Input(BaseModel):
@@ -269,10 +269,7 @@ class Reconcile(Input):
     @model_validator(mode='before')
     @classmethod
     def legacy_field(cls, value):
-        if isinstance(value, dict) and 'opend_id' in value and 'broker_fill_id' not in value:
-            return {**{key: item for key, item in value.items() if key != 'opend_id'},
-                    'broker_fill_id': value['opend_id']}
-        return value
+        return ledger_reconcile_fields(value)
 
 
 class PlanFillLink(Input):
@@ -347,7 +344,7 @@ def save_snapshot(db, market, body, source, prepared=None):
 
 
 def snapshot_fingerprint(as_of, complete, source, rows):
-    return None if broker_source(source) else digest([as_of, complete, source, rows])
+    return ledger_snapshot_fingerprint(as_of, complete, source, rows, _host)
 
 
 def ingest_opend(connect_db, account, as_of, rows, fills):

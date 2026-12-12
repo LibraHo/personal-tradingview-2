@@ -37,6 +37,12 @@ impl BrokerRpc {
         }
     }
 
+    fn validate_unlock(&self, py: Python<'_>, account: &str, confirm: &str) -> PyResult<()> {
+        let source: String = self.config.bind(py).getattr("source_id")?.extract()?;
+        nas_market_trading::gateway::validate_unlock(&source, account, confirm)
+            .map_err(|(code, detail)| http_error(py, code, Some(detail)))
+    }
+
     fn admission<'py>(&self, py: Python<'py>, method: &str) -> PyResult<Bound<'py, PyAny>> {
         if !self
             .config

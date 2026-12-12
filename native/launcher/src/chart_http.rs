@@ -113,8 +113,9 @@ impl Chart {
 
     fn trading_config(&self, req: &Request<Body>) -> Option<Response<Body>> {
         let lan = &self.config.lan_origin;
-        let mut origin = &self.config.public_origin;
-        if !lan.is_empty() {
+        let local_host = if lan.is_empty() {
+            false
+        } else {
             let hostname = |authority: &str| -> Option<String> {
                 // Noncanonical Host forms are interpreted by the ASGI URL parser.
                 if !authority.is_ascii() || authority.contains(['@', '/', '?', '#', '%']) {
@@ -128,11 +129,9 @@ impl Chart {
                 Some(host.to_ascii_lowercase())
             };
             let host = req.headers().get(hyper::header::HOST)?.to_str().ok()?;
-            if hostname(host)? == hostname(lan.strip_prefix("https://")?)? {
-                origin = lan;
-            }
-        }
-        let url = (!origin.is_empty()).then(|| format!("{origin}/trade"));
+            hostname(host)? == hostname(lan.strip_prefix("https://")?)?
+        };
+        let url = market_gateway::trading_url(lan, &self.config.public_origin, local_host);
         Some(response(
             StatusCode::OK,
             "application/json",

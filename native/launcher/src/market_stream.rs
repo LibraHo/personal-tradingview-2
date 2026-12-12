@@ -28,12 +28,9 @@ pub async fn upgrade(
     let handshake = create_response_with_body(req, || full("")).ok()?;
     let header = |key| req.headers().get(key).map_or(Some(""), |v| v.to_str().ok());
     let origin = header("origin")?;
-    let expected = format!("https://{}", header("host")?);
+    let host = header("host")?;
     let owner = gateway::owner(session_cookie(header("cookie")?)?);
-    if origin.is_empty()
-        || (origin != expected && origin != public)
-        || !trade.operator_valid(&owner).await
-    {
+    if !gateway::browser_origin(origin, host, public) || !trade.operator_valid(&owner).await {
         let mut denied = Response::new(full(""));
         *denied.status_mut() = StatusCode::FORBIDDEN;
         return Some(denied);

@@ -147,27 +147,25 @@ function latestValue(values: Record<string, (number | null)[]>, line: string): n
   return value != null && Number.isFinite(value) ? value : null;
 }
 
-function loadPlanBars(bars: Bar[], reset?: unknown) {
+type ResetField='trade_date'|'session_date'|null;
+function loadPlanBars(bars: Bar[], resetField?: ResetField) {
   const engine = indicatorEngine();
   const ptr = engine.plan_bars(bars.length);
   const input = new Float64Array(engine.memory.buffer, ptr, bars.length * 6);
-  let previous: string | undefined = '';
   bars.forEach((bar, i) => {
     const offset = i * 6;
-    const key = reset === 'never' ? 'all' : reset === 'day' ? bar.trade_date : bar.session_date;
     input[offset] = bar.time;
     input[offset + 1] = bar.close;
     input[offset + 2] = bar.high;
     input[offset + 3] = bar.low;
     input[offset + 4] = bar.volume ?? NaN;
-    input[offset + 5] = Number(key !== previous);
-    previous = key;
+    input[offset + 5] = Number(!!resetField && (i===0 || bar[resetField]!==bars[i-1][resetField]));
   });
   return engine;
 }
 
 type Formula =
-  | {kind:number;periods:number[];above:boolean;scale?:number;reset?:unknown}
+  | {kind:number;periods:number[];above:boolean;scale?:number;resetField?:ResetField}
   | {kind:'trend';above:boolean}
   | {kind:'anchors'}
   | {kind:'pulse';red:boolean;levels:boolean};
@@ -214,7 +212,7 @@ export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tic
       red,threshold:condition.threshold,time:last.time,votes:sixPulseRows.map(name=>votes[name]),levels,
     })??planEstimate(last.time);
   }
-  const engine = loadPlanBars(bars, formula.reset);
+  const engine = loadPlanBars(bars, formula.resetField);
   const params = engine.plan_periods(formula.periods.length);
   new Float64Array(engine.memory.buffer, params, formula.periods.length).set(formula.periods);
   const ptr = engine.plan_estimate(formula.kind, formula.scale ?? 0, tick, condition.threshold, formula.above);
@@ -254,30 +252,39 @@ export function planReferencePrices(
   entry: number | null,
   indicators: Indicator[] = [],
 ): (PlanReference & { condition?: PlanCondition })[] {
+  return referenceRows(bars,period,entry,indicators);
+}
+
+function referenceRows(bars:Bar[],period:PlanPeriod,entry:number|null,indicators:Indicator[],wanted?:string) {
   const last = bars.at(-1);
   if (!last) return [];
-  type ReferenceSpec=
-    | {source:'SIXPULSE';exit:boolean;threshold:number;label:string}
-    | {source:Exclude<PlanSource,'SIXPULSE'>;lines:[PlanCondition['line'],string][];period?:boolean};
-  const rows:{label:string;price:number|null;condition:PlanCondition;line?:boolean;suffix?:string}[]=[];
-  const inputs=planDraftModel<{specs:ReferenceSpec[];lowCount:number;atr:string|null}>('references',{count:bars.length});
+  type ReferenceSpec={source:Exclude<PlanSource,'SIXPULSE'>;lines:[PlanCondition['line'],string][];period?:boolean};
+  type Inputs={specs:ReferenceSpec[];lowRange:[number,number];atr:string|null;tick:number;targets:[boolean,number,string][]};
+  const inputs=planDraftModel<Inputs>('references',{count:bars.length});
+  const rows:{label:string;price?:number|null;condition:PlanCondition;line?:boolean;suffix?:string}[]=[];
+  for(const [red,threshold,label] of inputs.targets){
+    const condition=newPlanCondition('SIXPULSE',period,!red,indicators);
+    condition.threshold=threshold;
+    rows.push({label,condition});
+  }
+  // Evaluate all pulse thresholds on a single WASM forecast. Keep independent
+  // condition objects for persisted references, even when prices coincide.
+  const params=advancedParams('SIXPULSE',rows[0].condition.params)!;
+  const prepared=prepareSixPulsePrice(bars,params);
+  const votes=prepared?.evaluate(last.close).votes;
+  const levels=prepared?.levels(inputs.tick,inputs.targets);
   for(const spec of inputs.specs){
-    if(spec.source==='SIXPULSE'){
-      const condition=newPlanCondition(spec.source,period,spec.exit,indicators);
-      condition.threshold=spec.threshold;
-      rows.push({label:spec.label,price:estimatePlanCondition(bars,condition).price,condition});
-    }else{
-      const condition=newPlanCondition(spec.source,period,false,indicators);
-      const series=compute(bars,spec.source,JSON.stringify(condition.params));
-      for(const [line,label] of spec.lines){
-        rows.push({label,line:true,suffix:spec.period?String(condition.params.period):'',
-          price:latestValue(series,line),condition:{...condition,line}});
-      }
+    const condition=newPlanCondition(spec.source,period,false,indicators);
+    const series=compute(bars,spec.source,JSON.stringify(condition.params));
+    for(const [line,label] of spec.lines){
+      rows.push({label,line:true,suffix:spec.period?String(condition.params.period):'',
+        price:latestValue(series,line),condition:{...condition,line}});
     }
   }
   const prices=planDraftModel<[string,number,number|null][]>('reference_prices',{
-    rows:rows.map(({condition,...row})=>row),entry,hasEntry:entry!=null,close:last.close,
-    lows:bars.slice(-inputs.lowCount-1,-1).map(bar=>bar.low),
+    rows:rows.map(({condition,...row})=>row),entry,hasEntry:entry!=null,close:last.close,wanted,
+    votes:votes&&sixPulseRows.map(name=>votes[name]),levels,
+    lows:bars.slice(...inputs.lowRange).map(bar=>bar.low),
     atr:inputs.atr?latestValue(compute(bars,'ATR',inputs.atr),'main'):null,
   });
   return prices.map(([label,price,index])=>({
@@ -286,14 +293,19 @@ export function planReferencePrices(
 }
 
 export function followedDefense(bars: Bar[], rule: NonNullable<PlanRisk['defense_reference']>, entry: number | null) {
-  if (!bars.length) return null;
-  const c = rule.condition;
-  if (c) {
-    const value = c.source === 'SIXPULSE' ? estimatePlanCondition(bars, c).price :
-      latestValue(compute(bars, c.source, JSON.stringify(c.params)), c.line);
-    return value === null ? null : planPrice(value);
+  const c=rule.condition;
+  const follow=planDraftModel<'trigger'|'line'|'label'|null>('follow',{
+    count:bars.length,condition:!!c,source:c?.source,
+  });
+  if(follow==='label'){
+    // A missing imported label must not act like an unfiltered lookup.
+    if(typeof rule.label!=='string')return null;
+    return referenceRows(bars,rule.period,entry,[],rule.label)[0]?.price??null;
   }
-  return planReferencePrices(bars, rule.period, entry).find(row => row.label === rule.label)?.price ?? null;
+  if(!follow||!c)return null;
+  const value=follow==='trigger'?estimatePlanCondition(bars,c).price:
+    latestValue(compute(bars,c.source,JSON.stringify(c.params)),c.line);
+  return value===null?null:planPrice(value);
 }
 
 export function planRiskValues(

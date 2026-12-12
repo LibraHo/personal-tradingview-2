@@ -10,6 +10,33 @@ from test_order_preview_parity import legacy
 
 
 class AnalysisSampleParity(unittest.TestCase):
+    def test_reader_dispatch_and_transport(self):
+        import os
+        from io import BytesIO
+        original = importlib.import_module(legacy().__package__ + '.market_analysis')
+
+        def remote(module, params):
+            stream = BytesIO(b'{"bars":[],"has_more":false}')
+            with patch.object(module, 'local_bar_reader', None), \
+                 patch.object(module.request, 'urlopen', return_value=stream) as send:
+                payload = module.read_analysis_bars(params)
+                self.assertTrue(stream.closed)
+                send.assert_called_once()
+                return payload, send.call_args
+
+        with patch.dict(os.environ, {'MARKET_INTERNAL_URL': 'http://fixture/market///'}):
+            for cursor in ({}, {'before': 0}, {'before': 12345}):
+                params = dict(symbol='HK.00700', period='5m', label='中文 + &', **cursor)
+                self.assertEqual(remote(original, params), remote(market_analysis, params))
+        with patch.object(market_analysis, 'local_bar_reader') as read, \
+             patch.object(market_analysis.request, 'urlopen') as send:
+            self.assertIs(market_analysis.read_analysis_bars(params), read.return_value)
+            read.assert_called_once_with(params)
+            read.side_effect = OSError('offline')
+            with self.assertRaisesRegex(OSError, 'offline'):
+                market_analysis.read_analysis_bars(params)
+            send.assert_not_called()
+
     def test_market_modes_periods_paging_and_errors(self):
         original = importlib.import_module(legacy().__package__ + '.market_analysis')
         hits = []

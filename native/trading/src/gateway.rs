@@ -15,6 +15,31 @@ pub struct Sessions {
     attempts: VecDeque<f64>,
 }
 
+/// Both the public listener and the framework route apply this before
+/// submitting a command. Credentials are never part of the validation error.
+pub fn validate_unlock(source: &str, id: &str, confirm: &str) -> Result<(), (u16, &'static str)> {
+    if id.is_empty()
+        || id.len() > 96
+        || !id.as_bytes()[0].is_ascii_alphanumeric()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+    {
+        return Err((422, "请求字段或格式不正确"));
+    }
+    if source == "opend" && (id.len() > 25 || !id.bytes().all(|b| b.is_ascii_digit())) {
+        return Err((422, "OpenD 账号格式无效"));
+    }
+    if confirm != "UNLOCK REAL" {
+        return Err((400, "请确认本次实盘账号"));
+    }
+    Ok(())
+}
+
+pub fn browser_origin(origin: &str, host: &str, public: &str) -> bool {
+    !origin.is_empty() && (origin == public || origin.strip_prefix("https://") == Some(host))
+}
+
 pub fn owner(cookie: &str) -> String {
     crate::sha256_hex(cookie.as_bytes())
 }
@@ -105,9 +130,7 @@ impl Sessions {
         }
         let read = matches!(req.method, "GET" | "HEAD");
         if !read && req.method != "OPTIONS" {
-            let known = !req.origin.is_empty()
-                && (req.origin == req.public_origin
-                    || req.origin.strip_prefix("https://") == Some(req.host));
+            let known = browser_origin(req.origin, req.host, req.public_origin);
             if !known || req.cross_site {
                 return Denied(403, "请从交易页面发起操作");
             }

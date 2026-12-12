@@ -14,8 +14,15 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_job_page, module)?)?;
     module.add_function(wrap_pyfunction!(scan_job_response, module)?)?;
     module.add_function(wrap_pyfunction!(scan_health, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_sector_args, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_sector_response, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_bars_args, module)?)?;
     module.add_function(wrap_pyfunction!(scan_bars_response, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_token_args, module)?)?;
     module.add_function(wrap_pyfunction!(scan_monitor_changes, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_monitor_action, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_monitor_detail, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_job_source, module)?)?;
     module.add_function(wrap_pyfunction!(scan_run_options, module)?)?;
     module.add_function(wrap_pyfunction!(scan_run_status, module)?)?;
     Ok(())
@@ -202,6 +209,63 @@ fn scan_health<'py>(service: &Obj<'py>) -> PyResult<Dict<'py>> {
 }
 
 #[pyfunction]
+fn scan_sector_args<'py>(
+    py: Python<'py>,
+    market: &str,
+    kind: &str,
+    page: &str,
+) -> PyResult<Bound<'py, PyTuple>> {
+    if kind == "theme" {
+        ("heatmap", market, kind, page).into_pyobject(py)
+    } else {
+        ("catalog", market, kind).into_pyobject(py)
+    }
+}
+
+#[pyfunction]
+fn scan_sector_response<'py>(result: &Obj<'py>, query: &str) -> PyResult<Obj<'py>> {
+    if query.is_empty() {
+        return Ok(result.clone());
+    }
+    // Keep the provider's cached page, row objects and pagination metadata intact.
+    let query = query.to_lowercase();
+    let filtered = PyList::empty(result.py());
+    for row in result.get_item("rows")?.try_iter()? {
+        let row = row?;
+        let name = row.get_item("name")?.extract::<String>()?;
+        let symbol = row.get_item("symbol")?.extract::<String>()?;
+        if format!("{name} {symbol}").to_lowercase().contains(&query) {
+            filtered.append(row)?;
+        }
+    }
+    let page = result.downcast::<PyDict>()?.copy()?;
+    page.set_item("rows", filtered)?;
+    Ok(page.into_any())
+}
+
+#[pyfunction]
+fn scan_bars_args<'py>(symbol: &Obj<'py>, period: &Obj<'py>) -> PyResult<Bound<'py, PyTuple>> {
+    // Route case-insensitively without rewriting the symbol passed to load().
+    let market = crate::session_compat::monitor_symbol_market(&symbol.call_method0("upper")?)?;
+    (symbol, period, market).into_pyobject(symbol.py())
+}
+
+#[pyfunction]
+fn scan_token_args<'py>(body: &Dict<'py>) -> PyResult<Bound<'py, PyTuple>> {
+    let py = body.py();
+    let name = body
+        .call_method1("get", ("name", "API"))?
+        .str()?
+        .get_item(PySlice::new(py, 0, 100, 1))?;
+    // Explicit null and empty scope lists must reach the normal validator.
+    let scopes = match body.get_item("scopes")? {
+        Some(value) => value,
+        None => PyList::new(py, ["read"])?.into_any(),
+    };
+    (name, scopes).into_pyobject(py)
+}
+
+#[pyfunction]
 fn scan_bars_response<'py>(rows: &Obj<'py>, route: &Obj<'py>) -> PyResult<Dict<'py>> {
     let py = rows.py();
     let last = if rows.is_truthy()? {
@@ -281,6 +345,34 @@ fn scan_monitor_changes<'py>(
     Ok(updates)
 }
 
+/// Convert public action names before dispatch. The scheduler only accepts
+/// the boolean flag and applies its normal expiry and force-run rules.
+#[pyfunction]
+fn scan_monitor_action(py: Python<'_>, action: &str) -> PyResult<bool> {
+    match action {
+        "start" => Ok(true),
+        "pause" => Ok(false),
+        _ => Err(http_error(py, 422, Some("操作须为 start 或 pause"))),
+    }
+}
+
+#[pyfunction]
+fn scan_monitor_detail<'py>(rows: &Obj<'py>) -> PyResult<Obj<'py>> {
+    if !rows.is_truthy()? {
+        return Err(http_error(rows.py(), 404, Some("记录不存在")));
+    }
+    rows.get_item(0)
+}
+
+#[pyfunction]
+fn scan_job_source(path: &str) -> &'static str {
+    if path.contains("/api/scanner/") {
+        "browser"
+    } else {
+        "api"
+    }
+}
+
 #[pyfunction]
 fn scan_run_options<'py>(
     id: &Obj<'py>,
@@ -296,11 +388,7 @@ fn scan_run_options<'py>(
         }
         request = key.clone();
     }
-    let source = if path.contains("/api/scanner/") {
-        "browser"
-    } else {
-        "api"
-    };
+    let source = scan_job_source(path);
     (
         id,
         request,

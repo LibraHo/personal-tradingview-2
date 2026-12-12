@@ -213,10 +213,7 @@ def create_app(data_dir=None, broker=None, session_directory=None):
 
     @app.post('/api/trade/unlock')
     async def unlock(body: Unlock, request: Request):
-        if config.source_id == 'opend' and (not body.acc_id.isdecimal() or len(body.acc_id) > 25):
-            raise HTTPException(422, 'OpenD 账号格式无效')
-        if body.confirm != 'UNLOCK REAL':
-            raise HTTPException(400, '请确认本次实盘账号')
+        dispatch.validate_unlock(body.acc_id, body.confirm)
         return await rpc('unlock', request.state.owner, body.acc_id, body.password.get_secret_value())
 
     @app.post('/api/trade/lock')

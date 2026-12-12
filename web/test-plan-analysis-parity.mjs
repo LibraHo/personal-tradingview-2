@@ -54,3 +54,48 @@ for (const a of [null,-0,1,10,Infinity]) for(const b of [null,-1,1,10])
 const checksum=hash.digest('hex');
 console.log(count,'V1 plan trigger, structure and risk comparisons',checksum);
 assert.equal(checksum,'345c4795551b825c58e486271f61b572911dc50f67f7f5364c7f55ccb136b0ec');
+
+// Reference snapshots allocate random IDs. Compare identity groups as well
+// as exact prices: the three BOLL lines share one id, pulse thresholds do not.
+function normalize(rows){
+  const ids=new Map();
+  return rows.map(row=>{
+    if(!row.condition)return row;
+    const {id}=row.condition;
+    if(!ids.has(id))ids.set(id,ids.size);
+    return {...row,condition:{...row.condition,id:ids.get(id)}};
+  });
+}
+const history=Array.from({length:125},(_,i)=>{
+  const close=30+Math.sin(i*.28)*2+Math.cos(i*.67);
+  return {time:300000+i*60,open:close-.1,close,high:close+.4,low:close-.8,volume:i+10,
+    trade_date:String(Math.floor(i/24)),session_date:String(Math.floor(i/12))};
+});
+const inherited=[
+  {name:'SIXPULSE_SIGNAL',params:'{"rsiFast":3,"mtmFast":4,"fast":7}'},
+  {name:'VWAP',params:'{"reset":"day"}'},{name:'EMA',params:'{"period":7}'},
+];
+for(const n of [0,1,13,14,20,21,60,125]){
+  const bars=history.slice(0,n);
+  for(const indicators of [[],inherited]){
+    const entry=indicators.length?32.6:null;
+    const args=[bars,'1d',entry,indicators];
+    const rows=current.planReferencePrices(...args);
+    if(old)assert.deepEqual(normalize(rows),normalize(old.planReferencePrices(...args)),'reference prices '+n);
+    assert.equal(rows.some(r=>r.label==='前 20 根低点'),n>=21);
+    const pulse=rows.filter(r=>r.condition?.source==='SIXPULSE');
+    assert.equal(new Set(pulse.map(r=>r.condition.id)).size,pulse.length);
+    for(const row of rows){
+      if(!row.condition)continue;
+      assert.equal(current.followedDefense(bars,row,entry),row.price,row.label);
+    }
+  }
+  for(const label of ['前 20 根低点','入场参考 − 2×ATR14','六脉三绿 · 试算价','不存在']){
+    const rule={period:'1d',label};
+    const price=current.followedDefense(bars,rule,null);
+    if(old)assert.equal(price,old.followedDefense(bars,rule,null),label+' '+n);
+    if(label==='不存在')assert.equal(price,null);
+  }
+}
+const staleLabel={period:'1d',label:'前 20 根低点',condition:{...current.newPlanCondition('BOLL','1d'),line:'main'}};
+assert.equal(current.followedDefense(history,staleLabel,null),null,'a missing condition line must not fall back to the label');

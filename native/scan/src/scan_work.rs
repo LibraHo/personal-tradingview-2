@@ -157,8 +157,29 @@ impl ScanWork {
         }
     }
 
-    fn request<'py>(&self, run: &ScanExecution, service: &Obj<'py>) -> PyResult<Obj<'py>> {
+    #[pyo3(signature=(run,service,contexts=None))]
+    fn request<'py>(
+        &self,
+        run: &ScanExecution,
+        service: &Obj<'py>,
+        contexts: Option<&Obj<'py>>,
+    ) -> PyResult<Obj<'py>> {
         let py = service.py();
+        // Session probes neither publish a scan phase nor change the provider's
+        // adjustment. Loading and evaluating must see the same price basis.
+        if let (Some(stack), Some(phase)) = (contexts, self.phase_name()) {
+            let progress = service.call_method1(
+                "scan_phase",
+                (run.job.bind(py), phase, &self.symbol, &self.period),
+            )?;
+            stack.call_method1("enter_context", (progress,))?;
+            if run.raw_prices {
+                let prices = service
+                    .getattr("main")?
+                    .call_method1("chart_prices", (&self.symbol, "none"))?;
+                stack.call_method1("enter_context", (prices,))?;
+            }
+        }
         let plan = run.plan.bind(py);
         match self.phase {
             Phase::Load => {
@@ -192,7 +213,7 @@ impl ScanWork {
         }
     }
 
-    pub(super) fn advance<'py>(
+    fn advance<'py>(
         &mut self,
         run: &ScanExecution,
         service: &Obj<'py>,
@@ -201,10 +222,35 @@ impl ScanWork {
         value: &Obj<'py>,
         error: &Obj<'py>,
     ) -> PyResult<Option<Step>> {
+        Ok(self
+            .advance_work(run, service, clock, validity, value, error)?
+            .then(|| (self.phase_name(), self.symbol.clone(), self.period.clone())))
+    }
+}
+
+impl ScanWork {
+    pub(super) fn advance_work<'py>(
+        &mut self,
+        run: &ScanExecution,
+        service: &Obj<'py>,
+        clock: &Obj<'py>,
+        validity: &Obj<'py>,
+        value: &Obj<'py>,
+        error: &Obj<'py>,
+    ) -> PyResult<bool> {
         let py = service.py();
         let job = run.job.bind(py);
         let monitor = run.monitor.bind(py);
         let halt = || service.call_method1("halt_requested", (job,))?.is_truthy();
+        // A monitor can be paused or cancelled during an asynchronous session
+        // lookup. Recheck before starting provider work or publishing a signal.
+        if matches!(
+            self.phase,
+            Phase::BeforeLoad | Phase::BeforeEvaluation | Phase::Confirm
+        ) && halt()?
+        {
+            return Ok(false);
+        }
         match self.phase {
             Phase::Select => {}
             Phase::BeforeLoad | Phase::BeforeEvaluation => {
@@ -213,7 +259,7 @@ impl ScanWork {
                 }
                 if value.is_truthy()? {
                     self.prepare(value)?;
-                    return Ok(Some(self.step()));
+                    return Ok(true);
                 }
                 if self.phase == Phase::BeforeLoad {
                     self.loads.clear()
@@ -231,19 +277,19 @@ impl ScanWork {
                     self.errors.bind(py).set_item(&self.period, detail.str()?)?;
                 }
                 if halt()? {
-                    return Ok(None);
+                    return Ok(false);
                 }
             }
             Phase::Evaluate | Phase::Confirm => {
                 // After a slow evaluation, recheck the session before recording any signal.
                 if self.phase == Phase::Evaluate && error.is_none() {
                     if halt()? {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     self.evaluated = value.clone().unbind();
                     if monitor.is_truthy()? {
                         self.phase = Phase::Confirm;
-                        return Ok(Some(self.step()));
+                        return Ok(true);
                     }
                 }
                 let result = if !error.is_none() {
@@ -260,7 +306,7 @@ impl ScanWork {
                             return Err(failure);
                         }
                         if halt()? {
-                            return Ok(None);
+                            return Ok(false);
                         }
                         self.failed(job, failure.value(py).as_any(), clock)?;
                         true
@@ -290,22 +336,19 @@ impl ScanWork {
                     validity,
                 )?;
             }
-            return Ok(None);
+            return Ok(false);
         }
         if !monitor.is_truthy()? {
             self.prepare(&py.None().into_bound(py))?
         }
-        Ok(Some(self.step()))
+        Ok(true)
     }
-}
 
-impl ScanWork {
-    fn step(&self) -> Step {
-        let phase = match self.phase {
+    fn phase_name(&self) -> Option<&'static str> {
+        match self.phase {
             Phase::Load => Some("loading"),
             Phase::Evaluate => Some("evaluating"),
             _ => None,
-        };
-        (phase, self.symbol.clone(), self.period.clone())
+        }
     }
 }

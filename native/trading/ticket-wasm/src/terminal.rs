@@ -22,13 +22,19 @@ fn pending(key: &str) -> bool {
 struct Desk {
     generation: u32,
     quick: bool,
+    quick_requested: bool,
+    account_epoch: u32,
+    preview_expiry: f64,
     preview: bool,
     refreshing: bool,
     read_epoch: u32,
     acting: bool,
     deadline: f64,
 }
-thread_local! {static DESK:Cell<Desk>=Cell::new(Desk::default());}
+thread_local! {
+    static DESK:Cell<Desk>=Cell::new(Desk::default());
+    static PREVIEW_ID:RefCell<String>=const{RefCell::new(String::new())};
+}
 fn update<T>(op: impl FnOnce(&mut Desk) -> T) -> T {
     DESK.with(|state| {
         let mut desk = state.get();
@@ -48,11 +54,46 @@ pub extern "C" fn desk_reset() {
 }
 #[no_mangle]
 pub extern "C" fn desk_quick(value: bool) {
-    update(|d| d.quick = value)
+    update(|d| {
+        d.quick = value;
+        if !value {
+            d.quick_requested = false;
+        }
+    })
 }
 #[no_mangle]
 pub extern "C" fn desk_generation() -> u32 {
     DESK.with(|d| d.get().generation)
+}
+
+// Ticket resets also happen on symbol changes. Keep the account epoch
+// separate so an uncertain result can still block other tickets on that account.
+#[no_mangle]
+pub extern "C" fn desk_leave_account() {
+    desk_reset();
+    update(|d| {
+        d.refreshing = false;
+        d.account_epoch = d.account_epoch.wrapping_add(1);
+    })
+}
+#[no_mangle]
+pub extern "C" fn desk_account_epoch() -> u32 {
+    DESK.with(|d| d.get().account_epoch)
+}
+#[no_mangle]
+pub extern "C" fn desk_selection() {
+    for i in 0..num("accounts.length") as usize {
+        let env = format!("accounts.{i}.trd_env");
+        if yes("account")
+            && identical(&format!("accounts.{i}.acc_id"), "account")
+            && one_of(&env, &["REAL", "SIMULATE"])
+        {
+            flag("selected");
+            copy("env", &env);
+            return;
+        }
+    }
+    text("env", "SIMULATE");
 }
 
 #[no_mangle]
@@ -171,6 +212,7 @@ fn unlocked() -> bool {
     eq("env", "REAL")
         && yes("account")
         && identical("unlock.acc_id", "account")
+        && num("unlock.expires").is_finite()
         && num("unlock.expires") > num("now")
 }
 fn can_trade() -> bool {
@@ -235,8 +277,9 @@ pub(super) fn order_actions(key: &str) -> (bool, bool) {
 
 pub(super) fn journal_actions(key: &str) -> (bool, bool) {
     let unresolved = pending(&format!("{key}.state"));
-    let acknowledge =
-        unresolved && !yes("busy") && num("now") - num(&format!("{key}.created")) >= 60.;
+    let acknowledge = eq(&format!("{key}.state"), "UNKNOWN")
+        && !yes("busy")
+        && num("now") - num(&format!("{key}.created")) >= 60.;
     (unresolved, acknowledge)
 }
 
@@ -354,6 +397,7 @@ pub extern "C" fn desk_request(token: u32) -> u32 {
             return 0;
         }
         d.preview = false;
+        d.quick_requested = d.quick && !yes("hidden");
         if !available() {
             fail("账户状态已变化，请重新核对");
             return 0;
@@ -379,7 +423,7 @@ fn valid_preview(d: &Desk, token: u32) -> bool {
         fail("账户状态已变化，请重新核对");
         return false;
     }
-    if !num("expires").is_finite() || num("expires") <= num("now") {
+    if !num("now").is_finite() || !num("expires").is_finite() || num("expires") <= num("now") {
         fail("预览已过期，请重新核对订单");
         return false;
     }
@@ -391,9 +435,15 @@ pub extern "C" fn desk_preview(token: u32) {
         if !valid_preview(d, token) {
             return;
         }
+        if !yes("preview_id") {
+            fail("订单预览编号缺失，请重新预览");
+            return;
+        }
+        PREVIEW_ID.with(|id| id.replace(field("preview_id")));
+        d.preview_expiry = num("expires");
         d.preview = true;
         // Losing visibility disarms quick mode, including an in-flight preview.
-        if d.quick && !yes("hidden") {
+        if d.quick && d.quick_requested && !yes("hidden") {
             flag("immediate");
         }
     })
@@ -409,6 +459,12 @@ pub extern "C" fn desk_commit(token: u32) {
         if !valid_preview(d, token) {
             return;
         }
+        if d.preview_expiry != num("expires")
+            || !PREVIEW_ID.with(|id| eq("preview_id", &id.borrow()))
+        {
+            fail("订单预览已变化，请重新预览");
+            return;
+        }
         if yes("hidden") {
             fail("请在交易页面重新核对订单");
             return;
@@ -419,6 +475,18 @@ pub extern "C" fn desk_commit(token: u32) {
 }
 #[no_mangle]
 pub extern "C" fn desk_expiry() {
+    let desk = DESK.with(Cell::get);
+    if yes("token")
+        && (!desk.preview
+            || !current(&desk, num("token") as u32)
+            || !identical("order.acc_id", "account")
+            || !identical("order.env", "env")
+            || desk.preview_expiry != num("expires")
+            || !PREVIEW_ID.with(|id| eq("preview_id", &id.borrow())))
+    {
+        flag("expired");
+        return;
+    }
     let seconds = (num("expires") - num("now")).ceil();
     if seconds > 0. && seconds.is_finite() {
         number("seconds", seconds);
@@ -429,23 +497,83 @@ pub extern "C" fn desk_expiry() {
         flag("expired");
     }
 }
+fn operation_name(key: &str) -> &'static str {
+    if eq(key, "CANCEL") {
+        "撤单"
+    } else if eq(key, "MODIFY") {
+        "改单"
+    } else {
+        "下单"
+    }
+}
+fn warn_pending(key: &str) -> bool {
+    if !pending(key) {
+        return false;
+    }
+    text(
+        "warning",
+        "结果待核对：不要重复下单。请在操作流水核对券商记录。",
+    );
+    true
+}
+
 #[no_mangle]
 pub extern "C" fn desk_result() {
     text("status", super::ledger::operation_state(&field("state")));
-    text(
-        "operation",
-        if eq("kind", "CANCEL") {
-            "撤单"
-        } else if eq("kind", "MODIFY") {
-            "改单"
-        } else {
-            "下单"
-        },
-    );
-    if eq("state", "UNKNOWN") {
+    text("operation", operation_name("kind"));
+    warn_pending("state");
+}
+
+// A commit already sent to the broker may outlive the ticket that created it.
+// Never change the new ticket or move a receipt into another account's journal.
+#[no_mangle]
+pub extern "C" fn desk_receipt(epoch: u32, token: u32) {
+    if epoch != desk_account_epoch() || !yes("authenticated") || !yes("selected") {
+        return;
+    }
+    if !yes("operation_id")
+        || !identical("reply.id", "operation_id")
+        || !identical("reply.payload.acc_id", "account")
+        || !identical("reply.payload.env", "env")
+        || !one_of(
+            "reply.state",
+            &[
+                "SENDING",
+                "ACCEPTED",
+                "REJECTED",
+                "UNKNOWN",
+                "RECONCILED",
+                "MANUALLY_REVIEWED",
+            ],
+        )
+    {
         text(
             "warning",
-            "结果待核对：不要重复下单。请在操作流水核对券商记录。",
+            "操作回执与请求不符，请在操作流水核对券商记录，不要重复下单。",
         );
+        return;
+    }
+    copy("row", "reply");
+    let unresolved = warn_pending("reply.state");
+    if eq("mode", "commit") {
+        if token == desk_generation() {
+            flag("finish");
+            let operation = operation_name("reply.kind");
+            text(
+                "notice",
+                &format!(
+                    "{} · {} · {operation}。成交状态请查看订单。",
+                    super::ledger::operation_state(&field("reply.state")),
+                    field("reply.payload.code")
+                ),
+            );
+        }
+    } else if !unresolved {
+        let notice = match field("reply.state").as_str() {
+            "MANUALLY_REVIEWED" => "已记录人工核对，不会重发原操作",
+            "RECONCILED" | "ACCEPTED" => "已找到券商记录",
+            _ => "操作已拒绝，请查看操作流水",
+        };
+        text("notice", notice);
     }
 }

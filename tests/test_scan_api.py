@@ -391,6 +391,44 @@ class APITests(unittest.TestCase):
             self.assertEqual(send.call_count,1)
         self.assertEqual([entry['status'] for entry in notifications.records()],['accepted'])
 
+    def test_agent_sector_source_filter_and_cached_metadata(self):
+        from unittest.mock import Mock
+        rows = [dict(name='半导体 AI', symbol='US.BK8', score=7), dict(name='能源', symbol='US.BK2')]
+        page = dict(rows=rows, next_page='third', stale=True, total=80)
+        self.s.radar = SimpleNamespace(heatmap=Mock(return_value=page), catalog=Mock(return_value=page))
+        headers = self.headers(self.read)
+        result = self.client.get('/api/v1/sectors', headers=headers, params={
+            'market':'US', 'kind':'theme', 'page':'second', 'q':'ai us.bk8'})
+        self.assertEqual(result.json(), {**page, 'rows':[rows[0]]})
+        self.s.radar.heatmap.assert_called_once_with('US', 'theme', 'second')
+        result = self.client.get('/api/v1/sectors', headers=headers, params={'page':'ignored', 'q':'能源'})
+        self.assertEqual(result.json(), {**page, 'rows':[rows[1]]})
+        self.s.radar.catalog.assert_called_once_with('CN', 'industry')
+        self.assertEqual(self.client.get('/api/v1/sectors', headers=headers).json()['rows'], rows)
+        self.assertEqual(len(rows), 2)
+
+    def test_agent_bars_route_preserves_requested_symbol(self):
+        from unittest.mock import AsyncMock, Mock
+        self.s.load = AsyncMock(return_value=[])
+        self.s.market_sources = Mock(side_effect=lambda market:{market:{'history':market}})
+        for symbol, market in [('us.Aapl','US'), ('SH.600000','CN'), ('USB','CN')]:
+            reply = self.client.get('/api/v1/bars', headers=self.headers(self.read),
+                                    params={'symbol':symbol, 'period':'5m'})
+            self.assertEqual(reply.json()['source'], market)
+            self.s.load.assert_awaited_with(symbol, '5m')
+
+    def test_agent_token_defaults_unicode_limit_and_invalid_scopes(self):
+        headers = self.headers(self.admin)
+        for body, name in [({}, 'API'), ({'name':'量📊'*55}, '量📊'*50), ({'name':None}, 'None')]:
+            result = self.client.post('/api/v1/tokens', headers=headers, json=body).json()
+            self.assertEqual(result['scopes'], ['read'])
+            with self.db() as db:
+                row = db.execute('SELECT name FROM scan_tokens WHERE id=?', (result['id'],)).fetchone()
+            self.assertEqual(row[0], name)
+        for scopes in (None, []):
+            reply = self.client.post('/api/v1/tokens', headers=headers, json={'scopes':scopes})
+            self.assertEqual(reply.status_code, 422)
+
     def test_markets_and_bars_use_per_market_price_and_live_sources(self):
         from unittest.mock import AsyncMock, Mock, patch
         sources = {'US': {'history':'equities', 'live':'stream', 'adjustment':'none', 'calendar':'sessions'},
@@ -526,6 +564,21 @@ class APITests(unittest.TestCase):
         m=self.client.post('/api/v1/monitors',headers=h,json={'plan_id':ident,'enabled':False});self.assertEqual(m.status_code,200,m.text)
         self.assertEqual(self.client.put('/api/v1/plans/'+ident,headers=h,json=p).json()['version'],2)
         self.assertEqual(self.s.get('monitors',m.json()['id'])['plan_version'],1)
+    def test_monitor_action_contract_across_browser_and_agent(self):
+        h = self.headers(self.admin)
+        p = {'rules':[{'left':{'name':'PRICE','line':'close'}, 'op':'gt',
+                       'right':{'name':'NUMBER','value':10}}]}
+        plan = self.client.post('/api/v1/plans', headers=h, json=p).json()
+        monitor = self.client.post('/api/v1/monitors', headers=h,
+                                   json={'plan_id':plan['id'], 'enabled':False}).json()
+        path = '/monitors/' + monitor['id']
+        self.assertTrue(self.client.post('/api/scanner' + path + '/start').json()['enabled'])
+        invalid = self.client.post('/api/v1' + path + '/restart', headers=h)
+        self.assertEqual((invalid.status_code, invalid.json()['detail']), (422, '操作须为 start 或 pause'))
+        self.assertTrue(self.s.get('monitors', monitor['id'])['enabled'])
+        self.assertFalse(self.client.post('/api/v1' + path + '/pause', headers=h).json()['enabled'])
+        self.assertEqual(self.client.post('/api/scanner/monitors/missing/pause').status_code, 404)
+
     def test_history_fields_roundtrip_and_monitor_policy(self):
         h=self.headers(self.admin)
         p={'rules':[{'left':{'name':'PRICE','line':'close','offset':1},'op':'gt','right':{'name':'NUMBER','value':10},'offset':2,'temporal':'streak','window':5,'min_count':2,'max_count':3}]}

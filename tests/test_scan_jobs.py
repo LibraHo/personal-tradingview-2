@@ -351,6 +351,56 @@ class ScanJobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.service.get('monitors',monitor['id'])['targets']),2)
         self.assertFalse(self.service.plan_results(config)['result_complete'])
 
+    async def test_pause_at_session_gate_skips_pending_provider_load(self):
+        config = self.service.plan(plan())
+        monitor = await self.service.create_monitor({'plan_id': config['id']})
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def session(job, market):
+            if job.get('targets'):
+                entered.set()
+                await release.wait()
+            return True
+        self.service.execution_session = session
+        pending = await self.service.submit(config, monitor)
+        ident = pending['id']
+        runner = self.service.runners[ident]
+        await asyncio.wait_for(entered.wait(), 2)
+        await self.service.control(ident, 'pause')
+        release.set()
+        await runner
+        self.assertEqual(self.service.get('jobs', ident)['status'], 'paused')
+        self.service.load.assert_not_awaited()
+
+    async def test_raw_price_scope_covers_load_and_evaluation_and_unwinds_on_error(self):
+        log = []
+        @contextmanager
+        def raw(symbol, adjustment):
+            log.append(('enter', symbol, adjustment))
+            try:
+                yield
+            finally:
+                log.append('exit')
+        self.service.main.chart_prices = raw
+        with patch.object(self.service, 'queue_job'):
+            pending = await self.service.submit(plan())
+        ident = pending['id']
+        job = self.service.get('jobs', ident)
+        job['execution_plan']['rules'][0]['left']['name'] = 'CHIEF_RESONANCE'
+        self.service.put('jobs', job)
+        async def load(*args, **kwargs):
+            log.append('load')
+            return candles()
+        async def evaluate(*args):
+            log.append('evaluate')
+            raise ValueError('fixture')
+        self.service.load = load
+        self.service.evaluate_history = evaluate
+        self.service.queue_job(ident)
+        await self.service.runners[ident]
+        enter = ('enter', 'US.AAPL', 'none')
+        self.assertEqual(log, [enter, 'load', 'exit', enter, 'evaluate', 'exit'])
+        self.assertEqual(self.service.get('jobs', ident)['failures'][0]['error'], 'fixture')
+
     async def test_user_pause_wins_over_late_closed_session_receipt(self):
         config = self.service.plan(plan())
         monitor = await self.service.create_monitor({'plan_id': config['id']})

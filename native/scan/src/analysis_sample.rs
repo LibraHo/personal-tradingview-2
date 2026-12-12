@@ -6,6 +6,31 @@ use pyo3::{
 };
 type Obj<'py> = Bound<'py, PyAny>;
 
+/// A local failure is authoritative. Retrying over HTTP can read a different
+/// revision of the same chart, or loop back into this service.
+#[pyfunction]
+pub fn analysis_bars<'py>(app: &Obj<'py>, params: &Obj<'py>) -> PyResult<Obj<'py>> {
+    let local = app.getattr("local_bar_reader")?;
+    if !local.is_none() {
+        return local.call1((params,));
+    }
+    let base: String = app
+        .getattr("os")?
+        .call_method1("getenv", ("MARKET_INTERNAL_URL", "http://market:8000"))?
+        .extract()?;
+    let path = if params.contains("before")? {
+        "/api/bars/older"
+    } else {
+        "/api/bars"
+    };
+    let query: String = app
+        .getattr("parse")?
+        .call_method1("urlencode", (params,))?
+        .extract()?;
+    let url = format!("{}{path}?{query}", base.trim_end_matches('/'));
+    app.call_method1("_read_remote", (url, 45))
+}
+
 #[pyfunction]
 pub fn analysis_periods<'py>(
     chart: &Obj<'py>,

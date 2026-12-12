@@ -34,9 +34,8 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  const [prefs,setPrefs]=useState<{quantities:number[];stops:number[];templates:Row[];option_quantities?:number[]}>({quantities:[10,50,100],stops:[1,2.5,3],templates:[]}),[prefsOpen,setPrefsOpen]=useState(false);
  const [templateDraft,setTemplateDraft]=useState<Row[]>([]);
  const [qtyText,setQtyText]=useState('10,50,100'),[stopText,setStopText]=useState('1,2,3'),[now,setNow]=useState(Date.now()/1000);
- const csrf=useRef(initialAuth?.csrf||''),accountRef=useRef(account);
+ const csrf=useRef(initialAuth?.csrf||'');
  const pendingEdit=useRef<Row|null>(null);
- accountRef.current=account;
  const selectedOption=isOptionCode(symbol);
  const [selection,setSelection]=useState(manualLimit),[closeSelection,setCloseSelection]=useState(manualLimit);
  const stockTicket=!!auth?.authenticated&&activeProduct==='stocks'&&!selectedOption;
@@ -52,14 +51,14 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  const priceSourceField=(closing:boolean)=><BookLimitField selection={closing?closeSelection:selection}
   onChange={closing?setCloseSelection:setSelection} disabled={busy} message={depth.error||live.message} readAt={depth.book?.read_at}/>;
  useEffect(()=>{if(productRequest){setActiveProduct(productRequest.product);setQuick(false);setPreview(null);desk.reset()}},[productRequest]);
- const acc=accounts.find(a=>a.acc_id===account),env=acc?.trd_env||'SIMULATE';
+ const {selected:acc,env}=desk.selection(accounts,account);
  const access={authenticated:!!auth?.authenticated,selected:!!acc,account,env,unlock:state.unlock};
  const status=desk.status({...access,now,busy,journal});
  const {unlocked,canTrade,blocked,enabled,realEnabled}=status;
  const latest=useRef({...access,blocked,followTicket});
  latest.current={...access,blocked,followTicket};
  const ticket=desk.ticket({enabled,env,option:selectedOption,kind,editing,limit,missingLimit,qty,quote});
- const expiry=preview && desk.expiry({...latest.current,now,busy,expires:preview.expires});
+ const expiry=preview && desk.expiry({...latest.current,token:preview.token,expected:preview.expected,order:preview.order,preview_id:preview.preview_id,expires:preview.expires,now,busy});
  const ledgerTime=tab==='journal'?now:0;
  const ledger=useMemo(()=>desk.ledger({snapshot,journal,prefs,tab,busy,enabled,realEnabled,account,env,now:ledgerTime}),
   [desk,snapshot,journal,prefs,tab,busy,enabled,realEnabled,account,env,ledgerTime]);
@@ -69,7 +68,13 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   desk.reset();
   return ()=>desk.reset();
  },[desk,account,env,auth?.authenticated,symbol,activeProduct]);
- useLayoutEffect(()=>()=>desk.cancelRead(),[desk,account,env,auth?.authenticated,accounts]);
+ useLayoutEffect(()=>{
+  setUnlockOpen(false);setUnlockConfirm(false);setTradePassword('');
+  setState(previous=>({...previous,unlock:null}));pendingEdit.current=null;
+  setQuick(false);setPreview(null);setSnapshot({positions:[],orders:[],funds:[]});setJournal([]);setEditing(null);
+  setSelection(manualLimit);setKind('NORMAL');setSession('RTH');setTif('DAY');setShortcut(null);
+  return ()=>desk.leaveAccount();
+ },[desk,account,env,auth?.authenticated,accounts]);
  useLayoutEffect(()=>()=>{desk.quoteContext()},[desk,account,env,auth?.authenticated,activeProduct]);
  useLayoutEffect(()=>{desk.quoteContext(symbol)},[desk,symbol]);
  const api=async(path:string,body?:any,method='POST',current=()=>true)=>{
@@ -121,8 +126,6 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   finally{desk.finishRead(read.token)}
  };
  useEffect(()=>{
-  setQuick(false);setPreview(null);setSnapshot({positions:[],orders:[],funds:[]});setJournal([]);setEditing(null);
-  setSelection(manualLimit);setKind('NORMAL');setSession('RTH');setTif('DAY');setShortcut(null);
   void refresh();
   const timer=setInterval(()=>{if(!document.hidden)void refresh()},6000);
   const visibility=()=>{if(document.hidden)setQuick(false);else void refresh()};document.addEventListener('visibilitychange',visibility);
@@ -149,27 +152,33 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   const a=await api(endpoint,fields);
   setSetup('');csrf.current=a.csrf;setAuth(a);onAuthenticated?.(a.csrf);
  });
- const previewContext=(p:Preview)=>({...latest.current,expected:p.expected,order:p.order,expires:p.expires,
+ const previewContext=(p:Preview)=>({...latest.current,expected:p.expected,order:p.order,expires:p.expires,preview_id:p.preview_id,
   now:Date.now()/1000,hidden:document.hidden});
+ const operation=async(mode:'commit'|'reconcile'|'acknowledge',body:Row,token=0)=>{
+  const epoch=desk.accountEpoch();
+  const current=()=>desk.accountEpoch()===epoch;
+  let reply;
+  try{reply=await api(mode,body,'POST',current)}
+  catch(e){if(current()){setQuick(false);throw e}return}
+  const result=desk.receipt(epoch,token,{...latest.current,mode,operation_id:body.operation_id,reply});
+  if(result.row)setJournal(rows=>[result.row,...rows.filter(row=>row.id!==result.row.id)]);
+  if(result.notice)setNotice(result.notice);
+  if(result.warning){setQuick(false);setError(result.warning)}
+  if(result.finish){setTab('orders');setEditing(null)}
+ };
  const execute=async(p:Preview)=>{
   setPreview(null);
-  const body=desk.commit(p.token,{...previewContext(p),preview_id:p.preview_id,operation_id:crypto.randomUUID()});
-  const r=await api('commit',body),result=desk.result(r);
-  setNotice(`${result.status} · ${r.payload.code} · ${result.operation}。成交状态请查看订单。`);
-  if(result.warning){
-   setQuick(false);setError(result.warning);
-   if(accountRef.current===p.expected)setJournal(rows=>[r,...rows.filter(row=>row.id!==r.id)]);
-  }
-  setTab('orders');setEditing(null);
+  const body=desk.commit(p.token,{...previewContext(p),operation_id:crypto.randomUUID()});
+  await operation('commit',body,p.token);
  };
  const requestOrder=(body:Row,fromBook=false)=>{
-  const generation=desk.generation(),expected=accountRef.current;
+  const generation=desk.generation(),expected=account;
   return perform(async()=>{
    const now=Date.now()/1000;
    const bookPrice=fromBook ? bookLimit(depth.book,symbol,currentSelection,now).price : undefined;
    const token=desk.request(generation,{...latest.current,now,expected,fromBook,hidden:document.hidden,bookPrice,price:body.price});
    if(!token)return;
-   const reply=await api('preview',{...body,acc_id:account,env});
+   const reply=await api('preview',{...body,acc_id:account,env},'POST',()=>desk.generation()===token);
    const p:Preview={...reply,token,expected};
    const decision=desk.preview(token,previewContext(p));
    if(decision.immediate)await execute(p);else setPreview(p);
@@ -203,15 +212,11 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   await api('protection/resume',{id:p.id});
   setNotice('已请求恢复跟进，请查看状态；已有异常止损不会自动重发');
  });
- const reconcile=(j:Row)=>void perform(async()=>{
-  const r=await api('reconcile',{operation_id:j.id});
-  setNotice(r.state==='UNKNOWN'?'券商记录尚未匹配，请在券商端核查；不要重复下单':'已找到券商记录');
- });
+ const reconcile=(j:Row)=>void perform(()=>operation('reconcile',{operation_id:j.id}));
  const acknowledge=(j:Row)=>{
   const confirmation=prompt(`请先在券商端核对订单。此操作仅解除阻塞，不会重发订单。\n输入：已在券商核对 ${j.id}`);
   if(confirmation)void perform(async()=>{
-   await api('acknowledge',{operation_id:j.id,confirmation});
-   setNotice('已记录人工核对，不会重发原操作');
+   await operation('acknowledge',{operation_id:j.id,confirmation});
   });
  };
  const savePrefs=()=>perform(async()=>{
@@ -267,7 +272,7 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   </div>
   {preview&&<div className="trade-modal-backdrop"><section className="trade-modal" role="dialog" aria-modal="true" aria-label="核对订单"><h2>核对{preview.action==='CANCEL'?'撤单':preview.action==='MODIFY'?'改单':'订单'}</h2><div className={`trade-env ${env==='REAL'?'real':'paper'}`}>{env==='REAL'?'实盘 · 真实资金':'模拟交易'} · 尾号 {account.slice(-4)}</div><dl>{[['证券 / 合约',preview.order.code],['方向',preview.order.side==='BUY'?'买入':'卖出'],['数量',preview.order.qty+(preview.order.security_type==='OPTION'?' 张':' 股')],['估算金额（不含费用）',preview.order.estimate?money(preview.order.estimate):'—'],['类型',(preview.order.close_position?'全部持仓平仓 · ':'')+orderNames[preview.order.order_type]],['价格',preview.order.price?'$'+Number(preview.order.price).toFixed(preview.order.price>=1?2:4):'按订单类型成交'],['触发价',preview.order.aux_price?money(preview.order.aux_price):'—'],['时段',preview.order.session||'沿用原单'],['有效期',preview.order.time_in_force||'沿用原单']].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{preview.order.security_type==='OPTION'&&<p className="trade-lock-note">期权 · {preview.order.option_type} · 到期 {preview.order.expiry} · 行权价 {money(preview.order.strike_price)} · {preview.order.qty} 张 × {preview.order.multiplier} × 每股权利金；估算不含费用。</p>}{preview.order.protection&&<div className="trade-lock-note">成交后止损：{preview.order.protection.name} · {preview.order.protection.percent}% · {orderNames[preview.order.protection.mode]}{preview.order.protection.mode==='STOP_LIMIT'?` · 美元容限 $${preview.order.protection.tolerance}`:''}。按新增成交均价计算，存在未保护时间；提交失败需人工处理。</div>}<p className="trade-small">{preview.order.order_type!=='NORMAL'?'止损、市价和移动止损均不保证成交价格。':''} 确认后提交至券商，提交成功不代表已成交。</p><div className="trade-modal-actions"><button onClick={()=>{desk.reset();setPreview(null)}} disabled={busy}>返回修改</button><button className="trade-primary" disabled={!expiry?.submit} onClick={()=>void perform(()=>execute(preview))}>{expiry?.expired?'预览已过期':busy?'正在提交…':`确认提交 · ${expiry?.seconds} 秒`}</button></div></section></div>}
   {shortcut&&<div className="trade-modal-backdrop"><section className="trade-modal" role="dialog" aria-modal="true" aria-label={shortcut==='close'?'平仓设置':'快捷止损设置'}><h2>{symbol} · {shortcut==='close'?'全部持仓平仓':'设置卖出止损'}</h2><p>持仓 {currentPosition?.qty||0} 股 · 可卖 {currentPosition?.can_sell_qty||0} 股</p>{shortcut==='close'?<><label>平仓方式<select aria-label="平仓方式" value={closeKind} onChange={e=>setCloseKind(e.target.value)}><option value="NORMAL">限价平仓 · 可能不成交</option>{!selectedOption&&<option value="MARKET">市价平仓 · 仅常规时段 / 可能滑点</option>}</select></label>{closeKind==='NORMAL'&&<>{stockTicket&&priceSourceField(true)}<label>卖出最低价（USD）<input aria-label="平仓限价" type="number" readOnly={followClose} step={Number(closePrice)<1?'0.0001':'0.01'} value={closePrice} onChange={e=>setClosePrice(e.target.value)}/></label><label>平仓交易时段<select aria-label="平仓交易时段" value={closeSession} onChange={e=>setCloseSession(e.target.value)}><option value="RTH">常规时段</option>{env==='REAL'&&!selectedOption&&<><option value="ETH">盘前 + 盘中 + 盘后</option><option value="OVERNIGHT">仅夜盘</option><option value="ALL">24 小时</option></>}</select></label></>}<p className="trade-small">整笔持仓卖出，当日有效。有未结束买单、已有止损占用数量或持仓变化时会阻止提交，请先在订单中处理。不会自动撤销现有保护。</p>{Number(currentPosition?.can_sell_qty)<Number(currentPosition?.qty)&&<div className="trade-error">可卖数量不足以平仓。请处理相关卖单 / 止损，并确认撤单完成。<button onClick={()=>{setShortcut(null);setTab('orders')}}>查看订单</button></div>}</>:<><label>套用命名方案<select aria-label="套用止损方案" defaultValue="" onChange={e=>{if(e.target.value!=='')setStopConfig({...prefs.templates[Number(e.target.value)]})}}><option value="">自定义</option>{prefs.templates.map((t,i)=><option key={i} value={i}>{t.name}</option>)}</select></label><label>止损比例 %<input aria-label="快捷止损比例" type="number" step="0.1" value={stopConfig.percent} onChange={e=>setStopConfig({...stopConfig,percent:Number(e.target.value)})}/></label><label>止损方式<select aria-label="快捷止损方式" value={stopConfig.mode} onChange={e=>setStopConfig({...stopConfig,mode:e.target.value})}><option value="STOP">止损市价 · 可能滑点</option><option value="STOP_LIMIT">止损限价 · 可能不成交</option></select></label>{stopConfig.mode==='STOP_LIMIT'&&<label>美元容限<input aria-label="快捷止损容限" type="number" min="0" step="0.01" value={stopConfig.tolerance} onChange={e=>setStopConfig({...stopConfig,tolerance:Number(e.target.value)})}/></label>}<p className="trade-small">以券商持仓成本 {money(currentPosition?.cost_price_valid?currentPosition.cost_price:null)} 计算触发价，对当前可卖整股挂 GTC / RTH 止损。已有止损占用的数量不会重复挂单。</p></>}<div className="trade-modal-actions"><button onClick={()=>setShortcut(null)}>取消</button><button className="trade-primary" disabled={busy||!canTrade||!currentPosition||(shortcut==='close'&&(Number(currentPosition.can_sell_qty)<Number(currentPosition.qty)||(closeKind==='NORMAL'&&Number(closePrice)<=0)))} onClick={submitShortcut}>{quick?'直接提交':'预览订单'}</button></div></section></div>}
-  {unlockOpen&&<div className="trade-modal-backdrop"><form className="trade-modal" role="dialog" aria-modal="true" aria-label="解锁实盘" onSubmit={e=>{e.preventDefault();void perform(async()=>{const password=tradePassword;setTradePassword('');const r=await api('unlock',{acc_id:account,password,confirm:unlockConfirm?'UNLOCK REAL':''});setState({...state,unlock:{acc_id:account,expires:r.expires}});setUnlockOpen(false);setUnlockConfirm(false);setNotice('当前账号已解锁，15 分钟后失效')})}}><h2>解锁实盘交易</h2><p>账号尾号 {account.slice(-4)} · 本次解锁最长 15 分钟</p><label>券商交易密码<input aria-label="券商交易密码" type="password" autoComplete="off" value={tradePassword} onChange={e=>setTradePassword(e.target.value)}/></label><label className="trade-checkbox"><input type="checkbox" checked={unlockConfirm} onChange={e=>setUnlockConfirm(e.target.checked)}/>我确认此账号为实盘，操作将使用真实资金。</label><p className="trade-small">密码仅用于本次解锁，不保存。{state.broker_provider==='opend'?'OpenD 解锁同时影响连接它的其他程序。':''}退出或到期会尝试重新锁定券商交易。</p><div className="trade-modal-actions"><button type="button" onClick={()=>{setUnlockOpen(false);setTradePassword('')}}>取消</button><button className="trade-primary" disabled={busy||!unlockConfirm||!tradePassword}>解锁实盘</button></div>{error&&<div className="trade-error">{error}</div>}</form></div>}
+  {unlockOpen&&<div className="trade-modal-backdrop"><form className="trade-modal" role="dialog" aria-modal="true" aria-label="解锁实盘" onSubmit={e=>{e.preventDefault();void perform(async()=>{const password=tradePassword;setTradePassword('');const r=await api('unlock',{acc_id:account,password,confirm:unlockConfirm?'UNLOCK REAL':''});setState({...state,unlock:{acc_id:account,expires:r.expires}});setUnlockOpen(false);setUnlockConfirm(false);setNotice('当前账号已解锁，15 分钟后失效')})}}><h2>解锁实盘交易</h2><p>账号尾号 {account.slice(-4)} · 本次解锁最长 15 分钟</p><label>券商交易密码<input aria-label="券商交易密码" type="password" autoComplete="off" value={tradePassword} onChange={e=>setTradePassword(e.target.value)}/></label><label className="trade-checkbox"><input type="checkbox" checked={unlockConfirm} onChange={e=>setUnlockConfirm(e.target.checked)}/>我确认此账号为实盘，操作将使用真实资金。</label><p className="trade-small">密码仅用于本次解锁，不保存。{state.broker_provider==='opend'?'OpenD 解锁同时影响连接它的其他程序。':''}退出或到期会尝试重新锁定券商交易。</p><div className="trade-modal-actions"><button type="button" onClick={()=>{setUnlockOpen(false);setTradePassword('');setUnlockConfirm(false)}}>取消</button><button className="trade-primary" disabled={busy||!unlockConfirm||!tradePassword}>解锁实盘</button></div>{error&&<div className="trade-error">{error}</div>}</form></div>}
   {prefsOpen&&<div className="trade-modal-backdrop"><section className="trade-modal" role="dialog" aria-modal="true" aria-label="快捷设置"><h2>快捷设置</h2><label>股数按钮（逗号分隔）<input value={qtyText} onChange={e=>setQtyText(e.target.value)}/></label><label>止损距离 %（逗号分隔）<input value={stopText} onChange={e=>setStopText(e.target.value)}/></label><p className="trade-small">上方比例按钮按持仓行现价设置止损市价单。以下命名方案还支持止损限价及美元容限。</p><h3>命名快捷方案</h3>{templateDraft.map((t,i)=><fieldset className="trade-template-editor" key={i}><label>方案名称<input aria-label={'方案名称 '+(i+1)} maxLength={40} value={t.name} onChange={e=>setTemplateDraft(templateDraft.map((v,j)=>j===i?{...v,name:e.target.value}:v))}/></label><div className="trade-ticket-grid">{[['qty','买入股数'],['percent','止损比例 %'],['tolerance','限价容限 USD']].map(([key,label])=><label key={key}>{label}<input aria-label={label+' '+(i+1)} type="number" min={key==='tolerance'?0:0.01} step={key==='qty'?1:0.01} disabled={key==='tolerance'&&t.mode==='STOP'} value={t[key]} onChange={e=>setTemplateDraft(templateDraft.map((v,j)=>j===i?{...v,[key]:e.target.value}:v))}/></label>)}<label>止损类型<select aria-label={'方案止损类型 '+(i+1)} value={t.mode} onChange={e=>setTemplateDraft(templateDraft.map((v,j)=>j===i?{...v,mode:e.target.value}:v))}><option value="STOP">止损市价 · 价格可能滑点</option><option value="STOP_LIMIT">止损限价 · 可能不成交</option></select></label></div><button onClick={()=>setTemplateDraft(templateDraft.filter((_,j)=>j!==i))}>删除方案</button></fieldset>)}<button disabled={templateDraft.length>=8} onClick={()=>setTemplateDraft([...templateDraft,{name:'新方案',qty:10,percent:2.5,mode:'STOP_LIMIT',tolerance:0.20}])}>添加命名方案</button><p className="trade-small">例：成本 $100，止损 2.5%，美元容限 $0.20 → 触发 $97.50，卖出限价 $97.30。跌穿限价仍可能无法成交。容限不是保证最大亏损。</p>{error&&<div className="trade-error">{error}</div>}<div className="trade-modal-actions"><button onClick={()=>setPrefsOpen(false)}>取消</button><button className="trade-primary" disabled={busy} onClick={()=>void savePrefs()}>保存设置</button></div></section></div>}
  </div>;
 }

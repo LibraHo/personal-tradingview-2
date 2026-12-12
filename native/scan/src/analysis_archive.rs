@@ -3,7 +3,7 @@ use nas_market_history::Error;
 use nas_market_storage::reports as store;
 use pyo3::{
     prelude::*,
-    types::{PyDict, PyList},
+    types::{PyDict, PyInt, PyList, PyString},
 };
 use std::path::PathBuf;
 
@@ -166,4 +166,124 @@ pub fn analysis_archive_owner(token: &Bound<'_, PyAny>) -> PyResult<String> {
     Ok(nas_market_trading::sha256_hex(
         token.call_method0("encode")?.extract()?,
     ))
+}
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+/// Resolve the current database for each job. Only ordinary files may bypass
+/// the caller's connection factory and use a separate native connection.
+#[pyclass(subclass, frozen)]
+pub struct AnalysisArchive {
+    host: Py<PyAny>,
+    #[pyo3(get)]
+    connect_db: Py<PyAny>,
+    #[pyo3(get)]
+    database_path: Py<PyAny>,
+    #[pyo3(get)]
+    market: bool,
+}
+
+impl AnalysisArchive {
+    fn store<'py>(&self, py: Python<'py>) -> PyResult<Obj<'py>> {
+        let provider = self.database_path.bind(py);
+        if !provider.is_none() {
+            let path = provider.call0()?;
+            if path.is_truthy()? {
+                let name = path.str()?.extract::<String>()?;
+                if name != ":memory:"
+                    && !name.starts_with("file:")
+                    && (self.market || !name.contains(['%', '?', '#']))
+                    && !crate::history_write::has_adapters(
+                        py,
+                        [py.get_type::<PyString>(), py.get_type::<PyInt>()],
+                    )?
+                {
+                    let error = self.host.bind(py).getattr("database_error")?.unbind();
+                    let db = ReportArchive::new(py, path.extract()?, self.market, error)?;
+                    return Ok(Bound::new(py, db)?.into_any());
+                }
+            }
+        }
+        let db = ConnectedReportArchive::new(self.connect_db.clone_ref(py));
+        Ok(Bound::new(py, db)?.into_any())
+    }
+}
+
+#[pymethods]
+impl AnalysisArchive {
+    #[new]
+    fn new(host: Py<PyAny>, connect_db: Py<PyAny>, database_path: Py<PyAny>, market: bool) -> Self {
+        Self {
+            host,
+            connect_db,
+            database_path,
+            market,
+        }
+    }
+
+    #[staticmethod]
+    fn owner(token: &Obj<'_>) -> PyResult<String> {
+        analysis_archive_owner(token)
+    }
+
+    fn save<'py>(
+        &self,
+        token: &Obj<'py>,
+        job_id: &Obj<'py>,
+        chart: &Obj<'py>,
+        started: &Obj<'py>,
+        report: &Obj<'py>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let py = token.py();
+        let completed = self.host.bind(py).call_method0("timestamp")?;
+        let result = PyDict::new(py);
+        result.call_method1("update", (report,))?;
+        result.set_item("started", started)?;
+        result.set_item("completed", &completed)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("ensure_ascii", false)?;
+        let payload = py
+            .import("json")?
+            .call_method("dumps", (&result,), Some(&kwargs))?;
+        let fields = (
+            Self::owner(token)?,
+            job_id,
+            chart.getattr("symbol")?,
+            chart.getattr("period")?,
+            chart.getattr("mode")?,
+            started,
+            completed,
+            payload,
+        );
+        self.store(py)?.call_method1("save", (fields,))?;
+        Ok(result)
+    }
+
+    fn page<'py>(&self, token: &Obj<'py>, before: &Obj<'py>) -> PyResult<Obj<'py>> {
+        self.store(token.py())?
+            .call_method1("page", (Self::owner(token)?, before))
+    }
+
+    fn get<'py>(&self, token: &Obj<'py>, job_id: &Obj<'py>) -> PyResult<Obj<'py>> {
+        let py = token.py();
+        let payload = self
+            .store(py)?
+            .call_method1("get", (Self::owner(token)?, job_id))?;
+        if payload.is_none() {
+            return Ok(payload);
+        }
+        py.import("json")?.call_method1("loads", (payload,))
+    }
+
+    fn detail<'py>(&self, token: &Obj<'py>, job_id: &Obj<'py>) -> PyResult<Obj<'py>> {
+        let report = self.get(token, job_id)?;
+        if report.is_none() {
+            return Err(crate::settings::http_error(
+                token.py(),
+                404,
+                Some("没有找到这份归档"),
+            ));
+        }
+        Ok(report)
+    }
 }

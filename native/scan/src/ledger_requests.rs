@@ -1,7 +1,9 @@
 //! Request coordinator for embedded callers and V1 bodies requiring the
 //! compatibility decoder. A successful or rejected direct write is final.
 use crate::{
-    ledger_input::{ledger_manual_fields, ledger_plan_fields, ledger_validate_symbol},
+    ledger_input::{
+        ledger_digest, ledger_manual_fields, ledger_plan_fields, ledger_validate_symbol,
+    },
     python_db::with_connection,
     settings::http_error,
 };
@@ -157,9 +159,9 @@ impl LedgerRequests {
                         input.set_item("revision", &revision)?;
                         input.set_item("id", id)?;
                     }
-                    host.call_method1("digest", (input,))?
+                    ledger_digest(&input, host)?
                 } else {
-                    "".into_pyobject(py)?.into_any()
+                    String::new()
                 };
                 host.call_method1(
                     "_native_save_plan",
@@ -246,7 +248,7 @@ impl LedgerRequests {
                         body.getattr("plan_id")?,
                         body.getattr("source")?,
                         body.getattr("request_id")?,
-                        host.call_method1("digest", (&payload,))?,
+                        ledger_digest(&payload, host)?,
                         &id,
                         host.getattr("canonical_json")?,
                         error,

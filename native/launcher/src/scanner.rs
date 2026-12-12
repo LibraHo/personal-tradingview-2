@@ -316,30 +316,7 @@ pub(crate) fn authorize(
     }))
 }
 
-fn quote(text: &str) -> String {
-    use std::fmt::Write;
-    let mut result = String::new();
-    for &b in text.as_bytes() {
-        match b {
-            b' ' => result.push('+'),
-            b'-' | b'_' | b'.' | b'~' => result.push(b as char),
-            b if b.is_ascii_alphanumeric() => result.push(b as char),
-            _ => {
-                let _ = write!(result, "%{b:02X}");
-            }
-        }
-    }
-    result
-}
-
-pub(super) fn chart_url(symbol:&str,period:&str, mode:&str,origin:&str)->String {
-    let mut link=format!("{origin}/chart?symbol={}&period={}",quote(symbol),quote(period));
-    if symbol.starts_with("US.") && period.ends_with('m') && matches!(mode,"all"|"extended") {
-        link.push_str("&mode=");
-        link.push_str(mode);
-    }
-    link
-}
+pub(super) use nas_market_trading::market_gateway::chart_url;
 
 fn project(cell: Value, cursor: i64, origin: &str) -> Option<String> {
     let raw = json_bytes(cell)?;

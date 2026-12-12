@@ -21,6 +21,10 @@ type Engine = Record<Ticket, () => void> & {
   desk_end(): void;
   desk_wait(now: number): boolean;
   desk_account(): void;
+  desk_selection(): void;
+  desk_leave_account(): void;
+  desk_account_epoch(): number;
+  desk_receipt(epoch:number,token:number): void;
   desk_status(): void;
   desk_ledger(): void;
   desk_order_names(): void;
@@ -178,6 +182,10 @@ export function createTradeDesk() {
   }
   return {
     reset: core.desk_reset,
+    leaveAccount: core.desk_leave_account,
+    accountEpoch: core.desk_account_epoch,
+    selection: (accounts:Row[],account:string)=>call({accounts,account},c=>c.desk_selection()).patch,
+    receipt: (epoch:number,token:number,fields:Row)=>call(fields,c=>c.desk_receipt(epoch,token)).patch,
     generation: core.desk_generation,
     quick: core.desk_quick,
     beginRead(fields: Row) {

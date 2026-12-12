@@ -1211,6 +1211,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         analysis_archive::analysis_archive_owner,
         module
     )?)?;
+    module.add_class::<analysis_archive::AnalysisArchive>()?;
     module.add_class::<analysis_archive::ReportArchive>()?;
     module.add_function(wrap_pyfunction!(analysis_jobs::analysis_submit, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_jobs::analysis_run, module)?)?;
@@ -1237,6 +1238,15 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(ledger_input::ledger_trade_fields, module)?)?;
     module.add_function(wrap_pyfunction!(
         ledger_input::ledger_manual_fields,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(ledger_input::ledger_digest, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_input::ledger_snapshot_fingerprint,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_input::ledger_reconcile_fields,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(
@@ -1428,6 +1438,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(trade_sessions::market_access, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::drawing_token, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::drawing_bearer, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_sessions::entry_origin, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_sessions::entry_matches, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_sessions::entry_trade_url, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_sessions::entry_chart_url, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::public_entry_html, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_forward, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_review_day, module)?)?;
@@ -1808,6 +1822,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(macd, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_sample::analysis_periods, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_sample::analysis_bars, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_sample::analysis_recent, module)?)?;
     module.add_function(wrap_pyfunction!(
         analysis_sample::analysis_indicator_snapshot,

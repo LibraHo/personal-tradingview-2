@@ -14,7 +14,6 @@ from contextvars import ContextVar
 from functools import lru_cache, wraps
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 from typing import Literal
 
@@ -30,7 +29,7 @@ from nasmarket_scan_native import indicator_worker, market_access, public_entry_
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
 from . import drawing_api, native_cache, scan_calendar
-from .entry_urls import https_origin
+from .entry_urls import https_origin, trading_url
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
 from nasmarket_scan_native import (
@@ -290,9 +289,7 @@ def cache_status(symbol: str | None = None):
 
 @app.get('/api/trading-config')
 def trading_config(request: Request):
-    lan = https_origin('TRADING_URL')
-    origin = lan if lan and urlsplit(lan).hostname == request.url.hostname else https_origin('PUBLIC_TRADING_URL')
-    return {'url': origin + '/trade' if origin else None}
+    return {'url': trading_url(request.url.hostname)}
 
 
 @app.get('/api/depth')

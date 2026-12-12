@@ -1,4 +1,5 @@
 """Exercise archived and in-memory journals without a filesystem path."""
+import hashlib
 import json
 import sqlite3
 import unittest
@@ -9,6 +10,34 @@ from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
 from app import ledger
+
+
+class LedgerCompatibility(unittest.TestCase):
+    def test_snapshot_fingerprint_matches_existing_receipts(self):
+        stamp = '2026-11-19T15:00:00.000000+00:00'
+        rows = {'US.SPY': {'account': '测试', 'cost': 1e-7, 'qty': 2**80}, 'US.AAPL': {'qty': -0.0}}
+        for source in ('manual', 'screenshot'):
+            for complete in (False, True):
+                raw = json.dumps([stamp, complete, source, rows], ensure_ascii=False,
+                                 sort_keys=True, separators=(',', ':'), allow_nan=False)
+                fingerprint = hashlib.sha256(raw.encode('utf8')).hexdigest()
+                reordered = dict(reversed(list(rows.items())))
+                self.assertEqual(ledger.snapshot_fingerprint(stamp, complete, source, reordered), fingerprint)
+        for source in ('opend', 'broker:alpaca'):
+            self.assertIsNone(ledger.snapshot_fingerprint(stamp, True, source, rows))
+
+    def test_reconcile_legacy_key_preserves_input_and_rejects_conflicts(self):
+        from pydantic import ValidationError
+        data = dict(manual_id='manual', opend_id='  broker  ')
+        normalized = dict(manual_id='manual', broker_fill_id='broker')
+        self.assertEqual(ledger.Reconcile.model_validate(data).model_dump(), normalized)
+        self.assertEqual(data, dict(manual_id='manual', opend_id='  broker  '))
+        self.assertEqual(ledger.Reconcile.model_validate(normalized).model_dump(), normalized)
+        for body, key in ((dict(data, broker_fill_id='broker'), 'opend_id'),
+                          (dict(data, opend_id=' '), 'broker_fill_id')):
+            with self.assertRaises(ValidationError) as error:
+                ledger.Reconcile.model_validate(body)
+            self.assertEqual(error.exception.errors()[0]['loc'], (key,))
 
 
 class EmbeddedLedger(unittest.TestCase):

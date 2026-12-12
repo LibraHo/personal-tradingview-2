@@ -441,7 +441,7 @@ impl ScanExecution {
                     Err(error) => (&none, error.value(py).as_any()),
                 };
                 let state = run.borrow(py);
-                let next = work.borrow_mut(py).advance(
+                let next = work.borrow_mut(py).advance_work(
                     &state,
                     service.bind(py),
                     &module.getattr("time")?.getattr("time")?,
@@ -449,21 +449,12 @@ impl ScanExecution {
                     value,
                     error,
                 )?;
-                let Some((phase, symbol, period)) = next else {
+                if !next {
                     return Ok(None);
-                };
-                // Leave context-manager entry and cancellation cleanup on the awaiting task.
+                }
                 let request = module.call_method1(
                     "_scan_step",
-                    (
-                        service.bind(py),
-                        state.job.bind(py),
-                        run.bind(py),
-                        work.bind(py),
-                        phase,
-                        symbol,
-                        period,
-                    ),
+                    (service.bind(py), run.bind(py), work.bind(py)),
                 )?;
                 Ok(Some(request.unbind()))
             })?;

@@ -2,7 +2,7 @@
 import json
 import sys
 from nasmarket_scan_native import (
-    analysis_enqueue, analysis_fibonacci, analysis_indicator_snapshot, analysis_labels,
+    analysis_bars, analysis_enqueue, analysis_fibonacci, analysis_indicator_snapshot, analysis_labels,
     analysis_options, analysis_periods, analysis_recent, analysis_report, analysis_sample, analysis_watch,
 )
 import os
@@ -64,12 +64,11 @@ def recent_bars(symbol, period, mode, limit, adjustment=None):
 
 
 def read_analysis_bars(params):
-    if local_bar_reader is not None:
-        return local_bar_reader(params)
-    base = os.getenv('MARKET_INTERNAL_URL', 'http://market:8000').rstrip('/')
-    path = '/api/bars/older' if 'before' in params else '/api/bars'
-    query = parse.urlencode(params)
-    with request.urlopen(base + path + '?' + query, timeout=45) as response:
+    return analysis_bars(sys.modules[__name__], params)
+
+
+def _read_remote(url, timeout):
+    with request.urlopen(url, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -121,10 +120,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
 
     @app.get(path + '/archive/{job_id}', summary='打开已归档的分析')
     def archived(job_id: str, owner: str = archive_key):
-        result = archive.get(owner, job_id)
-        if result is None:
-            raise HTTPException(404, '没有找到这份归档')
-        return JSONResponse(result, headers={'Cache-Control':'private, no-store'})
+        return JSONResponse(archive.detail(owner, job_id), headers={'Cache-Control':'private, no-store'})
 
     @app.post(path + '/jobs', status_code=202, summary='开始盘面分析')
     def submit(body: AnalysisRequest, owner: str | None = Header(None, alias='X-Analysis-Archive', pattern=r'^[a-f0-9]{64}$')):

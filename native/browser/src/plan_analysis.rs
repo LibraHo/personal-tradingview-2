@@ -105,7 +105,11 @@ pub fn formula(d: &Value) -> Value {
         "RSI" if line == "main" => recipe(8, json!([period])),
         "VWAP" if line == "main" => {
             let mut result = recipe(9, json!([]));
-            result["reset"] = params["reset"].clone();
+            result["resetField"] = match string(&params["reset"]) {
+                "never" => Value::Null,
+                "day" => json!("trade_date"),
+                _ => json!("session_date"),
+            };
             result
         }
         _ => Value::Null,
@@ -129,31 +133,59 @@ pub fn estimate_status(d: &Value) -> Value {
     json!({"ready":ready,"price":price,"note":note})
 }
 
+fn complete_votes(votes: &[Value]) -> bool {
+    votes.len() == 6 && !votes.iter().any(Value::is_null)
+}
+
+fn pulse_price<'a>(levels: &'a Value, label: &str) -> Option<&'a Value> {
+    items(levels)
+        .iter()
+        .find(|v| items(&v["emphasis"]).iter().any(|s| s == label))
+        .map(|v| &v["price"])
+}
+
 pub fn pulse(d: &Value) -> Value {
     let votes = items(&d["votes"]);
-    if votes.len() != 6 || votes.iter().any(Value::is_null) {
+    if !complete_votes(votes) {
         return Value::Null;
     }
     let target = if d["red"] == true { 1 } else { 0 };
     let value = votes.iter().filter(|v| v.as_i64() == Some(target)).count();
-    let price = items(&d["levels"])
-        .iter()
-        .find(|v| items(&v["emphasis"]).iter().any(|s| s == "条件"))
-        .map(|v| &v["price"]);
+    let price = pulse_price(&d["levels"], "条件");
     json!({"price":price,"value":value,"met":value as f64>=d["threshold"].as_f64().unwrap_or(f64::INFINITY),"bar_time":d["time"],"note":"当前 K 线转色试算"})
 }
 
 const LOW_COUNT: usize = 20;
 const ATR_PERIOD: u64 = 14;
 
-// Each set of lines shares one chart calculation and one condition id.
+// A stored condition always wins over a legacy label, even if it has no
+// current line. Recompute only that condition when it exists.
+pub fn follow(d: &Value) -> Value {
+    if d["count"] == 0 {
+        return Value::Null;
+    }
+    if d["condition"] == true {
+        return json!(if d["source"] == "SIXPULSE" {
+            "trigger"
+        } else {
+            "line"
+        });
+    }
+    json!("label")
+}
+
+// All three pulse thresholds share the same price grid and history. Preserve
+// a separate condition id per threshold and one id for the three BOLL lines.
 pub fn references(d: &Value) -> Value {
-    let atr = (d["count"].as_u64().unwrap_or(0) >= ATR_PERIOD)
-        .then(|| json!({"period":ATR_PERIOD}).to_string());
-    json!({"lowCount":LOW_COUNT,"atr":atr,"specs":[
-        {"source":"SIXPULSE","exit":false,"threshold":6,"label":"六脉六红 · 试算价"},
-        {"source":"SIXPULSE","exit":true,"threshold":3,"label":"六脉三绿 · 试算价"},
-        {"source":"SIXPULSE","exit":true,"threshold":6,"label":"六脉六绿 · 试算价"},
+    let count = d["count"].as_u64().unwrap_or_default();
+    let atr = (count >= ATR_PERIOD).then(|| json!({"period":ATR_PERIOD}).to_string());
+    let end = count.saturating_sub(1);
+    let start = end.checked_sub(LOW_COUNT as u64).unwrap_or(end);
+    json!({"lowRange":[start,end],"atr":atr,"tick":0.01,"targets":[
+        [true,6,"六脉六红 · 试算价"],
+        [false,3,"六脉三绿 · 试算价"],
+        [false,6,"六脉六绿 · 试算价"]
+    ],"specs":[
         {"source":"BOLL","lines":[["upper","布林上轨"],["mid","布林中轨"],["lower","布林下轨"]]},
         {"source":"SMA","lines":[["main","MA 均线"]],"period":true},
         {"source":"EMA","lines":[["main","EMA 均线"]],"period":true},
@@ -164,12 +196,23 @@ pub fn references(d: &Value) -> Value {
 pub fn reference_prices(d: &Value) -> Value {
     let mut rows = Vec::new();
     let mut add = |label: &str, price: f64, index: Option<usize>| {
-        if price.is_finite() && price > 0. {
+        if price.is_finite()
+            && price > 0.
+            && d["wanted"].as_str().is_none_or(|wanted| wanted == label)
+        {
             rows.push(json!([label, price, index]));
         }
     };
+    let complete = complete_votes(items(&d["votes"]));
     for (index, r) in items(&d["rows"]).iter().enumerate() {
-        let Some(price) = r["price"].as_f64() else {
+        let raw = if r["line"] == true {
+            Some(&r["price"])
+        } else if complete {
+            pulse_price(&d["levels"], string(&r["label"]))
+        } else {
+            None
+        };
+        let Some(price) = raw.and_then(Value::as_f64) else {
             continue;
         };
         let mut label = string(&r["label"]).to_owned();

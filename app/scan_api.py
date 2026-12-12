@@ -10,7 +10,9 @@ from nasmarket_scan_native import (scan_monitor_views, scanner_dispatch as dispa
 from .entry_urls import event_chart_url
 from nasmarket_scan_native import (
     scan_market_menu, scan_event_page, scan_job_page, scan_job_response, scan_health,
+    scan_sector_args, scan_sector_response, scan_bars_args, scan_token_args,
     scan_bars_response, scan_run_options, scan_run_status, scan_monitor_changes,
+    scan_monitor_action, scan_monitor_detail as monitor_detail, scan_job_source,
 )
 from .scan_service import JobConflict, dump
 from .scan_io import drive
@@ -216,7 +218,7 @@ def install(app, service):
 
     @both('/jobs/{ident}/retry',['POST'])
     async def retry(ident:str, request:Request, response:Response):
-        job = await scanner_dispatch("retry", (ident, 'browser' if '/api/scanner/' in request.url.path else 'api'))
+        job = await scanner_dispatch('retry', (ident, scan_job_source(request.url.path)))
         scan_run_status(job, response, True)
         return job
 
@@ -244,11 +246,6 @@ def install(app, service):
                                     LimitBoardSnapshot, JobConflict, method, tuple(args)))
 
     app.state.scanner_dispatch = scanner_dispatch
-
-    def monitor_detail(rows):
-        if not rows:
-            raise HTTPException(404, '记录不存在')
-        return rows[0]
 
     @both('/push-profiles',['GET'])
     def push_profiles():
@@ -281,8 +278,7 @@ def install(app, service):
 
     @both('/monitors/{ident}/{action}',['POST'])
     async def monitor_action(ident:str,action:str):
-        if action not in ('start','pause'):raise HTTPException(422,'操作须为 start 或 pause')
-        return monitor_detail(await scanner_dispatch('enabled', (ident, action == 'start')))
+        return monitor_detail(await scanner_dispatch('enabled', (ident, scan_monitor_action(action))))
 
     @both('/events',['GET'])
     def events(after:int=0,limit:int=100,monitor_id:str='',symbol:str='',confirmation:str='',market:str='',period:str='',plan_id:str=''):
@@ -299,12 +295,8 @@ def install(app, service):
 
     @api.get('/sectors')
     async def sectors(market:str='CN',kind:str='industry',page:str='',q:str=''):
-        if kind == 'theme':
-            r = await scanner_dispatch('sector', ('heatmap', market, kind, page))
-        else:
-            r = await scanner_dispatch('sector', ('catalog', market, kind))
-        if q:r={**r,'rows':[x for x in r['rows'] if q.lower() in (x['name']+' '+x['symbol']).lower()]}
-        return r
+        result = await scanner_dispatch('sector', scan_sector_args(market, kind, page))
+        return scan_sector_response(result, q)
 
     @api.get('/sectors/heatmap')
     async def heatmap(market:str='CN',kind:str='industry',page:str=''):
@@ -330,8 +322,7 @@ def install(app, service):
 
     @api.get('/bars')
     async def bars(symbol:str, period:str='1d'):
-        market = 'US' if symbol.upper().startswith('US.') else 'CN'
-        rows, route = await scanner_dispatch('bars', (symbol, period, market))
+        rows, route = await scanner_dispatch('bars', scan_bars_args(symbol, period))
         return scan_bars_response(rows, route)
 
     @api.get('/quotes')
@@ -343,7 +334,7 @@ def install(app, service):
 
     @api.post('/tokens')
     def token(body:dict):
-        try:return issue_token(service.db,str(body.get('name','API'))[:100],body.get('scopes',['read']))
+        try:return issue_token(service.db, *scan_token_args(body))
         except ValueError as e:raise HTTPException(422,str(e))
 
     @api.delete('/tokens/{ident}')

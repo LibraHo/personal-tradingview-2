@@ -3,7 +3,7 @@
 //! allocated before that rollback, in order, without consuming a second UUID.
 use crate::{
     ledger_import::{ledger_embedded_executions, ledger_embedded_positions},
-    ledger_input::{ledger_snapshot_rows, ledger_trade_fields},
+    ledger_input::{ledger_snapshot_fingerprint, ledger_snapshot_rows, ledger_trade_fields},
     python_db::with_connection,
     settings::http_error,
 };
@@ -85,7 +85,7 @@ impl<'py> Batch<'_, 'py> {
         let host = self.host;
         let source = &self.source;
         let market = self.market;
-        let complete = self.body.getattr("complete")?.is_truthy()?;
+        let complete = self.body.getattr("complete")?;
         let callbacks = Bound::new(
             py,
             Callbacks {
@@ -106,16 +106,7 @@ impl<'py> Batch<'_, 'py> {
             db.call_method1("execute", ("BEGIN IMMEDIATE",))?;
         }
         let (at, account, rows) = ledger_snapshot_rows(market, self.body, source, host)?;
-        let fingerprint = if self.broker.is_some() {
-            py.None().into_bound(py)
-        } else {
-            let values = PyList::empty(py);
-            values.append(&at)?;
-            values.append(complete)?;
-            values.append(source)?;
-            values.append(&rows)?;
-            host.call_method1("digest", (values,))?
-        };
+        let fingerprint = ledger_snapshot_fingerprint(&at, &complete, source, &rows, host)?;
         if direct {
             let timeout = db
                 .call_method1("execute", ("PRAGMA busy_timeout",))?
@@ -140,7 +131,7 @@ impl<'py> Batch<'_, 'py> {
                     market.into_pyobject(py)?.into_any(),
                     account.clone(),
                     at.clone(),
-                    self.body.getattr("complete")?,
+                    complete.clone(),
                     source.clone(),
                     entries.into_any(),
                     fingerprint.clone(),
@@ -167,7 +158,7 @@ impl<'py> Batch<'_, 'py> {
             market,
             &account,
             &at,
-            complete,
+            complete.is_truthy()?,
             source,
             &rows,
             &fingerprint,

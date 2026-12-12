@@ -130,6 +130,15 @@ class TradeApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertNotIn('very-sensitive-password', response.text)
 
+    def test_unlock_rejects_missing_confirmation_before_broker_call(self):
+        self.setup_account()
+        with patch.object(self.broker, 'unlock') as unlock:
+            response = self.client.post('/api/trade/unlock', headers=self.headers,
+                json={'acc_id':'123','password':'fixture','confirm':''})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json(), {'detail':'请确认本次实盘账号'})
+            unlock.assert_not_called()
+
     def test_logout_revokes_session(self):
         self.setup_account()
         r = self.client.post('/api/trade/logout', headers=self.headers, json={})

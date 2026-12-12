@@ -41,6 +41,52 @@ pub fn drawing_bearer(header: &str, token: &str) -> PyResult<bool> {
 }
 
 #[pyfunction]
+pub fn entry_origin(parts: &Bound<'_, PyAny>) -> PyResult<String> {
+    if !parts.getattr("scheme")?.eq("https")?
+        || parts.getattr("username")?.is_truthy()?
+        || parts.getattr("password")?.is_truthy()?
+    {
+        return Ok(String::new());
+    }
+    let Some(host) = parts
+        .getattr("hostname")?
+        .extract::<Option<String>>()?
+        .filter(|name| !name.is_empty())
+    else {
+        return Ok(String::new());
+    };
+    let mut origin = if host.contains(':') {
+        format!("https://[{host}]")
+    } else {
+        format!("https://{host}")
+    };
+    if let Some(port) = parts
+        .getattr("port")?
+        .extract::<Option<u16>>()?
+        .filter(|port| !matches!(port, 0 | 443))
+    {
+        origin.push_str(&format!(":{port}"));
+    }
+    Ok(origin)
+}
+
+#[pyfunction]
+pub fn entry_matches(origin: Option<&str>, host: &str, public: &str) -> bool {
+    gateway::browser_origin(origin.unwrap_or_default(), host, public)
+}
+
+#[pyfunction]
+pub fn entry_trade_url(lan: &str, public: &str, local_host: bool) -> Option<String> {
+    market_gateway::trading_url(lan, public, local_host)
+}
+
+#[pyfunction]
+#[pyo3(signature = (public, symbol, period, mode=None))]
+pub fn entry_chart_url(public: &str, symbol: &str, period: &str, mode: Option<&str>) -> String {
+    market_gateway::chart_url(symbol, period, mode.unwrap_or_default(), public)
+}
+
+#[pyfunction]
 pub fn public_entry_html(html: &str, lan: &str, public: &str) -> String {
     market_gateway::public_html(html, lan, public)
 }

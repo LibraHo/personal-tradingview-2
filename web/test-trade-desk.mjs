@@ -165,3 +165,42 @@ assert.ok(!other.preview(other.request(other.generation(),access),preview).immed
  assert.equal(after.rows[slot(after,'acknowledge')],pending);
  assert.ok(after.html.includes('结果待核对'));
 }
+
+// A preview must remain the one the user saw, with continuous quick consent.
+{
+ const d=createTradeDesk();
+ assert.deepEqual(d.selection(accounts,account),{selected:true,env});
+ assert.deepEqual(d.selection([{acc_id:account,trd_env:'INVALID'}],account),{env:'SIMULATE'});
+ d.quick(true);
+ const token=d.request(d.generation(),access);
+ d.quick(false);d.quick(true);
+ assert.ok(!d.preview(token,preview).immediate);
+ assert.equal(d.expiry({...preview,token}).submit,true);
+ assert.equal(d.expiry({...preview,token,preview_id:'different'}).expired,true);
+ assert.throws(()=>d.commit(token,{...preview,preview_id:'different'}),/重新预览/);
+ assert.equal(d.expiry({...preview,token}).expired,true);
+ assert.ok(!d.journal({state:'SENDING',created:1},false,100).acknowledge);
+}
+
+// A symbol switch keeps pending operations visible but cannot close the new
+// editor. Account switches, including A -> B -> A, discard the earlier receipt.
+{
+ const d=createTradeDesk(),epoch=d.accountEpoch(),token=d.generation();
+ const reply={id:'op',kind:'PLACE',state:'SENDING',payload:{acc_id:account,env,code:'US.AAPL'}};
+ const receipt=(change={})=>d.receipt(epoch,token,{...access,mode:'commit',operation_id:'op',reply,...change});
+ assert.equal(receipt().finish,true);
+ assert.equal(receipt().row,reply);
+ assert.match(receipt().warning,/不要重复/);
+ assert.ok(!receipt({mode:'reconcile'}).notice);
+ assert.equal(receipt({mode:'reconcile',reply:{...reply,state:'RECONCILED'}}).notice,'已找到券商记录');
+ for(const change of [{account:'other'},{env:'REAL'},{operation_id:'wrong'}]){
+  assert.ok(!receipt(change).row);
+  assert.ok(!receipt(change).finish);
+ }
+ d.reset();
+ assert.equal(receipt().row,reply);
+ assert.ok(!receipt().finish);
+ assert.ok(!receipt().notice);
+ d.leaveAccount();d.leaveAccount();
+ assert.deepEqual(receipt(),{});
+}

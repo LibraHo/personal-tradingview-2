@@ -1,7 +1,7 @@
 //! Archive operations on the caller's SQLite transaction. Use the same queries
 //! as the direct file path, preserving legacy blobs and arbitrary-size scalars.
 use crate::{
-    ledger_input::ledger_validate_symbol,
+    ledger_input::{ledger_digest, ledger_validate_symbol},
     ledger_records::{
         ledger_candidate_pair, ledger_fill_data, ledger_fill_view, ledger_plan_record,
         ledger_resolve_fill, ledger_snapshot_plan, ledger_write_fill,
@@ -132,7 +132,7 @@ fn ledger_receipt<'py>(
     key: &Obj<'py>,
     value: &Obj<'py>,
 ) -> PyResult<Option<Obj<'py>>> {
-    let fingerprint = host.call_method1("digest", (value,))?;
+    let fingerprint = ledger_digest(value, host)?;
     let row = db
         .call_method1("execute", (plans::RECEIPT, (market, kind, key)))?
         .call_method0("fetchone")?;
@@ -154,7 +154,7 @@ fn ledger_remember(
     value: &Obj<'_>,
     id: &Obj<'_>,
 ) -> PyResult<()> {
-    let fingerprint = host.call_method1("digest", (value,))?;
+    let fingerprint = ledger_digest(value, host)?;
     db.call_method1(
         "execute",
         (plans::REMEMBER, (market, kind, key, fingerprint, id)),

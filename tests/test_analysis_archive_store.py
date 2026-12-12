@@ -103,6 +103,18 @@ class ReportArchiveStoreTests(unittest.TestCase):
                 self.save(writer,self.owner,'memory-7')
             self.assertEqual(keeper.execute('SELECT COUNT(*) FROM chart_reports').fetchone(),(32,))
 
+    def test_clock_overrides_report_fields_without_mutating_input(self):
+        payload = {'completed':'old', 'started':'old', 'value':2**81, 'name':'中文🧭'}
+        expected = self.old.save(self.owner, 'original', self.chart, 'start', payload)
+        actual = self.market.save(self.owner, 'new', self.chart, 'start', payload)
+        self.assertEqual(actual, expected)
+        self.assertEqual(self.gateway.get(self.owner, 'new'), expected)
+        self.assertEqual(payload['completed'], 'old')
+        self.assertEqual(payload['started'], 'old')
+        with self.connect() as db:
+            rows = db.execute('SELECT report FROM chart_reports ORDER BY seq').fetchall()
+            self.assertEqual(rows[0][0], rows[1][0])
+
     def test_duplicate_writers_leave_one_complete_report(self):
         self.market.page(self.owner,1)
         ready=Barrier(4)

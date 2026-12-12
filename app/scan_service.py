@@ -7,7 +7,7 @@ from . import monitor_sessions, native_cache
 import time
 import uuid
 from dataclasses import replace
-from contextlib import nullcontext
+from contextlib import ExitStack
 from contextvars import ContextVar
 from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
@@ -59,10 +59,10 @@ def schedule_slot(schedule, now, upcoming=False):
     return monitor_os_slot(schedule, now, upcoming)
 
 
-async def _scan_step(service, job, run, work, phase, symbol, period):
-    with service.scan_phase(job, phase, symbol, period) if phase else nullcontext():
-        with service.main.chart_prices(symbol, 'none') if phase and run.raw_prices else nullcontext():
-            return await work.request(run, service)
+async def _scan_step(service, run, work):
+    # Provider ContextVars must be unwound on the task that entered them.
+    with ExitStack() as contexts:
+        return await work.request(run, service, contexts)
 
 
 class ScanService:
