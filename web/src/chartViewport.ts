@@ -13,6 +13,7 @@ type Geometry = ExtremeGeometry & DrawingGeometry & import('./OpeningRange').Ope
  drag_price_shift(y:number,unitsPerPixel:number):number;
  pinch_start(dx:number,dy:number):void;
  pinch_spacing(spacing:number,dx:number,dy:number,min:number,max:number):number;
+ chart_wheel_unit(mode:number,windowsChrome:boolean,density:number):number;
  wheel_spacing(spacing:number,vertical:number,min:number,max:number):number;
  wheel_right(width:number,right:number,base:number,spacing:number,next:number,x:number,horizontal:number,pinned:boolean):number;
  bar_x(width:number,spacing:number,right:number,index:number):number;
@@ -73,7 +74,7 @@ export function bindViewportWheel(chart:IChartApi,geometry:Geometry,onInteractio
  function wheel(event:WheelEvent){
   const options=chart.options(),limits=scale.options(),range=scale.getVisibleLogicalRange(),width=chart.paneSize().width;
   const enabled=(option:boolean|{mouseWheel:boolean})=>typeof option==='boolean'?option:option.mouseWheel;
-  const unit=event.deltaMode===2?120:event.deltaMode===1?32:windowsChrome?1/window.devicePixelRatio:1;
+  const unit=geometry.chart_wheel_unit(event.deltaMode,windowsChrome,window.devicePixelRatio);
   const horizontal=enabled(options.handleScroll)?event.deltaX*unit:0;
   const vertical=enabled(options.handleScale)?event.deltaY*unit:0;
   if(!range || width<2 || (!horizontal && !vertical))return;

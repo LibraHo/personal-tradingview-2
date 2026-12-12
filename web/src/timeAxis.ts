@@ -1,3 +1,4 @@
+import {initialSurface,installChartContainer} from './chartContainer';
 import {chartCalendar} from './chartCalendar';
 import {installChartListeners} from './chartListeners';
 import {installChartSeries} from './chartSeries';
@@ -33,7 +34,8 @@ export function marketTimeAxis(module:WebAssembly.Module):IHorzScaleBehavior<Tim
 
 export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,options:DeepPartial<ChartOptions>):IChartApi{
  const axis=marketTimeAxis(module);
- const chart=createChartEx<Time,typeof axis>(element,axis,{...options,
+ const kernel=plotGeometry(module);
+ const chart=createChartEx<Time,typeof axis>(document.createElement('div'),axis,{...options,...initialSurface(kernel,element,options),
   localization:{dateFormat:"dd MMM 'yy",...options.localization}});
  installChartListeners(chart,plotGeometry(module),'_private__timeScale' in chart.timeScale());
  installTimeline(chart,module,axis,(time:Parameters<typeof axis.key>[0])=>Number(axis.key(time)),'_private__timeScale' in chart.timeScale());
@@ -42,6 +44,7 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
  installPaneLines(chart,module);
  installMagnet(chart,module);
  installTimeScaleApi(chart,axis,'_private__timeScale' in chart.timeScale());
+ installChartContainer(chart,element,kernel,'_private__timeScale' in chart.timeScale(),options);
  return chart;
 }
 

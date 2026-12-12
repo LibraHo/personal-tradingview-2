@@ -1,5 +1,9 @@
 import type {FormatKernel} from './chartFormatters';
 type Engine=FormatKernel & {
+ chart_resize(width:number,height:number,previousWidth:number,previousHeight:number,source:number,auto:boolean,force:boolean):number;
+ chart_surface_actions(active:boolean,auto:number,sized:boolean,oldWheel:boolean,newWheel:boolean,panes:boolean):number;
+ chart_wheel_unit(mode:number,windowsChrome:boolean,density:number):number;
+ chart_wheel(dx:number,dy:number,unit:number,scroll:boolean,scale:boolean):number;
  visible_range_precision(movement:number):number;
  visible_range_tick(price:number,movement:number):number;
  axis_value_buffer(count:number):number;
