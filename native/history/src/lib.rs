@@ -33,17 +33,24 @@ pub fn read(
 ) -> Result<Table, Error> {
     let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::from_secs(5))?;
+    read_window(&db, scope, symbol, period, mode, window)
+}
+
+/// Each completed SELECT releases its snapshot before the next symbol starts.
+pub fn read_window(
+    db: &Connection,
+    scope: &str,
+    symbol: &str,
+    period: &str,
+    mode: &str,
+    window: Window,
+) -> Result<Table, Error> {
     let sql=match window {
         Window::Recent{..}=>"SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=? ORDER BY time DESC LIMIT ?",
         Window::Before{..}=>"SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=? AND time<? ORDER BY time DESC LIMIT ?",
         Window::Range{..}=>"SELECT * FROM bars WHERE scope=? AND symbol=? AND period=? AND mode=? AND time>=? AND time<=? ORDER BY time",
     };
-    let mut statement = db.prepare(sql)?;
-    let columns: Vec<_> = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut statement = db.prepare_cached(sql)?;
     let mut cursor = match window {
         Window::Recent { since, limit } => {
             statement.query(params![scope, symbol, period, mode, since, limit])?
@@ -58,9 +65,20 @@ pub fn read(
         }
     };
     let mut rows = Vec::new();
-    while let Some(row) = cursor.next()? {
-        rows.push(cells(row, columns.len())?);
+    if let Some(first) = cursor.next()? {
+        // SQLite may recompile SELECT * at the first step after a schema change.
+        let count = first.as_ref().column_count();
+        rows.push(cells(first, count)?);
+        while let Some(row) = cursor.next()? {
+            rows.push(cells(row, count)?);
+        }
     }
+    drop(cursor);
+    let columns: Vec<_> = statement
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     if !matches!(window, Window::Range { .. }) {
         rows.reverse();
     }

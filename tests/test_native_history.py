@@ -1,3 +1,5 @@
+from contextlib import closing
+import os
 import sqlite3
 import subprocess
 import sys
@@ -46,6 +48,48 @@ class NativeHistoryTests(unittest.TestCase):
                     self.assertEqual([tuple(r.values()) for r in result], [data[i] for i in indices])
                 writer.commit()
                 self.assertEqual(read_history(path, 'old', key, 0, 1)[0]['price'], 8)
+
+    def test_job_history_session_reads_current_file_and_committed_schema(self):
+        from nasmarket_scan_native import ScanJobSession, job_control_state
+        key = ('US.TEST', '1d', 'regular')
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            link = root / 'history.db'
+            link.symlink_to(root / 'first.db')
+            session = ScanJobSession()
+            self.addCleanup(session.close)
+            def read(limit=1):
+                return read_history(link, 'feed', key, 0, limit, session=session)
+            with self.assertRaises(OSError):
+                read()
+            self.assertFalse(link.exists())
+            for name, stamp in [('first.db', 100), ('second.db', 200)]:
+                with closing(sqlite3.connect(root / name)) as db:
+                    db.executescript('CREATE TABLE bars(scope,symbol,period,mode,time);'
+                                     'CREATE TABLE scan_job_history(id,status,payload);')
+                    db.execute('INSERT INTO bars VALUES(?,?,?,?,?)', ('feed', *key, stamp))
+                    db.commit()
+            # The runner's first journal operation opens its reusable connection.
+            job_control_state(link, 'job', market.native_cache.database_error, session)
+            self.assertEqual(read()[0]['time'], 100)
+            with closing(sqlite3.connect(link)) as writer:
+                writer.execute('UPDATE bars SET time=101')
+                self.assertEqual(read()[0]['time'], 100)
+                writer.commit()
+                self.assertEqual(read()[0]['time'], 101)
+                writer.execute('ALTER TABLE bars ADD COLUMN extra BLOB')
+                writer.execute('UPDATE bars SET extra=?', (bytes([255]),))
+                writer.commit()
+                self.assertEqual(read()[0]['extra'], bytes([255]))
+                self.assertEqual(read(0), [])
+                self.assertEqual(writer.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(), (0, 0, 0))
+            replacement = root / 'next.db'
+            replacement.symlink_to(root / 'second.db')
+            os.replace(replacement, link)
+            self.assertEqual(read()[0]['time'], 200)
+            self.assertNotIn('extra', read()[0])
+            session.close()
+            self.assertEqual(read()[0]['time'], 200)
 
     def test_public_window_includes_both_ends_and_preserves_fields(self):
         key = ('US.TEST', '5m', 'regular')

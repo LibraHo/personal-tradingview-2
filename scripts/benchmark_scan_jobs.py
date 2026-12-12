@@ -209,6 +209,9 @@ def run_job(directory, mode, reader, verify):
             stack.enter_context(patch.object(market, '_read_cached_bars', side_effect=AssertionError('unexpected fallback')))
         from fastapi import FastAPI
         from app.scan_api import install
+        check_history_session = verify and os.environ.get('VERIFY_SCAN_HISTORY_SESSION') == '1'
+        if check_history_session:
+            history_reads = stack.enter_context(patch.object(market.native_cache, 'read_local', wraps=market.native_cache.read_local))
         if verify:
             if mode in JOURNAL_MODES:
                 journal = market.native_cache
@@ -252,6 +255,10 @@ def run_job(directory, mode, reader, verify):
                 raise RuntimeError('incomplete scan journal coverage')
         if job['status'] != 'completed' or job['failures']:
             raise RuntimeError(str(job['failures'][:1]) or job['status'])
+        if check_history_session:
+            symbols = {call.args[2][0] for call in history_reads.call_args_list if call.kwargs.get('session') is not None}
+            if symbols != set(fixture['symbols']):
+                raise RuntimeError('some symbols did not use the runner history session')
         results = job['results']
         if sorted(r['symbol'] for r in results) != sorted(fixture['symbols']):
             raise RuntimeError('missing or duplicated symbols')
@@ -276,7 +283,9 @@ def compare(args, directory):
              '--symbols', str(args.symbols), '--bars', str(args.bars), '--period', args.period,
              *(['--reader', str(args.reader)] if args.reader else []),
              *(['--verify'] if verify else [])],
-            cwd=directory, env={**env, 'PYTHONPATH': str(source), 'SCAN_REFERENCE_SOURCE':str(args.v1.resolve()), 'NAS_MARKET_RUST_SMA': active,
+            cwd=directory, env={**env, 'PYTHONPATH': str(source),
+                                'VERIFY_SCAN_HISTORY_SESSION': '1' if source == ROOT and mode == 'sessions' else '0',
+                                'SCAN_REFERENCE_SOURCE':str(args.v1.resolve()), 'NAS_MARKET_RUST_SMA': active,
                                 'NAS_MARKET_RUST_COMPARE': active,
                                 'NAS_MARKET_RUST_JOBS': '1' if mode in JOURNAL_MODES else '0',
                                 'NAS_MARKET_RUST_HISTORY': '1' if mode in SQLITE_MODES else '0',
@@ -311,19 +320,22 @@ def compare(args, directory):
             if mode == 'previous-v2':
                 source = args.previous_v2.resolve()
             run = json.loads(invoke('sessions' if mode == 'previous-v2' else mode, source, verify=index == 0))
+            # Python value equality conflates integers, floats, booleans and signed zero.
+            # Compare their canonical JSON outside the measured job interval.
+            result_bytes = json.dumps(run['results'], sort_keys=True, allow_nan=False).encode()
             if reference is None:
-                reference = run['results']
+                reference = result_bytes
                 expected_decisions = run['decisions']
                 if expected_decisions[0] != args.symbols * 20:
                     raise RuntimeError('missing scan decisions')
             if index == 0 and run['decisions'] != expected_decisions:
                 raise RuntimeError(f'{mode} decision window differs from V1')
-            if reference != run['results']:
+            if reference != result_bytes:
                 raise RuntimeError(f'{mode} job results differ from V1')
             if index:
                 times[mode].append(round(run['seconds'] * 1000, 2))
                 peaks[mode].append(run['python_peak_mib'])
-    digest = hashlib.sha256(json.dumps(reference, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(reference).hexdigest()
     print(json.dumps(dict(symbols=args.symbols, bars_per_symbol=args.bars, period=args.period, matched=run['hits'],
                           results_sha256=digest, decision_count=expected_decisions[0],
                           decisions_sha256=expected_decisions[1], elapsed_ms=times, python_peak_mib=peaks,

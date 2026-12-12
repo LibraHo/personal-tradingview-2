@@ -19,7 +19,7 @@ pub(crate) fn cell(py: Python<'_>, value: Value) -> PyResult<Py<PyAny>> {
 }
 
 #[pyclass(frozen)]
-pub struct ScanJobSession(JobSession);
+pub struct ScanJobSession(pub(crate) JobSession);
 
 #[pymethods]
 impl ScanJobSession {

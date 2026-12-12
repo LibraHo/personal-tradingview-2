@@ -63,6 +63,7 @@ pub fn adapted_history_rows<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature=(app,key,since,limit,before,through,observed,session=None))]
 pub fn cached_bars<'py>(
     py: Python<'py>,
     app: &Bound<'py, PyAny>,
@@ -72,6 +73,7 @@ pub fn cached_bars<'py>(
     before: &Bound<'py, PyAny>,
     through: &Bound<'py, PyAny>,
     observed: bool,
+    session: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let symbol = key.get_item(0)?;
     let period = key.get_item(1)?;
@@ -91,6 +93,13 @@ pub fn cached_bars<'py>(
             .downcast::<PyTuple>()
             .is_ok_and(|parts| parts.iter().all(|p| p.is_exact_instance_of::<PyString>()));
     if !direct.is_none() && ordinary && !crate::history_write::builtin_adapters(py)? {
+        let options = if let Some(session) = session {
+            let options = kw.copy()?;
+            options.set_item("session", session)?;
+            options
+        } else {
+            kw.clone()
+        };
         match direct.call(
             (
                 app.getattr("DB")?,
@@ -101,7 +110,7 @@ pub fn cached_bars<'py>(
                 before,
                 through,
             ),
-            Some(&kw),
+            Some(&options),
         ) {
             Ok(batch) => bulk = Some(batch),
             Err(e)

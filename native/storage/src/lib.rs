@@ -43,6 +43,26 @@ struct SessionState {
 }
 
 impl JobSession {
+    /// Use the runner's idle SQLite handle for a single read on the same file.
+    /// A read must never create a database or change its journal mode.
+    pub fn with_active<T>(
+        &self,
+        path: &Path,
+        read: impl FnOnce(Option<&Connection>) -> Result<T>,
+    ) -> Result<T> {
+        #[cfg(unix)]
+        {
+            let identity = file_identity(path);
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(c) = state.live.as_ref()
+                .filter(|c| c.path == path && Some(c.identity) == identity)
+            {
+                return read(Some(&c.db));
+            }
+        }
+        read(None)
+    }
+
     pub fn close(&self) {
         #[cfg(unix)]
         {
@@ -60,6 +80,12 @@ struct LiveConnection {
     db: Connection,
 }
 
+#[cfg(unix)]
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| (m.dev(), m.ino()))
+}
+
 pub fn with_job_connection<T>(
     path: &Path,
     session: Option<&JobSession>,
@@ -67,12 +93,7 @@ pub fn with_job_connection<T>(
 ) -> Result<T> {
     #[cfg(unix)]
     if let Some(session) = session {
-        use std::{fs, os::unix::fs::MetadataExt};
-        // A replaced file, special database name, or changed path uses a fresh connection.
-        let identity = fs::metadata(path)
-            .ok()
-            .filter(|m| m.is_file())
-            .map(|m| (m.dev(), m.ino()));
+        let identity = file_identity(path);
         let mut state = session.state.lock().unwrap_or_else(|e| e.into_inner());
         if !state.closed {
             if let Some(id) = identity {

@@ -61,7 +61,7 @@ pub fn bind_sqlite(py: Python<'_>) -> PyResult<()> {
 }
 
 #[pyfunction]
-#[pyo3(signature=(database, scope, key, since, limit=None, before=None, through=None, batch=false))]
+#[pyo3(signature=(database, scope, key, since, limit=None, before=None, through=None, batch=false, session=None))]
 pub fn read_history<'py>(
     py: Python<'py>,
     database: PathBuf,
@@ -72,6 +72,7 @@ pub fn read_history<'py>(
     before: Option<i64>,
     through: Option<i64>,
     batch: bool,
+    session: Option<&crate::job_store::ScanJobSession>,
 ) -> PyResult<Bound<'py, PyAny>> {
     bind_sqlite(py)?;
     let window = match (limit, before, through) {
@@ -85,7 +86,13 @@ pub fn read_history<'py>(
         _ => return Err(PyValueError::new_err("invalid history window")),
     };
     let table = py
-        .allow_threads(|| history::read(&database, scope, &key.0, &key.1, &key.2, window))
+        .allow_threads(|| match session {
+            Some(job) => job.0.with_active(&database, |db| match db {
+                Some(conn) => history::read_window(conn, scope, &key.0, &key.1, &key.2, window),
+                None => history::read(&database, scope, &key.0, &key.1, &key.2, window),
+            }),
+            None => history::read(&database, scope, &key.0, &key.1, &key.2, window),
+        })
         .map_err(|e| PyOSError::new_err(e.to_string()))?;
     if batch {
         return Ok(Bound::new(

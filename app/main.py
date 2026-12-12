@@ -151,7 +151,8 @@ def row_to_bar(row, include_observation=False):
 
 
 def _read_cached_bars(key, since, limit=None, *, before=None, through=None, include_observation=False):
-    return native_cache.cached_bars(sys.modules[__name__], key, since, limit, before, through, include_observation)
+    return native_cache.cached_bars(sys.modules[__name__], key, since, limit, before, through,
+                                    include_observation, scan_service.job_connection.get())
 
 
 def save_bars(key, bars):
