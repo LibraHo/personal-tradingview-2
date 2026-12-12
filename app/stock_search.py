@@ -1,12 +1,13 @@
 """OpenD I/O and worker scheduling for the native securities directory."""
-import asyncio
 import logging
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from nasmarket_scan_native import (SymbolDirectory, directory_cycle, directory_replace,
+from nasmarket_scan_native import (SymbolDirectory, directory_cycle, directory_refresh, directory_worker,
                                    directory_search, directory_sources)
+
+from .scan_io import drive
 
 LOG = logging.getLogger(__name__)
 MAX_AGE = 86400
@@ -15,29 +16,12 @@ DIRECTORIES = directory_sources()
 
 
 def refresh_directory(bridge, connect_db, key):
-    from moomoo import RET_OK
-    exchange, stock_type, kind = DIRECTORIES[key]
-    with bridge.lock:
-        bridge.rate_limit()
-        status, frame = bridge.ensure().get_stock_basicinfo(market=exchange, stock_type=stock_type)
-        bridge.last_activity = time.monotonic()
-    if status != RET_OK:
-        raise RuntimeError('证券目录请求失败')
-    directory_replace(connect_db, key, exchange, kind, frame, time.time())
+    directory_refresh(sys.modules[__name__], bridge, connect_db, key)
 
 
 async def maintain_directory(bridge, connect_db, stop, connection_factory=None, markets=('CN','US')):
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix='securities-directory') as worker:
-        while not stop.is_set():
-            try:
-                await asyncio.get_running_loop().run_in_executor(
-                    worker, directory_cycle, sys.modules[__name__], bridge, connect_db, stop, connection_factory, markets)
-            except Exception:
-                LOG.exception('Could not check securities directories')
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=CHECK_INTERVAL)
-            except asyncio.TimeoutError:
-                pass
+        await drive(directory_worker(sys.modules[__name__], worker, bridge, connect_db, stop, connection_factory, markets))
 
 
 def search_directory(bridge, connect_db, query, limit=12, market='CN'):

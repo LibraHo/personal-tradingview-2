@@ -1,8 +1,11 @@
 //! Own the worker dependencies and register teardown as each resource starts.
 //! The host unwinds its AsyncExitStack even on cancellation or partial startup.
-use crate::{market_routes::attr, scan_io::ScanRequest};
+use crate::{
+    market_routes::attr,
+    scan_io::{Io, ScanRequest},
+};
 use pyo3::{
-    exceptions::PyTimeoutError,
+    exceptions::{PyException, PyOSError, PyTimeoutError},
     prelude::*,
     types::{PyDict, PyList, PySet, PyTuple},
 };
@@ -150,7 +153,6 @@ pub fn market_start(app: Py<PyAny>, stack: Py<PyAny>) -> ScanRequest {
                 (thread, app.getattr("streams")?.getattr("close")?),
             )?;
             let analysis = py.import("app.market_analysis")?;
-            clear_on_exit(stack, analysis.as_any(), "local_bar_reader")?;
             let reader = LocalBars {
                 app: app.clone().unbind(),
                 event_loop: event_loop.unbind(),
@@ -196,5 +198,153 @@ pub fn market_start(app: Py<PyAny>, stack: Py<PyAny>) -> ScanRequest {
             directory(app, stack)?;
             Ok(py.None())
         })
+    })
+}
+
+/// Wait for a stop/wake signal, or return when this worker's next poll is due.
+async fn wait_event(io: &Io, event: &Py<PyAny>, timeout: f64) -> PyResult<()> {
+    let pending = Python::with_gil(|py| {
+        py.import("asyncio")?
+            .call_method1("wait_for", (event.call_method0(py, "wait")?, timeout))
+            .map(Bound::unbind)
+    })?;
+    if let Err(error) = io.wait(pending).await {
+        Python::with_gil(|py| {
+            if error.is_instance(py, &py.import("asyncio")?.getattr("TimeoutError")?) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// The directory executor has a single thread so a slow refresh cannot race
+/// another snapshot, or compete with the chart's normal request executor.
+#[pyfunction]
+pub fn directory_worker(
+    host: Py<PyAny>,
+    executor: Py<PyAny>,
+    bridge: Py<PyAny>,
+    connect: Py<PyAny>,
+    stop: Py<PyAny>,
+    factory: Py<PyAny>,
+    markets: Py<PyAny>,
+) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        loop {
+            let pending = Python::with_gil(|py| -> PyResult<_> {
+                if stop.bind(py).call_method0("is_set")?.is_truthy()? {
+                    return Ok(None);
+                }
+                let host = host.bind(py);
+                let runtime = py.import("asyncio")?.call_method0("get_running_loop")?;
+                let work = runtime.call_method1(
+                    "run_in_executor",
+                    (
+                        &executor,
+                        host.getattr("directory_cycle")?,
+                        host,
+                        &bridge,
+                        &connect,
+                        &stop,
+                        &factory,
+                        &markets,
+                    ),
+                )?;
+                Ok(Some(work.unbind()))
+            })?;
+            let Some(pending) = pending else {
+                return Ok(Python::with_gil(|py| py.None()));
+            };
+            if let Err(error) = io.wait(pending).await {
+                Python::with_gil(|py| -> PyResult<()> {
+                    if !error.is_instance_of::<PyException>(py) {
+                        return Err(error);
+                    }
+                    let options = PyDict::new(py);
+                    options.set_item("exc_info", error.value(py))?;
+                    host.bind(py).getattr("LOG")?.call_method(
+                        "exception",
+                        ("Could not check securities directories",),
+                        Some(&options),
+                    )?;
+                    Ok(())
+                })?;
+            }
+            let interval =
+                Python::with_gil(|py| host.bind(py).getattr("CHECK_INTERVAL")?.extract())?;
+            wait_event(&io, &stop, interval).await?;
+        }
+    })
+}
+
+/// One read-only archive attempt at a time. Publish the shielded task to the
+/// caller so cancellation can signal and join a still-running broker thread.
+#[pyfunction]
+pub fn archive_worker(
+    host: Py<PyAny>,
+    worker: Py<PyAny>,
+    path: Py<PyAny>,
+    stopping: Py<PyAny>,
+    active: Py<PyList>,
+) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        let wake = Python::with_gil(|py| -> PyResult<_> {
+            let worker = worker.bind(py);
+            worker.setattr("database_path", path)?;
+            if !worker.getattr("enabled")?.is_truthy()? {
+                return Ok(None);
+            }
+            let wake = py.import("asyncio")?.call_method0("Event")?;
+            worker.setattr("wake", &wake)?;
+            Ok(Some(wake.unbind()))
+        })?;
+        let Some(wake) = wake else {
+            return Ok(Python::with_gil(|py| py.None()));
+        };
+        loop {
+            let pending = Python::with_gil(|py| {
+                let runtime = py.import("asyncio")?;
+                wake.call_method0(py, "clear")?;
+                let call =
+                    runtime.call_method1("to_thread", (worker.getattr(py, "once")?, &stopping))?;
+                let task = runtime.call_method1("create_task", (call,))?;
+                active.bind(py).append(&task)?;
+                runtime.call_method1("shield", (task,)).map(Bound::unbind)
+            })?;
+            let outcome = io.wait(pending).await;
+            let sleep = Python::with_gil(|py| {
+                active.bind(py).del_item(0)?;
+                let host = host.bind(py);
+                if let Err(error) = outcome {
+                    if !error.is_instance_of::<PyOSError>(py)
+                        && !error.is_instance(py, &host.getattr("sqlite3")?.getattr("Error")?)
+                    {
+                        return Err(error);
+                    }
+                    host.getattr("log")?.call_method1(
+                        "warning",
+                        (
+                            "Broker ledger worker storage unavailable (%s)",
+                            error.get_type(py).getattr("__name__")?,
+                        ),
+                    )?;
+                }
+                py.import("asyncio")?
+                    .call_method1("sleep", (host.getattr("REQUEST_GAP")?,))
+                    .map(Bound::unbind)
+            })?;
+            io.wait(sleep).await?;
+            // A wake during the minimum request gap is retained for the next cycle.
+            let timeout = Python::with_gil(|py| {
+                let host = host.bind(py);
+                host.getattr("INTERVAL")?
+                    .sub(host.getattr("REQUEST_GAP")?)?
+                    .extract()
+            })?;
+            wait_event(&io, &wake, timeout).await?;
+        }
     })
 }

@@ -74,3 +74,41 @@ class MarketRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events, ['start', 'directory', 'stop', 'maintenance', 'streams', 'provider'])
         self.assertIsNone(main.loop)
         self.assertIsNone(market_analysis.local_bar_reader)
+
+
+class ArchiveScheduleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_refresh_is_coalesced_and_shutdown_drains_pending_work(self):
+        from app import ledger_broker
+        loop = asyncio.get_running_loop()
+        second = asyncio.Event()
+        events = []
+
+        def once(stopping):
+            if not events:
+                events.append('first')
+                loop.call_soon_threadsafe(worker.wake.set)
+                loop.call_soon_threadsafe(worker.wake.set)
+                return
+            events.append('second')
+            loop.call_soon_threadsafe(second.set)
+            if stopping.wait(2):
+                events.append('stopped')
+
+        worker = SimpleNamespace(enabled=True, once=once)
+        with patch.object(ledger_broker, 'service', return_value=worker), patch.object(ledger_broker, 'REQUEST_GAP', 0):
+            task = asyncio.create_task(ledger_broker.run(None, 'test-path'))
+            try:
+                await asyncio.wait_for(second.wait(), 2)
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+        self.assertEqual(events, ['first', 'second', 'stopped'])
+        self.assertEqual(worker.database_path, 'test-path')
+
+    async def test_disabled_archive_stays_offline(self):
+        from app import ledger_broker
+        worker = SimpleNamespace(enabled=False)
+        with patch.object(ledger_broker, 'service', return_value=worker):
+            await ledger_broker.run(None)
+        self.assertFalse(hasattr(worker, 'wake'))

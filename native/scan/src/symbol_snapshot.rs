@@ -341,3 +341,43 @@ pub fn directory_cycle<'py>(
     }
     result
 }
+
+#[pyfunction]
+pub fn directory_refresh(
+    host: &Bound<'_, PyAny>,
+    bridge: &Bound<'_, PyAny>,
+    connect: &Bound<'_, PyAny>,
+    key: &str,
+) -> PyResult<()> {
+    let py = host.py();
+    let ok = py.import("moomoo")?.getattr("RET_OK")?;
+    let (exchange, stock_type, kind): (String, String, String) =
+        host.getattr("DIRECTORIES")?.get_item(key)?.extract()?;
+    let time = host.getattr("time")?;
+    let frame = crate::python_db::with_manager(&bridge.getattr("lock")?, |_| {
+        bridge.call_method0("rate_limit")?;
+        let opts = PyDict::new(py);
+        opts.set_item("market", &exchange)?;
+        opts.set_item("stock_type", stock_type)?;
+        let response =
+            bridge
+                .call_method0("ensure")?
+                .call_method("get_stock_basicinfo", (), Some(&opts))?;
+        bridge.setattr("last_activity", time.call_method0("monotonic")?)?;
+        if response.get_item(0)?.ne(ok)? {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                "证券目录请求失败",
+            ));
+        }
+        response.get_item(1)
+    })?;
+    directory_replace(
+        py,
+        connect,
+        key,
+        &exchange,
+        &kind,
+        &frame,
+        &time.call_method0("time")?,
+    )
+}

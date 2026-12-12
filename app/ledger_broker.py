@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import sqlite3
+import sys
 import threading
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -10,10 +11,11 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
-from nasmarket_scan_native import archive_schema as schema, archive_request, archive_once
+from nasmarket_scan_native import archive_schema as schema, archive_request, archive_once, archive_worker
 
 from .broker_provider import ArchiveError, BrokerRejected, broker_config
 from .ledger import ingest_broker
+from .scan_io import drive
 
 ET = ZoneInfo('America/New_York')
 INTERVAL = 300
@@ -72,29 +74,13 @@ def service(connect_db):
 
 
 async def run(connect_db, database_path=None):
-    worker = service(connect_db)
-    worker.database_path = database_path
-    if not worker.enabled:
-        return
-    worker.wake = asyncio.Event()
-    stopping = threading.Event()
-    while True:
-        worker.wake.clear()
-        pending = asyncio.create_task(asyncio.to_thread(worker.once, stopping))
-        try:
-            await asyncio.shield(pending)
-        except asyncio.CancelledError:
+    stopping, active = threading.Event(), []
+    try:
+        await drive(archive_worker(sys.modules[__name__], service(connect_db), database_path, stopping, active))
+    finally:
+        if active:
             stopping.set()
-            await pending
-            raise
-        except (OSError, sqlite3.Error) as exc:
-            log.warning('Broker ledger worker storage unavailable (%s)', type(exc).__name__)
-        # Avoid repeatedly hitting the broker when the client requests several refreshes.
-        await asyncio.sleep(REQUEST_GAP)
-        try:
-            await asyncio.wait_for(worker.wake.wait(), INTERVAL - REQUEST_GAP)
-        except asyncio.TimeoutError:
-            pass
+            await active[0]
 
 
 def install(app, agent, connect_db):
