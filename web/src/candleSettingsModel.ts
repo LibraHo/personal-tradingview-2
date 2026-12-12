@@ -1,5 +1,4 @@
 import {browserInstance} from './browserModel';
-import type {CandleAppearance} from './candleAppearance';
 
 type Market = 'CN' | 'US';
 type Engine = {
@@ -10,7 +9,7 @@ type Engine = {
 };
 let instance: Engine;
 const encoder = new TextEncoder(), decoder = new TextDecoder();
-export function candleSettings<T>(action:string, market?:Market, appearance?:CandleAppearance):T {
+export function candleSettings<T>(action:string, market?:Market, appearance?:unknown):T {
   instance ??= browserInstance() as unknown as Engine;
   const data=encoder.encode(JSON.stringify({action,market,appearance}));
   const ptr=instance.candle_settings_input(data.length);

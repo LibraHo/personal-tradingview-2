@@ -2,12 +2,6 @@ import {indicatorEngine} from './indicatorMath';
 import {kdjFlags} from './indicatorMarkRows';
 type Value = number | null;
 
-export const kdjSignalColors = {
-  '低位金叉': '#ff00ff',
-  '高位死叉': '#00ff00',
-  '连续极值': '#ffff00',
-};
-
 export function kdjCrossHeight(ks:Value[],ds:Value[],i:number){
   const k=ks[i],d=ds[i],pk=ks[i-1],pd=ds[i-1];
   if(k==null||d==null||pk==null||pd==null)return null;

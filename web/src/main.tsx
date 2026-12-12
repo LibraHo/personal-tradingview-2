@@ -4,7 +4,7 @@ import {watchlistAction,watchSymbol,watchGroupName,restoreWatchlist} from './wat
 import {addMainCandles} from './mainCandleSeries';
 import {loadEngine} from './rustCandleChart';
 import MainMarkSettings from './MainMarkSettings';
-import {mainMarks,markDefinitions} from './mainMarks';
+import {macdPaneSignals,mainMarks,markDefinitions} from './mainMarks';
 import CapitalReadout from './CapitalReadout';
 import IndicatorReadout,{type PaneReadout} from './IndicatorReadout';
 import {createCapitalPane,mountPaneReadout,type CapitalPaneHost,type CapitalPaneController} from './capitalPane';
@@ -59,7 +59,7 @@ import NotificationSettings from './NotificationSettings';
 import OpenDPanel from './OpenDPanel';
 import ChipSummary from './ChipSummary';
 import CandleSettings from './CandleSettings';
-import {defaultCandleAppearance,normalizeCandleAppearance,candleSeriesOptions,candleBodyColor,volumePalette,type CandleAppearance} from './candleAppearance';
+import {defaultCandleAppearance,normalizeCandleAppearance,candleStyle,type CandleAppearance} from './candleAppearance';
 import type {CSSProperties} from 'react';
 import {sixPulsePanel} from './sixpulsePanel';
 import {sixPulseLevelsOverlay} from './sixpulseLevelsOverlay';
@@ -67,7 +67,7 @@ import IndicatorParameters,{indicatorLabels,indicatorDefaults} from './Indicator
 import {visibleExtremeLabels} from './VisibleExtremes';
 import {adhesionBackground,adhesionDefaults,kdjAdhesion} from './kdjAdhesion';
 import {createSessionBackground} from './SessionBackground';
-import {macdHistogramColor,volumeColor,selectedColor,indicatorDefaultColor} from './histogramColors';
+import {plotSettings,plotRows,candleRows,volumeRows,selectedColor,indicatorDefaultColor} from './histogramColors';
 import IndicatorAppearance from './IndicatorAppearance';
 import DrawingsPanel from './DrawingsPanel';
 import ChartMenu from './ChartMenu';
@@ -421,7 +421,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   },delay);
   return()=>{stopped=true;clearTimeout(timer);controller.abort()};
  },[key,loadedKey,pythonIndicators,pythonCodeKey,pythonFingerprint]);
- useEffect(()=>{if(!box.current)return;const chart=createMarketChart(box.current,chartEngine,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const trackInteraction=()=>{historyInteraction.current=true};const unbindWheel=bindViewportWheel(chart,geometry,trackInteraction),unbindDrag=bindViewportDrag(chart,geometry,trackInteraction),unbindPinch=bindViewportPinch(chart,geometry,trackInteraction);const candle=addMainCandles(chart,chartEngine,candleSeriesOptions(appearance));candleRef.current=candle;const freeCrosshair=document.createElement('div');
+ useEffect(()=>{if(!box.current)return;const chart=createMarketChart(box.current,chartEngine,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const trackInteraction=()=>{historyInteraction.current=true};const unbindWheel=bindViewportWheel(chart,geometry,trackInteraction),unbindDrag=bindViewportDrag(chart,geometry,trackInteraction),unbindPinch=bindViewportPinch(chart,geometry,trackInteraction);const candle=addMainCandles(chart,chartEngine,candleStyle(appearance).options);candleRef.current=candle;const freeCrosshair=document.createElement('div');
   freeCrosshair.className='chart-free-crosshair';
   freeCrosshair.hidden=true;
   freeCrosshair.setAttribute('aria-hidden','true');
@@ -473,7 +473,15 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     return kind<=TickMarkType.DayOfMonth?date:clock;
    }}});
  },[isUS,tile.period]);
- useEffect(()=>{const candle=candleRef.current;if(!candle)return;candle.applyOptions(candleSeriesOptions(appearance));if(loadedKey!==key)return;candle.setData([...filtered.map(x=>({time:toTime(x.time),open:x.open,high:x.high,low:x.low,close:x.close,color:candleBodyColor(x.open,x.close,appearance)})),...forecast.times.map(time=>({time:toTime(time)}))]);for(const item of volumeSeries.current){const colors=volumePalette(appearance,item.colors);item.series.setData(filtered.map(x=>({time:toTime(x.time),value:x.volume??undefined,color:volumeColor(x.open,x.close,colors)})))}},[appearance,filtered,key,loadedKey,forecast.times]);
+ useEffect(()=>{
+  const candle=candleRef.current;
+  if(!candle)return;
+  const {options,fill}=candleStyle(appearance);
+  candle.applyOptions(options);
+  if(loadedKey!==key)return;
+  candle.setData(candleRows(filtered,forecast.times,fill));
+  for(const item of volumeSeries.current)item.series.setData(volumeRows(filtered,appearance,item.colors));
+ },[appearance,filtered,key,loadedKey,forecast.times]);
  useEffect(()=>{const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle||loadedKey!==key)return;const data=filtered;const series:ISeriesApi<any>[]=[];const lines:any[]=[];const primitives:ReturnType<typeof trendExtension>[]=[];const signalMarkers:SeriesMarker<Time>[]=[];const macdMarkers:ReturnType<typeof chartSignalMarkers>[]=[];const tdxCleanup:(()=>void)[]=[];const msigPrimitives:ReturnType<typeof msigm8Overlay>[]=[];const sixPrimitives:{series:ISeriesApi<any>;primitive:ReturnType<typeof sixPulsePanel>}[]=[];const sessionPrimitives:{series:ISeriesApi<any>;primitive:ReturnType<typeof sessionBackground>}[]=[];
   const tinted=new Map<number,string>();
   const levelPrimitives:ReturnType<typeof sixPulseLevelsOverlay>[]=[];
@@ -504,7 +512,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     const times=new Map(result.time.map((time,i)=>[time,i]));
     values=Object.fromEntries(Object.entries(result.values).map(([name,row])=>[name,filtered.map(bar=>{const i=times.get(bar.time);return i===undefined?null:row[i]??null})]));
    }else values=ind.name===resonanceName&&resonanceValues?resonanceValues:compute(filtered,ind.name==='KDJ_CANDLE'?'KDJ':ind.name,ind.params);
-  }catch(e){indicatorIssue+=[indicatorIssue?'；':'',ind.title||ind.name,'：',e instanceof Error?e.message:String(e)].join('');continue}const overlay=indicatorPane(ind)==='main';const target=overlay?0:pane++;const effectiveColors=ind.name==='VOLUME'?volumePalette(appearance,ind.colors):ind.colors;
+  }catch(e){indicatorIssue+=[indicatorIssue?'；':'',ind.title||ind.name,'：',e instanceof Error?e.message:String(e)].join('');continue}const overlay=indicatorPane(ind)==='main';const target=overlay?0:pane++;
    const plotted=ind.name==='MACD'?{...values,hist:values.hist.map(v=>v===null?null:v*2)}:values;
    const paneSignals=new Map<number,string[]>();
    if(target>0){
@@ -554,7 +562,20 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    const boundedRange=target>0?indicatorBounds[ind.name]:undefined;
    const plots=Object.entries(plotted).map(([label,arr],idx)=>({label,arr,idx}));
    if(macdParams)plots.sort((a,b)=>Number(b.label==='hist')-Number(a.label==='hist'));
-   plots.forEach(({label,arr,idx})=>{if((ind.name==='ATR'&&label.startsWith('stop_'))||(ind.name==='SUPERTREND'&&label==='direction'))return;const isHist=label==='hist'||label==='volume';const s=addIndicatorPlot(chart,chartEngine,isHist,{color:selectedColor(ind.colors,label,indicatorDefaultColor(ind.name,label,idx)),lineWidth:2,...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),...(ind.name==='SAR'?{lineVisible:false,pointMarkersVisible:true,pointMarkersRadius:2}:{}),priceFormat:['CAPITAL_FLOW','VOLUME','OBV','ADL','PVT','CHO'].includes(ind.name)?{type:'volume'}:{type:'price',precision:3,minMove:0.001},lastValueVisible:idx===0,priceLineVisible:false,title:target>0?'':isCapitalIndicator(ind.name)?`${ind.name==='CAPITAL_FLOW'?'资金流':'分类 VWAP'} ${label}`:showStructure?`${ind.title||'定量结构'} ${({macd:'DIF',signal:'DEA',hist:'MACD'} as Record<string,string>)[label]||label}`:ind.title?`${ind.title} ${label}`:/^(EMA|MA)[0-9]+$/.test(label)?label:label==='main'&&['EMA','SMA','WMA','VWMA'].includes(ind.name)?`${ind.name==='SMA'?'MA':ind.name}${JSON.parse(ind.params).period||(['WMA','VWMA'].includes(ind.name)?20:14)}`:`${ind.name} ${label}`},target);if(ind.name==='VOLUME'&&label==='volume')volumeSeries.current.push({series:s,colors:ind.colors});if(target>0&&idx===0&&isUS&&mode!=='regular'&&!isLongPeriod(tile.period)){const primitive=sessionBackground(filtered);s.attachPrimitive(primitive);sessionPrimitives.push({series:s,primitive})}s.setData(arr.flatMap((value,i)=>value===null||!Number.isFinite(value)?(isCapitalIndicator(ind.name)?[{time:toTime(filtered[i].time)}]:[]):[{time:toTime(filtered[i].time),value,...(['MACD','PPO'].includes(ind.name)&&label==='hist'?{color:macdHistogramColor(value,arr[i-1],ind.colors)}:ind.name==='SUPERTREND'?{color:selectedColor(ind.colors,values.direction[i]===1?'up':'down',values.direction[i]===1?'#26a69a':'#ef5350')}:ind.name==='AO'?{color:selectedColor(ind.colors,value>=(arr[i-1]??value)?'rising':'falling',value>=(arr[i-1]??value)?'#26a69a':'#ef5350')}:ind.name==='VOLUME'&&label==='volume'?{color:volumeColor(filtered[i].open,filtered[i].close,effectiveColors)}:{})}]));
+   plots.forEach(({label,arr,idx})=>{
+    const plot=plotSettings(ind,label,idx,appearance,target>0,Boolean(showStructure));
+    if(plot.hidden)return;
+    const s=addIndicatorPlot(chart,chartEngine,plot.histogram,{
+     ...plot.options,
+     ...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),
+    },target);
+    if(plot.volume)volumeSeries.current.push({series:s,colors:ind.colors});
+    if(target>0&&idx===0&&isUS&&mode!=='regular'&&!isLongPeriod(tile.period)){
+     const primitive=sessionBackground(filtered);
+     s.attachPrimitive(primitive);
+     sessionPrimitives.push({series:s,primitive});
+    }
+    s.setData(plotRows(plot,filtered,arr,values.direction));
     if(ind.name==='KDJ'&&label==='k'&&target>0){
      const params=JSON.parse(ind.params||'{}');
      if(params.showAdhesion!==false){
@@ -575,14 +596,11 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
      }
     }
     if(macdParams&&label==='macd'&&(showStructure||macdParams.divergences!==false||macdParams.nearCross!==false)){
-     const events=[...(macdParams.nearCross!==false?macdNearCross(values.hist):[]),...(showStructure?macdStructure(filtered,values.macd,values.hist):[]),...(macdParams.divergences!==false?macdDivergences(filtered,values.macd):[])].sort((a,b)=>a.index-b.index);
-     const light=theme==='light';
-     const colors={nearCross:light?'#466a98':'#a5cfff',divergence:light?'#2555a5':'#96bdff',dull:light?'#806100':'#f0cb60',formed:light?'#9b287d':'#f698dd',cleared:light?'#16705a':'#67d6a2'};
-     const markers=events.map(({index:i,side,state}):SeriesMarker<Time>=>{
-      const text=state==='nearCross'?(side==='bottom'?'死叉不死':'金叉不金'):(side==='top'?'顶':'底')+({dull:'钝化',formed:'结构形成',cleared:'钝化消失',divergence:'背离'})[state];
+     const events=[...(macdParams.nearCross!==false?macdNearCross(values.hist):[]),...(showStructure?macdStructure(filtered,values.macd,values.hist):[]),...(macdParams.divergences!==false?macdDivergences(filtered,values.macd):[])];
+     const signals=macdPaneSignals(events,theme==='light',macdParams.structureLabels!==false);
+     const markers=signals.map(({index:i,text,marker}):SeriesMarker<Time>=>{
       paneSignals.set(i,[...(paneSignals.get(i)||[]),text]);
-      return {time:toTime(filtered[i].time),position:side==='top'?'aboveBar':'belowBar',shape:'circle',size:.55,
-       color:colors[state],text:macdParams.structureLabels===false?undefined:text};
+      return {time:toTime(filtered[i].time),...marker};
      });
      macdMarkers.push(chartSignalMarkers(chart,chartEngine,s,markers));
     }

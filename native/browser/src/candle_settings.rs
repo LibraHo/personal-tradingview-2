@@ -1,4 +1,5 @@
 //! Persisted market palettes, preview rules and actions of the candle settings page.
+use crate::plot::color;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -57,6 +58,33 @@ struct LinkedColors<'a> {
     border_down_color: &'a Value,
 }
 
+fn normalize(raw: &Value, cn: bool) -> Value {
+    let mut result = serde_json::to_value(Appearance {
+        style: "solid",
+        colors: palette(cn),
+        show_wicks: true,
+        show_borders: false,
+    })
+    .unwrap();
+    for (key, _) in FIELDS {
+        if !color(raw, key, "").is_empty() {
+            result[key] = raw[key].clone();
+        }
+    }
+    if matches!(
+        raw["style"].as_str(),
+        Some("solid" | "hollow-up" | "hollow")
+    ) {
+        result["style"] = raw["style"].clone();
+    }
+    for key in ["showWicks", "showBorders"] {
+        if raw[key].is_boolean() {
+            result[key] = raw[key].clone();
+        }
+    }
+    result
+}
+
 thread_local! {
     static INPUT:RefCell<Vec<u8>>=RefCell::default();
     static OUTPUT:RefCell<Vec<u8>>=RefCell::default();
@@ -83,9 +111,27 @@ pub extern "C" fn candle_settings_event() -> usize {
     let up = &appearance["upColor"];
     let down = &appearance["downColor"];
     let borders = style != "solid" || appearance["showBorders"] == true;
+    let fill = [
+        if style == "hollow" || style == "hollow-up" {
+            json!("transparent")
+        } else {
+            up.clone()
+        },
+        if style == "hollow" {
+            json!("transparent")
+        } else {
+            down.clone()
+        },
+    ];
     OUTPUT.with_borrow_mut(|b| {
       b.clear();
       match input["action"].as_str() {
+        Some("normalize") => serde_json::to_writer(&mut *b,&normalize(appearance,cn)),
+        Some("series") => {
+            let mut options = json!({"borderVisible":borders,"wickVisible":appearance["showWicks"]});
+            for (key,_) in FIELDS { options[key]=appearance[key].clone(); }
+            serde_json::to_writer(&mut *b,&json!({"options":options,"fill":fill}))
+        }
         Some("default" | "restore") => serde_json::to_writer(&mut *b, &Appearance {
             style:"solid", colors:palette(cn), show_wicks:true, show_borders:false
         }),
@@ -97,8 +143,7 @@ pub extern "C" fn candle_settings_event() -> usize {
         Some("view")=>serde_json::to_writer(&mut *b,&json!({"editing":format!("正在设置：{name}"),"restore":format!("恢复{name}默认样式与配色"),
             "forced":style!="solid","borderNote":if style!="solid" {"（空心样式必需）"} else {""},
             "borders":borders, "wicks":appearance["showWicks"],
-            "fill":[if style=="hollow"||style=="hollow-up" {json!("transparent")} else {up.clone()},
-                    if style=="hollow" {json!("transparent")} else {down.clone()}]})),
+            "fill":fill})),
         _=>serde_json::to_writer(&mut *b,&Value::Null)
       }.unwrap();
       b.len()

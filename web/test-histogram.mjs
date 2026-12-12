@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
-const {macdHistogramColor:color,volumeColor}=await loadTS('histogramColors');
+const {macdHistogramColor:color,volumePalette,candleColor}=await loadTS('histogramColors');
+const volumeColor=(open,close,colors)=>candleColor(volumePalette(undefined,colors),{open,close});
 for(const [value,previous,expected] of [
  [2,1,'#26A69A'],[1,2,'#B2DFDB'],[-2,-1,'#FF5252'],[-1,-2,'#FFCDD2'],
  [1,-1,'#26A69A'],[-1,1,'#FF5252'],[1,null,'#26A69A'],[-1,undefined,'#FF5252'],

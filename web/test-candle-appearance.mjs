@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {loadTS,loadFrozenTS} from './test-load-ts.mjs';
-const {defaultCandleAppearance,normalizeCandleAppearance,candleSeriesOptions,candleBodyColor,volumePalette}=await loadTS('candleAppearance');
+const {defaultCandleAppearance,normalizeCandleAppearance,candleStyle}=await loadTS('candleAppearance');
+const {candleColor,volumePalette}=await loadTS('histogramColors');
+const candleBodyColor=(open,close,a)=>candleColor(candleStyle(a).fill,{open,close});
+const candleSeriesOptions=a=>candleStyle(a).options;
 const us=defaultCandleAppearance('US'),cn=defaultCandleAppearance('CN');
 assert.equal(us.upColor,cn.downColor);assert.equal(us.downColor,cn.upColor);
 assert.equal(normalizeCandleAppearance({upColor:'bad',style:'unknown'},'CN').upColor,cn.upColor);
@@ -10,9 +13,9 @@ assert.equal(candleBodyColor(10,9,{...us,style:'hollow-up'}),us.downColor);
 assert.equal(candleBodyColor(10,9,{...cn,style:'hollow'}),'transparent');
 assert.equal(candleSeriesOptions({...cn,style:'hollow',showBorders:false}).borderVisible,true);
 assert.equal(candleSeriesOptions({...us,showWicks:false}).wickVisible,false);
-assert.equal(volumePalette(cn).volumeUp,cn.upColor);
-assert.equal(volumePalette(cn,{volumeUp:'#112233'}).volumeUp,'#112233');
-assert.equal(volumePalette(cn,{volumeUp:'invalid'}).volumeUp,cn.upColor);
+assert.equal(volumePalette(cn)[0],cn.upColor);
+assert.equal(volumePalette(cn,{volumeUp:'#112233'})[0],'#112233');
+assert.equal(volumePalette(cn,{volumeUp:'invalid'})[0],cn.upColor);
 assert.equal(normalizeCandleAppearance(JSON.parse(JSON.stringify({...cn,upColor:'#abcdef'})),'CN').upColor,'#abcdef');
 console.log('Market palettes, style normalization, hollow bodies, wick/border options, volume overrides and reload persistence passed');
 

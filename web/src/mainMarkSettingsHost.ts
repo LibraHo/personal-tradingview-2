@@ -1,6 +1,6 @@
 import type {Indicator} from './indicators';
 import {markPanel,type MarkMode} from './mainMarkModel';
-import {markStyle,kdjThreshold} from './mainMarks';
+import {markPlan,kdjThreshold} from './mainMarks';
 
 type Props={indicator:Indicator;onChange:(patch:Partial<Indicator>)=>void};
 type Params=Record<string,any>;
@@ -69,10 +69,11 @@ export function mountMarkSettings(root:HTMLDetailsElement,initial:Props,parsed:P
     const {indicator}=props,panel=markPanel(indicator.name);
     const keep=new Set(panel.rows.map(r=>r.key));
     for(const [key,el] of marks)if(!keep.has(key)){el.row.remove();marks.delete(key)}
+    const {styles}=markPlan(indicator,p);
     panel.rows.forEach((def,i)=>{
       let entry=marks.get(def.key);
       if(!entry){entry=markRow(def.key,def.label);marks.set(def.key,entry)}
-      const style=markStyle(def,p,indicator.colors);
+      const style=styles[def.key];
       if(entry.mode.value!==style.mode)entry.mode.value=style.mode;
       entry.syncColor(style.color);
       if(grid.children[i]!==entry.row)grid.insertBefore(entry.row,grid.children[i]??null);

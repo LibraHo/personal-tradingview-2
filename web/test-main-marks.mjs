@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
-const {mainMarks,markDefinitions,markStyle}=await loadTS('mainMarks');
+const {mainMarks,markDefinitions,markPlan}=await loadTS('mainMarks');
 const marks=(name,v,p={},colors={},bars=Array.from({length:Object.values(v)[0].length},(_,i)=>({time:i,high:10,low:10,close:10})))=>mainMarks({name,colors},bars,v,p);
 const arrows=result=>result.arrows.map(({index,key})=>[index,key]);
 for(const name of ['KDJ','KDJ_CANDLE','MACD']){
- for(const row of markDefinitions(name).filter(r=>r.key.match(/Dull|Formed|Divergence/)))assert.equal(markStyle(row,{}).mode,'off');
+ for(const row of markDefinitions(name).filter(r=>r.key.match(/Dull|Formed|Divergence/)))assert.equal(markPlan({name},{}).styles[row.key].mode,'off');
 }
 const k={k:[20,30,80,70],d:[24,26,76,74]};
 assert.deepEqual(arrows(marks('KDJ',k)),[]); // Crossings lie exactly on both limits.

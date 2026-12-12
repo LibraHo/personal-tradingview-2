@@ -172,4 +172,5 @@ mod radar_catalog;
 mod analysis_form;
 mod report_archive;
 mod candle_settings;
+mod plot;
 mod main_marks;

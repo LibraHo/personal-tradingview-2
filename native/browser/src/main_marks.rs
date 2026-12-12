@@ -143,3 +143,173 @@ pub extern "C" fn main_mark_threshold(value: f64, golden: bool) -> f64 {
         75.0
     }
 }
+
+use crate::plot::color;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+thread_local! {
+    static FLAGS:RefCell<Vec<u8>>=RefCell::default();
+    static MESSAGE:RefCell<Vec<u8>>=RefCell::default();
+}
+
+fn styles(input: &Value) -> Vec<Mark> {
+    let mut rows = definitions(input["name"].as_str().unwrap_or_default());
+    for row in &mut rows {
+        row.mode = match input["modes"][row.key].as_str() {
+            Some("candle") => "candle",
+            Some("arrow") => "arrow",
+            Some("off") => "off",
+            _ => row.mode,
+        };
+    }
+    rows
+}
+
+fn prepare(input: &Value, rows: &[Mark]) -> Value {
+    let enabled = |suffix: &str| {
+        rows.iter()
+            .any(|r| r.key.ends_with(suffix) && r.mode != "off")
+    };
+    let mut choices = json!({});
+    for row in rows {
+        choices[row.key] =
+            json!({"mode":row.mode,"color":color(&input["colors"],row.key,row.color)});
+    }
+    json!({
+        "styles":choices,
+        "active":enabled(""),
+        "structure":input["name"]=="MACD" && (enabled("Formed")||enabled("Dull")),
+        "divergence":enabled("Divergence"),
+        "closed":input["name"]=="SIXPULSE_SIGNAL" && input["confirm"]!="live",
+        "limits":u8::from(input["limitGolden"]!=false) + 2*u8::from(input["limitDead"]!=false)
+    })
+}
+
+// The bit order belongs to the indicator kernel. The catalog order decides
+// which hit may tint a candle; every enabled arrow is emitted independently.
+fn project(input: &Value, rows: &[Mark], flags: &[u8]) -> Value {
+    let order: &[usize] = match input["name"].as_str() {
+        Some("KDJ" | "KDJ_CANDLE") => &[2, 3, 4, 5, 0, 1],
+        Some("SIXPULSE" | "SIXPULSE_SIGNAL") => &[0, 1, 2, 3, 4, 5],
+        _ => &[0, 1],
+    };
+    let mut arrows = Vec::new();
+    let mut candles = Vec::<(usize, usize)>::new();
+    let mut positions = HashMap::new();
+    let mut emit = |index: usize, rank: usize| {
+        let Some(row) = rows.get(rank) else { return };
+        if row.mode == "arrow" {
+            arrows.push(json!({"index":index,"key":row.key,"up":row.up,"color":color(&input["colors"],row.key,row.color)}));
+        } else if row.mode == "candle" {
+            let pos = *positions.entry(index).or_insert_with(|| {
+                candles.push((index, rank));
+                candles.len() - 1
+            });
+            candles[pos].1 = candles[pos].1.min(rank);
+        }
+    };
+    for (index, mask) in flags.iter().copied().enumerate() {
+        if mask != 0 {
+            for (bit, &rank) in order.iter().enumerate() {
+                if mask & (1 << bit) != 0 {
+                    if rank >= rows.len() {
+                        // A plain SIXPULSE result cannot contain signal-only votes.
+                        return json!({"missingStyle":true});
+                    }
+                    emit(index, rank);
+                }
+            }
+        }
+    }
+    if let Some(events) = input["events"].as_array() {
+        for event in events {
+            let Some(index) = event["index"].as_u64() else {
+                continue;
+            };
+            let state = match event["state"].as_str() {
+                Some("dull") => "Dull",
+                Some("formed") => "Formed",
+                Some("divergence") => "Divergence",
+                _ => continue,
+            };
+            let key = format!("{}{state}", event["side"].as_str().unwrap_or_default());
+            if let Some(rank) = rows.iter().position(|row| row.key == key) {
+                emit(index as usize, rank);
+            }
+        }
+    }
+    let candles = candles
+        .into_iter()
+        .map(|(index, rank)| {
+            let row = &rows[rank];
+            (
+                index,
+                json!({"rank":rank,"key":row.key,"mode":row.mode,"label":row.label,"up":row.up,"color":color(&input["colors"],row.key,row.color)}),
+            )
+        })
+        .collect::<Vec<_>>();
+    json!({"arrows":arrows,"candles":candles})
+}
+
+fn pane(input: &Value) -> Value {
+    let light = input["light"] == true;
+    let mut markers = Vec::new();
+    if let Some(events) = input["events"].as_array() {
+        for event in events {
+            let top = event["side"] == "top";
+            let side = if top { "顶" } else { "底" };
+            let (text, pair) = match event["state"].as_str() {
+                Some("nearCross") => (
+                    (if top { "金叉不金" } else { "死叉不死" }).to_string(),
+                    ["#466a98", "#a5cfff"],
+                ),
+                Some("divergence") => (format!("{side}背离"), ["#2555a5", "#96bdff"]),
+                Some("dull") => (format!("{side}钝化"), ["#806100", "#f0cb60"]),
+                Some("formed") => (format!("{side}结构形成"), ["#9b287d", "#f698dd"]),
+                Some("cleared") => (format!("{side}钝化消失"), ["#16705a", "#67d6a2"]),
+                _ => continue,
+            };
+            let mut marker = json!({"position":if top {"aboveBar"} else {"belowBar"},"shape":"circle","size":0.55,"color":pair[usize::from(!light)]});
+            if input["labels"] != false {
+                marker["text"] = json!(text);
+            }
+            markers.push(json!({"index":event["index"],"text":text,"marker":marker}));
+        }
+    }
+    markers.sort_by_key(|m| m["index"].as_u64());
+    Value::Array(markers)
+}
+
+#[no_mangle]
+pub extern "C" fn main_mark_flags(len: usize) -> *mut u8 {
+    FLAGS.with_borrow_mut(|b| {
+        b.resize(len, 0);
+        b.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn main_mark_input(len: usize) -> *mut u8 {
+    MESSAGE.with_borrow_mut(|b| {
+        b.resize(len, 0);
+        b.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn main_mark_event() -> usize {
+    MESSAGE.with_borrow_mut(|b| {
+        let input: Value = serde_json::from_slice(b).unwrap_or(Value::Null);
+        let output = match input["action"].as_str() {
+            Some("pane") => pane(&input),
+            Some("project") => FLAGS.with_borrow(|flags| project(&input, &styles(&input), flags)),
+            _ => prepare(&input, &styles(&input)),
+        };
+        b.clear();
+        serde_json::to_writer(&mut *b, &output).unwrap();
+        b.len()
+    })
+}
+#[no_mangle]
+pub extern "C" fn main_mark_output() -> *const u8 {
+    MESSAGE.with_borrow(|b| b.as_ptr())
+}

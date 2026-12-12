@@ -1,27 +1,85 @@
-import {kdjSignalColors} from './kdjCandleSignals';
+import type {HistogramSeriesPartialOptions,LineSeriesPartialOptions,UTCTimestamp} from 'lightweight-charts';
+import type {Bar,Indicator} from './indicators';
+import type {CandleAppearance} from './candleAppearance';
+import {browserInstance} from './browserModel';
 
-/** Signed MACD histogram: light colours indicate shrinking magnitude. */
-export function selectedColor(colors:Record<string,string>|undefined,key:string,fallback:string):string {
+type Colors=Record<string,string>;
+type Plot={
+ hidden:boolean;histogram:boolean;volume:boolean;mode:number;palette:string[];
+ options:HistogramSeriesPartialOptions & LineSeriesPartialOptions;
+};
+type Engine={
+ memory:WebAssembly.Memory;
+ plot_input(size:number):number;
+ plot_settings():number;
+ plot_output():number;
+ plot_role(mode:number,value:number,prior:number,direction:number,open:number,close:number):number;
+ candle_side(open:number,close:number):number;
+};
+const encoder=new TextEncoder(),decoder=new TextDecoder();
+let engine:Engine;
+function wasm(){
+ return engine??=browserInstance() as unknown as Engine;
+}
+function settings<T>(input:object):T{
+ const api=wasm(),data=encoder.encode(JSON.stringify(input));
+ const address=api.plot_input(data.length);
+ new Uint8Array(api.memory.buffer,address,data.length).set(data);
+ const size=api.plot_settings();
+ return JSON.parse(decoder.decode(new Uint8Array(api.memory.buffer,api.plot_output(),size)));
+}
+
+export function selectedColor(colors:Colors|undefined,key:string,fallback:string):string {
  const value=colors?.[key];return value&&/^#[0-9a-f]{6}$/i.test(value)?value:fallback;
 }
 export function indicatorDefaultColor(name:string,label:string,index=0):string {
- if(name==='VORTEX')return label==='VI+'?'#26a69a':'#ef5350';
- if(name==='CAPITAL_FLOW'||name==='CLASSIFIED_VWAP')return ({'整体':'#d3dce9','主力':'#ffc86d','全部':'#d3dce9','特大单':'#f58291','大单':'#ffc86d','中单':'#9e89fa','小单':'#65d6bb'} as Record<string,string>)[label]||'#74a9ff';
- if(name==='KDJ_CANDLE' && Object.hasOwn(kdjSignalColors,label))return kdjSignalColors[label as keyof typeof kdjSignalColors];
- if(name==='NINE')return label==='上涨计数'?'#26a69a':'#ef5350';
- if(name==='ORB5')return label==='high'?'#ffc86d':'#74a9ff';
- const colors=['#74a9ff','#ffc86d','#9e89fa','#65d6bb','#f58291','#d3dce9'];
- const base:Record<string,number>={EMA:0,SMA:1,VWAP:2,BBI:3,BOLL:4,ATR:5,MACD:0,DMI:3,RSI:1,VOLUME:3};
- const line:Record<string,number>={main:0,macd:0,signal:1,hist:2,mid:0,upper:1,lower:2,plus_di:0,minus_di:1,adx:2,volume:0,average:1};
- return colors[((base[name]||0)+(line[label.toLowerCase()]??index))%colors.length];
-}
-export function macdHistogramColor(value:number, previous:number|null|undefined,colors?:Record<string,string>):string {
- const prior=previous!=null&&Number.isFinite(previous)?previous:null;
- if(value>=0)return prior!==null&&prior>=0&&value<prior?selectedColor(colors,'positiveWeak','#B2DFDB'):selectedColor(colors,'positiveStrong','#26A69A');
- return prior!==null&&prior<0&&value>prior?selectedColor(colors,'negativeWeak','#FFCDD2'):selectedColor(colors,'negativeStrong','#FF5252');
+ return settings<string>({action:'default',name,label,index});
 }
 
-/** Match each volume column to its candle, including an unchanged close. */
-export function volumeColor(open:number, close:number,colors?:Record<string,string>):string {
- return close>=open?selectedColor(colors,'volumeUp','#45caa6'):selectedColor(colors,'volumeDown','#ed6b7d');
+export function plotSettings(ind:Pick<Indicator,'name'|'title'|'colors'|'params'>,label:string,index:number,
+ appearance:CandleAppearance,separate:boolean,structure:boolean){
+ const {name,title,colors,params}=ind;
+ return settings<Plot>({name,label,index,appearance,separate,structure,title,colors,params});
+}
+
+export function candleColor(fill:string[],bar:Pick<Bar,'open'|'close'>){
+ return fill[wasm().candle_side(bar.open,bar.close)];
+}
+
+export function candleRows(bars:Bar[],forecast:number[],fill:string[]){
+ return [
+  ...bars.map(bar=>({time:bar.time as UTCTimestamp,open:bar.open,high:bar.high,low:bar.low,close:bar.close,color:candleColor(fill,bar)})),
+  ...forecast.map(time=>({time:time as UTCTimestamp})),
+ ];
+}
+
+export function volumePalette(appearance?:CandleAppearance,colors?:Colors){
+ return settings<Plot>({name:'VOLUME',label:'volume',appearance,colors}).palette;
+}
+
+export function volumeRows(bars:Bar[],appearance:CandleAppearance,colors?:Colors){
+ const palette=volumePalette(appearance,colors);
+ return bars.map(bar=>({time:bar.time as UTCTimestamp,value:bar.volume??undefined,color:candleColor(palette,bar)}));
+}
+
+type Sample=number|null;
+type Row={time:UTCTimestamp;value?:number;color?:string};
+export function plotRows(plot:Plot,bars:Bar[],values:Sample[],direction?:Sample[]){
+ const {plot_role}=wasm(),rows:Row[]=[];
+ for(let i=0;i<values.length;i++){
+  const value=values[i]??NaN,bar=bars[i];
+  const role=plot_role(plot.mode,value,values[i-1]??value,direction?.[i]??NaN,bar?.open,bar?.close);
+  if(role===0)continue;
+  const time=bar.time as UTCTimestamp;
+  if(role===1)rows.push({time});
+  else if(role===2)rows.push({time,value});
+  else rows.push({time,value,color:plot.palette[role-3]});
+ }
+ return rows;
+}
+
+export function macdHistogramColor(value:number,previous:Sample|undefined,colors?:Colors){
+ const {mode,palette}=settings<Plot>({name:'MACD',label:'hist',colors});
+ const role=wasm().plot_role(mode,value,previous??NaN,NaN,NaN,NaN);
+ return palette[role-3];
 }
