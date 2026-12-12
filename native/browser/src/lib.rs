@@ -166,3 +166,4 @@ mod opend_panel;
 #[cfg(target_arch = "wasm32")]
 mod radar_catalog;
 mod candle_settings;
+mod main_marks;

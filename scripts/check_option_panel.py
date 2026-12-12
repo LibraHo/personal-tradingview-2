@@ -1,4 +1,4 @@
-"""Compare the mounted option ticket to V1 with offline, out-of-order replies."""
+"""Replay browser component interactions against the frozen V1 implementations."""
 import argparse
 import asyncio
 import os
@@ -18,25 +18,31 @@ def main():
     reference = parser.parse_args().reference
     if not reference or not (reference / 'web/src/OptionsPanel.tsx').is_file():
         parser.error('supply the frozen V1 checkout with --reference')
+    for fixture, alias, component in [('option-panel', 'frozen-option-panel', 'OptionsPanel'),
+                                      ('main-mark-settings', 'frozen-mark-panel', 'MainMarkSettings')]:
+        check(reference, fixture, alias, component)
+
+
+def check(reference, fixture, alias, component):
     build = """import { build } from 'vite';
     await build({logLevel:'warn',esbuild:{jsx:'automatic'},
-      resolve:{alias:{'frozen-option-panel':process.argv[2]},dedupe:['react','react-dom']},
+      resolve:{alias:{[process.argv[3]]:process.argv[2]},dedupe:['react','react-dom']},
       build:{target:'esnext',outDir:process.argv[1],emptyOutDir:true,
-        rollupOptions:{input:'tests/option-panel-parity.html'}}});"""
+        rollupOptions:{input:process.argv[4]}}});"""
     with tempfile.TemporaryDirectory() as dist:
         subprocess.run(['node', '--input-type=module', '-e', build, dist,
-                        str(reference.resolve() / 'web/src/OptionsPanel.tsx')], cwd=WEB, check=True)
+                        str(reference.resolve() / 'web/src' / (component+'.tsx')), alias, f'tests/{fixture}-parity.html'], cwd=WEB, check=True)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        url = f'http://127.0.0.1:{port}/tests/option-panel-parity.html'
+        url = f'http://127.0.0.1:{port}/tests/{fixture}-parity.html'
         with process([sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1',
                       '--directory', dist]) as server:
             wait_until(lambda: urlopen(url, timeout=1).close(), server)
             flags = ['--no-sandbox'] if os.getuid() == 0 or os.getenv('CHROME_NO_SANDBOX') == '1' else []
             with browser_page(url, flags) as endpoint:
                 checks = asyncio.run(outcome(endpoint))
-                print(f'{checks} option ticket browser states matched V1')
+                print(f'{checks} {component} browser states matched V1')
 
 
 if __name__ == '__main__':
