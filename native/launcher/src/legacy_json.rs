@@ -119,13 +119,7 @@ pub(crate) fn encode(raw: &RawValue, out: &mut String, depth: usize, mode: Encod
     Some(())
 }
 
-pub(crate) fn json_bytes(cell: Value) -> Option<Vec<u8>> {
-    match cell {
-        Value::Text(s) => Some(s.into_bytes()),
-        Value::Blob(bytes) => Some(bytes),
-        _ => None,
-    }
-}
+pub(crate) use nas_market_storage::watchlists::json_bytes;
 
 pub(crate) fn stored(cell: Value, filter_private: bool) -> Option<String> {
     let bytes = json_bytes(cell)?;

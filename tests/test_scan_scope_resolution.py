@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -35,9 +36,10 @@ class ResolutionParity(unittest.TestCase):
                       save_labels=save,market_of=scan_service.market_of)
         exec(compile(tree,str(source),'exec'),bindings)
         legacy=bindings['ScanService']
-        def run(service):
+        def run(service, path=":memory:"):
             calls.clear()
-            db=sqlite3.connect(':memory:',check_same_thread=False)
+            db=sqlite3.connect(path,check_same_thread=False)
+            db.row_factory=sqlite3.Row
             self.addCleanup(db.close)
             db.executescript('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE symbol_names(symbol TEXT,name TEXT); CREATE TABLE radar_cache(key TEXT,payload TEXT); CREATE TABLE scan_symbol_labels(source TEXT,capability TEXT,symbol TEXT,name TEXT)')
             db.execute('INSERT INTO symbol_names VALUES(?,?)',('US.AAPL','本地名字'))
@@ -48,6 +50,8 @@ class ResolutionParity(unittest.TestCase):
             codes=['US.X'+str(i) for i in range(235)]
             work={'markets':{'CN':{'groups':[cn]},'US':{'groups':[group,dict(id='second',name='同名',symbols=['US.AAPL','US.BK8'])]}}}
             obj=service.__new__(service);obj.db=lambda:db;obj.main=SimpleNamespace(market_data='fixture')
+            obj.database_path=lambda:path
+            obj.main.connect_db=obj.db
             def members(code):
                 calls.append(('members',code))
                 return {'stale':code.endswith('99'),'rows':[{'name':'已有名称','symbol':'US.AAPL','weight':12},{'name':'','symbol':'US.X3'}]}
@@ -61,6 +65,7 @@ class ResolutionParity(unittest.TestCase):
                 outcomes.append((answer,copy.deepcopy(calls[before:])))
             for payload in ({'groups':[group]},work):
                 db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('workspace',json.dumps(payload)))
+                db.commit()
                 for m in (None,'US','CN','HK'):capture(lambda:obj.watchlists(m))
                 for scope,snap,frozen,available,cached in [
                     ({'kind':'all'},None,None,None,False),({'kind':'favorites','market':'US'},None,None,None,False),
@@ -80,6 +85,9 @@ class ResolutionParity(unittest.TestCase):
         provider_map['US','names']='alternate'
         with patch.object(scan_service,'select_feed',select),patch.object(scan_service,'save_labels',save):
             expected=run(legacy);actual=run(scan_service.ScanService)
+            with tempfile.TemporaryDirectory() as folder:
+                persisted=run(scan_service.ScanService,Path(folder)/"scopes.db")
+        self.assertEqual(expected,persisted)
         self.assertEqual(expected,actual)
         outcomes = [item for item in actual if isinstance(item, tuple)]
         expanded = next((answer, events) for answer, events in outcomes

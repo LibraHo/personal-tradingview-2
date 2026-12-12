@@ -12,6 +12,7 @@ pub mod monitor_schedule;
 pub mod scan_submit;
 pub mod scan_schedule;
 pub mod scan_scope;
+pub mod watchlists;
 pub mod restart;
 
 /// Journal and ledger tables already exist. Respect the caller's journal mode

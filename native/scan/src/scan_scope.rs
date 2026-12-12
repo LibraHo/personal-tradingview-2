@@ -6,23 +6,111 @@ use pyo3::{
     types::{PyDict, PyList},
 };
 
+use nas_market_storage::watchlists::{self, Sources};
+use std::path::PathBuf;
+
+type Resolution = (Py<PyAny>, Py<PyAny>, Py<PyAny>);
+
 #[pyfunction]
+#[pyo3(signature=(db,market,feed,select,database=None,request=None))]
 pub fn scan_watchlists<'py>(
     py: Python<'py>,
     db: &Bound<'py, PyAny>,
     market: &Bound<'py, PyAny>,
     feed: &Bound<'py, PyAny>,
     select: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyDict>> {
-    let scopes = if market.is_none() {
-        vec!["CN", "US"]
-    } else if market.eq("US")? {
-        vec!["US"]
-    } else if market.eq("CN")? {
-        vec!["CN"]
+    database: Option<PathBuf>,
+    request: Option<Resolution>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let invalid = || PyValueError::new_err("市场须为 US 或 CN");
+    let key = market.extract::<Option<String>>().map_err(|_| invalid())?;
+    let scopes = watchlists::markets(key.as_deref()).map_err(|_| invalid())?;
+    let mut sources = Sources::new();
+    for &scope in scopes {
+        let source = |feature: &str| -> PyResult<Option<String>> {
+            let reader = select.call1((feed, scope, feature))?;
+            Ok(Some(if reader.is_truthy()? {
+                reader
+                    .getattr("provider")?
+                    .getattr("source_id")?
+                    .extract()?
+            } else {
+                "opend".into()
+            }))
+        };
+        sources.insert(scope.into(), [source("catalog")?, source("names")?]);
+    }
+    let json = py.import("json")?;
+    let native = if let Some(path) = database {
+        crate::history::bind_sqlite(py)?;
+        py.allow_threads(|| watchlists::read_path(&path, key.as_deref(), &sources))
+            .ok()
+            .flatten()
     } else {
-        return Err(PyValueError::new_err("市场须为 US 或 CN"));
+        None
     };
+    let watch = match native {
+        Some(mut watch) => {
+            if let Some((scope, snapshot, symbols)) = request.as_ref() {
+                let snapshot = snapshot.bind(py);
+                let dump = |value: &Bound<'_, PyAny>| {
+                    json.call_method1("dumps", (value,))?.extract::<String>()
+                };
+                let frozen = if snapshot.is_truthy()? {
+                    Some(dump(&snapshot.get_item("selected_groups")?))
+                } else {
+                    None
+                };
+                if let (Ok(body), Ok(groups)) = (dump(scope.bind(py)), frozen.transpose()) {
+                    if let Some(result) =
+                        py.allow_threads(|| watch.resolve(&body, groups.as_deref(), key.as_deref()))
+                    {
+                        let rows = result.map_err(PyValueError::new_err)?;
+                        let result = PyDict::new(py);
+                        for row in rows {
+                            let target = PyDict::new(py);
+                            target.set_item("symbol", &row.symbol)?;
+                            target.set_item("name", row.name)?;
+                            target.set_item("groups", row.groups)?;
+                            result.set_item(row.symbol, target)?;
+                        }
+                        let state = ScanScope {
+                            result: result.unbind(),
+                            market: market.clone().unbind(),
+                            names: py.None(),
+                            symbols: symbols.clone_ref(py),
+                            boards: PyList::empty(py).into_any().unbind(),
+                        };
+                        return Ok(Bound::new(py, state)?.into_any());
+                    }
+                }
+            }
+            json.call_method1(
+                "loads",
+                (watch
+                    .json()
+                    .ok_or_else(|| PyValueError::new_err("自选列表无效"))?,),
+            )?
+        }
+        None => adapter_watchlists(py, db, market, scopes, &sources)?.into_any(),
+    };
+    match request {
+        None => Ok(watch),
+        Some((scope, snapshot, symbols)) => {
+            let state = ScanScope::new(py, scope.bind(py), &watch, snapshot.bind(py), symbols)?;
+            Ok(Bound::new(py, state)?.into_any())
+        }
+    }
+}
+
+// Custom connections, pending transactions and legacy non-UTF-8 SQLite cells.
+fn adapter_watchlists<'py>(
+    py: Python<'py>,
+    db: &Bound<'py, PyAny>,
+    market: &Bound<'py, PyAny>,
+    scopes: &[&str],
+    sources: &Sources,
+) -> PyResult<Bound<'py, PyDict>> {
     let row = db
         .call_method1(
             "execute",
@@ -39,18 +127,10 @@ pub fn scan_watchlists<'py>(
         .collect::<PyResult<_>>()?;
     let names = PyDict::new(py);
     let json = py.import("json")?;
-    for scope in scopes {
+    for &scope in scopes {
         let pattern = if scope == "US" { "US.*" } else { "S[HZ].*" };
-        for feature in ["catalog", "names"] {
-            let reader = select.call1((feed, scope, feature))?;
-            let source = if reader.is_truthy()? {
-                reader
-                    .getattr("provider")?
-                    .getattr("source_id")?
-                    .extract::<String>()?
-            } else {
-                "opend".into()
-            };
+        for (feature, source) in ["catalog", "names"].into_iter().zip(&sources[scope]) {
+            let source = source.as_deref().unwrap_or("opend");
             if source == "opend" && feature == "names" {
                 names.call_method1(
                     "update",

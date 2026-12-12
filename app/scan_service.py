@@ -26,7 +26,7 @@ from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, validate_windows
-from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_timing_version
+from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, scan_watchlists, scan_timing_version
 from .ledger import storage_path
 from .scan_audit import execution_plan
 
@@ -179,15 +179,15 @@ class ScanService:
         version=self.get('plans',ident)['version']+1 if ident else 1
         return self.put('plans',{**p,'id':ident or uid(),'version':version})
 
-    def watchlists(self, market=None):
+    def watchlists(self, market=None, *, request=None):
         if market is not None and market not in ("US","CN"):raise ValueError("市场须为 US 或 CN")
         feed = getattr(self.main, 'market_data', None)
         with self.db() as db:
-            return scan_watchlists(db, market, feed, select_feed)
+            path = storage_path(db, self.job_store_path) if getattr(self, "database_path", None) else None
+            return scan_watchlists(db, market, feed, select_feed, path, request)
 
     async def resolve(self, scope, cached_names_only=False, snapshot=None, market_available=None, frozen_boards=None):
-        watch = self.watchlists(scope.get('market'))
-        targets = ScanScope(scope, watch, snapshot, SYMBOL)
+        targets = self.watchlists(scope.get('market'), request=(scope, snapshot, SYMBOL))
         for board in targets.boards:
             if targets.restore(board, frozen_boards):
                 continue
