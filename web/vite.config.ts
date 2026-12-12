@@ -1,9 +1,18 @@
 import {defineConfig} from 'vite';
+import {version} from './package.json';
+
+// Distinguish deployment-specific builds without changing the release number.
+const buildId=process.env.NAS_MARKET_BUILD;
+if(buildId && !/^[0-9a-z-]+(?:\.[0-9a-z-]+)*$/i.test(buildId))throw Error('Invalid NAS_MARKET_BUILD');
+const displayVersion=buildId ? `${version}+${buildId}` : version;
 
 // The reference chart is available to browser comparison fixtures and the
 // type checker only. Inspect Rollup's graph, including lazy production chunks.
 export default defineConfig({
  plugins:[{
+  name:'market-version',
+  transformIndexHtml:html=>html.replaceAll('__MARKET_VERSION__',displayVersion),
+ },{
   name:'market-chart-runtime',
   apply:'build',
   generateBundle(_,bundle){
