@@ -306,3 +306,101 @@ pub fn scan_monitor_markets<'py>(
     }
     Ok(selected.into_any())
 }
+
+use crate::scan_io::{Io, ScanRequest};
+
+#[pyfunction]
+pub fn scan_monitor_due(service: Py<PyAny>, monitor: Py<PyAny>, now: Py<PyAny>) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        let candidate = Python::with_gil(|py| -> PyResult<_> {
+            let Some((markets, slot)) =
+                ScanScheduleTick::due(service.bind(py), monitor.bind(py), now.bind(py))?
+            else {
+                return Ok(None);
+            };
+            let markets = markets
+                .try_iter()?
+                .map(|v| v.map(Bound::unbind))
+                .collect::<PyResult<Vec<_>>>()?;
+            Ok(Some((markets, slot)))
+        })?;
+        if let Some((markets, slot)) = candidate {
+            for market in markets {
+                let check = Python::with_gil(|py| {
+                    service
+                        .bind(py)
+                        .call_method1(
+                            "monitor_session",
+                            (monitor.bind(py), market, now.bind(py), slot.is_some()),
+                        )
+                        .map(Bound::unbind)
+                })?;
+                let session = io.wait(check).await?;
+                if Python::with_gil(|py| session.bind(py).is_truthy())? {
+                    return Python::with_gil(|py| {
+                        Ok((true, slot).into_pyobject(py)?.into_any().unbind())
+                    });
+                }
+            }
+        }
+        Python::with_gil(|py| Ok((false, py.None()).into_pyobject(py)?.into_any().unbind()))
+    })
+}
+
+async fn schedule_one(
+    io: &Io,
+    service: &Py<PyAny>,
+    monitor: &Py<PyAny>,
+    now: &Py<PyAny>,
+) -> PyResult<()> {
+    let check = Python::with_gil(|py| {
+        service
+            .bind(py)
+            .call_method1("monitor_due", (monitor.bind(py), now.bind(py)))
+            .map(Bound::unbind)
+    })?;
+    let due = io.wait(check).await?;
+    let pending = Python::with_gil(|py| {
+        ScanScheduleTick::submit(service.bind(py), monitor.bind(py), due.bind(py))
+            .map(|v| v.map(Bound::unbind))
+    })?;
+    if let Some(pending) = pending {
+        io.wait(pending).await?;
+    }
+    Ok(())
+}
+
+#[pyfunction]
+pub fn scan_schedule_run(
+    tick: Py<ScanScheduleTick>,
+    service: Py<PyAny>,
+    app: Py<PyAny>,
+) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        while let Some((monitor, now)) = Python::with_gil(|py| {
+            tick.borrow(py)
+                .__next__(py)
+                .map(|v| v.map(|(m, n)| (m.unbind(), n.unbind())))
+        })? {
+            if let Err(error) = schedule_one(&io, &service, &monitor, &now).await {
+                if !Python::with_gil(|py| error.is_instance_of::<pyo3::exceptions::PyException>(py))
+                {
+                    return Err(error);
+                }
+                Python::with_gil(|py| {
+                    let app = app.bind(py);
+                    ScanScheduleTick::failure(
+                        service.bind(py),
+                        monitor.bind(py),
+                        now.bind(py),
+                        error.value(py),
+                        &app.getattr("uid")?,
+                        &app.getattr("time")?.getattr("time")?,
+                        &app.getattr("dump")?,
+                    )
+                })?;
+            }
+        }
+        Ok(Python::with_gil(|py| py.None()))
+    })
+}

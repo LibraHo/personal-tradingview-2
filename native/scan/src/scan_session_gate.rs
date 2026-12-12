@@ -336,3 +336,121 @@ pub fn scan_execution_deadline<'py>(
         Ok(None)
     }
 }
+
+use crate::scan_io::ScanRequest;
+
+#[pyfunction]
+pub fn scan_monitor_session(
+    service: Py<PyAny>,
+    app: &Bound<'_, PyAny>,
+    monitor: &Bound<'_, PyAny>,
+    market: &str,
+    now: f64,
+    fixed: bool,
+    valid_at: Option<f64>,
+) -> PyResult<ScanRequest> {
+    let mut gate = ScanSessionGate::new(
+        monitor,
+        market,
+        now,
+        fixed,
+        valid_at.unwrap_or(now),
+        app.getattr("active_session")?.unbind(),
+        app.getattr("fixed_now")?.unbind(),
+    )?;
+    let thread = app.getattr("asyncio")?.getattr("to_thread")?.unbind();
+    Ok(ScanRequest::new(move |io| async move {
+        loop {
+            let (window, lookup) = Python::with_gil(|py| {
+                gate.probe(service.bind(py)).map(|(window, lookup)| {
+                    (
+                        window.map(Bound::unbind),
+                        lookup.map(|(key, symbol)| (key.unbind(), symbol)),
+                    )
+                })
+            })?;
+            let Some((key, symbol)) = lookup else {
+                return Ok(window.unwrap_or_else(|| Python::with_gil(|py| py.None())));
+            };
+            let request = Python::with_gil(|py| {
+                thread
+                    .bind(py)
+                    .call1((
+                        service.bind(py).getattr("calendar")?.getattr("days")?,
+                        symbol,
+                    ))
+                    .map(Bound::unbind)
+            });
+            let result = match request {
+                Ok(request) => io.wait(request).await,
+                Err(err) => Err(err),
+            };
+            let days = match result {
+                Ok(days) => days,
+                Err(err) => {
+                    Python::with_gil(|py| -> PyResult<()> {
+                        gate.remember(
+                            service.bind(py),
+                            key.bind(py),
+                            &py.None().into_bound(py),
+                            err.value(py).str()?.as_any(),
+                        )?;
+                        Ok(())
+                    })?;
+                    return Err(err);
+                }
+            };
+            let window = Python::with_gil(|py| {
+                gate.received(service.bind(py), key.bind(py), days.bind(py))
+                    .map(|v| v.map(Bound::unbind))
+            })?;
+            if let Some(window) = window {
+                return Ok(window);
+            }
+        }
+    }))
+}
+
+#[pyfunction]
+pub fn scan_execution_session<'py>(
+    service: &Bound<'py, PyAny>,
+    job: &Bound<'py, PyAny>,
+    market: &Bound<'py, PyAny>,
+    clock: Py<PyAny>,
+    replace: Py<PyAny>,
+) -> PyResult<ScanRequest> {
+    let py = service.py();
+    let monitor = service.call_method1("get", ("monitors", job.get_item("monitor_id")?))?;
+    let window = scan_execution_window(&monitor, job, clock.bind(py))?;
+    let request = if let Some((trigger, fixed, now)) = window {
+        let options = PyDict::new(py);
+        options.set_item("valid_at", now)?;
+        Some(
+            service
+                .call_method(
+                    "monitor_session",
+                    (&monitor, market, trigger, fixed),
+                    Some(&options),
+                )?
+                .unbind(),
+        )
+    } else {
+        None
+    };
+    let monitor = monitor.unbind();
+    Ok(ScanRequest::new(move |io| async move {
+        let Some(request) = request else {
+            return Ok(Python::with_gil(|py| py.None()));
+        };
+        let session = io.wait(request).await?;
+        Python::with_gil(|py| {
+            let window = scan_execution_deadline(
+                monitor.bind(py),
+                session.bind(py),
+                clock.bind(py),
+                replace.bind(py),
+            )?;
+            Ok(window.map(Bound::unbind).unwrap_or_else(|| py.None()))
+        })
+    }))
+}

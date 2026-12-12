@@ -13,7 +13,8 @@ from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
-    scan_execution_window, scan_execution_deadline, scan_job_summary_row, scan_hydrate_job, scan_push_audit,
+    scan_execution_session, scan_monitor_session, scan_schedule_run, scan_monitor_due,
+    scan_job_summary_row, scan_hydrate_job, scan_push_audit,
     scan_monitor_markets, scan_visible_job, scan_runner, scan_control, scan_halt, scan_read_job, scan_get_record,
     scan_list_records, scan_monitor_deleted, scan_store_summary, scan_put_record, scan_progress, scan_write_progress,
     scan_execute, scan_resolve, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
@@ -32,7 +33,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan
 
 
-from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch, scan_job_start, scan_job_abort
+from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch, scan_job_start, scan_job_abort
 
 
 def dump(value): return json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -282,13 +283,7 @@ class ScanService:
         return await drive(scan_evaluate_history(self, sys.modules[__name__], data, plan, period, monitor, symbol))
 
     async def execution_session(self, job, market):
-        monitor = self.get('monitors', job['monitor_id'])
-        window = scan_execution_window(monitor, job, time.time)
-        if window is None:
-            return None
-        trigger, fixed, now = window
-        session = await self.monitor_session(monitor, market, trigger, fixed, valid_at=now)
-        return scan_execution_deadline(monitor, session, time.time, replace)
+        return await drive(scan_execution_session(self, job, market, time.time, replace))
 
     async def execute(self, j, targets, monitor):
         token = None
@@ -357,21 +352,8 @@ class ScanService:
             return scan_monitor_edit(db, ident, body, changed, time.time, uid, dump, set_monitor_routes, JobConflict)
 
     async def monitor_session(self, monitor, market, now, fixed=False, valid_at=None):
-        current = now if valid_at is None else valid_at
-        gate = ScanSessionGate(monitor, market, now, bool(fixed), current, active_session, fixed_now)
-        while True:
-            window, lookup = gate.probe(self)
-            if lookup is None:
-                return window
-            key, symbol = lookup
-            try:
-                days = await asyncio.to_thread(self.calendar.days, symbol)
-            except Exception as exc:
-                gate.remember(self, key, None, str(exc))
-                raise
-            window = gate.received(self, key, days)
-            if window is not None:
-                return window
+        return await drive(scan_monitor_session(self, sys.modules[__name__], monitor,
+                                                market, now, bool(fixed), valid_at))
 
     def monitor_markets(self, monitor, workspace=None):
         return scan_monitor_markets(self, monitor, workspace, ZONES, time.time)
@@ -381,13 +363,7 @@ class ScanService:
         return scan_schedule_state(self, monitor, now, workspace, active_session, fixed_now)
 
     async def monitor_due(self, monitor, now):
-        candidate = ScanScheduleTick.due(self, monitor, now)
-        if candidate is not None:
-            markets, slot = candidate
-            for market in markets:
-                if await self.monitor_session(monitor, market, now, slot is not None):
-                    return True, slot
-        return False, None
+        return await drive(scan_monitor_due(self, monitor, now))
 
     def schedule_tick(self):
         with self.db() as db:
@@ -397,14 +373,7 @@ class ScanService:
     async def schedule(self):
         while True:
             try:
-                for monitor, now in self.schedule_tick():
-                    try:
-                        due = await self.monitor_due(monitor, now)
-                        pending = ScanScheduleTick.submit(self, monitor, due)
-                        if pending is not None:
-                            await pending
-                    except Exception as error:
-                        ScanScheduleTick.failure(self, monitor, now, error, uid, time.time, dump)
+                await drive(scan_schedule_run(self.schedule_tick(), self, sys.modules[__name__]))
             except asyncio.CancelledError:
                 raise
             except Exception:

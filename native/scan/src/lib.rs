@@ -641,6 +641,16 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_session::opend_watchlists, module)?)?;
     module.add_class::<broker_rpc::BrokerRpc>()?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
+    module.add_function(wrap_pyfunction!(scan_scheduler::scan_schedule_run, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_scheduler::scan_monitor_due, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_session_gate::scan_execution_session,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_session_gate::scan_monitor_session,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         scan_scheduler::scan_monitor_markets,
         module
