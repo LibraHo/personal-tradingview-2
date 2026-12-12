@@ -4,6 +4,7 @@ V2 的目标是用 Rust 重写服务端、浏览器业务界面和 K 线引擎�
 
 主图由 V2 直接创建。自有 [Rust 图表引擎](native/chart/README.md) 通过 WASM 与浏览器的 Canvas 绑定协作。生产包不加载 Lightweight Charts，开发依赖保留其类型和对照样例。页面仍使用 React 和 TypeScript，部分服务仍经 Python 适配。
 
+- [12 组功能的进度与剩余工作](docs/REMAINING.md)
 - [架构、界面语言与迁移计划](docs/DESIGN.md)
 - [V1 → V2 接口对照](docs/ROUTES.md)
 - [扫描内核与云端基准](native/scan/README.md)
