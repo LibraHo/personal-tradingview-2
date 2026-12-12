@@ -1,0 +1,320 @@
+//! Scanner actions that need the live scheduler. Authorize at the public listener,
+//! then send one framed command to the process that owns the running tasks.
+use crate::{
+    broker_read::exchange,
+    chart_http::{full, response, small_json, Body},
+    http_reply::Reply,
+    scanner::authorize,
+};
+use bytes::Bytes;
+use http_body_util::BodyExt;
+use hyper::{
+    header::{HeaderValue, AUTHORIZATION, RETRY_AFTER, WWW_AUTHENTICATE},
+    Method, Request, Response, StatusCode,
+};
+use nas_market_trading::scopes;
+use serde_json::{json, value::RawValue};
+use std::path::Path;
+
+enum Action {
+    Run,
+    Retry,
+    Control(&'static str),
+    Create,
+    Stock,
+    Edit,
+    Monitors,
+    Monitor,
+    Enable(bool),
+    Delete,
+    InvalidAction,
+}
+
+pub struct Route {
+    action: Action,
+    id: String,
+    scope: Option<&'static str>,
+}
+
+#[derive(serde::Deserialize)]
+struct Run {
+    request_id: Option<String>,
+    #[serde(default)]
+    force: bool,
+    #[serde(default = "default_reuse")]
+    reuse_seconds: u32,
+}
+
+fn default_reuse() -> u32 {
+    86400
+}
+
+#[derive(serde::Deserialize)]
+struct Job {
+    complete: bool,
+    status: String,
+    retry_after_seconds: Option<u64>,
+}
+
+fn reject(reply: Reply) -> Response<Body> {
+    let mut res = response(
+        StatusCode::from_u16(reply.code).unwrap(),
+        "application/json",
+        reply.json,
+    );
+    if reply.code == 401 {
+        res.headers_mut()
+            .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
+    res
+}
+
+fn failed() -> Response<Body> {
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "text/plain; charset=utf-8",
+        "Internal Server Error",
+    )
+}
+
+impl Route {
+    pub fn parse(method: &Method, path: &str) -> Option<Self> {
+        let (prefix, api) = if path.starts_with("/api/v1/") {
+            ("/api/v1/", true)
+        } else {
+            ("/api/scanner/", false)
+        };
+        let suffix = percent_encoding::percent_decode_str(path.strip_prefix(prefix)?)
+            .decode_utf8()
+            .ok()?;
+        let fields: Vec<_> = suffix.split('/').collect();
+        if fields.contains(&"") {
+            return None;
+        }
+        let action = match (method, fields.as_slice()) {
+            (&Method::POST, ["plans", _, "run"]) => Action::Run,
+            (&Method::POST, ["jobs", _, "retry"]) => Action::Retry,
+            (&Method::POST, ["jobs", _, "pause"]) => Action::Control("pause"),
+            (&Method::POST, ["jobs", _, "resume"]) => Action::Control("resume"),
+            (&Method::POST, ["jobs", _, "cancel"]) => Action::Control("cancel"),
+            (&Method::POST, ["monitors"]) => Action::Create,
+            (&Method::POST, ["stock-watches"]) => Action::Stock,
+            (&Method::PUT, ["monitors", _]) => Action::Edit,
+            (&Method::GET, ["monitors"]) => Action::Monitors,
+            (&Method::GET, ["monitors", _]) => Action::Monitor,
+            (&Method::DELETE, ["monitors", _]) => Action::Delete,
+            (&Method::POST, ["monitors", _, "start"]) => Action::Enable(true),
+            (&Method::POST, ["monitors", _, "pause"]) => Action::Enable(false),
+            (&Method::POST, ["monitors", _, _]) => Action::InvalidAction,
+            _ => return None,
+        };
+        let scope =
+            api.then(|| scopes::required(method.as_str(), &format!("{prefix}{suffix}"), false));
+        Some(Self {
+            action,
+            id: fields.get(1).copied().unwrap_or_default().to_owned(),
+            scope,
+        })
+    }
+
+    async fn check(&self, db: &Path, headers: &hyper::HeaderMap) -> Option<Result<(), Reply>> {
+        let Some(scope) = self.scope else {
+            return Some(Ok(()));
+        };
+        let token = headers
+            .get(AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split_once(' '))
+            .filter(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer") && !token.is_empty());
+        let Some((_, token)) = token else {
+            return Some(Err(Reply::detail(401, "需要 Bearer API token")));
+        };
+        let token = token.to_owned();
+        let db = db.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let conn = rusqlite::Connection::open_with_flags(
+                db,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .ok()?;
+            authorize(&conn, &token, scope).ok()?
+        })
+        .await
+        .ok()?
+    }
+
+    async fn command(
+        &self,
+        db: &Path,
+        body: Bytes,
+        key: Option<&str>,
+    ) -> Option<Result<Vec<u8>, Reply>> {
+        let source = if self.scope.is_some() {
+            "api"
+        } else {
+            "browser"
+        };
+        let id = &self.id;
+        let message = match self.action {
+            Action::Create | Action::Stock => {
+                return crate::monitor_input::create(&body, matches!(self.action, Action::Stock))
+                    .map(Ok)
+            }
+            Action::Edit => {
+                let path = db.to_owned();
+                let id = id.clone();
+                return tokio::task::spawn_blocking(move || {
+                    let conn = rusqlite::Connection::open_with_flags(
+                        path,
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                    .ok()?;
+                    let previous: String = conn
+                        .query_row(nas_market_storage::scan_submit::MONITOR, [&id], |row| {
+                            row.get(0)
+                        })
+                        .ok()?;
+                    crate::monitor_input::edit(&id, &body, &previous).map(Ok)
+                })
+                .await
+                .ok()?;
+            }
+            Action::Run => {
+                // Serde also accepts positional struct arrays. This API requires an object.
+                if body.trim_ascii_start().starts_with(b"[") {
+                    return None;
+                }
+                let mut run = if body.is_empty() {
+                    None
+                } else {
+                    serde_json::from_slice::<Option<Run>>(&body).ok()?
+                }
+                .unwrap_or(Run {
+                    request_id: None,
+                    force: false,
+                    reuse_seconds: default_reuse(),
+                });
+                // Leave coercions and model validation details to the compatibility handler.
+                if run.reuse_seconds > 604800
+                    || run
+                        .request_id
+                        .as_ref()
+                        .is_some_and(|r| !(1..=128).contains(&r.chars().count()))
+                {
+                    return None;
+                }
+                if let Some(key) = key.filter(|k| !k.is_empty()) {
+                    if run.request_id.as_deref().is_some_and(|v| v != key) {
+                        return Some(Err(Reply::detail(409, "请求头与请求体的幂等编号不一致")));
+                    }
+                    run.request_id = Some(key.to_owned());
+                }
+                json!([
+                    "run",
+                    [id, run.request_id, run.force, run.reuse_seconds, source]
+                ])
+            }
+            Action::Retry => json!(["retry", [id, source]]),
+            Action::Control(action) => json!(["control", [id, action]]),
+            Action::Monitors => json!(["monitors", []]),
+            Action::Monitor => json!(["monitors", [id]]),
+            Action::Enable(enabled) => json!(["enabled", [id, enabled]]),
+            Action::Delete => json!(["delete", [id]]),
+            Action::InvalidAction => {
+                return Some(Err(Reply::detail(422, "操作须为 start 或 pause")))
+            }
+        };
+        Some(Ok(serde_json::to_vec(&message).ok()?))
+    }
+
+    fn reply(&self, code: u16, bytes: Vec<u8>) -> Option<Response<Body>> {
+        let mut status = StatusCode::from_u16(code).ok()?;
+        let mut retry = None;
+        let mut data = bytes;
+        if status == StatusCode::OK {
+            match self.action {
+                Action::Run | Action::Retry => {
+                    let job: Job = serde_json::from_slice(&data).ok()?;
+                    if !job.complete
+                        && !(matches!(self.action, Action::Run) && job.status == "paused")
+                    {
+                        status = StatusCode::ACCEPTED;
+                    }
+                    retry = job.retry_after_seconds.filter(|&v| v > 0);
+                }
+                Action::Monitors => data = [br#"{"items":"#.as_slice(), &data, b"}"].concat(),
+                Action::Monitor
+                | Action::Enable(_)
+                | Action::Create
+                | Action::Stock
+                | Action::Edit => {
+                    let rows: Vec<&RawValue> = serde_json::from_slice(&data).ok()?;
+                    let Some(row) = rows.first() else {
+                        return Some(reject(Reply::detail(404, "记录不存在")));
+                    };
+                    data = row.get().as_bytes().to_vec();
+                }
+                _ => {}
+            }
+        }
+        let mut res = response(status, "application/json", data);
+        if let Some(seconds) = retry {
+            res.headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        Some(res)
+    }
+
+    pub async fn serve(
+        self,
+        db: &Path,
+        socket: &Path,
+        req: &mut Request<Body>,
+    ) -> Option<Response<Body>> {
+        let mut bytes = Bytes::new();
+        if matches!(
+            self.action,
+            Action::Run | Action::Create | Action::Edit | Action::Stock
+        ) {
+            if !small_json(req) {
+                return None;
+            }
+            let body = std::mem::replace(req.body_mut(), full(Bytes::new()));
+            let Ok(body) = body.collect().await else {
+                return Some(reject(Reply::detail(
+                    400,
+                    "There was an error parsing the body",
+                )));
+            };
+            bytes = body.to_bytes();
+            *req.body_mut() = full(bytes.clone());
+        }
+        let key = req
+            .headers()
+            .get("idempotency-key")
+            .map(|v| v.to_str())
+            .transpose()
+            .ok()?;
+        if !bytes.is_empty() {
+            // JSON decoding precedes authorization in the public contract.
+            serde_json::from_slice::<&RawValue>(&bytes).ok()?;
+        }
+        if let Err(reply) = self.check(db, req.headers()).await? {
+            return Some(reject(reply));
+        }
+        let command = match self.command(db, bytes, key).await? {
+            Ok(cmd) => cmd,
+            Err(reply) => return Some(reject(reply)),
+        };
+        if command.len() > 1_048_576 {
+            return None;
+        }
+        // Once sent, even a lost reply may represent a committed write. Never proxy it again.
+        Some(
+            match exchange(&socket.with_file_name("scanner.sock"), &command).await {
+                Ok((code, data)) => self.reply(code, data).unwrap_or_else(failed),
+                Err(_) => failed(),
+            },
+        )
+    }
+}

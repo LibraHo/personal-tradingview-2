@@ -277,6 +277,24 @@ impl Chart {
             }
         }
         if !req.headers().contains_key(UPGRADE) {
+            if let Some(route) = crate::scanner_worker::Route::parse(req.method(), path) {
+                match self.access(&req) {
+                    Some(Access::Allow) => {
+                        if let Some(res) = route.serve(&self.config.database, &self.socket, &mut req).await {
+                            return Ok(res);
+                        }
+                    }
+                    Some(Access::Denied(code, detail)) => {
+                        return Ok(response(
+                            StatusCode::from_u16(code).unwrap(),
+                            "application/json",
+                            serde_json::json!({"detail":detail}).to_string(),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            let path = req.uri().path();
             if let Some(route) = crate::drawing_routes::Route::parse(req.method(), path) {
                 if matches!(self.access(&req), Some(Access::Drawing)) {
                     if let Some(res) = route.serve(&self.config.database, &mut req).await {

@@ -192,9 +192,8 @@ def install(app, service):
             if options['request_id'] and options['request_id'] != idempotency_key:
                 raise HTTPException(409, '请求头与请求体的幂等编号不一致')
             options['request_id'] = idempotency_key
-        plan = await invoke(service.get, 'plans', ident)
-        job = await invoke(service.submit, plan, None, options['request_id'], options['force'],
-                           options['reuse_seconds'], 'browser' if '/api/scanner/' in request.url.path else 'api')
+        job = await scanner_dispatch('run', (ident, options['request_id'], options['force'],
+                                               options['reuse_seconds'], 'browser' if '/api/scanner/' in request.url.path else 'api'))
         response.status_code = 200 if job['complete'] or job['status'] == 'paused' else 202
         if job.get('retry_after_seconds'):
             response.headers['Retry-After'] = str(job['retry_after_seconds'])
@@ -266,14 +265,50 @@ def install(app, service):
         with service.db() as db:
             return scan_monitor_views(db, ident, time.time, service.schedule_state)
 
+    async def scanner_dispatch(method, args):
+        """Private calls from the chart listener share this event loop and its queue."""
+        if method == 'run':
+            ident, request_id, force, reuse_seconds, source = args
+            plan = await invoke(service.get, 'plans', ident)
+            return await invoke(service.submit, plan, None, request_id, force, reuse_seconds, source)
+        if method == 'monitors':
+            return await asyncio.to_thread(monitor_rows, *args)
+        if method in ('create', 'stock'):
+            if method == 'stock':
+                monitor = await invoke(asyncio.to_thread, service.create_stock_watch, args[0])
+            else:
+                monitor = await invoke(service.create_monitor, args[0])
+            return await asyncio.to_thread(monitor_rows, monitor['id'])
+        if method == 'edit':
+            ident, updates = args
+            await invoke(service.update_monitor, ident, updates, set(updates))
+            return await asyncio.to_thread(monitor_rows, ident)
+        if method == 'enabled':
+            ident, enabled = args
+            try:
+                found = service.set_monitor_flags(ident, enabled=enabled, next_run=0, force_run=enabled)
+            except JobConflict as error:
+                raise HTTPException(409, str(error)) from error
+            return await asyncio.to_thread(monitor_rows, ident) if found else []
+        commands = {'retry': service.retry, 'control': service.control, 'delete': service.delete_monitor}
+        if method not in commands:
+            raise HTTPException(404, '记录不存在')
+        return await invoke(commands[method], *args)
+
+    app.state.scanner_dispatch = scanner_dispatch
+
+    def monitor_detail(rows):
+        if not rows:
+            raise HTTPException(404, '记录不存在')
+        return rows[0]
+
     @both('/push-profiles',['GET'])
     def push_profiles():
         return {'items':notification_service.profile_choices()}
 
     @both('/stock-watches',['POST'])
     async def create_stock_watch(body:StockWatch):
-        monitor = await invoke(asyncio.to_thread, service.create_stock_watch, body.model_dump())
-        return get_monitor(monitor['id'])
+        return monitor_detail(await scanner_dispatch('stock', (body.model_dump(),)))
 
     @both('/monitors',['GET'])
     def monitors():
@@ -281,14 +316,11 @@ def install(app, service):
 
     @both('/monitors',['POST'])
     async def monitor(body:CreateMonitor):
-        monitor = await invoke(service.create_monitor,body.model_dump())
-        return get_monitor(monitor['id'])
+        return monitor_detail(await scanner_dispatch('create', (body.model_dump(),)))
 
     @both('/monitors/{ident}',['GET'])
     def get_monitor(ident:str):
-        rows = monitor_rows(ident)
-        if not rows:raise HTTPException(404,'记录不存在')
-        return rows[0]
+        return monitor_detail(monitor_rows(ident))
 
     @both('/monitors/{ident}',['PUT'])
     async def update_monitor(ident:str, body:dict):
@@ -302,8 +334,8 @@ def install(app, service):
             validated=Monitor(**values).model_dump()
         except ValueError as error:
             raise HTTPException(422,str(error)) from error
-        await invoke(service.update_monitor,ident,validated,set(body))
-        return get_monitor(ident)
+        updates = {key: validated[key] for key in body}
+        return monitor_detail(await scanner_dispatch('edit', (ident, updates)))
 
     @both('/monitors/{ident}',['DELETE'])
     async def delete_monitor(ident:str):
@@ -312,13 +344,7 @@ def install(app, service):
     @both('/monitors/{ident}/{action}',['POST'])
     async def monitor_action(ident:str,action:str):
         if action not in ('start','pause'):raise HTTPException(422,'操作须为 start 或 pause')
-        try:
-            found=service.set_monitor_flags(ident,enabled=action=='start',next_run=0,force_run=action=='start')
-        except JobConflict as error:
-            raise HTTPException(409,str(error)) from error
-        if not found:
-            raise HTTPException(404,'记录不存在')
-        return get_monitor(ident)
+        return monitor_detail(await scanner_dispatch('enabled', (ident, action == 'start')))
 
     @both('/events',['GET'])
     def events(after:int=0,limit:int=100,monitor_id:str='',symbol:str='',confirmation:str='',market:str='',period:str='',plan_id:str=''):

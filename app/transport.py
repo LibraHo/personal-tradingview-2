@@ -100,7 +100,7 @@ async def login_reset_socket(path, prepare, finish_logout):
     return await asyncio.start_unix_server(reset, path=path)
 
 
-async def broker_socket(path, dispatch):
+async def worker_socket(path, dispatch):
     from fastapi import HTTPException
     from fastapi.encoders import jsonable_encoder
     from starlette.responses import JSONResponse
@@ -149,7 +149,7 @@ async def broker_read_socket(path, rpc, strategy_reads):
                 raise HTTPException(422, '请求字段或格式不正确')
         return await rpc(method, *args)
 
-    return await broker_socket(path, dispatch)
+    return await worker_socket(path, dispatch)
 
 
 async def broker_command_socket(path, rpc, strategies, strategy_writes):
@@ -169,7 +169,7 @@ async def broker_command_socket(path, rpc, strategies, strategy_writes):
             args = [value if isinstance(value, str) else str(value) for value in args]
         return await rpc(method, *args)
 
-    return await broker_socket(path, dispatch)
+    return await worker_socket(path, dispatch)
 
 
 async def serve(role, host, port):
@@ -189,6 +189,7 @@ async def serve(role, host, port):
     else:
         from .main import app
         archive_provider = app.state.archive_provider
+        scanner_dispatch = app.state.scanner_dispatch
     if socket:
         from starlette.responses import JSONResponse
         # Capture the routes installed for this provider configuration before wrapping ASGI.
@@ -238,6 +239,9 @@ async def serve(role, host, port):
             await broker_read_socket(Path(socket).with_name('broker-read.sock'), app_rpc, strategy_reads),
             await broker_command_socket(Path(socket).with_name('broker-command.sock'), app_rpc, strategies, strategy_writes),
         ):
+            await server.serve()
+    elif socket:
+        async with await worker_socket(Path(socket).with_name('scanner.sock'), scanner_dispatch):
             await server.serve()
     else:
         await server.serve()

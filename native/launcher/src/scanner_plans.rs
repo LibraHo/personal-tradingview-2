@@ -236,6 +236,22 @@ impl Plan {
     }
 }
 
+// The stock-watch worker substitutes the single-symbol scope before applying
+// rule validation. Use exactly the plan request defaults here for its receipt.
+pub(crate) fn watch_plan(raw: &RawValue) -> Option<Box<RawValue>> {
+    let shape: Value = serde_json::from_str(raw.get()).ok()?;
+    if shape["rules"].as_array()?.iter().any(|rule| {
+        !rule.is_object() || !rule["left"].is_object() || !rule["right"].is_object()
+    }) {
+        return None;
+    }
+    let plan: Plan = serde_json::from_str(raw.get()).ok()?;
+    if !plan.schema() {
+        return None;
+    }
+    serde_json::value::to_raw_value(&plan).ok()
+}
+
 pub enum Edit {
     Create,
     Update(String),

@@ -270,7 +270,7 @@ impl Route {
     }
 }
 
-fn authorize(
+pub(crate) fn authorize(
     db: &Connection,
     token: &str,
     required: &str,
