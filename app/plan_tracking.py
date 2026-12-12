@@ -6,8 +6,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from nasmarket_scan_native import (
-    plan_enabled, tracker_sweep, tracker_check,
-    plan_persist, plan_persist_db, plan_series_level, plan_observe_bar,
+    tracker_enabled, tracker_persist, tracker_sweep, tracker_check,
+    plan_persist, plan_series_level, plan_observe_bar,
 )
 
 from . import ledger
@@ -42,23 +42,11 @@ def summarize(rows):
 
 
 def persist(connect, market, plan, rows, calendar, now, *, database_path=None):
-    if not rows:
-        return
-    ident = plan['id']
-    with connect() as db:
-        ledger.schema(db)
-        path = ledger.storage_path(db, database_path()) if database_path else None
-        if path is not None and type(rows) is list and type(plan['revision']) is int and -(2**63) <= plan['revision'] < 2**63:
-            from .native_cache import database_error
-            if plan_persist(path, market, ident, plan['revision'], rows, now, calendar, session,
-                            ledger.dump, json.loads, summarize, database_error):
-                return
-        plan_persist_db(db, market, ident, plan['revision'], rows, now, calendar, session, ledger.dump)
+    return tracker_persist(sys.modules[__name__], connect, market, plan, rows, calendar, now, database_path)
 
 
 def enabled_plans(connect):
-    with ledger.transaction(connect) as db:
-        return plan_enabled(db, ledger.plan_record)
+    return tracker_enabled(ledger, connect)
 
 
 class Tracker:

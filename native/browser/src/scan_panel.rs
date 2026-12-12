@@ -283,6 +283,7 @@ struct Panel {
     input: Vec<u8>,
     output: Vec<u8>,
     busy: bool,
+    view: Option<Value>,
     epochs: HashMap<String, u64>,
     run: Option<(Value, String)>,
     monitor: Option<(Value, String)>,
@@ -342,6 +343,45 @@ impl Panel {
         *ticket
     }
 
+    // Navigation invalidates responses, not server writes. Keep the write
+    // lock and idempotency keys until the original submission is settled.
+    fn activate(&mut self, d: &Value) -> u64 {
+        let view = &d["view"];
+        if self.view.as_ref() != Some(view) {
+            let old = self.view.as_ref();
+            let page_changed =
+                old.is_none_or(|v| v["market"] != view["market"] || v["tab"] != view["tab"]);
+            let filter_changed = old
+                .is_none_or(|v| v["monitor"] != view["monitor"] || v["cursor"] != view["cursor"]);
+            if page_changed || filter_changed {
+                self.next("history");
+            }
+            if page_changed {
+                self.next("monitors");
+                self.next("detail");
+            }
+            // Opening the create dialog requests a fresh plan library.
+            if page_changed || view["tab"] == "monitors" {
+                self.next("plans");
+            }
+            self.next("open");
+            self.view = Some(view.clone());
+            self.next("view");
+        }
+        self.epochs["view"]
+    }
+
+    fn resolve_job(&mut self, d: &Value) -> Value {
+        if self.busy || self.epochs.get("open").copied() != d["ticket"].as_u64() {
+            return Value::Null;
+        }
+        let monitor = self.view.as_ref().and_then(|v| v["monitor"].as_str());
+        let clear = monitor.is_some_and(|id| !id.is_empty() && d["monitor"] != id);
+        self.next("open");
+        self.next("detail");
+        json!({"clear":clear})
+    }
+
     fn read(&mut self, d: &Value) -> Value {
         let (channel, path, delay) = match string(&d["tab"]) {
             "configure" => ("plans", "plans".to_owned(), 0),
@@ -359,6 +399,7 @@ impl Panel {
                 ("history", path, 5000)
             }
             "detail" => ("detail", format!("jobs/{}", string(&d["id"])), 0),
+            "open" => ("open", format!("jobs/{}", string(&d["id"])), 0),
             _ => return Value::Null,
         };
         json!({"channel":channel,"path":path,"ticket":self.next(channel),"delay":delay})
@@ -439,7 +480,16 @@ impl Panel {
                     (m == "mixed" || d["market"] == m).then_some(i)
                 })
                 .collect::<Vec<_>>()),
-            "begin" => json!(!std::mem::replace(&mut self.busy, true)),
+            "activate" => json!(self.activate(&d)),
+            "resolveJob" => self.resolve_job(&d),
+            "begin" => {
+                if self.busy {
+                    return json!(false);
+                }
+                self.next("open");
+                self.busy = true;
+                json!(true)
+            }
             "end" => {
                 self.busy = false;
                 Value::Null

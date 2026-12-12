@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ruleText,ruleHint,checkText,periodName,lineName} from './scanRuleModel';
 export {ruleText} from './scanRuleModel';
 import {createScanner} from './scanPanelModel';
@@ -63,6 +63,14 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  const [newestMonitor,setNewestMonitor]=useState(''),[monitorSuccess,setMonitorSuccess]=useState('');
  const [returnToCreate,setReturnToCreate]=useState(false),[monitorName,setMonitorName]=useState<string|null>(null);
  const [creating,setCreating]=useState(false),[monitorPlanId,setMonitorPlanId]=useState('');
+ // Capture each committed view separately. Returning to the same tab does
+ // not revive callbacks from its previous visit.
+ const view=useMemo(()=>({ticket:0}),[market,tab,creating,historyCursor,historyMonitor?.id]);
+ useLayoutEffect(()=>{
+  view.ticket=panel.activate({market,tab,creating,cursor:historyCursor,monitor:historyMonitor?.id});
+  return ()=>{view.ticket=0};
+ },[panel,view,market,tab,creating,historyCursor,historyMonitor?.id]);
+ const here=()=>panel.current('view',view.ticket);
  const [planListState,setPlanListState]=useState<'loading'|'ready'|'error'>('loading'),[planAttempt,reloadPlans]=useState(0);
  const [pushIds,setPushIds]=useState<string[]>([]);
  const [libraryId,setLibraryId]=useState(''),[copyName,setCopyName]=useState<string|null>(null);
@@ -98,7 +106,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  const action=async(fn:()=>Promise<void>)=>{
   if(!panel.begin())return;
   setBusy(true);
-  try{await fn()}catch(e){setMessage(String(e instanceof Error?e.message:e))}
+  try{await fn()}catch(e){if(here())setMessage(String(e instanceof Error?e.message:e))}
   finally{panel.end();setBusy(false)}
  };
  useEffect(()=>{
@@ -116,7 +124,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  },[tab,historyCursor,historyMonitor,market,monitorAttempt]);
  const {rows,pollMs,empty,retry}=useMemo(()=>panel.job(job,market),[panel,job,market]);
  function showJob(value:any){
-  panel.next('detail');
+  panel.next('open');panel.next('detail');
   setJob(value);
  }
  useEffect(()=>{
@@ -136,6 +144,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  const controlJob=(ident:string,operation:'pause'|'resume'|'cancel'|'retry')=>void action(async()=>{
   const request=panel.jobAction(ident,operation,job?.id);
   const changed=await scannerApi(request.path,'POST');
+  if(!here())return;
   if(request.show)showJob(changed);
   if(operation!=='retry')setMessage(panel.job({status:changed.status},market).message);
   await refresh();
@@ -144,7 +153,9 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   const saved=matchesSaved?activePlan!:await save();
   const request=panel.run(saved,force,groups);
   const submitted=await scannerApi(request.path,'POST',request.body);
-  setMessage(panel.submitted(submitted));
+  const notice=panel.submitted(submitted);
+  if(!here())return;
+  setMessage(notice);
   setHistoryMonitor(null);setHistoryCursor(null);showJob(submitted);setTab('history');
  }
 
@@ -153,6 +164,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  async function save(copy=false){
   const request=panel.save(id,draft.name,copy,copyName);
   const saved=await scannerApi(request.path,request.method,{...draft,name:request.name});
+  if(!here())return saved;
   const receipt=panel.saved(saved,plans);
   setName(saved.name);setRules(saved.rules);setCopyName(null);
   setId(saved.id);setLibraryId(saved.id);
@@ -212,12 +224,25 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
    issue:timingIssue(timing,market),follow,backfill,eventMode,pushIds});
   if(!config)return;
   const created=await scannerApi('monitors','POST',config);
-  panel.created();panel.next('monitors');
+  panel.created();
+  if(!here())return;
+  panel.next('monitors');
   setMonitors(list=>[created,...list.filter(item=>item.id!==created.id)]);setNewestMonitor(created.id);
   setCreating(false);setMessage('');setMonitorSuccess('已新增并启用监控「'+config.name+'」。'+monitorStartNotice(created));await refresh();
  }
- function openJob(ident:string){
-  void action(async()=>{const loadedJob=await scannerApi('jobs/'+ident);if(historyMonitor&&historyMonitor.id!==loadedJob.monitor_id){setHistoryMonitor(null);setHistoryCursor(null)}showJob(loadedJob);setTab('history')});
+ async function openJob(ident:string){
+  if(panel.busy()||!here())return;
+  const {ticket,path}=panel.read('open',{id:ident});
+  try{
+   const loadedJob=await scannerApi(path);
+   if(!here())return;
+   const edit=panel.resolveJob(ticket,loadedJob.monitor_id);
+   if(!edit)return;
+   if(edit.clear){setHistoryMonitor(null);setHistoryCursor(null)}
+   setJob(loadedJob);setTab('history');
+  }catch(e){
+   if(here()&&panel.current('open',ticket))setMessage((e as Error).message);
+  }
  }
  return <section className="daily-review monitor-workspace" aria-label="行情监控">
  <div className="review-page-header"><div className="review-page-title"><span className="review-title-icon"><Activity size={23}/></span><div><h1>行情监控</h1><p>{marketName} · 个股盯盘与分组定时任务</p></div></div><button type="button" onClick={()=>onNotifications()}><Bell size={15}/>推送设置</button></div>
@@ -234,14 +259,14 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
     setSelected(['1d']);setLookback(1);setLive(true);setName('新扫描方案');setScope('all');setChosen([]);setExplicit('');setMessage('');
    }}>新建方案</button></div>
   <div className="scan-plan-line"><label>方案名称<input maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></label>
-   {returnToCreate?<><button type="button" className="mt-add" disabled={!name.trim()||!planReady} onClick={()=>void action(async()=>{const saved=matchesSaved?activePlan!:await save();continueMonitor(saved.id)})}>保存条件并返回新增监控</button><button type="button" onClick={()=>continueMonitor('')}>取消并返回</button></>:<button type="button" disabled={!name.trim()||!planReady||matchesSaved} onClick={()=>void action(async()=>{await save()})}>{id?'保存修改':'保存方案'}</button>}
+   {returnToCreate?<><button type="button" className="mt-add" disabled={!name.trim()||!planReady} onClick={()=>void action(async()=>{const saved=matchesSaved?activePlan!:await save();if(here())continueMonitor(saved.id)})}>保存条件并返回新增监控</button><button type="button" onClick={()=>continueMonitor('')}>取消并返回</button></>:<button type="button" disabled={!name.trim()||!planReady||matchesSaved} onClick={()=>void action(async()=>{await save()})}>{id?'保存修改':'保存方案'}</button>}
    {id&&<button type="button" disabled={!name.trim()||!planReady} onClick={()=>setCopyName((name.slice(0,96)+' 副本').trim())}>另存为新方案</button>}
   </div>
   {copyName!==null&&<div className="scan-plan-line"><label>新方案名称<input maxLength={100} value={copyName} onChange={e=>setCopyName(e.target.value)}/></label>
    <button type="button" disabled={!copyName.trim()||!planReady} onClick={()=>void action(async()=>{await save(true)})}>保存副本</button><button type="button" onClick={()=>setCopyName(null)}>取消</button></div>}
   <small>{activePlan?'当前方案 · '+activePlan.name+' · v'+activePlan.version+(matchesSaved?'':' · 有未保存修改'):'当前草稿 · 尚未保存'}</small>
   {activePlan&&<details><summary>外部触发与方案管理</summary><p>外部服务使用具有管理权限的 Bearer 凭证，向此接口发起一次扫描。</p><code>POST /api/v1/plans/{id}/run</code>
-   <button type="button" onClick={()=>{if(window.confirm('删除「'+activePlan.name+'」？'))void action(async()=>{await scannerApi('plans/'+id,'DELETE');setId('');setLibraryId('');setMessage('已删除方案，当前条件保留为草稿。');await refresh()})}}>删除方案</button></details>}
+   <button type="button" onClick={()=>{if(window.confirm('删除「'+activePlan.name+'」？'))void action(async()=>{await scannerApi('plans/'+id,'DELETE');if(!here())return;setId('');setLibraryId('');setMessage('已删除方案，当前条件保留为草稿。');await refresh()})}}>删除方案</button></details>}
  </section>
  <div className="scan-market-switch" aria-label="当前扫描市场"><strong>{marketName}</strong><span>跟随左侧市场 · 仅扫描{marketName}标的</span></div>
  <ScanScopePicker market={market} groups={groups} scope={scope} setScope={setScope} chosen={chosen} setChosen={setChosen} explicit={explicit} setExplicit={setExplicit}/>
@@ -294,7 +319,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  </section>}
  {tab==='monitors'&&<>
   <MonitorTaskList key={market+newestMonitor} newestId={newestMonitor} tasks={currentMonitors} loaded={loaded} loadError={monitorLoadError} onRetry={()=>reloadMonitors(n=>n+1)}
-   onAdd={openCreate} onRefresh={refresh} onMessage={text=>{setMessage('');setMonitorSuccess(text)}} onJob={openJob} onHistory={(id,name)=>{setHistoryMonitor({id,name});setHistoryCursor(null);showJob(null);setMessage('');setTab('history')}} groups={groups} names={names}
+   onAdd={openCreate} onRefresh={async()=>{if(here())await refresh()}} onMessage={text=>{if(here()){setMessage('');setMonitorSuccess(text)}}} onJob={openJob} onHistory={(id,name)=>{setHistoryMonitor({id,name});setHistoryCursor(null);showJob(null);setMessage('');setTab('history')}} groups={groups} names={names}
    taskMarket={panel.market} formatRule={ruleText} periodName={periodName} profiles={profiles}/>
   {creating&&<TaskDialog title="新增监控" busy={busy} onClose={()=>{setCreating(false);setMessage('')}}><form className="monitor-create" onSubmit={e=>{e.preventDefault();void action(createMonitor)}}>
   <fieldset disabled={busy}><legend className="mt-sr-only">监控设置</legend>

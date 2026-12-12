@@ -276,12 +276,24 @@ pub fn session_values<'py>(
     period: &str,
     now: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyList>> {
-    let selected = PyList::empty(py);
     let close = window.call_method1("close_for", (period,))?;
+    session_values_at(py, values, bars, window, period, now, &close)
+}
+
+pub(super) fn session_values_at<'py>(
+    py: Python<'py>,
+    values: &Bound<'py, PyAny>,
+    bars: &Bound<'py, PyAny>,
+    window: &Bound<'py, PyAny>,
+    period: &str,
+    now: &Bound<'py, PyAny>,
+    close: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let selected = PyList::empty(py);
     if !close.is_none() {
         for v in values.try_iter()? {
             let v = v?;
-            if v.get_item("confirmed")?.is_truthy()? && v.get_item("close_time")?.eq(&close)? {
+            if v.get_item("confirmed")?.is_truthy()? && v.get_item("close_time")?.eq(close)? {
                 selected.append(v)?;
             }
         }

@@ -73,6 +73,23 @@ pub struct Params {
     pub maximum: f64,
 }
 impl Params {
+    /// Packed input order shared by the native scanner and browser WASM.
+    pub const FIELDS: [&'static str; 13] = [
+        "period",
+        "fast",
+        "slow",
+        "signal",
+        "smoothK",
+        "smoothD",
+        "rsiPeriod",
+        "atrPeriod",
+        "multiplier",
+        "stddev",
+        "start",
+        "increment",
+        "maximum",
+    ];
+
     pub fn from_fields(p: [f64; 13]) -> Option<Self> {
         if p[..8]
             .iter()
@@ -264,13 +281,9 @@ fn kdj(bars: &[Bar], p: Params, candles: bool) -> Vec<Line> {
             k += (raw - k) / p.k as f64;
             d += (k - d) / p.d as f64;
             if candles {
-                signals.candle(k, d).map(|v| {
-                    if v {
-                        Point::Integer(1)
-                    } else {
-                        Point::Gap
-                    }
-                })
+                signals
+                    .candle(k, d)
+                    .map(|v| if v { Point::Integer(1) } else { Point::Gap })
             } else {
                 [k, d, 3. * k - 2. * d].map(Point::Number)
             }

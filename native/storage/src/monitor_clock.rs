@@ -77,11 +77,26 @@ pub fn minutes(raw: &str) -> Option<i64> {
     ((0..24).contains(&h) && (0..60).contains(&m)).then_some(60 * h + m)
 }
 
-pub fn default_spans(us: bool) -> Vec<Span> {
+pub fn regular_bounds(us: bool) -> &'static [(i64, i64)] {
     if us {
-        vec![(570, 960, false)]
+        &[(570, 960)]
     } else {
-        vec![(570, 690, false), (780, 900, false)]
+        &[(570, 690), (780, 900)]
+    }
+}
+
+pub fn default_spans(us: bool) -> Vec<Span> {
+    regular_bounds(us)
+        .iter()
+        .map(|&(a, b)| (a, b, false))
+        .collect()
+}
+
+pub fn close_times(us: bool) -> (&'static str, &'static str, &'static str) {
+    if us {
+        ("16:00", "16:05", "13:00")
+    } else {
+        ("15:00", "15:05", "11:30")
     }
 }
 
@@ -169,22 +184,31 @@ pub fn windows(
             date = date.succ_opt()?;
         }
     }
-    if select {
-        if close_slot {
-            if let Some(w) = result.iter_mut().find(|w| w.1 <= now && now < w.1 + 60.) {
-                w.4 = w.1 + 60.;
-                return Some(vec![w.clone()]);
-            }
-        }
-        return Some(
-            result
-                .into_iter()
-                .find(|w| w.0 <= now && now < w.1)
-                .into_iter()
-                .collect(),
-        );
+    Some(select_windows(result, now, close_slot, select))
+}
+
+/// At a shared boundary a closing probe belongs to the preceding session.
+/// Its extra minute is a request deadline, not an extension of the session.
+pub fn select_windows(
+    mut rows: Vec<Window>,
+    now: f64,
+    close_slot: bool,
+    select: bool,
+) -> Vec<Window> {
+    if !select {
+        return rows;
     }
-    Some(result)
+    if close_slot {
+        if let Some(index) = rows.iter().position(|w| w.1 <= now && now < w.1 + 60.) {
+            let mut finished = rows.swap_remove(index);
+            finished.4 = finished.1 + 60.;
+            return vec![finished];
+        }
+    }
+    rows.into_iter()
+        .find(|w| w.0 <= now && now < w.1)
+        .into_iter()
+        .collect()
 }
 
 pub fn fixed(
@@ -207,11 +231,7 @@ pub fn fixed(
         _ => return None,
     };
     if name == market_zone(us).name() {
-        let (close, legacy, half) = if us {
-            ("16:00", "16:05", "13:00")
-        } else {
-            ("15:00", "15:05", "11:30")
-        };
+        let (close, legacy, half) = close_times(us);
         if legacy_windows {
             for t in &mut times {
                 if t == legacy {
@@ -223,11 +243,7 @@ pub fn fixed(
             let (zone, spans) = params(us)?;
             let mut spans: Vec<_> = spans.into_iter().map(|(a, b, _)| (a, b)).collect();
             spans.sort_unstable();
-            let regular = if us {
-                spans == [(570, 960)]
-            } else {
-                spans == [(570, 690), (780, 900)]
-            };
+            let regular = spans == regular_bounds(us);
             if zone == market_zone(us) && regular {
                 for t in &mut times {
                     if t == close {

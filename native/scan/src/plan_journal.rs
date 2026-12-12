@@ -141,7 +141,34 @@ pub fn plan_persist_db(
     session: &Obj<'_>,
     dump: &Obj<'_>,
 ) -> PyResult<()> {
-    db.call_method1("execute", ("BEGIN IMMEDIATE",))?;
+    if !db.getattr("in_transaction")?.is_truthy()? {
+        db.call_method1("execute", ("BEGIN IMMEDIATE",))?;
+        return store_bars(db, market, id, revision, rows, now, calendar, session, dump);
+    }
+    // An injected connection can already have uncommitted edits. A failed
+    // observation must undo its own writes without ending that transaction.
+    db.call_method1("execute", ("SAVEPOINT plan_tracking_write",))?;
+    let result = store_bars(db, market, id, revision, rows, now, calendar, session, dump);
+    if db.getattr("in_transaction")?.is_truthy()? {
+        if result.is_err() {
+            db.call_method1("execute", ("ROLLBACK TO plan_tracking_write",))?;
+        }
+        db.call_method1("execute", ("RELEASE plan_tracking_write",))?;
+    }
+    result
+}
+
+fn store_bars(
+    db: &Obj<'_>,
+    market: &str,
+    id: &str,
+    revision: &Obj<'_>,
+    rows: &Obj<'_>,
+    now: &Obj<'_>,
+    calendar: &Obj<'_>,
+    session: &Obj<'_>,
+    dump: &Obj<'_>,
+) -> PyResult<()> {
     let current = db
         .call_method1("execute", (OBSERVATION_REVISION, (market, id)))?
         .call_method0("fetchone")?

@@ -1,9 +1,29 @@
 //! Bind the common exchange clock to scheduler models.
+use crate::session_compat::{monitor_os_fixed, monitor_os_slot, monitor_os_windows};
 use chrono::{Datelike, Duration};
 use chrono_tz::Tz;
 use nas_market_storage::monitor_clock::{self as clock, market_zone, minutes, Span, Window};
 pub(super) use nas_market_storage::monitor_clock::{local, segments, stamp};
-use pyo3::{prelude::*, types::PyDict};
+use pyo3::{
+    prelude::*,
+    types::{PyDict, PyList, PyString},
+};
+
+pub(super) fn choose_slot(
+    previous: Option<f64>,
+    slot: f64,
+    now: f64,
+    upcoming: bool,
+) -> Option<f64> {
+    if upcoming && slot > now {
+        Some(previous.map_or(slot, |old| old.min(slot)))
+    } else if !upcoming && slot <= now {
+        Some(previous.map_or(slot, |old| old.max(slot)))
+    } else {
+        previous
+    }
+}
+
 fn user_spans(custom: Option<Bound<'_, PyAny>>, us: bool) -> Option<(Tz, Vec<Span>)> {
     let zone = market_zone(us);
     let default = clock::default_spans(us);
@@ -100,12 +120,7 @@ pub fn monitor_slot(
         let mut found: Option<f64> = None;
         for &minute in &clocks {
             let slot = stamp(day, minute, zone)? as f64;
-            if upcoming && slot > now {
-                found = Some(found.map_or(slot, |v| v.min(slot)))
-            }
-            if !upcoming && slot <= now {
-                found = Some(found.map_or(slot, |v| v.max(slot)))
-            }
+            found = choose_slot(found, slot, now, upcoming);
         }
         if found.is_some() {
             return Some((found,));
@@ -121,8 +136,10 @@ pub fn monitor_fixed(
     now: f64,
     kind: Option<&str>,
 ) -> Option<bool> {
-    let schedule = monitor.get_item("schedule").ok()?;
-    let Some(schedule) = schedule.filter(|s| s.is_truthy().unwrap_or(false)) else {
+    let Some(schedule) = monitor.get_item("schedule").ok()? else {
+        return Some(false);
+    };
+    if !schedule.is_truthy().ok()? {
         return Some(false);
     };
     let field = |key| schedule.get_item(key).ok();
@@ -148,4 +165,127 @@ pub fn monitor_fixed(
             user_spans(windows, us)
         },
     )
+}
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+// None means unsupported input, not a negative result. Custom mappings retain
+// their Python lookup and error semantics on the ZoneInfo path.
+fn native_clock<T>(
+    enabled: bool,
+    monitor: &Obj<'_>,
+    market: &Obj<'_>,
+    kind: &Obj<'_>,
+    evaluate: impl FnOnce(&Bound<'_, PyDict>, &str, Option<&str>) -> Option<T>,
+) -> Option<T> {
+    if !enabled {
+        return None;
+    }
+    let monitor = monitor.downcast_exact::<PyDict>().ok()?;
+    let market = market
+        .downcast_exact::<PyString>()
+        .ok()?
+        .extract::<String>()
+        .ok()?;
+    let kind = if kind.is_none() {
+        None
+    } else {
+        Some(
+            kind.downcast_exact::<PyString>()
+                .ok()?
+                .extract::<String>()
+                .ok()?,
+        )
+    };
+    evaluate(monitor, &market, kind.as_deref())
+}
+
+#[pyfunction]
+pub fn session_close_for<'py>(
+    mode: &Obj<'py>,
+    regular_close: &Obj<'py>,
+    period: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    // US intraday bars continue into after-hours; daily bars use the close.
+    if mode.eq("regular")? || !period.call_method1("endswith", ("m",))?.is_truthy()? {
+        Ok(regular_close.clone())
+    } else {
+        Ok(mode.py().None().into_bound(mode.py()))
+    }
+}
+
+#[pyfunction]
+pub fn session_windows<'py>(
+    monitor: &Obj<'py>,
+    market: &Obj<'py>,
+    now: f64,
+    kind: &Obj<'py>,
+    previous_close: bool,
+    close_slot: bool,
+    select: bool,
+    zones: &Obj<'py>,
+    window: &Obj<'py>,
+    enabled: bool,
+) -> PyResult<Obj<'py>> {
+    let rows = match native_clock(enabled, monitor, market, kind, |m, code, day| {
+        monitor_windows(m, code, now, day, previous_close, close_slot, select)
+    }) {
+        Some(rows) => rows,
+        None => monitor_os_windows(
+            monitor,
+            market,
+            now,
+            kind,
+            previous_close,
+            close_slot,
+            select,
+            zones,
+        )?,
+    };
+    let py = monitor.py();
+    if select {
+        return match rows.into_iter().next() {
+            Some(row) => window.call1(row),
+            None => Ok(py.None().into_bound(py)),
+        };
+    }
+    let windows = PyList::empty(py);
+    for row in rows {
+        windows.append(window.call1(row)?)?;
+    }
+    Ok(windows.into_any())
+}
+
+#[pyfunction]
+pub fn session_fixed(
+    monitor: &Obj<'_>,
+    market: &Obj<'_>,
+    now: f64,
+    kind: &Obj<'_>,
+    zones: &Obj<'_>,
+    enabled: bool,
+) -> PyResult<bool> {
+    match native_clock(enabled, monitor, market, kind, |m, code, day| {
+        monitor_fixed(m, code, now, day)
+    }) {
+        Some(result) => Ok(result),
+        None => monitor_os_fixed(monitor, market, now, kind, zones),
+    }
+}
+
+#[pyfunction]
+pub fn session_slot(
+    schedule: &Obj<'_>,
+    now: f64,
+    upcoming: bool,
+    enabled: bool,
+) -> PyResult<Option<f64>> {
+    if enabled {
+        if let Ok(config) = schedule.downcast_exact::<PyDict>() {
+            if let Some((slot,)) = monitor_slot(config, now, upcoming) {
+                return Ok(slot);
+            }
+        }
+    }
+    monitor_os_slot(schedule, now, upcoming)
 }

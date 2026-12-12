@@ -159,21 +159,7 @@ fn calculate_advanced<'py>(
     let fast = app.getattr("native_advanced")?;
     if !fast.is_none() && bars.is_exact_instance_of::<PyList>() && key != "AROON" {
         let fields = PyList::empty(py);
-        for field in [
-            "period",
-            "fast",
-            "slow",
-            "signal",
-            "smoothK",
-            "smoothD",
-            "rsiPeriod",
-            "atrPeriod",
-            "multiplier",
-            "stddev",
-            "start",
-            "increment",
-            "maximum",
-        ] {
+        for field in nas_market_indicators::advanced::Params::FIELDS {
             fields.append(params.call_method1("get", (field, 1))?)?;
         }
         let lines = fast.call1((bars, name, fields, compensated))?;

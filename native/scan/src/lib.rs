@@ -845,6 +845,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(plan_persist::plan_persist, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_persist::tracker_enabled, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_persist::tracker_persist, module)?)?;
     module.add_function(wrap_pyfunction!(plan_schedule::plan_retry, module)?)?;
     module.add_function(wrap_pyfunction!(plan_observation::plan_summary, module)?)?;
     module.add_class::<capital::VwapBatch>()?;
@@ -933,6 +935,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_windows, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_slot, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_clock::monitor_fixed, module)?)?;
+    module.add_function(wrap_pyfunction!(monitor_clock::session_close_for, module)?)?;
+    module.add_function(wrap_pyfunction!(monitor_clock::session_windows, module)?)?;
+    module.add_function(wrap_pyfunction!(monitor_clock::session_fixed, module)?)?;
+    module.add_function(wrap_pyfunction!(monitor_clock::session_slot, module)?)?;
     module.add_function(wrap_pyfunction!(
         indicator_worker::indicator_worker,
         module
@@ -1411,6 +1417,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(opend_push::opend_kline_update, module)?)?;
     module.add_function(wrap_pyfunction!(trade_clock::quote_age_seconds, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_clock::us_book_timestamp, module)?)?;
     module.add_function(wrap_pyfunction!(trade_clock::option_expired, module)?)?;
     module.add(
         "ACTIVE_ORDERS",

@@ -62,6 +62,11 @@ interface Engine {
   advanced_params(): number;
   advanced_opens(count: number): number;
   calculate_advanced(operation: number): number;
+  indicator_catalog_ptr(): number;
+  indicator_catalog_len(): number;
+  nine_counts(): number;
+  nine_labels(): number;
+  nine_labels_len(): number;
   extra_catalog_ptr(): number;
   extra_catalog_len(): number;
   valid_extra_period(value: number): boolean;
@@ -142,8 +147,40 @@ export function vwap(bars: (Ohlcv & {trade_date:string; session_date:string})[],
   });
 }
 
-const msigm8Names = ['SELL_TURN','BUY_TURN','SELL_LEVEL','BUY_LEVEL','SELL_AGE','BUY_AGE',
-  'SELL_SIGNAL','BUY_SIGNAL','SELL_START','BUY_START','SELL_MARKER','BUY_MARKER','BUY','SELL'];
+type IndicatorCatalog = {
+  advancedFields: string[];
+  advancedOutputs: {name: string; lines: string[]; needsOpen: boolean; periodNames: boolean}[];
+  msigm8Names: string[];
+  msigm8Oscillator: string[];
+  sixPeriods: string[];
+  sixNames: string[];
+  sixSignals: string[];
+};
+
+function readCatalog(): IndicatorCatalog {
+  const wasm = indicatorEngine();
+  const ptr = wasm.indicator_catalog_ptr();
+  return JSON.parse(new TextDecoder().decode(
+    new Uint8Array(wasm.memory.buffer, ptr, wasm.indicator_catalog_len())));
+}
+
+const {advancedFields, advancedOutputs, msigm8Names, msigm8Oscillator,
+  sixPeriods, sixNames, sixSignals} = readCatalog();
+
+export function nineCounts(closes: Series) {
+  const wasm = indicatorEngine();
+  writeSeries(wasm, closes);
+  return unpackLines(wasm, wasm.nine_counts(), closes.length, ['上涨计数', '下跌计数']);
+}
+
+export function nineLabels(counts: Series) {
+  const wasm = indicatorEngine();
+  writeSeries(wasm, counts);
+  const ptr = wasm.nine_labels();
+  const size = wasm.nine_labels_len();
+  const labels = new Float64Array(wasm.memory.buffer, ptr, size * 2);
+  return Array.from({length: size}, (_, i) => ({index: labels[2*i], count: labels[2*i+1]}));
+}
 
 export function msigm8Signals(bars: Ohlcv[], histogram: number[], validBars: number, bufferRate: number) {
   return barLines(bars, msigm8Names, wasm => {
@@ -155,28 +192,17 @@ export function msigm8Signals(bars: Ohlcv[], histogram: number[], validBars: num
 }
 
 export function computeMSIGM8(bars: Ohlcv[], p: Record<string, number>) {
-  return barLines(bars, ['DIF','DEA','MACDH',...msigm8Names],
+  return barLines(bars, [...msigm8Oscillator, ...msigm8Names],
     wasm => wasm.msigm8_lines(p.fast,p.slow,p.signal,p.validBars,p.bufferRate));
 }
 
-const advancedFields = ['period','fast','slow','signal','smoothK','smoothD','rsiPeriod','atrPeriod',
-  'multiplier','stddev','start','increment','maximum'];
-// Order follows advanced::Indicator::ALL in the shared Rust crate.
-const advancedOutputs: [string, string[]][] = [
-  ['EXPMA', []], ['DEMA', ['main']], ['TEMA', ['main']], ['TRIX', ['main','signal']],
-  ['PPO', ['main','signal','hist']], ['HMA', ['main']], ['KC', ['mid','upper','lower']],
-  ['SUPERTREND', ['main','direction']], ['SAR', ['main']], ['KDJ', ['k','d','j']],
-  ['KDJ_CANDLE', ['低位金叉','高位死叉','连续极值']], ['STOCHRSI', ['k','d']], ['MFI', ['main']],
-  ['AO', ['hist']], ['BIAS', ['main']], ['PVT', ['main']], ['BOP', ['main']], ['ADL', ['main']],
-  ['CHO', ['main']], ['BBW', ['main']], ['BBP', ['main']],
-];
-
 export function advancedLines(bars: (Ohlcv & {open: number})[], name: string, params: Record<string, number>) {
-  const operation = advancedOutputs.findIndex(([label]) => label === name);
+  const operation = advancedOutputs.findIndex(spec => spec.name === name);
   if (operation < 0) return null;
-  const names = name === 'EXPMA' ? ['EMA' + params.fast, 'EMA' + params.slow] : advancedOutputs[operation][1];
+  const {lines, periodNames, needsOpen} = advancedOutputs[operation];
+  const names = periodNames ? lines.map(key => 'EMA' + params[key]) : lines;
   return barLines(bars, names, wasm => {
-    if (name === 'BOP') {
+    if (needsOpen) {
       const ptr = wasm.advanced_opens(bars.length);
       const opens = new Float64Array(wasm.memory.buffer, ptr, bars.length);
       bars.forEach((bar, i) => { opens[i] = bar.open });
@@ -189,9 +215,6 @@ export function advancedLines(bars: (Ohlcv & {open: number})[], name: string, pa
   });
 }
 
-const sixPeriods=['fast','slow','signal','kdjPeriod','smoothK','smoothD','rsiFast','rsiSlow','lwrPeriod',
-  'lwrSmooth1','lwrSmooth2','bbi1','bbi2','bbi3','bbi4','mtmFast','mtmFastSmooth','mtmSlow','mtmSlowSmooth'];
-const sixNames=['MACD','KDJ','RSI','LWR','BBI','MTM','SCORE','DIFF','DEA','K','D','RSI1','RSI2','LWR1','LWR2','BBI_VALUE','MMS','MMM'];
 export function sixPulseLines(bars:Ohlcv[],params:Record<string,number>){
   return barLines(bars,sixNames,wasm=>{writeSixPeriods(wasm,params);return wasm.calculate_sixpulse()});
 }
@@ -252,7 +275,7 @@ export function sixPulseSignals(lines:Series[],enter:number,leave:number,live:bo
   const wasm=indicatorEngine(),size=lines[0].length,ptr=wasm.six_votes(lines.length*size);
   const input=new Float64Array(wasm.memory.buffer,ptr,lines.length*size);
   lines.forEach((line,row)=>line.forEach((v,i)=>{input[row*size+i]=v??NaN}));
-  return unpackLines(wasm,wasm.six_signals(lines.length,size,enter,leave,live),size,['REDS','GREENS','ENTRY','EXIT','STATE']);
+  return unpackLines(wasm,wasm.six_signals(lines.length,size,enter,leave,live),size,sixSignals);
 }
 
 export function directional(bars: Ohlcv[], dmi: boolean, period: number, multiplier: number) {

@@ -25,7 +25,7 @@ function ranks(labels:string[]){
   return labels.map(key=>rank.get(key));
 }
 type Row = Record<string,any>;
-type Channel = 'plans'|'monitors'|'history'|'detail';
+type Channel = 'plans'|'monitors'|'history'|'detail'|'view'|'open';
 type Read = {channel:Channel;path:string;ticket:number;delay:number};
 type Group = {id:string;name:string;symbols:string[]};
 const encoder=new TextEncoder(),decoder=new TextDecoder();
@@ -58,12 +58,14 @@ export function createScanner(){
     change:({id,name,enabled}:Row,op:'pause'|'start'|'delete'|'toggle',stock=false)=>
       apply<{path:string;method:'DELETE'|'POST';message:string}>('change',{id,name,enabled,op,stock}),
     preset:(data:Row)=>apply<{rules:Rule[];name:string;period:string|null}>('preset',data),
+    activate:(view:{tab:string;market:string;cursor:string|null;monitor?:string;creating:boolean})=>apply<number>('activate',{view}),
+    resolveJob:(ticket:number,monitor?:string)=>apply<{clear:boolean}|null>('resolveJob',{ticket,monitor}),
     busy:()=>apply<boolean>('busy'),
     begin:()=>apply<boolean>('begin'),
     end:()=>apply<void>('end'),
     next:(channel:Channel)=>apply<number>('next',{channel}),
     current:(channel:Channel,ticket:number)=>apply<boolean>('current',{channel,ticket}),
-    read:(tab:'configure'|'history'|'monitors'|'detail',options:Row={})=>apply<Read>('read',{...options,tab}),
+    read:(tab:'configure'|'history'|'monitors'|'detail'|'open',options:Row={})=>apply<Read>('read',{...options,tab}),
     preview<T extends Row>(rows:T[],query:string,names:Record<string,string>){
       const found=apply<{index:number;name:string;groups:string}[]>('previewRows',{query,rows,
         names:Object.fromEntries(rows.map(r=>[r.symbol,names[r.symbol]]))});

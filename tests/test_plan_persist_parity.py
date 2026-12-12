@@ -1,6 +1,6 @@
 """Compare the tracking worker's stored bars and daily summaries with frozen V1."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 import importlib
 import sqlite3
 import tempfile
@@ -80,6 +80,63 @@ class PlanPersistenceParity(unittest.TestCase):
         record([bar(first,-8)])
         self.assertEqual(results[-1][0][0],'OperationalError')
         return results
+
+    def test_single_writer_and_caller_owned_transaction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'plans.db'
+            with closing(sqlite3.connect(path)) as db:
+                db.row_factory = sqlite3.Row
+                plan_tracking.ledger.schema(db)
+                db.execute('CREATE TABLE observations_seen(stamp INTEGER)')
+                db.execute('CREATE TRIGGER track_write AFTER INSERT ON ledger_plan_bars '
+                           'BEGIN INSERT INTO observations_seen VALUES(NEW.end); END')
+                day = '2025-11-26'
+                calendar = {day: 'WHOLE'}
+                def version(revision):
+                    plan = dict(id='tracked', revision=revision, status='active', details={'tracking_period': '5m'})
+                    db.execute('INSERT INTO ledger_plans VALUES(?,?,?,?,?,?)',
+                               ('US', plan['id'], 'US.SPY', revision, 'stamp', plan_tracking.ledger.dump(plan)))
+                    return plan
+                def bar(end):
+                    return dict(period='5m', day=day, close_time=end, next_retry=None)
+                def writes():
+                    return [row[0] for row in db.execute('SELECT stamp FROM observations_seen ORDER BY rowid')]
+                def persist(plan, rows):
+                    return plan_tracking.persist(lambda: nullcontext(db), 'US', plan, rows,
+                                                 calendar, 0, database_path=lambda: path)
+                first = version(1)
+                db.commit()
+                persist(first, [bar(10)])
+                self.assertEqual(writes(), [10])
+                self.assertFalse(db.in_transaction)
+
+                db.execute('BEGIN IMMEDIATE')
+                second = version(2)
+                with patch.object(plan_tracking, 'plan_persist', side_effect=AssertionError('unexpected second writer')):
+                    enabled, = plan_tracking.enabled_plans(lambda: nullcontext(db))
+                    self.assertEqual([v['revision'] for v in enabled[1]['history']], [1, 2])
+                    persist(first, [{}])  # Stale rows must not even be decoded.
+                    persist(second, [bar(20)])
+                    with self.assertRaises(KeyError):
+                        persist(second, [bar(30), {}])
+                    self.assertEqual(writes(), [10, 20])
+                    self.assertTrue(db.in_transaction)
+                db.rollback()
+                self.assertEqual(writes(), [10])
+
+    def test_no_connection_for_empty_batch_and_no_narrowing_large_revision(self):
+        def unexpected():
+            self.fail('empty batches should not open a connection')
+        plan_tracking.persist(unexpected, 'US', {}, [], {}, 0, database_path=unexpected)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'plans.db'
+            with closing(sqlite3.connect(path)) as db:
+                db.row_factory = sqlite3.Row
+                plan_tracking.ledger.schema(db)
+                with patch.object(plan_tracking, 'plan_persist', side_effect=AssertionError('invalid direct write')):
+                    for revision, rows in ((2**63, [{}]), (1, ({},)), (True, [{}])):
+                        plan_tracking.persist(lambda: db, 'US', dict(id='missing', revision=revision),
+                                              rows, {}, 0, database_path=lambda: path)
 
     def test_revisions_session_boundaries_concurrent_writes_and_rollback(self):
         old=importlib.import_module(legacy().__package__+'.plan_tracking')

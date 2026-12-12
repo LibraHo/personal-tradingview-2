@@ -112,6 +112,47 @@ pub extern "C" fn reserve_bars(count: usize) -> *mut Bar {
     })
 }
 
+// Derive projection order from the same kernels that fill OUTPUT. A new line
+// in an indicator must not shift the browser's interpretation of its neighbors.
+fn indicator_catalog() -> Vec<u8> {
+    use crate::advanced::{calculate, Indicator, Params};
+    use crate::{msigm8, sixpulse};
+    let params = Params::from_fields([1.; 13]).expect("valid unit periods");
+    let advanced: Vec<_> = Indicator::ALL
+        .into_iter()
+        .map(|(name, indicator)| {
+            let lines: Vec<_> = calculate(&[], &[], indicator, params, SumMode::Browser, |v| v * v)
+                .expect("empty series")
+                .into_iter()
+                .map(|line| line.0)
+                .collect();
+            serde_json::json!({
+                "name": name, "lines": lines, "needsOpen": indicator == Indicator::Bop,
+                "periodNames": indicator == Indicator::Expma,
+            })
+        })
+        .collect();
+    serde_json::to_vec(&serde_json::json!({
+        "advancedOutputs": advanced, "advancedFields": Params::FIELDS,
+        "sixPeriods": sixpulse::PARAMS, "sixNames": sixpulse::LINES,
+        "sixSignals": sixpulse::SIGNALS,
+        "msigm8Names": msigm8::SIGNALS, "msigm8Oscillator": msigm8::OSCILLATOR,
+    }))
+    .expect("indicator catalog")
+}
+
+thread_local! { static INDICATOR_CATALOG: Vec<u8> = indicator_catalog(); }
+
+#[no_mangle]
+pub extern "C" fn indicator_catalog_ptr() -> *const u8 {
+    INDICATOR_CATALOG.with(|data| data.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn indicator_catalog_len() -> usize {
+    INDICATOR_CATALOG.with(|data| data.len())
+}
+
 // Use the kernel's operation numbers and actual line order. The editor lists
 // Vortex first and hides OBV's unused period, as in V1.
 fn extra_catalog() -> Vec<u8> {

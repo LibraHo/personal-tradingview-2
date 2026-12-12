@@ -1,7 +1,5 @@
 //! Numerical routines shared by the browser chart and the scan service.
 pub mod advanced;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod parameters;
 pub mod averages;
 pub mod bollinger;
 pub mod comparison;
@@ -16,9 +14,11 @@ mod formula_browser;
 mod kdj_adhesion;
 #[cfg(target_arch = "wasm32")]
 mod local_scan;
-mod main_marks;
 pub mod macd_events;
+mod main_marks;
 pub mod msigm8;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod parameters;
 #[cfg(target_arch = "wasm32")]
 mod plan_analysis;
 pub mod sixpulse;
@@ -254,6 +254,62 @@ mod browser {
 
     thread_local! {
         static BBI_PERIODS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[no_mangle]
+    pub extern "C" fn nine_counts() -> *const f64 {
+        POINTS.with_borrow(|points| {
+            let closes: Vec<_> = points
+                .iter()
+                .map(|p| (p.present != 0.).then_some(p.value))
+                .collect();
+            let values = nine_turn(&closes);
+            let lane = |sign: i8| {
+                values
+                    .iter()
+                    .map(|value| match value {
+                        Some(n) if n.signum() == sign => extra::Point::Number(n.abs() as f64),
+                        _ => extra::Point::Gap,
+                    })
+                    .collect()
+            };
+            crate::extra_browser::pack(vec![
+                extra::Line("上涨计数", lane(1)),
+                extra::Line("下跌计数", lane(-1)),
+            ])
+        })
+    }
+
+    thread_local! {
+        static NINE_LABELS: RefCell<Vec<[f64; 2]>> = const { RefCell::new(Vec::new()) };
+    }
+
+    // Only completed groups and a still-forming tail get chart labels. Keep
+    // per-bar counts unchanged so earlier decisions never see future bars.
+    #[no_mangle]
+    pub extern "C" fn nine_labels() -> *const [f64; 2] {
+        NINE_LABELS.with_borrow_mut(|labels| {
+            labels.clear();
+            POINTS.with_borrow(|points| {
+                for (index, point) in points.iter().enumerate() {
+                    let count = point.value;
+                    if point.present != 0.
+                        && (count == 9.
+                            || (index + 1 == points.len() && (6. ..9.).contains(&count)))
+                    {
+                        for n in 1..=count as usize {
+                            labels.push([index as f64 - count + n as f64, n as f64]);
+                        }
+                    }
+                }
+            });
+            labels.as_ptr()
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn nine_labels_len() -> usize {
+        NINE_LABELS.with_borrow(Vec::len)
     }
 
     #[no_mangle]

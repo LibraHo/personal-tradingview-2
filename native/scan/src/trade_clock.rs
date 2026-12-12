@@ -47,15 +47,23 @@ fn canonical_stamp(raw: &str) -> Option<f64> {
     None
 }
 
-fn parse_stamp(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+fn parse_stamp(value: &Bound<'_, PyAny>, normalize_z: bool) -> PyResult<f64> {
     let py = value.py();
     let raw = value.str()?;
-    if let Some(stamp) = canonical_stamp(&raw.extract::<String>()?) {
-        return Ok(stamp);
+    let text = raw.extract::<String>()?;
+    // For the book, let the host ISO parser decide whether a trailing Z is accepted.
+    if normalize_z || !text.ends_with('Z') {
+        if let Some(stamp) = canonical_stamp(&text) {
+            return Ok(stamp);
+        }
     }
     // Preserve imported timestamps with fractional seconds, ISO weeks, or a
     // wall time that falls inside a daylight-saving gap.
-    let normalized = raw.call_method1("replace", ("Z", "+00:00"))?;
+    let normalized = if normalize_z {
+        raw.call_method1("replace", ("Z", "+00:00"))?
+    } else {
+        raw.into_any()
+    };
     let mut dt = py
         .import("datetime")?
         .getattr("datetime")?
@@ -72,20 +80,40 @@ fn parse_stamp(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     dt.call_method0("timestamp")?.extract()
 }
 
-#[pyfunction]
-pub fn quote_age_seconds(timestamp: &Bound<'_, PyAny>) -> PyResult<f64> {
+fn optional_stamp(timestamp: &Bound<'_, PyAny>, normalize_z: bool) -> PyResult<Option<f64>> {
     let py = timestamp.py();
-    match parse_stamp(timestamp) {
-        Ok(stamp) => Ok(py.import("time")?.call_method0("time")?.extract::<f64>()? - stamp),
+    match parse_stamp(timestamp, normalize_z) {
+        Ok(stamp) => Ok(Some(stamp)),
         Err(e)
             if e.is_instance_of::<PyValueError>(py)
                 || e.is_instance_of::<PyOSError>(py)
                 || e.is_instance_of::<PyOverflowError>(py) =>
         {
-            Ok(f64::INFINITY)
+            Ok(None)
         }
         Err(e) => Err(e),
     }
+}
+
+#[pyfunction]
+pub fn quote_age_seconds(timestamp: &Bound<'_, PyAny>) -> PyResult<f64> {
+    let Some(stamp) = optional_stamp(timestamp, true)? else {
+        return Ok(f64::INFINITY);
+    };
+    Ok(timestamp
+        .py()
+        .import("time")?
+        .call_method0("time")?
+        .extract::<f64>()?
+        - stamp)
+}
+
+#[pyfunction]
+pub fn us_book_timestamp(value: &Bound<'_, PyAny>) -> PyResult<Option<f64>> {
+    if !value.is_truthy()? || value.eq("N/A")? {
+        return Ok(None);
+    }
+    optional_stamp(value, false)
 }
 
 #[pyfunction]

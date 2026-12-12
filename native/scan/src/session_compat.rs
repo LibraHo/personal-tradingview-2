@@ -1,13 +1,14 @@
 //! OS zoneinfo and Python's civil-time operations cover operator-supplied zones,
 //! historical aliases and unnormalised stored schedules outside the chrono fast path.
-use crate::monitor_clock::segments;
+use crate::monitor_clock::{choose_slot, segments};
+use nas_market_storage::monitor_clock::{
+    close_times, default_spans, regular_bounds, select_windows, Window,
+};
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
     types::{PyDict, PySet, PySlice},
 };
-
-type Window = (f64, f64, &'static str, String, f64, Option<f64>);
 
 struct Clock<'py> {
     datetime: Bound<'py, PyAny>,
@@ -81,14 +82,6 @@ fn bounds(item: &Bound<'_, PyAny>) -> PyResult<(i64, i64)> {
         monitor_minute(&item.get_item("end")?)?,
     ))
 }
-fn defaults(us: bool) -> Vec<(i64, i64)> {
-    if us {
-        vec![(570, 960)]
-    } else {
-        vec![(570, 690), (780, 900)]
-    }
-}
-
 #[pyfunction]
 pub fn monitor_segments(
     market: &Bound<'_, PyAny>,
@@ -145,7 +138,7 @@ pub fn monitor_os_windows(
             tz
         }
         None => {
-            ranges.extend(defaults(us).into_iter().map(|(a, b)| (a, b, false)));
+            ranges = default_spans(us);
             zone.clone()
         }
     };
@@ -205,21 +198,7 @@ pub fn monitor_os_windows(
             }
         }
     }
-    if !select {
-        return Ok(windows);
-    }
-    if close_slot {
-        if let Some(w) = windows.iter().find(|w| w.1 <= now && now < w.1 + 60.) {
-            let mut finished = w.clone();
-            finished.4 = w.1 + 60.;
-            return Ok(vec![finished]);
-        }
-    }
-    Ok(windows
-        .into_iter()
-        .find(|w| w.0 <= now && now < w.1)
-        .into_iter()
-        .collect())
+    Ok(select_windows(windows, now, close_slot, select))
 }
 
 #[pyfunction]
@@ -252,11 +231,7 @@ pub fn monitor_os_fixed(
     let zone = zones.get_item(market)?.getattr("key")?;
     if tz.eq(&zone)? {
         let us = market.eq("US")?;
-        let (close, legacy, half) = if us {
-            ("16:00", "16:05", "13:00")
-        } else {
-            ("15:00", "15:05", "11:30")
-        };
+        let (close, legacy, half) = close_times(us);
         if !monitor.contains("session_windows")? && values.contains(legacy)? {
             values.call_method1("remove", (legacy,))?;
             values.call_method1("add", (close,))?;
@@ -274,7 +249,7 @@ pub fn monitor_os_fixed(
                     .map(|v| bounds(&v?))
                     .collect::<PyResult<Vec<_>>>()?;
                 ranges.sort_unstable();
-                ranges == defaults(us)
+                ranges == regular_bounds(us)
             }
             Some(_) => false,
         };
@@ -316,15 +291,7 @@ pub fn monitor_os_slot(
             fields.set_item("second", 0)?;
             fields.set_item("microsecond", 0)?;
             let slot = timestamp(&day.call_method("replace", (), Some(&fields))?)?;
-            if (upcoming && slot > now) || (!upcoming && slot <= now) {
-                result = Some(result.map_or(slot, |old| {
-                    if upcoming {
-                        old.min(slot)
-                    } else {
-                        old.max(slot)
-                    }
-                }));
-            }
+            result = choose_slot(result, slot, now, upcoming);
         }
         if result.is_some() {
             return Ok(result);

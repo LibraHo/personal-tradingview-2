@@ -182,11 +182,9 @@ impl ScanExecution {
         if session.is_truthy()? {
             options.set_item("mode", session.getattr("mode")?)?;
             options.set_item("session_end", session.getattr("deadline")?)?;
-            if !session.call_method1("close_for", (period,))?.is_none() {
-                options.set_item(
-                    "review_close",
-                    session.call_method1("close_for", (period,))?,
-                )?;
+            let close = session.call_method1("close_for", (period,))?;
+            if !close.is_none() {
+                options.set_item("review_close", close)?;
             }
         }
         Ok(options)
@@ -233,19 +231,18 @@ impl ScanExecution {
         let mut interval = py.None().into_bound(py);
         let mut values = evaluated.clone();
         if monitor.is_truthy()? && session.is_truthy()? {
-            values = crate::extended_session::session_values(
+            let close = session.call_method1("close_for", (period,))?;
+            values = crate::extended_session::session_values_at(
                 py,
                 evaluated,
                 &data.as_any().get_item(period)?,
                 session,
                 period,
                 &clock.call0()?,
+                &close,
             )?;
-            if !session.call_method1("close_for", (period,))?.is_none() {
-                row.set_item(
-                    "review_close",
-                    session.call_method1("close_for", (period,))?,
-                )?;
+            if !close.is_none() {
+                row.set_item("review_close", close)?;
             } else if row.as_any().get_item("market")?.eq("CN")?
                 && period.ends_with('m')
                 && !monitor.call_method1("get", ("schedule",))?.is_truthy()?

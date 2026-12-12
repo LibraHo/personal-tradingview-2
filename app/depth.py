@@ -2,25 +2,11 @@
 import os
 import threading
 import time
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from . import opend_order_flow
 from .market_flow import ticker_rows
 
-from nasmarket_scan_native import depth_levels as levels, depth_channel, depth_read, depth_release
-
-
-def us_book_timestamp(value):
-    if not value or value == 'N/A':
-        return None
-    try:
-        dt = datetime.fromisoformat(str(value))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=ZoneInfo('America/New_York'))
-        return dt.timestamp()
-    except (ValueError, OSError, OverflowError):
-        return None
+from nasmarket_scan_native import depth_levels as levels, depth_channel, depth_read, depth_release, us_book_timestamp
 
 
 class DepthFeed:

@@ -27,6 +27,37 @@ def outcome(service, monitor, market, now, kind, previous):
 
 
 class MonitorClockParityTests(unittest.TestCase):
+    def test_empty_clock_results_do_not_retry_zoneinfo(self):
+        config = {'timezone':'America/New_York', 'weekdays':[4], 'times':['16:00']}
+        now = datetime(2026, 11, 27, 12, tzinfo=ZoneInfo(config['timezone'])).timestamp()
+        with patch('zoneinfo.ZoneInfo', side_effect=AssertionError('unexpected fallback')):
+            self.assertIsNone(scan_service.schedule_slot(config, now))
+            self.assertFalse(monitor_sessions.fixed_now({'schedule':config}, 'US', now, 'WHOLE'))
+            self.assertEqual(monitor_sessions.windows_for({}, 'US', now, None), [])
+            self.assertIsNone(monitor_sessions.active_session({}, 'US', now, None))
+
+    def test_half_day_closing_probe_and_period_policy_on_both_clocks(self):
+        monitor = {'session_windows':{'US':[{'start':'09:30', 'end':'16:30'}]}}
+        close = datetime(2026, 11, 27, 13, tzinfo=monitor_sessions.ZONES['US']).timestamp()
+        for native in (monitor_sessions._native_windows, None):
+            with patch.object(monitor_sessions, '_native_windows', native):
+                before = monitor_sessions.active_session(monitor, 'US', close+59, 'MORNING', True)
+                after = monitor_sessions.active_session(monitor, 'US', close+60, 'MORNING', True)
+                self.assertEqual((before.mode, before.end, before.deadline), ('regular', close, close+60))
+                self.assertEqual((after.mode, after.close_for('1d')), ('extended', close))
+                self.assertIsNone(after.close_for('5m'))
+        review = monitor_sessions.SessionWindow(close, close+60, 'regular', '2026-11-27', close+60, close)
+        self.assertEqual(review.close_for('5m'), close)
+
+    def test_load_options_read_review_close_once(self):
+        from nasmarket_scan_native import ScanExecution
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        session = SimpleNamespace(mode='regular', deadline=191, close_for=Mock(side_effect=[131]))
+        self.assertEqual(ScanExecution.load_options(session, '5m'),
+                         {'mode':'regular', 'session_end':191, 'review_close':131})
+        session.close_for.assert_called_once_with('5m')
+
     def test_sessions_deadlines_and_legacy_close_schedules(self):
         ref=reference(monitor_sessions)
         for market,zone in [('CN','Asia/Shanghai'),('US','America/New_York')]:

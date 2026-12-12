@@ -34,7 +34,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan
 
 
-from nasmarket_scan_native import monitor_os_slot, scan_init, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch
+from nasmarket_scan_native import session_slot, scan_init, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch
 
 
 def dump(value): return json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -52,11 +52,7 @@ class JobConflict(ValueError):
 
 
 def schedule_slot(schedule, now, upcoming=False):
-    if monitor_sessions._native_slot is not None and type(schedule) is dict:
-        slot = monitor_sessions._native_slot(schedule, now, upcoming)
-        if slot is not None:
-            return slot[0]
-    return monitor_os_slot(schedule, now, upcoming)
+    return session_slot(schedule, now, upcoming, monitor_sessions._native_slot is not None)
 
 
 async def _scan_step(service, run, work):

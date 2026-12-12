@@ -4,7 +4,8 @@ use crate::{
     Ema, EmaFormula,
 };
 
-const SIGNALS: [&str; 14] = [
+pub const OSCILLATOR: [&str; 3] = ["DIF", "DEA", "MACDH"];
+pub const SIGNALS: [&str; 14] = [
     "SELL_TURN",
     "BUY_TURN",
     "SELL_LEVEL",
@@ -109,7 +110,7 @@ pub fn calculate(
     let mut fast = Ema::new(fast as f64, EmaFormula::Delta);
     let mut slow = Ema::new(slow as f64, EmaFormula::Delta);
     let mut signal = Ema::new(signal as f64, EmaFormula::Delta);
-    let mut lines = ["DIF", "DEA", "MACDH"].map(|name| Line(name, Vec::with_capacity(bars.len())));
+    let mut lines = OSCILLATOR.map(|name| Line(name, Vec::with_capacity(bars.len())));
     let mut hist = Vec::with_capacity(bars.len());
     for bar in bars {
         let dif = fast.update(bar.close) - slow.update(bar.close);

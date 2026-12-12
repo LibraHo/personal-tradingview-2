@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from nasmarket_scan_native import (
     monitor_windows as _native_windows, monitor_slot as _native_slot, monitor_fixed as _native_fixed,
     validate_windows, monitor_minute as minute, monitor_segments as market_segments,
-    monitor_os_windows, monitor_os_fixed, monitor_symbol_market as market_of, monitor_scope_markets,
+    session_windows, session_fixed, session_close_for, monitor_symbol_market as market_of, monitor_scope_markets,
 )
 from zoneinfo import ZoneInfo
 
@@ -22,34 +22,22 @@ class SessionWindow:
     regular_close: float | None = None
 
     def close_for(self, period):
-        # Mainland review rechecks the last regular bar. US minutes continue trading after close.
-        return self.regular_close if self.mode=='regular' or not period.endswith('m') else None
+        return session_close_for(self.mode, self.regular_close, period)
 
 
 def scope_markets(scope):
     return monitor_scope_markets(scope, ZONES)
 
 
-def _spans(monitor, market, now, kind, previous_close, close_slot, select):
-    if _native_windows is not None and type(monitor) is dict and (kind is None or type(kind) is str):
-        result = _native_windows(monitor, market, now, kind, previous_close, close_slot, select)
-        if result is not None:
-            return result
-    return monitor_os_windows(monitor, market, now, kind, previous_close, close_slot, select, ZONES)
-
-
 def windows_for(monitor, market, now, kind, previous_close=False):
-    return [SessionWindow(*row) for row in _spans(monitor, market, now, kind, previous_close, False, False)]
+    return session_windows(monitor, market, now, kind, previous_close, False, False,
+                           ZONES, SessionWindow, _native_windows is not None)
 
 
 def active_session(monitor, market, now, kind, close_slot=False, previous_close=False):
-    rows = _spans(monitor, market, now, kind, previous_close, close_slot, True)
-    return SessionWindow(*rows[0]) if rows else None
+    return session_windows(monitor, market, now, kind, previous_close, close_slot, True,
+                           ZONES, SessionWindow, _native_windows is not None)
 
 
 def fixed_now(monitor, market, now, kind):
-    if _native_fixed is not None and type(monitor) is dict and (kind is None or type(kind) is str):
-        match = _native_fixed(monitor, market, now, kind)
-        if match is not None:
-            return match
-    return monitor_os_fixed(monitor, market, now, kind, ZONES)
+    return session_fixed(monitor, market, now, kind, ZONES, _native_fixed is not None)

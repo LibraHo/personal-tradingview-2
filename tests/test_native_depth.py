@@ -22,6 +22,15 @@ class DepthParityTests(unittest.TestCase):
             return module
         self.skipTest('requires frozen order-book adapter')
 
+    def test_book_exchange_clock(self):
+        reference = self.reference()
+        for value in (None, '', 'N/A', 'bad', '2024-02-30', '2024-03-10 02:30:00',
+                      '2024-11-03 01:30:00', '2024-11-03T01:30:00-05:00',
+                      '2024-06-14T12:45:00Z', '2024-06-14 12:45:00.234567',
+                      '2024-06-14 12:45:00', '2024-06-14 12:45:00+08:00'):
+            with self.subTest(value=value):
+                self.assertEqual(depth.us_book_timestamp(value), reference.us_book_timestamp(value))
+
     def test_sdk_rows_numbers_group_order_and_error_contract(self):
         reference=self.reference()
         rng=random.Random(1905)
