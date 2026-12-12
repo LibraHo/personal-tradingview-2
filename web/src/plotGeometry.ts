@@ -104,6 +104,10 @@ type Engine=FormatKernel & {
  axis_width_buffer(count:number):number;
  price_axis_width(border:number,tick:number,inner:number,outer:number):number;
  time_axis_height(border:number,tick:number,font:number,top:number,bottom:number,offset:number):number;
+ series_value_labels(show:boolean,dual:boolean,percent:boolean):number;
+ series_label_height(font:number,top:number,bottom:number,visible:boolean):number;
+ series_label_padding(font:number):number;
+ horizontal_price_input(kind:number,enabled:boolean,mode:number,global:boolean):number;
  axis_label_action(visible:boolean,fixed:boolean,first:boolean,center:boolean):number;
  axis_labels(count:number):number;
  align_price_labels(center:number,height:number):void;

@@ -3,7 +3,6 @@ import {seriesInterface,type AutoRangeKernel} from './seriesApi';
 import {paneDefinition,candleSources,type PaneKernel} from './seriesPane';
 import {installSeriesStyles,type StyleKernel} from './seriesStyles';
 import {installSeriesPriceValues,type PriceValuesKernel} from './seriesPriceValues';
-import {installHorizontalPriceLines} from './horizontalPriceLine';
 import {installChartMouseEvents} from './chartMouseEvents';
 import {installPaneApi} from './paneApi';
 import {installPriceScaleApi} from './priceScaleApi';
@@ -54,7 +53,6 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  let sequence=0;
  function attach(bootstrap:Host){
   const source=bootstrap[f.source] as Host;
-  installHorizontalPriceLines(source,kernel,dev);
   layers(source);
   const previous=(source[f.bars] as ()=>Host).call(source);
   if(source[f.data]!==previous)throw Error('Unsupported series data host');

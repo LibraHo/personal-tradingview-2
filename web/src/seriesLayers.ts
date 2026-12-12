@@ -1,7 +1,9 @@
+import {seriesAxis} from './seriesAxis';
+import type {plotGeometry} from './plotGeometry';
 import type {PriceLineKernel} from './horizontalPriceLine';
 
 type Host=Record<string,any>;
-export type LayerKernel=PriceLineKernel & {
+export type LayerKernel=ReturnType<typeof plotGeometry> & PriceLineKernel & {
  series_layers(pass:number,separateScale:boolean):number;
 };
 const development={
@@ -58,14 +60,14 @@ export function seriesLayers(kernel:LayerKernel,dev:boolean){
    },
   };
  }
- function wrap(primitive:Host){
-  function views(method:string){
+ function wrap(primitive:Host,labels:ReturnType<typeof seriesAxis>){
+  function views(method:string,adapt:(view:Host)=>Host=wrapView){
    let input:Host[]|undefined,output:Host[]=[];
    return ()=>{
     const rows=primitive[method]?.();
     if(rows!==input){
      input=rows;
-     output=rows?.map(wrapView)??[];
+     output=rows?.map(adapt)??[];
     }
     return output;
    };
@@ -75,16 +77,12 @@ export function seriesLayers(kernel:LayerKernel,dev:boolean){
    [f.hit]:(x:number,y:number)=>primitive.hitTest?.(x,y)??null,
    [f.info]:(left:number,right:number)=>primitive.autoscaleInfo?.(left,right)??null,
    [f.normal]:views('paneViews'),[f.pricePane]:views('priceAxisPaneViews'),[f.timePane]:views('timeAxisPaneViews'),
-   [f.priceLabels]:()=>[],[f.timeLabels]:()=>[],
+   [f.priceLabels]:views('priceAxisViews',labels.price),[f.timeLabels]:views('timeAxisViews',labels.time),
   };
  }
  return (source:Host)=>{
-  const withAxisLabels=source[f.attach].bind(source);
-  source[f.attach]=(primitive:Host)=>{
-   // External axis-label plugins still need the host's text measurement adapters.
-   if(primitive.priceAxisViews||primitive.timeAxisViews)withAxisLabels(primitive);
-   else source[f.overlays].push(wrap(primitive));
-  };
+  const labels=seriesAxis(source,kernel,dev);
+  source[f.attach]=(primitive:Host)=>{source[f.overlays].push(wrap(primitive,labels))};
   source[f.detach]=(primitive:Host)=>{
    source[f.overlays]=source[f.overlays].filter((entry:Host)=>entry[f.primitive]()!==primitive);
   };

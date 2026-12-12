@@ -29,9 +29,9 @@ function call<T>(object:Host,key:string,...args:unknown[]):T {
  return (object[key] as (...args:unknown[])=>T).apply(object,args);
 }
 
-export function installPriceBadges(axis:Host,kernel:ReturnType<typeof plotGeometry>,dev:boolean){
+export function priceBadgePainter(kernel:ReturnType<typeof plotGeometry>,dev:boolean){
  const f=dev?development:production;
- function badge(renderer:Host,target:Target,opts:Host,cache:Cache,align:'right'|'left'){
+ return function badge(renderer:Host,target:Target,opts:Host,cache:Cache,align:'right'|'left'){
   const data=renderer[f.data] as Host,common=renderer[f.common] as Host;
   if(!data[f.visible]||!data[f.text])return;
   const text=data[f.text] as string,ink=data[f.ink] as string,font=opts[f.face] as string;
@@ -66,6 +66,10 @@ export function installPriceBadges(axis:Host,kernel:ReturnType<typeof plotGeomet
    ctx.fillText(text,textX,textY);
   });
  }
+}
+export function installPriceBadges(axis:Host,kernel:ReturnType<typeof plotGeometry>,dev:boolean){
+ const f=dev?development:production;
+ const badge=priceBadgePainter(kernel,dev);
  function paint(target:Target,views:Host[],cursor:boolean){
   const opts=call<Host>(axis,f.options),align=axis[f.left]?'right':'left';
   for(const view of views){

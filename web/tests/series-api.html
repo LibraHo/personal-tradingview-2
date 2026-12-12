@@ -63,6 +63,26 @@ try{
  check(range.priceRange.minValue===6&&range.priceRange.maxValue===19,'candle bounds');
  check(!layers.length,'detached renderer');
  check(detached&&line.seriesOrder()===0&&line.getPane()===base.getPane(),'pane move');
+ const painted=[];
+ const context=CanvasRenderingContext2D.prototype,fill=context.fillText;
+ context.fillText=function(text,...args){painted.push([text,this.fillStyle]);return fill.call(this,text,...args)};
+ const tag=(text,x)=>({coordinate:()=>x,text:()=>text,textColor:()=>'#09aabb',backColor:()=>'#354768'});
+ const prices=[{...tag('PRICE TAG',56),fixedCoordinate:()=>0,tickVisible:()=>false}];
+ const times=[tag('TIME TAG',110)];
+ const labels={priceAxisViews:()=>prices,timeAxisViews:()=>times};
+ const level=base.createPriceLine({price:13,title:'LEVEL',axisLabelTextColor:'#fedcba'});
+ base.applyOptions({title:'SERIES'});
+ base.attachPrimitive(labels);
+ chart.applyOptions({rightPriceScale:{ticksVisible:true},layout:{fontSize:15}});
+ chart.takeScreenshot(true);
+ for(const name of ['PRICE TAG','TIME TAG','LEVEL','SERIES']){
+  check(painted.some(([text])=>text===name),'unpainted '+name);
+ }
+ check(painted.some(([text,color])=>text==='LEVEL'&&color==='#fedcba'),'level color');
+ base.detachPrimitive(labels);base.removePriceLine(level);painted.length=0;
+ chart.takeScreenshot(true);
+ check(!painted.some(([text])=>['PRICE TAG','TIME TAG','LEVEL'].includes(text)),'removed labels');
+ context.fillText=fill;
  chart.removeSeries(line);chart.removeSeries(base);chart.remove();
  document.body.dataset.result='1';
 }catch(error){document.body.dataset.error=error.stack||String(error)}

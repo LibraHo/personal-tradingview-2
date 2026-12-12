@@ -157,3 +157,47 @@ pub extern "C" fn time_axis_height(
 pub extern "C" fn axis_label_action(visible: bool, fixed: bool, first: bool, center: bool) -> u32 {
     u32::from(visible && !fixed) | (u32::from(first && center) << 1)
 }
+
+// Each nibble names the value shown on one side of the scale. A dual
+// price/percentage label always puts the scale's own unit on the axis.
+#[no_mangle]
+pub extern "C" fn series_value_labels(show: bool, dual: bool, percent: bool) -> u32 {
+    match (show, dual, percent) {
+        (false, _, _) => 0,
+        (true, false, _) => 1,
+        (true, true, false) => 2 | (3 << 4),
+        (true, true, true) => 3 | (2 << 4),
+    }
+}
+
+// Custom labels use extra ink padding but have the same collision height
+// as a regular price tag. Preserve explicit zero coordinates on both axes.
+#[no_mangle]
+pub extern "C" fn series_label_height(font: f64, top: f64, bottom: f64, visible: bool) -> f64 {
+    if visible {
+        font + top + bottom
+    } else {
+        0.
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn series_label_padding(font: f64) -> f64 {
+    (2. / 12.) * font
+}
+
+/// In relative modes the first visible price anchors the baseline. Last
+/// price lines can follow either the latest sample or the viewport's tail.
+#[no_mangle]
+pub extern "C" fn horizontal_price_input(kind: u32, enabled: bool, mode: u32, global: bool) -> u32 {
+    if !enabled {
+        return 0;
+    }
+    match kind {
+        0 if matches!(mode, 2 | 3) => 1,
+        1 if global => 2,
+        1 => 3,
+        2 => 4,
+        _ => 0,
+    }
+}
