@@ -22,7 +22,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyfunction]
-fn review_init_db(db: &Obj<'_>) -> PyResult<()> {
+pub(super) fn review_init_db(db: &Obj<'_>) -> PyResult<()> {
     let has = |sql: &str| {
         db.call_method1("execute", (sql,))?
             .call_method0("fetchone")?
@@ -51,7 +51,7 @@ fn review_init_db(db: &Obj<'_>) -> PyResult<()> {
 }
 
 #[pyfunction]
-fn review_dates(py: Python<'_>, value: &str) -> PyResult<[String; 6]> {
+pub(super) fn review_dates(py: Python<'_>, value: &str) -> PyResult<[String; 6]> {
     let day = review::date(value).ok_or_else(|| http_error(py, 422, Some(review::INVALID_DATE)))?;
     Ok(review::dashboard_dates(day))
 }
@@ -122,7 +122,7 @@ fn decode<'py>(row: &Obj<'py>) -> PyResult<Obj<'py>> {
 }
 
 #[pyfunction]
-fn review_embedded_days<'py>(
+pub(super) fn review_embedded_days<'py>(
     db: &Obj<'py>,
     market: &str,
     start: &str,
@@ -163,7 +163,7 @@ fn snapshot(db: &Obj<'_>) -> PyResult<()> {
 }
 
 #[pyfunction]
-fn review_embedded_dashboard<'py>(
+pub(super) fn review_embedded_dashboard<'py>(
     db: &Obj<'py>,
     market: &str,
     dates: [String; 6],
@@ -242,7 +242,7 @@ fn review_embedded_dashboard<'py>(
 }
 
 #[pyfunction]
-fn review_embedded_export<'py>(
+pub(super) fn review_embedded_export<'py>(
     db: &Obj<'py>,
     market: &str,
     clock: &Obj<'py>,

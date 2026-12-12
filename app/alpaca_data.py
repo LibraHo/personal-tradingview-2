@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import sys
 import threading
 from datetime import datetime
 from functools import lru_cache
@@ -11,7 +12,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from nasmarket_scan_native import (alpaca_history, alpaca_bucket, alpaca_pages, alpaca_quotes,
+from nasmarket_scan_native import (alpaca_get, alpaca_local_time, alpaca_history, alpaca_bucket, alpaca_pages, alpaca_quotes,
     alpaca_ticker, alpaca_names, alpaca_search, alpaca_watchlists, alpaca_days, alpaca_environment,
     alpaca_config, alpaca_year, alpaca_sessions, alpaca_trading_days, alpaca_directory)
 
@@ -30,10 +31,7 @@ def ticker(symbol):
 
 
 def local_time(value):
-    parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    if parsed.tzinfo is None:
-        raise ValueError('Alpaca 行情时间缺少时区')
-    return parsed.astimezone(ET)
+    return alpaca_local_time(value, datetime, ET)
 
 
 def bucket_time(stamp, period, mode, sessions, overnight_feed):
@@ -55,20 +53,7 @@ class AlpacaData:
         self._assets = {}
 
     def _get(self, base, path, params=None):
-        url = base + path
-        if params:
-            url += '?' + urlencode(params)
-        try:
-            with self._http.open(Request(url, headers=self._headers), timeout=20) as response:
-                return json.load(response)
-        except HTTPError as exc:
-            status = exc.code
-            exc.close()
-            detail = {401:'凭证无效', 403:'请检查凭证及所选行情 feed 的订阅权限',
-                      429:'已达到请求限额，请稍后刷新'}.get(status, '请求失败')
-            raise ValueError(f'Alpaca {path} HTTP {status}，{detail}') from None
-        except (URLError, TimeoutError, OSError) as exc:
-            raise RuntimeError('Alpaca 行情服务暂不可达') from exc
+        return alpaca_get(self, base, path, params, sys.modules[__name__])
 
     @lru_cache(maxsize=32)
     def _calendar_year(self, year, checked_on):

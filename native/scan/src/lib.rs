@@ -3,6 +3,7 @@ mod advanced_numeric;
 mod agent_client;
 mod agent_settings;
 mod alpaca;
+mod alpaca_http;
 mod alpaca_reference;
 mod analysis_archive;
 mod analysis_drawings;
@@ -143,6 +144,7 @@ mod radar_provider;
 mod review;
 mod review_db;
 mod review_embedded;
+mod review_journal;
 mod rule_timeline;
 mod scan_audit;
 mod scan_backfill;
@@ -1266,6 +1268,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ledger_requests::LedgerRequests>()?;
     ledger_embedded::register(module)?;
     review_embedded::register(module)?;
+    module.add_class::<review_journal::ReviewJournal>()?;
     module.add_function(wrap_pyfunction!(
         ledger_import::ledger_embedded_positions,
         module
@@ -1455,6 +1458,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_calendar, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_days, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_http::alpaca_get, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_http::alpaca_local_time, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_bucket, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_snapshots, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca::alpaca_pages, module)?)?;

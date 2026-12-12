@@ -1,8 +1,13 @@
 //! Own scan task registration, slow-phase reporting and shutdown policy.
 //! Await on the host loop so provider contexts, locks and cancellation are shared.
 use crate::{
-    monitor_edits::scan_monitor_delete, python_db::with_connection, scan_io::ScanRequest,
-    scan_queue::scan_runner, scan_restart::scan_restart,
+    market_routes::attr,
+    monitor_edits::scan_monitor_delete,
+    python_db::with_connection,
+    scan_io::ScanRequest,
+    scan_queue::{scan_control, scan_runner},
+    scan_restart::scan_restart,
+    scan_submission::scan_retry_request,
 };
 use pyo3::{
     prelude::*,
@@ -12,6 +17,9 @@ type Obj<'py> = Bound<'py, PyAny>;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ScanPhase>()?;
+    module.add_function(wrap_pyfunction!(scan_live_identity, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_retry_submit, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_control_and_drain, module)?)?;
     module.add_function(wrap_pyfunction!(scan_launch, module)?)?;
     module.add_function(wrap_pyfunction!(scan_enqueue, module)?)?;
     module.add_function(wrap_pyfunction!(scan_start, module)?)?;
@@ -138,18 +146,97 @@ fn drain<'py>(tasks: &Bound<'py, PyList>) -> PyResult<Option<Py<PyAny>>> {
     if tasks.is_empty() {
         return Ok(None);
     }
-    let py = tasks.py();
     for task in tasks.iter() {
         task.call_method0("cancel")?;
     }
-    let args = PyTuple::new(py, tasks.iter())?;
+    let py = tasks.py();
+    Ok(Some(gather(PyTuple::new(py, tasks.iter())?)?))
+}
+
+fn gather(args: Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+    let py = args.py();
     let opts = PyDict::new(py);
     opts.set_item("return_exceptions", true)?;
-    Ok(Some(
-        py.import("asyncio")?
-            .call_method("gather", args, Some(&opts))?
-            .unbind(),
-    ))
+    Ok(py
+        .import("asyncio")?
+        .call_method("gather", args, Some(&opts))?
+        .unbind())
+}
+
+/// Unlike the startup manifest, the job fingerprint must see changes to
+/// arbitrary routed or embedded providers at execution and recovery time.
+#[pyfunction]
+fn scan_live_identity<'py>(main: &Obj<'py>) -> PyResult<Obj<'py>> {
+    let py = main.py();
+    let Some(feed) = attr(main, "market_data")?.filter(|v| !v.is_none()) else {
+        return Ok(PyString::new(py, "").into_any());
+    };
+    if let Some(identity) = attr(&feed, "identity")? {
+        return Ok(identity);
+    }
+    let source = feed.getattr("provider")?.getattr("source_id")?;
+    let adjustment = feed.getattr("adjustment")?;
+    Ok(PyString::new(py, &format!("{source}/{adjustment}")).into_any())
+}
+
+#[pyfunction]
+fn scan_retry_submit<'py>(
+    service: &Obj<'py>,
+    id: &Obj<'py>,
+    source: &Obj<'py>,
+    host: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    let (parent, monitor) = scan_retry_request(service, id, host)?;
+    let options = PyDict::new(service.py());
+    options.set_item("monitor", monitor)?;
+    options.set_item("source", source)?;
+    options.set_item("force", true)?;
+    options.set_item("parent", &parent)?;
+    // Re-enter the ordinary submission path so concurrent retries still share
+    // the same durable claim. Use the frozen plan, not its latest revision.
+    service.call_method("submit", (parent.get_item("plan")?,), Some(&options))
+}
+
+#[pyfunction]
+fn scan_control_and_drain(
+    service: Py<PyAny>,
+    id: Py<PyAny>,
+    action: Py<PyAny>,
+    host: Py<PyAny>,
+) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        let (view, pending) = Python::with_gil(|py| -> PyResult<_> {
+            let service = service.bind(py);
+            let id = id.bind(py);
+            let host = host.bind(py);
+            let path = if id.is_exact_instance_of::<PyString>() {
+                service.getattr("job_store_path")?.extract()?
+            } else {
+                None
+            };
+            let (value, task) = scan_control(
+                service,
+                id,
+                action.bind(py),
+                &host.getattr("time")?.getattr("time")?,
+                &host.getattr("JobConflict")?,
+                path,
+                Some(&host.getattr("native_cache")?.getattr("database_error")?),
+            )?;
+            // scan_control already cancelled a paused/cancelled runner. A
+            // second cancel could interrupt its cleanup and lose a checkpoint.
+            let pending = if let Some(task) = task {
+                Some(gather(PyTuple::new(py, [task])?)?)
+            } else {
+                None
+            };
+            Ok((value.unbind(), pending))
+        })?;
+        if let Some(pending) = pending {
+            io.wait(pending).await?;
+        }
+        Python::with_gil(|py| service.call_method1(py, "job_view", (view,)))
+    })
 }
 
 #[pyfunction]

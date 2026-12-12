@@ -15,12 +15,12 @@ from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
     scan_execution_session, scan_monitor_session, scan_schedule_loop, scan_monitor_due,
     scan_job_summary_row, scan_hydrate_job, scan_push_audit,
-    scan_monitor_markets, scan_visible_job, scan_enqueue, scan_control, ScanStore, scan_read_job,
+    scan_monitor_markets, scan_visible_job, scan_enqueue, scan_control_and_drain, ScanStore, scan_read_job,
     scan_list_records, scan_monitor_deleted, scan_store_summary,
-    ScanRun, scan_resolve, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
+    ScanRun, scan_resolve, ScanSubmission, scan_job_fingerprint, scan_retry_submit, scan_job_summaries, scan_plan_results,
     scan_market_sources, scan_load, scan_evaluate_history, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_create, scan_monitor_record,
-    ScanPhase, scan_launch, scan_start, scan_shutdown, scan_delete_and_drain,
+    ScanPhase, scan_live_identity, scan_launch, scan_start, scan_shutdown, scan_delete_and_drain,
 )
 from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars
@@ -138,10 +138,7 @@ class ScanService:
         return scan_launch(self, coro)
 
     def feed_identity(self):
-        feed = getattr(self.main, 'market_data', None)
-        if feed is None:
-            return ''
-        return feed.identity if hasattr(feed, 'identity') else f'{feed.provider.source_id}/{feed.adjustment}'
+        return scan_live_identity(self.main)
 
     def market_sources(self, market=None, raw_prices=False):
         return scan_market_sources(getattr(self.main, 'market_data', None), market, raw_prices, select_feed)
@@ -169,8 +166,7 @@ class ScanService:
         scan_enqueue(self, ident, monitor)
 
     async def retry(self, ident, source):
-        parent, monitor = scan_retry_request(self, ident, sys.modules[__name__])
-        return await self.submit(parent['plan'], monitor=monitor, source=source, force=True, parent=parent)
+        return await scan_retry_submit(self, ident, source, sys.modules[__name__])
 
     async def submit(self, p, monitor=None, request_id=None, force=False, reuse_seconds=86400, source='api', parent=None,
                      *, schedule_update=None):
@@ -179,11 +175,7 @@ class ScanService:
         return submission.submit()
 
     async def control(self, ident, action):
-        path = self.job_store_path if type(ident) is str else None
-        value, task = scan_control(self, ident, action, time.time, JobConflict, path, native_cache.database_error)
-        if task is not None:
-            await asyncio.gather(task, return_exceptions=True)
-        return self.job_view(value)
+        return await drive(scan_control_and_drain(self, ident, action, sys.modules[__name__]))
 
     def halt_requested(self, job):
         return _store.halt(self, job)

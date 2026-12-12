@@ -139,6 +139,35 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(client.post('/api/review/rules?market=CN', headers={'Origin': 'https://other.test'}, json={'title': '禁止跨站写入'}).status_code, 403)
             self.assertEqual(client.post('/api/review/rules?market=CN', headers={'Sec-Fetch-Site': 'cross-site'}, json={'title': '禁止跨站写入'}).status_code, 403)
 
+    def test_journal_week_window_and_large_patch_revision(self):
+        import json
+        from app.scan_api import issue_token
+
+        day = '2025-01-01'
+        initial = self.save(day, lesson='原始记录', traded=False).json()
+        initial['revision'] = 2**80
+        with self.connect() as db:
+            db.execute("UPDATE review_days SET value=? WHERE day=? AND market='CN'", (json.dumps(initial), day))
+            db.execute('CREATE TABLE scan_tokens(id TEXT PRIMARY KEY, digest TEXT UNIQUE, name TEXT, scopes TEXT, created REAL, revoked INTEGER DEFAULT 0)')
+        token = issue_token(self.connect, 'journal', ['review:read', 'review:write'])['token']
+        headers = {'Authorization': 'Bearer ' + token}
+        api = '/api/v1/review/'
+        url = api + 'days/' + day + '?market=CN'
+        empty = self.client.patch(url, headers=headers, json={'revision': 2**80})
+        self.assertEqual((empty.status_code, empty.json()['detail']), (422, '请提供至少一个复盘字段'))
+        saved = self.client.patch(url, headers=headers, json={'revision': 2**80, 'plan': '新增计划'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        row = saved.json()
+        self.assertEqual((row['revision'], row['lesson'], row['traded']), (2**80+1, '原始记录', False))
+        page = self.client.get(api + 'days?market=CN&start=2025-01-02&end=2025-01-01', headers=headers)
+        self.assertEqual((page.status_code, page.json()['detail']), (422, '起始日期不能晚于结束日期'))
+        saved = self.client.put(api + 'weeks/2025-01-05?market=CN', headers=headers,
+                                json={'revision': 0, 'summary': '跨年周'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        week = self.client.get(api + 'weeks/2024-12-30?market=CN', headers=headers).json()
+        self.assertEqual((week['week_start'], week['week_end'], week['weekly']['summary']),
+                         ('2024-12-30', '2025-01-05', '跨年周'))
+
     def test_agent_sync_uses_scoped_tokens_and_preserves_unmentioned_fields(self):
         from app.scan_api import issue_token
         with self.connect() as db:
