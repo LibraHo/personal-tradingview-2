@@ -36,6 +36,13 @@ export function indicatorDefaultColor(name:string,label:string,index=0):string {
  return settings<string>({action:'default',name,label,index});
 }
 
+export type ReadoutColumn={key:string;label:string;color:string;histogram:boolean};
+export function seriesPlan(ind:Pick<Indicator,'name'|'colors'>,keys:string[],plots?:object){
+ return settings<{order:number[];columns:ReadoutColumn[]}>({
+  action:'series',name:ind.name,colors:ind.colors,keys,plots:plots&&Object.entries(plots),
+ });
+}
+
 export function plotSettings(ind:Pick<Indicator,'name'|'title'|'colors'|'params'>,label:string,index:number,
  appearance:CandleAppearance,separate:boolean,structure:boolean){
  const {name,title,colors,params}=ind;

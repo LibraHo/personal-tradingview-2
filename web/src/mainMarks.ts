@@ -1,7 +1,8 @@
 import {markPanel,markThreshold,markEvent,type MarkMode} from './mainMarkModel';
 import type {Bar,Indicator} from './indicators';
 import type {SeriesMarkerBar,Time} from 'lightweight-charts';
-import {macdDivergences,macdStructure} from './macdStructure';
+import {macdDisplay} from './indicatorMath';
+import {macdDivergences,macdStructure,macdNearCross} from './macdStructure';
 import {sixPulseRows} from './sixpulse';
 import {buySellFlags, kdjFlags, macdCrossFlags, pulseFlags} from './indicatorMarkRows';
 
@@ -37,6 +38,10 @@ export function mainMarks(ind:Indicator,bars:Bar[],values:Values,p:Params):Marks
  if(plan.structure)events.push(...macdStructure(bars,values.macd,values.hist));
  if(plan.divergence)events.push(...macdDivergences(bars,ind.name==='MACD'?values.macd:values.k));
 
+ return projectMarks(ind,bars,values,p,plan,events);
+}
+
+function projectMarks(ind:Indicator,bars:Bar[],values:Values,p:Params,plan:Plan,events:Event[]):Marks{
  // Flags borrow the indicator module's memory. Copy them into the browser
  // module before another indicator call can reallocate the source buffer.
  let flags:Uint8Array;
@@ -57,4 +62,32 @@ export function mainMarks(ind:Indicator,bars:Bar[],values:Values,p:Params):Marks
 
 export function macdPaneSignals(events:Event[],light:boolean,labels:boolean){
  return markEvent<PaneSignal[]>({action:'pane',events,light,labels});
+}
+
+type Wave='structure'|'divergence'|'nearCross';
+type Layers={main:Wave[];pane:Wave[];labels:boolean;structure:boolean};
+export function macdLayers(ind:Indicator,bars:Bar[],values:Values,p:Params,light:boolean){
+ const plan=markPlan(ind,p);
+ const layers=markEvent<Layers>({action:'macd_layers',structure:plan.structure,
+  divergence:plan.divergence,params:{structureHints:p.structureHints,divergences:p.divergences,
+   nearCross:p.nearCross,structureLabels:p.structureLabels}});
+ // Both layers can use the same events. Keep the cache local to one render
+ // so corrections to an older candle cannot reuse the previous waves.
+ const cache:Partial<Record<Wave,Event[]>>={};
+ const load:Record<Wave,()=>Event[]>={
+  nearCross:()=>macdNearCross(values.hist),
+  structure:()=>macdStructure(bars,values.macd,values.hist),
+  divergence:()=>macdDivergences(bars,values.macd),
+ };
+ const collect=(names:Wave[])=>names.flatMap(name=>cache[name]??=load[name]());
+ return {
+  marks:plan.active?projectMarks(ind,bars,values,p,plan,collect(layers.main)):{candles:new Map<number,{rank:number;color:string}>(),arrows:[]},
+  signals:layers.pane.length?macdPaneSignals(collect(layers.pane),light,layers.labels):null,
+  structure:layers.structure,
+  plotted:{...values,hist:macdDisplay(values.hist)} as Values,
+ };
+}
+
+export function adhesionSignals(segments:{first:number;last:number;side:string}[],light:boolean){
+ return markEvent<(PaneSignal&{last:number})[]>({action:'adhesion',segments,light});
 }

@@ -15,6 +15,7 @@ interface Engine {
   kdj_adhesion_input(count:number):number;
   kdj_adhesion_scan(spread:number,length:number):number;
   kdj_adhesion_spans():number;
+  macd_cross(before:number, after:number):number;
   macd_event_rows(size: number): number;
   macd_events(operation: number): number;
   macd_event_count(): number;
@@ -116,6 +117,7 @@ export const rollingExtreme = (values: number[], period: number, high: boolean) 
 
 export const rsi = (closes: Series, period: number) => calculate(closes, period, 6);
 
+export const macdDisplay = (histogram: Series) => calculate(histogram, 0, 11);
 export const nineTurn = (closes: Series) => calculate(closes, 0, 3);
 export const aroon = (prices: Series, period: number, high: boolean) => calculate(prices, period, high ? 4 : 5);
 

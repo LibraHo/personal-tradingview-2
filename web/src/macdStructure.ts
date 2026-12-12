@@ -22,9 +22,8 @@ export function macdNearCross(hist:readonly (number|null)[]){
 }
 
 export function macdCross(hist:readonly (number|null)[],index:number){
- const before=hist[index-1],now=hist[index];
- if(before==null||now==null)return '';
- return before<=0&&now>0?'金叉':before>=0&&now<0?'死叉':'';
+ const flags=indicatorEngine().macd_cross(hist[index-1]??NaN,hist[index]??NaN);
+ return flags===1?'金叉':flags===2?'死叉':'';
 }
 
 function twoDigits(value:number){

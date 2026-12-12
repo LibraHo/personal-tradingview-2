@@ -34,21 +34,33 @@ export function capitalRequest(name:string,params:string,symbol:string,period:st
  for(const [key,value] of plan.query)query.set(key,String(value));
  return plan.path+'?'+query;
 }
+type PaneLine={label:string;reference:boolean;visible:boolean;lastValueVisible:boolean;pointMarkersVisible:boolean;price?:number|null};
+type PanePlan={lines:PaneLine[];priceFormat:{type:'volume'}|{type:'price';precision:number;minMove:number};issue:string};
+export function capitalPanePlan(name:string,target:number,symbol?:string,period?:string,basis?:string,
+ lines?:string[],currentPrice?:number|null){
+ return capital<PanePlan>('pane',{name,target,symbol,period,basis,lines,currentPrice});
+}
+
 type Projection={long:boolean;vwap:boolean;daily:boolean;grouping:boolean;delta:boolean;shift:boolean;seconds:number};
 type CapitalEngine = {
  memory: WebAssembly.Memory;
  capital_buffer(length:number):number;
+ capital_last_sample():number;
  capital_project(bars:number,labels:number,seconds:number,long:boolean,vwap:boolean,delta:boolean,shift:boolean):number;
 };
 let engine:CapitalEngine;
 
-export function projectCapital(bars:Candle[],source:CapitalData,period:string,name:string,p:Record<string,any>):Record<string,(number|null)[]>{
+export function projectCapital(bars:Candle[],source:CapitalData,period:string,name:string,p:Record<string,any>){
+ return capitalProjection(bars,source,period,name,p).projected;
+}
+
+export function capitalProjection(bars:Candle[],source:CapitalData,period:string,name:string,p:Record<string,any>){
  const labels:string[]=[...new Set<string>(Array.isArray(p.lines)?p.lines:capitalLines(name))];
  const result:Record<string,(number|null)[]>=Object.fromEntries(labels.map(label=>[label,Array(bars.length).fill(null)]));
- if(!bars.length||!labels.length)return result;
+ if(!bars.length||!labels.length)return {projected:result,last:-1};
  const plan=capital<Projection>('projection',{name,period,label:bars[0].bar_label,display:p.display});
  const points=plan.daily?(source.daily_points??[]):source.points;
- if(!points.length)return result;
+ if(!points.length)return {projected:result,last:-1};
 
  // Only distinct calendar dates cross the JSON boundary. Samples stay binary.
  const dates=new Map<string,number>();
@@ -90,7 +102,7 @@ export function projectCapital(bars:Candle[],source:CapitalData,period:string,na
    offset+=2;
   }
  }
- return result;
+ return {projected:result,last:engine.capital_last_sample()};
 }
 
 export type CapitalResult={data?:CapitalData;error?:string;request:string};

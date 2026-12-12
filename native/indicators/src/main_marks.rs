@@ -95,6 +95,19 @@ pub extern "C" fn mark_rows(count: usize, width: usize) -> *mut f64 {
     })
 }
 
+/// Both the crosshair and main-candle signals use crossings from or
+/// through zero. A gap (NaN at the boundary) breaks the pair.
+#[no_mangle]
+pub extern "C" fn macd_cross(before: f64, after: f64) -> u32 {
+    if before <= 0. && after > 0. {
+        1
+    } else if before >= 0. && after < 0. {
+        2
+    } else {
+        0
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn mark_scan(kind: u32, below: f64, above: f64, limits: u32) -> *const u8 {
     DATA.with_borrow_mut(|buffer| {
@@ -139,15 +152,8 @@ pub extern "C" fn mark_scan(kind: u32, below: f64, above: f64, limits: u32) -> *
                 }
                 3 => ((row[0] == 1.) as u32) | ((row[1] == 1.) as u32) << 1,
                 _ => {
-                    let after = row[0];
-                    let prior = previous.replace(after);
-                    if prior.is_some_and(|v| v <= 0.) && after > 0. {
-                        1
-                    } else if prior.is_some_and(|v| v >= 0.) && after < 0. {
-                        2
-                    } else {
-                        0
-                    }
+                    let prior = previous.replace(row[0]).unwrap_or(f64::NAN);
+                    macd_cross(prior, row[0])
                 }
             };
             mask.push(flags as u8);

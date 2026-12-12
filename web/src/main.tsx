@@ -12,7 +12,7 @@ import {watchlistAction,watchSymbol,watchGroupName,restoreWatchlist} from './wat
 import {addMainCandles} from './mainCandleSeries';
 import {loadEngine} from './rustCandleChart';
 import MainMarkSettings from './MainMarkSettings';
-import {macdPaneSignals,mainMarks,markDefinitions} from './mainMarks';
+import {macdLayers,adhesionSignals,mainMarks,markDefinitions} from './mainMarks';
 import CapitalReadout from './CapitalReadout';
 import IndicatorReadout,{type PaneReadout} from './IndicatorReadout';
 import {createCapitalPane,mountPaneReadout,type CapitalPaneHost,type CapitalPaneController} from './capitalPane';
@@ -21,7 +21,6 @@ import {capitalDefaults,isCapitalIndicator} from './capitalFlow';
 import {nineTurnLabels} from './nineTurn';
 import {chartSignalMarkers} from './chartSignalMarkers';
 import {patternNames,isPattern,anchorHint,patternSegments,type Pattern} from './patternTools';
-import {macdDivergences,macdNearCross,macdStructure} from './macdStructure';
 import './indicator-library.css';
 import {drawTdx,resonanceColors} from './tdxChart';
 import {tdxCatalog,tdxAvailable} from './tdxIndicators';
@@ -78,7 +77,7 @@ import IndicatorParameters,{indicatorLabels,indicatorDefaults} from './Indicator
 import {visibleExtremeLabels} from './VisibleExtremes';
 import {adhesionBackground,adhesionDefaults,kdjAdhesion} from './kdjAdhesion';
 import {createSessionBackground} from './SessionBackground';
-import {plotSettings,plotRows,candleRows,volumeRows,selectedColor,indicatorDefaultColor} from './histogramColors';
+import {seriesPlan,plotSettings,plotRows,candleRows,volumeRows,selectedColor,indicatorDefaultColor} from './histogramColors';
 import IndicatorAppearance from './IndicatorAppearance';
 import DrawingsPanel from './DrawingsPanel';
 import ChartMenu from './ChartMenu';
@@ -547,17 +546,19 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     values=alignFormula(filtered,result);
    }else values=ind.name===resonanceName&&resonanceValues?resonanceValues:compute(filtered,ind.name==='KDJ_CANDLE'?'KDJ':ind.name,ind.params);
   }catch(e){indicatorIssue+=[indicatorIssue?'；':'',ind.title||ind.name,'：',e instanceof Error?e.message:String(e)].join('');continue}const overlay=indicatorPane(ind)==='main';const target=overlay?0:pane++;
-   const plotted=ind.name==='MACD'?{...values,hist:values.hist.map(v=>v===null?null:v*2)}:values;
+   const macd=ind.name==='MACD'?macdLayers(ind,filtered,values,JSON.parse(ind.params),theme==='light'):null;
+   const plotted=macd?.plotted??values;
+   const keys=Object.keys(plotted);
+   const {columns,order}=seriesPlan(ind,keys,tdxCatalog[ind.name]?.plots);
    const paneSignals=new Map<number,string[]>();
    if(target>0){
     const current=paneHosts.current.get(ind.id);
     const element=current?.target===target?current.element:document.createElement('div');
     element.className='indicator-pane-readout';
-    paneReadoutPlans.push({target,readout:{indicator:ind,values:plotted,signals:paneSignals,element}});
+    paneReadoutPlans.push({target,readout:{indicator:ind,values:plotted,columns,signals:paneSignals,element}});
    }
    if(markDefinitions(ind.name).length){
-    const params=JSON.parse(ind.params);
-    const {candles,arrows}=mainMarks(ind,filtered,values,params);
+    const {candles,arrows}=macd?.marks??mainMarks(ind,filtered,values,JSON.parse(ind.params));
     for(const [i,{color}] of candles)tinted.set(i,color);
     if(ind.name==='MSIGM8'){
      const primitive=msigm8Overlay(filtered,values,ind.colors,new Set(arrows.map(a=>a.key)));
@@ -591,13 +592,10 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     s.setData(filtered.map(b=>({time:toTime(b.time),value:3.5})));s.priceScale().applyOptions({autoScale:true,scaleMargins:{top:.04,bottom:.04}});
     const primitive=sixPulsePanel(filtered,values,ind.colors);s.attachPrimitive(primitive);sixPrimitives.push({series:s,primitive});series.push(s);continue;
    }
-   const macdParams=ind.name==='MACD'?JSON.parse(ind.params||'{}'):null;
-   const showStructure=macdParams!=null&&macdParams.structureHints!==false;
    const boundedRange=target>0?indicatorPolicy(ind).bounds??undefined:undefined;
-   const plots=Object.entries(plotted).map(([label,arr],idx)=>({label,arr,idx}));
-   if(macdParams)plots.sort((a,b)=>Number(b.label==='hist')-Number(a.label==='hist'));
-   plots.forEach(({label,arr,idx})=>{
-    const plot=plotSettings(ind,label,idx,appearance,target>0,Boolean(showStructure));
+   order.forEach(idx=>{
+    const label=keys[idx],arr=plotted[label];
+    const plot=plotSettings(ind,label,idx,appearance,target>0,macd?.structure??false);
     if(plot.hidden)return;
     const s=addIndicatorPlot(chart,chartEngine,plot.histogram,{
      ...plot.options,
@@ -618,21 +616,16 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
        const primitive=adhesionBackground(segments,filtered,geometry);
        s.attachPrimitive(primitive);
        sessionPrimitives.push({series:s,primitive});
-       const markers=segments.map(({first,last,side}):SeriesMarker<Time>=>{
-        const high=side==='high';
-        const text=high?'高位粘合':'低位粘合';
+       const markers=adhesionSignals(segments,theme==='light').map(({index:first,last,text,marker}):SeriesMarker<Time>=>{
         for(let i=first;i<=last;i++)paneSignals.set(i,[text]);
-        return {time:toTime(filtered[first].time),position:high?'aboveBar':'belowBar',shape:'circle',size:0.5,
-         color:high?(theme==='light'?'#85540a':'#e7b569'):(theme==='light'?'#216599':'#87c1ef'),text};
+        return {time:toTime(filtered[first].time),...marker};
        });
        macdMarkers.push(chartSignalMarkers(chart,chartEngine,s,markers));
       }
      }
     }
-    if(macdParams&&label==='macd'&&(showStructure||macdParams.divergences!==false||macdParams.nearCross!==false)){
-     const events=[...(macdParams.nearCross!==false?macdNearCross(values.hist):[]),...(showStructure?macdStructure(filtered,values.macd,values.hist):[]),...(macdParams.divergences!==false?macdDivergences(filtered,values.macd):[])];
-     const signals=macdPaneSignals(events,theme==='light',macdParams.structureLabels!==false);
-     const markers=signals.map(({index:i,text,marker}):SeriesMarker<Time>=>{
+    if(macd?.signals&&label==='macd'){
+     const markers=macd.signals.map(({index:i,text,marker}):SeriesMarker<Time>=>{
       paneSignals.set(i,[...(paneSignals.get(i)||[]),text]);
       return {time:toTime(filtered[i].time),...marker};
      });

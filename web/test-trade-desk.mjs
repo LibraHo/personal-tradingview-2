@@ -4,7 +4,8 @@ const {createTradeDesk}=await loadTS('tradeTicket');
 const desk=createTradeDesk();
 const account='sample',env='SIMULATE';
 const access={authenticated:true,selected:true,account,expected:account,env,now:100};
-const preview={...access,order:{acc_id:account,env},expires:120,preview_id:'test',operation_id:'once'};
+const request={action:'PLACE',code:'US.AAPL',side:'BUY',qty:2,order_type:'NORMAL',session:'RTH',time_in_force:'DAY',price:25};
+const preview={...access,request,action:'PLACE',order:{...request,acc_id:account,env},expires:120,preview_id:'test',operation_id:'once'};
 const accounts=[{acc_id:'another',trd_env:'REAL'},{acc_id:account,trd_env:env}];
 assert.equal(desk.account(accounts,''),account);
 assert.equal(desk.account(accounts,'another'),'another');
@@ -203,4 +204,36 @@ assert.ok(!other.preview(other.request(other.generation(),access),preview).immed
  assert.ok(!receipt().notice);
  d.leaveAccount();d.leaveAccount();
  assert.deepEqual(receipt(),{});
+}
+
+// Quick consent applies only to the submitted ticket, including order IDs,
+// stop settings and fractional prices. The chart symbol is not the ticket.
+{
+ const d=createTradeDesk();
+ const check=(body,order,action=body.action)=>{
+  d.quick(true);
+  const token=d.request(d.generation(),access);
+  return d.preview(token,{...preview,action,request:body,order:{acc_id:account,env,...order}});
+ };
+ for(const diff of [{qty:1},{code:'US.MSFT'},{side:'SELL'},{price:25.01},{session:'ETH'},
+                    {time_in_force:'GTC'},{order_type:'MARKET'},{close_position:true}]){
+  assert.throws(()=>check(request,{...request,...diff}),/预览内容/);
+  assert.throws(()=>d.commit(d.generation(),preview),/重新预览/);
+ }
+ assert.throws(()=>check(request,request,'CANCEL'),/预览内容/);
+ const cancel={action:'CANCEL',order_id:42};
+ assert.ok(check(cancel,{order_id:'42'}).immediate);
+ assert.throws(()=>check(cancel,{order_id:'43'}),/预览内容/);
+ const modify={...request,action:'MODIFY',order_id:'42'};
+ assert.ok(check(modify,modify).immediate);
+ assert.throws(()=>check(modify,{...modify,order_id:'43'}),/预览内容/);
+ const stop={...request,side:'SELL',order_type:'STOP',aux_price:0.7125};
+ assert.equal(check(stop,{...stop,price:0}).trigger,'$0.7125');
+ assert.throws(()=>check(stop,{...stop,aux_price:0.71}),/预览内容/);
+ const fixed={...request,code:'US.SPY261016C500000',protection:{percent:2.5,mode:'STOP',trigger_price:2.1}};
+ assert.equal(check(fixed,fixed).protectionBasis,'固定触发价 $2.10');
+ const relative={...request,protection:{percent:2.5,mode:'STOP_LIMIT',tolerance:0.05}};
+ assert.equal(check(relative,relative).protectionBasis,'按新增成交均价下浮 2.5%');
+ assert.throws(()=>check(fixed,{...fixed,protection:{...fixed.protection,trigger_price:2.2}}),/预览内容/);
+ assert.throws(()=>check(relative,request),/预览内容/);
 }

@@ -252,6 +252,46 @@ fn project(input: &Value, rows: &[Mark], flags: &[u8]) -> Value {
     json!({"arrows":arrows,"candles":candles})
 }
 
+// The two layers are independently configurable. Preserve equal-index
+// ordering within each layer and compute each wave family at most once.
+fn macd_layers(input: &Value) -> Value {
+    let params = &input["params"];
+    let mut main = Vec::new();
+    let mut pane = Vec::new();
+    if input["structure"] == true {
+        main.push("structure");
+    }
+    if input["divergence"] == true {
+        main.push("divergence");
+    }
+    if params["nearCross"] != false {
+        pane.push("nearCross");
+    }
+    if params["structureHints"] != false {
+        pane.push("structure");
+    }
+    if params["divergences"] != false {
+        pane.push("divergence");
+    }
+    json!({"main":main, "pane":pane, "labels":params["structureLabels"]!=false,
+        "structure":params["structureHints"]!=false})
+}
+
+fn adhesion_markers(input: &Value) -> Value {
+    let night = usize::from(input["light"] != true);
+    let mut markers = Vec::new();
+    for span in input["segments"].as_array().into_iter().flatten() {
+        let (text, position, palette) = if span["side"] == "high" {
+            ("高位粘合", "aboveBar", ["#85540a", "#e7b569"])
+        } else {
+            ("低位粘合", "belowBar", ["#216599", "#87c1ef"])
+        };
+        markers.push(json!({"index":span["first"], "last":span["last"], "text":text,
+            "marker":{"position":position,"shape":"circle","size":0.5,"color":palette[night],"text":text}}));
+    }
+    Value::Array(markers)
+}
+
 fn pane(input: &Value) -> Value {
     let light = input["light"] == true;
     let mut markers = Vec::new();
@@ -301,6 +341,8 @@ pub extern "C" fn main_mark_event() -> usize {
         let input: Value = serde_json::from_slice(b).unwrap_or(Value::Null);
         let output = match input["action"].as_str() {
             Some("pane") => pane(&input),
+            Some("macd_layers") => macd_layers(&input),
+            Some("adhesion") => adhesion_markers(&input),
             Some("project") => FLAGS.with_borrow(|flags| project(&input, &styles(&input), flags)),
             _ => prepare(&input, &styles(&input)),
         };

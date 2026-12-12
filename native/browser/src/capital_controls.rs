@@ -110,6 +110,42 @@ fn reply(d: &Value) -> Value {
     json!({"source":if d["same"]==true{"prior"}else{"none"},"error":message})
 }
 
+// A separate VWAP pane can show the unadjusted quote as a reference.
+// The first selected data line gets an axis label in catalog order, even
+// when the user's selection array is reordered.
+fn pane(d: &Value, flow: bool, us: bool, period: &str) -> Value {
+    let separate = d["target"].as_u64().is_some_and(|n| n > 0);
+    let adjusted = !matches!(string(&d["basis"]), "" | "none");
+    let issue = if !flow && !separate && adjusted {
+        "当前复权行情无法直接叠加，请在指标设置中改为独立副图"
+    } else {
+        ""
+    };
+    let price_format = if flow {
+        json!({"type":"volume"})
+    } else {
+        json!({"type":"price","precision":3,"minMove":0.001})
+    };
+    let chosen = crate::scan_panel::items(&d["lines"]);
+    let markers = daily_period(us, period);
+    let mut first = true;
+    let mut lines = Vec::new();
+    for &label in if flow { FLOW } else { VWAP } {
+        let visible = chosen.iter().any(|name| name == label);
+        lines.push(json!({"label":label,"reference":false,"visible":visible,
+            "lastValueVisible":visible && first,"pointMarkersVisible":markers}));
+        first &= !visible;
+    }
+    if !flow {
+        let price = d["currentPrice"].as_f64().filter(|p| separate && *p > 0.);
+        lines.push(
+            json!({"label":"现价","reference":true,"price":price,"visible":price.is_some(),
+            "lastValueVisible":price.is_some(),"pointMarkersVisible":false}),
+        );
+    }
+    json!({"lines":lines,"priceFormat":price_format,"issue":issue})
+}
+
 fn readout(d: &Value, flow: bool, us: bool, period: &str) -> Value {
     let daily = daily_period(us, period);
     let usd = d["currency"] == "USD";
@@ -208,6 +244,7 @@ pub(super) fn view(d: &Value) -> Value {
             };
             json!({"delay":wait.max(minimum),"hold":wait,"timeout":30_000})
         }
+        "pane" => pane(d, flow, us, period),
         "readout" => readout(d, flow, us, period),
         "groups" => groups(period, &d["dates"]),
         "catalog" => json!({"CAPITAL_FLOW":FLOW,"CLASSIFIED_VWAP":VWAP}),

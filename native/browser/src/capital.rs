@@ -6,6 +6,7 @@ struct Projection {
     input: Vec<f64>,
     // Each result has a presence flag so zero remains distinct from missing.
     output: Vec<f64>,
+    last: i32,
 }
 
 thread_local! { static STATE: RefCell<Projection> = RefCell::default(); }
@@ -75,6 +76,7 @@ pub extern "C" fn capital_project(
                 group.values = period_values(&group.points, labels, vwap);
             }
         }
+        s.last = -1;
         s.output.clear();
         s.output.resize(2 * labels * bars, 0.0);
         for (i, candle) in candles.chunks_exact(3).enumerate() {
@@ -84,6 +86,7 @@ pub extern "C" fn capital_project(
             };
             let mut save = |label: usize, value: f64| {
                 let k = 2 * (i * labels + label);
+                s.last = i as i32;
                 s.output[k] = 1.0;
                 s.output[k + 1] = value;
             };
@@ -140,4 +143,10 @@ pub extern "C" fn capital_project(
         }
         s.output.as_ptr()
     })
+}
+
+/// Most recent candle with at least one selected non-gap sample, including zero.
+#[no_mangle]
+pub extern "C" fn capital_last_sample() -> i32 {
+    STATE.with_borrow(|s| s.last)
 }

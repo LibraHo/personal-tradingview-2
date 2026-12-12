@@ -1,6 +1,6 @@
 import {useMemo} from 'react';
 import type {Bar,Indicator} from './indicators';
-import {capitalReadout,capitalSettings,projectCapital,type CapitalResult} from './capitalFlow';
+import {capitalReadout,capitalSettings,capitalProjection,type CapitalResult} from './capitalFlow';
 import {indicatorDefaultColor,selectedColor} from './histogramColors';
 import './capital-flow.css';
 
@@ -11,10 +11,7 @@ export default function CapitalReadout({indicator,result,symbol,bars,period,hove
  },[indicator.name,indicator.params,symbol]);
  const {projected,last}=useMemo(()=>{
   if(data&&settings)try{
-   const projected=projectCapital(bars,data,period,indicator.name,settings);
-   const series=Object.values(projected);
-   for(let i=bars.length-1;i>=0;i--)if(series.some(row=>row[i]!=null))return {projected,last:i};
-   return {projected,last:-1};
+   return capitalProjection(bars,data,period,indicator.name,settings);
   }catch{}
   return {projected:null,last:-1};
  },[bars,data,period,indicator.name,settings]);

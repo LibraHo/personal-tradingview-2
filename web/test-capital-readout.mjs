@@ -35,3 +35,33 @@ const daily=capitalReadout('CLASSIFIED_VWAP','SH.600519','240m',null,
  {data:{points:[],daily_points:data.points}},undefined,0,data.trade_date);
 assert.match(daily.coverage.text,/已采集 1 个交易日/);
 assert.equal(daily.message,'2026-06-08 · 不复权成交价');
+
+const {capitalPanePlan,capitalProjection}=await loadTS('capitalFlow');
+const settings=['小单','大单'];
+const main=capitalPanePlan('CLASSIFIED_VWAP',0,'US.AAPL','240m','qfq',settings,101);
+assert.match(main.issue,/当前复权行情无法直接叠加/);
+assert.deepEqual(main.lines.map(l=>l.label),['全部','特大单','大单','中单','小单','现价']);
+assert.equal(main.lines.at(-1).visible,false);
+assert.equal(main.lines.some(l=>l.pointMarkersVisible),false);
+assert.equal(capitalPanePlan('CLASSIFIED_VWAP',0,'US.AAPL','1d','none',settings,101).issue,'');
+const separate=price=>capitalPanePlan('CLASSIFIED_VWAP',1,'SH.600519','240m','hfq',settings,price);
+const pane=separate(100.125);
+assert.equal(pane.issue,'');
+assert.deepEqual(pane.priceFormat,{type:'price',precision:3,minMove:.001});
+assert.deepEqual(pane.lines.filter(l=>l.lastValueVisible).map(l=>l.label),['大单','现价']);
+assert.ok(pane.lines.slice(0,-1).every(l=>l.pointMarkersVisible));
+assert.equal(pane.lines.at(-1).pointMarkersVisible,false);
+assert.equal(pane.lines.at(-1).price,100.125);
+for(const invalid of [0,-1,Infinity,null,'99'])assert.equal(separate(invalid).lines.at(-1).visible,false);
+const dailyFlow=capitalPanePlan('CAPITAL_FLOW',1,'US.AAPL','1w','hfq',['主力'],200);
+assert.equal(dailyFlow.priceFormat.type,'volume');
+assert.equal(dailyFlow.lines.some(l=>l.reference),false);
+assert.ok(dailyFlow.lines.every(l=>l.pointMarkersVisible));
+
+const candles=[1,61,121].map(time=>({time,trade_date:data.trade_date,session:'regular'}));
+const latest=(points,lines)=>capitalProjection(candles,{...data,points},'1m','CAPITAL_FLOW',{lines}).last;
+const samples=[...data.points,{...data.points[0],time:61,values:{主力:null,小单:0}}];
+assert.equal(latest(samples,['主力','小单']),1);
+assert.equal(latest(samples,['主力']),0);
+assert.equal(latest(samples,['大单']),-1);
+assert.equal(latest([],['小单']),-1);

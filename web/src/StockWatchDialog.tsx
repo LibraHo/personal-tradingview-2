@@ -20,7 +20,12 @@ type Monitor=Timing&MonitorExecution&{id:string;name:string;enabled:boolean;push
 type Props={symbol:string;stockName?:string;initialPeriod:PlanPeriod;onClose:()=>void};
 type Tab='signals'|'ai'|'saved';
 
-export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose}:Props){
+export default function StockWatchDialog(props:Props){
+ // A new instrument must not inherit pending AI drafts, timing or receipts.
+ return <WatchEditor key={props.symbol} {...props}/>;
+}
+
+function WatchEditor({symbol,stockName,initialPeriod,onClose}:Props){
  const dialog=useRef<HTMLDialogElement>(null);
  const aiRequest=useRef<AbortController|null>(null);
  const [panel]=useState(createScanner);
@@ -40,6 +45,9 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
  const clocks=useMarketClocks(),invalidTiming=timingIssue(timing,market);
  const signal=signalGroups[group]?.[index];
  const plan=panel.watchPlan<Draft>({signal,group,custom,period,live,tab,draft});
+ const {canStart,mutating,poll,generate:aiBody}=panel.watchState({
+  tab,busy,symbol,period,instruction,hasPlan:!!plan,issue:invalidTiming,
+ });
  useEffect(()=>{
    const el=dialog.current;el?.showModal();return ()=>{aiRequest.current?.abort();el?.close()};
  },[]);
@@ -55,41 +63,43 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
        setReadError('');
      }
     }catch(e){if(!control.signal.aborted&&panel.current('monitors',version))setReadError((e as Error).message)}
-    finally{loading=false;if(!control.signal.aborted)setReading(false)}
+    finally{loading=false;if(!control.signal.aborted&&panel.current('monitors',version))setReading(false)}
    }
    setReading(true);void read();
-   const timer=tab==='saved'?window.setInterval(()=>{if(!document.hidden)void read()},10000):undefined;
+   const timer=poll?window.setInterval(()=>{if(!document.hidden)void read()},poll):undefined;
    return ()=>{control.abort();window.clearInterval(timer)};
- },[symbol,attempt,tab]);
+ },[symbol,attempt,tab,poll,panel]);
  async function act(kind:string,fn:()=>Promise<void>){
    if(!panel.begin())return;
-   panel.next('monitors');setBusy(kind);setError('');setNotice('');
+   panel.next('monitors');setReading(false);setBusy(kind);setError('');setNotice('');
    try{await fn()}catch(e){if((e as Error).name!=='AbortError')setError((e as Error).message)}
    finally{panel.end();setBusy('')}
  }
  function selectTab(next:Tab){setTab(next);setError('');setNotice('');setDeleting('');setEditingTime('');setEditingPush('')}
  function generate(){
+   if(!aiBody)return;
    return act('ai',async()=>{
      const controller=new AbortController();aiRequest.current=controller;setDraft(null);
-     const result=await marketAnalysisRequest<Draft>({symbol,period,mode:'regular',watch_instruction:instruction.trim()},controller.signal);
+     const result=await marketAnalysisRequest<Draft>(aiBody,controller.signal);
      if(!controller.signal.aborted)setDraft(result);
    });
  }
  function start(){
-   if(!plan||invalidTiming)return;
+   if(!canStart)return;
    return act('save',async()=>{
      const request=panel.watch({symbol,plan,timing,eventMode,pushIds,issue:invalidTiming});
      if(!request)return;
      const monitor:Monitor=await scannerApi('stock-watches','POST',request);
+     const next=panel.watchReceipt(items,'save',symbol,monitor.id,monitor);
      panel.created();
-     setItems(old=>[monitor,...old.filter(m=>m.id!==monitor.id)]);setNotice('已创建并启用「'+monitor.name+'」。'+monitorStartNotice(monitor));setTab('saved');reload(n=>n+1);
+     setItems(next);setNotice('已创建并启用「'+monitor.name+'」。'+monitorStartNotice(monitor));setTab('saved');reload(n=>n+1);
    });
  }
  function toggle(m:Monitor){
    return act('toggle',async()=>{
      const command=panel.change(m,'toggle',true);
-     const result=await scannerApi(command.path,command.method);
-     setItems(old=>old.map(item=>item.id===m.id?{...item,...result}:item));
+     const result:Monitor=await scannerApi(command.path,command.method);
+     setItems(panel.watchReceipt(items,'toggle',symbol,m.id,result));
      setNotice(command.message);reload(n=>n+1);
    });
  }
@@ -97,12 +107,11 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
    return act('delete',async()=>{
      const command=panel.change(m,'delete',true);
      await scannerApi(command.path,command.method);
-     setItems(old=>old.filter(item=>item.id!==m.id));setDeleting('');
+     setItems(panel.watchReceipt(items,'delete',symbol,m.id));setDeleting('');
      setNotice(command.message);reload(n=>n+1);
    });
  }
  const tabs:[Tab,string][]=[['signals','选择信号'],['ai','AI 设置'],['saved','我的提醒']];
- const mutating=['save','toggle','delete'].includes(busy);
  const close=()=>{if(!mutating)onClose()};
  return createPortal(<dialog ref={dialog} className="stock-watch-dialog" aria-labelledby="watch-heading"
     onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}>
@@ -111,7 +120,7 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
    </header>
    <p className="watch-symbol"><strong>{stockName||symbol}</strong>{stockName&&stockName!==symbol&&<span>{symbol}</span>}</p>
    <nav aria-label="盯盘功能">{tabs.map(([key,label])=><button key={key} disabled={!!busy} aria-pressed={tab===key} onClick={()=>selectTab(key)}>{label}{key==='saved'&&items.length>0?' ('+items.length+')':''}</button>)}</nav>
-   <div className="watch-body">
+   <div className="watch-body" inert={mutating}>
    {tab!=='saved'&&<fieldset className="watch-schedule" disabled={!!busy}><legend>监控时间</legend>
      <TimingFields value={timing} onChange={setTiming} market={market}/>
      {!invalidTiming&&<p className="watch-schedule-summary">{timingText(timing,market)}</p>}
@@ -126,7 +135,7 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
      <p className="watch-summary">{periodNames[period]}{live?'盘中':'收盘'} · {signal?.detail||ruleText(custom)}</p>
    </>}
    {tab==='ai'&&<><label>描述提醒条件<textarea rows={3} maxLength={1200} value={instruction} disabled={!!busy} onChange={e=>{setInstruction(e.target.value);setDraft(null)}} placeholder="例如：15 分钟收盘出现 MACD 底部结构，且 KDJ 的 K 值低于 20 时提醒我"/></label>
-     <button className="watch-generate" disabled={!!busy||!instruction.trim()} onClick={generate}>{busy==='ai'?'正在生成…':draft?'重新生成条件':'生成条件'}</button>
+     <button className="watch-generate" disabled={!aiBody} onClick={generate}>{busy==='ai'?'正在生成…':draft?'重新生成条件':'生成条件'}</button>
      {draft&&<div className="watch-summary"><strong>{draft.name}</strong><p>{draft.periods.map(p=>periodNames[p]).join('、')} · {draft.live?'盘中预览':'收盘确认'} · {draft.join==='all'?'全部满足':'任一满足'} · 最近 {draft.lookback} 根</p>
        <ul>{draft.rules.map((r,i)=><li key={i}>{ruleText(r)}</li>)}</ul></div>}</>}
    {tab!=='saved'&&<PushProfilePicker profiles={profiles} ids={pushIds} onChange={setPushIds} disabled={!!busy}/>}
@@ -163,6 +172,6 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
        {editingPush===m.id&&<MonitorPushEditor key={m.id} monitor={m} profiles={profiles} onClose={()=>setEditingPush('')} onSaved={()=>reload(n=>n+1)}/>}
       </article>})}</>}
    {error&&<p role="alert" className="watch-error">{error}</p>}</div>
-   {tab!=='saved'&&<footer><button type="button" disabled={!!busy} onClick={close}>取消</button><button className="watch-start" disabled={!!busy||!plan||!!invalidTiming} onClick={start}>{busy==='save'?'正在启动…':'启动监控'}</button></footer>}
+   {tab!=='saved'&&<footer><button type="button" disabled={!!busy} onClick={close}>取消</button><button className="watch-start" disabled={!canStart} onClick={start}>{busy==='save'?'正在启动…':'启动监控'}</button></footer>}
  </dialog>,document.body);
 }

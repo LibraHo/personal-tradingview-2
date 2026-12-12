@@ -2,7 +2,7 @@ import {addIndicatorLine} from './indicatorLine';
 import {type IChartApi,type ISeriesApi,type UTCTimestamp} from 'lightweight-charts';
 import type {Bar,Indicator} from './indicators';
 import type {CapitalResult} from './useCapitalIndicators';
-import {capitalLines,capitalSettings,projectCapital} from './capitalFlow';
+import {capitalPanePlan,capitalSettings,projectCapital} from './capitalFlow';
 import {selectedColor,indicatorDefaultColor} from './histogramColors';
 
 export type CapitalPaneHost={id:string;element:HTMLDivElement;issue?:string};
@@ -49,11 +49,10 @@ export function mountPaneReadout(pane:Pane,element:HTMLDivElement){
 /** Curves, pane, observer and portal host live until the indicator layout changes. */
 export function createCapitalPane(chart:IChartApi,module:WebAssembly.Module,indicator:Indicator,target:number):CapitalPaneController{
  const plots=new Map<string,{series:ISeriesApi<'Line'>;points:Point[];style:string}>();
- const labels=[...capitalLines(indicator.name),...(indicator.name==='CLASSIFIED_VWAP'?['现价']:[])];
- labels.forEach((label,i)=>{
-  const series=addIndicatorLine(chart,module,{lineWidth:2,
-   priceFormat:indicator.name==='CAPITAL_FLOW'?{type:'volume'}:{type:'price',precision:3,minMove:.001},
-   title:label==='现价'?'现价':'',lastValueVisible:i===0,priceLineVisible:false,...(label==='现价'?{color:'#74a9ff',lineWidth:1,lineStyle:2}: {})},target);
+ const layout=capitalPanePlan(indicator.name,target);
+ layout.lines.forEach(({label,reference},i)=>{
+  const series=addIndicatorLine(chart,module,{lineWidth:2,priceFormat:layout.priceFormat,
+   title:reference?label:'',lastValueVisible:i===0,priceLineVisible:false,...(reference?{color:'#74a9ff',lineWidth:1,lineStyle:2}: {})},target);
   plots.set(label,{series,points:[],style:''});
  });
  const pane=chart.panes()[target];
@@ -63,24 +62,24 @@ export function createCapitalPane(chart:IChartApi,module:WebAssembly.Module,indi
  const host:CapitalPaneHost={id:indicator.id,element};
  return {host,target,name:indicator.name,update(bars,ind,result,symbol,period,priceBasis){
   let values:Record<string,(number|null)[]>={},issue='',params:Record<string,any>|undefined;
-  try{
-   params=capitalSettings(ind.name,ind.params,symbol);
-   if(ind.name==='CLASSIFIED_VWAP'&&target===0&&priceBasis&&priceBasis!=='none')throw Error('当前复权行情无法直接叠加，请在指标设置中改为独立副图');
-   if(result?.data)values=projectCapital(bars,result.data,period,ind.name,params!);
+  try{params=capitalSettings(ind.name,ind.params,symbol)}
+  catch(e){issue=e instanceof Error?e.message:String(e)}
+  const plan=capitalPanePlan(ind.name,target,symbol,period,priceBasis,params?.lines,result?.data?.current_price);
+  issue ||= plan.issue;
+  if(!issue&&params&&result?.data)try{
+   values=projectCapital(bars,result.data,period,ind.name,params);
   }catch(e){issue=e instanceof Error?e.message:String(e)}
   const issueChanged=host.issue!==issue;host.issue=issue;
-  let visibleIndex=0;
-  for(const [label,plot] of plots){
-   const reference=label==='现价';
-   const currentPrice=result?.data?.current_price;
-   const visible=reference?target>0&&typeof currentPrice==='number'&&Number.isFinite(currentPrice)&&currentPrice>0:!!params?.lines.includes(label);
+  for(const {label,reference,visible,lastValueVisible,pointMarkersVisible,price} of plan.lines){
+   const plot=plots.get(label)!;
    const color=reference?'#74a9ff':selectedColor(ind.colors,label,indicatorDefaultColor(ind.name,label));
-   const lastValueVisible=reference?visible:visible&&visibleIndex++===0;
-   const pointMarkersVisible=!reference&&(['1d','1w','1mo'].includes(period)||(!symbol.startsWith('US.')&&period==='240m'));
    const style=JSON.stringify({visible,color,lastValueVisible,pointMarkersVisible});
    if(style!==plot.style){plot.series.applyOptions({visible,color,lastValueVisible,pointMarkersVisible,pointMarkersRadius:3});plot.style=style}
-   const row=reference&&visible?bars.map(()=>currentPrice!):visible?values[label]:undefined;
-   const next=bars.map((bar,i):Point=>row?.[i]==null?{time:bar.time as UTCTimestamp}:{time:bar.time as UTCTimestamp,value:row[i]!});
+   const row=visible?values[label]:undefined;
+   const next=bars.map((bar,i):Point=>{
+    const time=bar.time as UTCTimestamp,value=reference?price:row?.[i];
+    return value==null?{time}:{time,value};
+   });
    if(!samePoints(plot.points,next)){plot.series.setData(next);plot.points=next}
   }
   if(element.parentElement)paneLayouts.get(element.parentElement)?.reserve();

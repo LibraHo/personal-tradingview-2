@@ -36,6 +36,44 @@ pub(super) fn market(scope: &Value) -> &str {
     "mixed"
 }
 
+fn watch_scope(scope: &Value, symbol: &Value) -> bool {
+    let symbols = items(&scope["symbols"]);
+    scope["kind"] == "symbols" && symbols.len() == 1 && symbols[0] == *symbol
+}
+
+fn watch_state(d: &Value) -> Value {
+    let busy = string(&d["busy"]);
+    let mutating = matches!(busy, "save" | "toggle" | "delete");
+    let instruction = string(&d["instruction"])
+        .trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
+    let generate=(busy.is_empty() && d["tab"]=="ai" && !instruction.is_empty()).then(||json!({
+        "symbol":d["symbol"],"period":d["period"],"mode":"regular","watch_instruction":instruction
+    }));
+    let can_start =
+        busy.is_empty() && d["tab"] != "saved" && d["hasPlan"] == true && !truth(&d["issue"]);
+    json!({"mutating":mutating,"canStart":can_start,"generate":generate,"poll":if d["tab"]=="saved"{10000}else{0}})
+}
+
+// Keep browser objects in place. A null slot inserts the creation receipt;
+// a toggle merges only the matching row, and deletion removes all copies.
+fn watch_receipt(d: &Value) -> Value {
+    let op = string(&d["op"]);
+    let id = &d["id"];
+    if op != "delete" && (id != &d["resultId"] || !watch_scope(&d["scope"], &d["symbol"])) {
+        return json!({"error":"提醒回执与当前标的不匹配，请重新读取提醒。"});
+    }
+    let mut rows = Vec::new();
+    if op == "save" {
+        rows.push(None)
+    }
+    for (index, prior) in items(&d["ids"]).iter().enumerate() {
+        if prior != id || op == "toggle" {
+            rows.push(Some(index));
+        }
+    }
+    json!({"rows":rows,"merge":if op=="toggle"{id.clone()}else{Value::Null}})
+}
+
 fn preset(d: &Value) -> Value {
     let kind = string(&d["kind"]);
     let base = &d["base"];
@@ -549,14 +587,12 @@ impl Panel {
             "change" => crate::monitor_list::change(&d),
             "preset" => preset(&d),
             "busy" => json!(self.busy),
+            "watchState" => watch_state(&d),
+            "watchReceipt" => watch_receipt(&d),
             "watches" => json!(items(&d["scopes"])
                 .iter()
                 .enumerate()
-                .filter_map(|(i, scope)| {
-                    let symbols = items(&scope["symbols"]);
-                    (scope["kind"] == "symbols" && symbols.len() == 1 && symbols[0] == d["symbol"])
-                        .then_some(i)
-                })
+                .filter_map(|(i, scope)| { watch_scope(scope, &d["symbol"]).then_some(i) })
                 .collect::<Vec<_>>()),
             "watchPlan" => {
                 if d["tab"] == "ai" {

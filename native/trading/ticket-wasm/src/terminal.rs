@@ -429,10 +429,87 @@ fn valid_preview(d: &Desk, token: u32) -> bool {
     }
     true
 }
+// Compare the submitted ticket, not the chart symbol: ledger shortcuts and
+// option orders can legitimately target a different instrument. The gateway
+// canonicalizes codes and order IDs and omits unused ticket fields.
+fn matches_ticket() -> bool {
+    if !identical("action", "request.action") {
+        return false;
+    }
+    let same_id = || yes("request.order_id") && eq("order.order_id", &field("request.order_id"));
+    match field("action").as_str() {
+        "CANCEL" => return same_id(),
+        "MODIFY" if same_id() => {}
+        "PLACE" if !yes("order.order_id") => {}
+        _ => return false,
+    }
+    let matches = |key: &str| identical(&format!("request.{key}"), &format!("order.{key}"));
+    if !yes("request.code")
+        || !eq("order.code", &field("request.code").to_ascii_uppercase())
+        || !["side", "qty", "session", "time_in_force", "order_type"]
+            .iter()
+            .all(|key| matches(key))
+        || yes("request.close_position") != yes("order.close_position")
+        || yes("request.protection") != yes("order.protection")
+    {
+        return false;
+    }
+    if yes("request.protection") {
+        if !matches("protection.mode")
+            || !matches("protection.trigger_price")
+            || num("request.protection.percent") != num("order.protection.percent")
+            || (eq("order.protection.mode", "STOP_LIMIT")
+                && num("request.protection.tolerance") != num("order.protection.tolerance"))
+        {
+            return false;
+        }
+    }
+    match field("order.order_type").as_str() {
+        "NORMAL" => matches("price"),
+        "MARKET" => true,
+        "STOP" => matches("aux_price"),
+        "STOP_LIMIT" => matches("aux_price") && matches("price"),
+        "TRAILING_STOP" => matches("trail_type") && matches("trail_value"),
+        "TRAILING_STOP_LIMIT" => {
+            matches("trail_type") && matches("trail_value") && matches("trail_spread")
+        }
+        _ => false,
+    }
+}
+
+fn preview_labels() {
+    if yes("order.aux_price") {
+        let trigger = num("order.aux_price");
+        text(
+            "trigger",
+            &if trigger < 1. {
+                format!("${trigger:.4}")
+            } else {
+                format!("${trigger:.2}")
+            },
+        );
+    }
+    if yes("order.protection") {
+        // Fixed option triggers take priority over the legacy percent field.
+        let basis = if yes("order.protection.trigger_price") {
+            format!("固定触发价 ${:.2}", num("order.protection.trigger_price"))
+        } else {
+            format!("按新增成交均价下浮 {}%", field("order.protection.percent"))
+        };
+        text("protectionBasis", &basis);
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn desk_preview(token: u32) {
     update(|d| {
         if !valid_preview(d, token) {
+            return;
+        }
+        if !matches_ticket() {
+            d.preview = false;
+            d.quick_requested = false;
+            fail("预览内容与请求不符，已取消本次提交，请重新核对订单");
             return;
         }
         if !yes("preview_id") {
@@ -442,6 +519,7 @@ pub extern "C" fn desk_preview(token: u32) {
         PREVIEW_ID.with(|id| id.replace(field("preview_id")));
         d.preview_expiry = num("expires");
         d.preview = true;
+        preview_labels();
         // Losing visibility disarms quick mode, including an in-flight preview.
         if d.quick && d.quick_requested && !yes("hidden") {
             flag("immediate");

@@ -128,8 +128,69 @@ const OSCILLATOR: u32 = 3;
 const VOLUME: u32 = 4;
 const CAPITAL: u32 = 5;
 
+fn hidden(name: &str, label: &str) -> bool {
+    (name == "ATR" && label.starts_with("stop_")) || (name == "SUPERTREND" && label == "direction")
+}
+
+// Readouts retain the declared line order. Only drawing order changes, so
+// the MACD histogram paints behind DIF and DEA without changing their colors.
+fn series_plan(name: &str, input: &Value) -> Value {
+    let keys = input["keys"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut order = (0..keys.len()).collect::<Vec<_>>();
+    if name == "MACD" {
+        order.sort_by_key(|&i| keys[i] != "hist");
+    }
+    let mut columns = Vec::new();
+    let mut add = |key: &str, meta: &Value| {
+        if hidden(name, key) {
+            return;
+        }
+        let label = match (name, key) {
+            ("MACD", "macd") => "DIF",
+            ("MACD", "signal") => "DEA",
+            ("MACD", "hist") => "柱",
+            (_, "main") => "数值",
+            (_, "SCORE") => "红灯数",
+            _ => meta["label"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(key),
+        };
+        let fallback = meta["color"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| default_color(name, key, columns.len()));
+        let color = color(&input["colors"], key, fallback);
+        columns.push(
+            json!({"key":key,"label":label,"color":color,"histogram":name=="MACD" && key=="hist"}),
+        );
+    };
+    if let Some(plots) = input["plots"].as_array() {
+        for plot in plots {
+            if let Some(key) = plot[0].as_str() {
+                add(key, &plot[1]);
+            }
+        }
+    } else if name == "SIXPULSE" {
+        for key in ["SCORE", "MACD", "KDJ", "RSI", "LWR", "BBI", "MTM"] {
+            add(key, &Value::Null);
+        }
+    } else {
+        for key in keys.iter().filter_map(Value::as_str) {
+            add(key, &Value::Null);
+        }
+    }
+    json!({"order":order,"columns":columns})
+}
+
 pub fn settings(input: &Value) -> Value {
     let name = input["name"].as_str().unwrap_or_default();
+    if input["action"] == "series" {
+        return series_plan(name, input);
+    }
     let label = input["label"].as_str().unwrap_or_default();
     let index = input["index"].as_u64().unwrap_or_default() as usize;
     let default = default_color(name, label, index);
@@ -191,7 +252,7 @@ pub fn settings(input: &Value) -> Value {
         options["pointMarkersVisible"] = true.into();
         options["pointMarkersRadius"] = 2.into();
     }
-    json!({"hidden":(name=="ATR" && label.starts_with("stop_")) || (name=="SUPERTREND" && label=="direction"),
+    json!({"hidden":hidden(name,label),
         "histogram":matches!(label,"hist"|"volume"),"volume":mode==VOLUME,"mode":mode,"palette":palette,"options":options})
 }
 

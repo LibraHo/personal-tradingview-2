@@ -425,6 +425,9 @@ mod browser {
                     values = crate::extra::extreme(&prices, period as usize, operation == 9);
                 }
                 9 | 10 => values.fill(None),
+                // Only the chart and crosshair display twice the MACD difference.
+                // The scanner, structure detection and near-cross use raw values.
+                11 => values.iter_mut().flatten().for_each(|v| *v *= 2.),
                 _ => unreachable!(),
             }
             for (p, value) in points.iter_mut().zip(values) {

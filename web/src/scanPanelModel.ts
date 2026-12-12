@@ -53,6 +53,14 @@ export function createScanner(){
       return {...page,filters,detail,matching:page.indexes.map(i=>({...rows[i],task:tasks[rows[i].index]}))};
     },
     watchPlan:<T>(data:Row)=>apply<T|null>('watchPlan',data),
+    watchState:(data:Row)=>apply<{mutating:boolean;canStart:boolean;generate:Row|null;poll:number}>('watchState',data),
+    watchReceipt<T extends Row>(items:T[],op:'save'|'toggle'|'delete',symbol:string,id:string,result?:T){
+      const update=apply<{rows:(number|null)[];merge:string|null}|{error:string}>('watchReceipt',{
+        ids:items.map(item=>item.id),op,symbol,id,resultId:result?.id,scope:result?.plan?.scope,
+      });
+      if('error' in update)throw Error(update.error);
+      return update.rows.map(i=>i===null?result!:items[i].id===update.merge?{...items[i],...result}:items[i]);
+    },
     watches:<T extends Row>(tasks:T[],symbol:string)=>apply<number[]>('watches',{symbol,scopes:tasks.map(t=>t.plan?.scope)}).map(i=>tasks[i]),
     watch:(data:Row)=>apply<{request_id:string}|null>('watch',{...data,candidate:monitorId()}),
     change:({id,name,enabled}:Row,op:'pause'|'start'|'delete'|'toggle',stock=false)=>
