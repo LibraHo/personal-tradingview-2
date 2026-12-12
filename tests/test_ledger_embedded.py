@@ -1,4 +1,5 @@
 """Exercise archived and in-memory journals without a filesystem path."""
+import json
 import sqlite3
 import unittest
 from contextlib import contextmanager
@@ -28,7 +29,7 @@ class EmbeddedLedger(unittest.TestCase):
 
     def call(self, route, data=None, method=None, status=200):
         response = self.client.request(method or ('GET' if data is None else 'POST'),
-            '/api/review/ledger/' + route, params={'market':'US'}, json=data)
+            '/api/review/ledger/' + route + ('&' if '?' in route else '?') + 'market=US', json=data)
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
@@ -52,6 +53,7 @@ class EmbeddedLedger(unittest.TestCase):
         link = url + '/fills/' + manual['id']
         linked = self.call(link,{'revision':1},'PUT')
         self.assertEqual(linked['plan_snapshot']['revision'],2)
+        self.assertEqual(self.call(url)['fill_ids'], [manual['id']])
         self.call(url,method='DELETE',status=409)
         self.assertEqual(ledger.ingest_opend(self.connect,'fixture',deal['at'],[],[dict(deal,broker_id='123')])['inserted'],1)
         page = self.call('book')
@@ -69,6 +71,35 @@ class EmbeddedLedger(unittest.TestCase):
         self.assertEqual(self.call('fills/'+peer['id'])['review']['group_ids'],[manual['id']])
         self.call(link,{'revision':merged['revision']},'DELETE')
         self.assertTrue(self.call(url,method='DELETE')['deleted'])
+
+    def test_plan_detail_and_page_cursors(self):
+        plan = self.call('plans', dict(request_id='history', symbol='US.AAPL', period='15m', side='BUY', size='1',
+                                      status='active', trigger='回踩'))
+        ident = plan['id']
+        url = 'plans/' + ident
+        self.assertIsNone(self.call(url)['latest_daily'])
+        self.assertIsNone(self.call(url + '/daily')['status'])
+        with self.connect() as db:
+            for i, day in enumerate(('2026-11-18','2026-11-19'), 1):
+                db.execute('INSERT INTO ledger_plan_daily VALUES (?,?,?,?)',
+                    ('US', ident, day, json.dumps({'day':day})))
+                db.execute('INSERT INTO ledger_plan_bars VALUES (?,?,?,?,?,?)',
+                    ('US', ident, i, day, 0, json.dumps({'close_time':i, 'large':2**80}).encode()))
+            db.execute('INSERT INTO ledger_plan_daily_status VALUES (?,?,?,?,?)',
+                ('US', ident, '2026-11-20', '2026-11-21', '尚未收盘'))
+        current = self.call(url)
+        self.assertEqual(current['latest_daily']['day'], '2026-11-19')
+        self.assertEqual(current['latest_bar'], {'close_time':2, 'large':2**80})
+        self.assertEqual(current['fill_ids'], [])
+        for kind, cursor in (('bars',2),('daily','2026-11-19')):
+            start = self.call(url+'/'+kind+'?limit=1')
+            self.assertEqual(start['next_before'],cursor)
+            self.assertEqual(len(start['items']),1)
+            end = self.call(url+'/'+kind+'?limit=1&before='+str(cursor))
+            self.assertIsNone(end['next_before'])
+            self.assertEqual(len(end['items']),1)
+        self.assertEqual(self.call(url + '/daily')['status']['error'],'尚未收盘')
+        self.call('plans/absent/bars',status=404)
 
     def test_snapshot_receipts_and_corrections(self):
         position = dict(symbol='US.AAPL',code='US.AAPL',kind='stock',qty=3)

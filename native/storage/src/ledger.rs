@@ -287,11 +287,15 @@ pub fn snapshot(
     let Some(rules) = rule_rows(&tx, market)? else {
         return Ok(None);
     };
-    let Some(days)=values(&tx,crate::review::DAY_EXPORT,&args)? else{return Ok(None);};
+    let Some(days) = values(&tx, crate::review::DAY_EXPORT, &args)? else {
+        return Ok(None);
+    };
     let Some(days) = days.into_iter().map(annotate).collect::<Option<Vec<_>>>() else {
         return Ok(None);
     };
-    let Some(weeks)=values(&tx,crate::review::WEEK_EXPORT,&args)? else{return Ok(None);};
+    let Some(weeks) = values(&tx, crate::review::WEEK_EXPORT, &args)? else {
+        return Ok(None);
+    };
     Ok(Some(
         json!({"version":2,"market":market,"exported_at":at,"rules":rules,"ledger":ledger,"days":days,"weeks":weeks}),
     ))
@@ -316,6 +320,28 @@ pub(super) fn plan(db: &Connection, market: &str, id: &str) -> Result<Option<Val
     Ok(Some(latest))
 }
 
+pub const PLAN_FILL_IDS: &str = "SELECT id FROM ledger_fills WHERE market=? AND symbol=? AND alias_of IS NULL AND json_extract(value,'$.plan_id')=? ORDER BY at,id";
+pub const PLAN_DAY_STATUS: &str =
+    "SELECT expected_day,checked_at,error FROM ledger_plan_daily_status WHERE market=? AND id=?";
+pub const PLAN_LATEST: [(&str, &str); 2] = [
+    (
+        "latest_bar",
+        "SELECT value FROM ledger_plan_bars WHERE market=? AND id=? ORDER BY end DESC LIMIT 1",
+    ),
+    (
+        "latest_daily",
+        "SELECT value FROM ledger_plan_daily WHERE market=? AND id=? ORDER BY day DESC LIMIT 1",
+    ),
+];
+
+pub fn history_query(daily: bool) -> (&'static str, &'static str) {
+    if daily {
+        ("SELECT value FROM ledger_plan_daily WHERE market=? AND id=? AND day<? ORDER BY day DESC LIMIT ?", "day")
+    } else {
+        ("SELECT value FROM ledger_plan_bars WHERE market=? AND id=? AND end<? ORDER BY end DESC LIMIT ?", "close_time")
+    }
+}
+
 fn history_page(
     db: &Connection,
     market: &str,
@@ -324,14 +350,8 @@ fn history_page(
     limit: usize,
     daily: bool,
 ) -> Result<Option<Value>> {
-    let (table, key, cursor_key) = if daily {
-        ("ledger_plan_daily", "day", "day")
-    } else {
-        ("ledger_plan_bars", "end", "close_time")
-    };
-    let mut stmt = db.prepare(&format!(
-        "SELECT value FROM {table} WHERE market=? AND id=? AND {key}<? ORDER BY {key} DESC LIMIT ?"
-    ))?;
+    let (sql, cursor_key) = history_query(daily);
+    let mut stmt = db.prepare(sql)?;
     let mut rows = stmt.query(params![market, id, before, limit + 1])?;
     let mut items = Vec::new();
     let mut cursor = Value::Null;
@@ -350,7 +370,7 @@ fn history_page(
     }
     let mut result = json!({"items":items,"next_before":cursor});
     if daily {
-        let status=db.query_row("SELECT expected_day,checked_at,error FROM ledger_plan_daily_status WHERE market=? AND id=?",params![market,id],
+        let status=db.query_row(PLAN_DAY_STATUS,params![market,id],
             |r|Ok(json!({"expected_day":r.get::<_,Option<String>>(0)?,"checked_at":r.get::<_,Option<String>>(1)?,"error":r.get::<_,Option<String>>(2)?}))).optional()?;
         result["status"] = status.unwrap_or(Value::Null);
     }
@@ -414,15 +434,16 @@ pub fn detail(
                     let Some(symbol) = record["symbol"].as_str() else {
                         return Ok(None);
                     };
-                    let mut stmt=tx.prepare("SELECT id FROM ledger_fills WHERE market=? AND symbol=? AND alias_of IS NULL AND json_extract(value,'$.plan_id')=? ORDER BY at,id")?;
+                    let mut stmt = tx.prepare(PLAN_FILL_IDS)?;
                     let rows =
                         stmt.query_map(params![market, symbol, id], |r| r.get::<_, String>(0))?;
                     record["fill_ids"] = Value::from(rows.collect::<Result<Vec<_>>>()?);
                     let args = [market.to_owned().into(), id.to_owned().into()];
-                    for (key,sql) in [("latest_bar","SELECT value FROM ledger_plan_bars WHERE market=? AND id=? ORDER BY end DESC LIMIT 1"),
-                        ("latest_daily","SELECT value FROM ledger_plan_daily WHERE market=? AND id=? ORDER BY day DESC LIMIT 1")] {
-                        let Some(mut items)=values(&tx,sql,&args)? else{return Ok(None);};
-                        record[key]=items.pop().unwrap_or(Value::Null);
+                    for (key, sql) in PLAN_LATEST {
+                        let Some(mut items) = values(&tx, sql, &args)? else {
+                            return Ok(None);
+                        };
+                        record[key] = items.pop().unwrap_or(Value::Null);
                     }
                     Ok(Some(record))
                 }

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 from nasmarket_scan_native import (
-    review_schema, scoped_require, review_backlinks, review_entry_db, review_merge_day,
+    review_schema, scoped_require, review_entry_db, review_merge_day,
     review_rule_db, review_rules_db as rules,
     review_dashboard as _native_dashboard, review_mentions as _native_mentions,
     review_annotate, review_dates, review_init_db as init_schema, review_embedded_dashboard,
@@ -100,10 +100,7 @@ def install(app: FastAPI, connect_db, database_path=None):
         with connect_db() as db:
             init_schema(db)
             ledger.schema(db)
-            result = ledger.native_record(review_path(db), market, id, kind+'_refs')
-            if result is not None:
-                return result
-            return review_backlinks(db, market, kind, id)
+            return ledger.read_record(db, review_path(db), market, id, kind+'_refs')
 
     def prepare_write(db):
         init_schema(db)

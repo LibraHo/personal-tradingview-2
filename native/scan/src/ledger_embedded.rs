@@ -22,6 +22,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     macro_rules! add {($($name:ident),*)=>{$(module.add_function(wrap_pyfunction!($name,module)?)?;)*}}
     add!(
         ledger_embedded_book,
+        ledger_read_record,
         ledger_receipt,
         ledger_remember,
         ledger_embedded_plan,
@@ -657,4 +658,135 @@ fn ledger_embedded_reconcile<'py>(
     }
     write_revision(host, db, &merged)?;
     Ok(ledger_fill_view(db, &merged, &stamp)?.into_any())
+}
+
+/// File-backed and embedded archives share one read contract. The embedded
+/// reader preserves connection-local adapters, JSON blobs and wide integers.
+#[pyfunction(signature=(host,db,path,market,ident,kind,error,*,before_day="9999-12-31",before_bar=None,limit=30))]
+fn ledger_read_record<'py>(
+    host: &Obj<'py>,
+    db: &Obj<'py>,
+    path: Option<std::path::PathBuf>,
+    market: &str,
+    ident: &str,
+    kind: &str,
+    error: &Obj<'py>,
+    before_day: &str,
+    before_bar: Option<Obj<'py>>,
+    limit: usize,
+) -> PyResult<Obj<'py>> {
+    let py = db.py();
+    let before_bar = match before_bar {
+        Some(value) => value,
+        None => (1_i64 << 62).into_pyobject(py)?.into_any(),
+    };
+    let loads = py.import("json")?.getattr("loads")?;
+    let fits = before_bar.le(i64::MAX)?;
+    if let Some(path) = path.filter(|_| fits) {
+        if let Some(json) = crate::review::ledger_detail(
+            py,
+            path,
+            market,
+            ident,
+            kind,
+            error,
+            before_day,
+            before_bar.extract()?,
+            limit,
+        )? {
+            let record = loads.call1((json,))?;
+            if record.is_none() {
+                let message = match kind {
+                    "plan_refs" | "fill_refs" => "未找到交易档案",
+                    "fill" => "成交不存在",
+                    _ => "计划不存在",
+                };
+                return Err(http_error(py, 404, Some(message)));
+            }
+            return Ok(record);
+        }
+    }
+    let id = ident.into_pyobject(py)?.into_any();
+    if let Some(target) = kind.strip_suffix("_refs") {
+        return Ok(crate::ledger_records::review_backlinks(db, market, target, &id)?.into_any());
+    }
+    db.call_method1("execute", ("BEGIN",))?;
+    if kind == "fill" {
+        let fill = ledger_fill_data(db, market, &id)?;
+        return Ok(ledger_fill_view(db, &fill, &host.getattr("stamp")?)?.into_any());
+    }
+    let record = ledger_plan_record(db, market, &id)?;
+    if kind == "plan" {
+        let links = PyList::empty(py);
+        let symbol = record.as_any().get_item("symbol")?;
+        for row in db
+            .call_method1("execute", (ledger::PLAN_FILL_IDS, (market, symbol, ident)))?
+            .try_iter()?
+        {
+            links.append(row?.get_item(0)?)?;
+        }
+        for (key, sql) in ledger::PLAN_LATEST {
+            let row = db
+                .call_method1("execute", (sql, (market, ident)))?
+                .call_method0("fetchone")?;
+            record.set_item(
+                key,
+                if row.is_none() {
+                    row
+                } else {
+                    loads.call1((row.get_item(0)?,))?
+                },
+            )?;
+        }
+        record.set_item("fill_ids", links)?;
+        return Ok(record.into_any());
+    }
+    let daily = match kind {
+        "bars" => false,
+        "daily" => true,
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "unknown ledger record",
+            ))
+        }
+    };
+    let (sql, cursor_key) = ledger::history_query(daily);
+    let before = if daily {
+        before_day.into_pyobject(py)?.into_any()
+    } else {
+        before_bar
+    };
+    let items = PyList::empty(py);
+    let mut cursor = py.None().into_bound(py);
+    for row in db
+        .call_method1(
+            "execute",
+            (sql, (market, ident, before, limit.saturating_add(1))),
+        )?
+        .try_iter()?
+    {
+        let row = row?;
+        if items.len() == limit {
+            cursor = items.as_any().get_item(-1)?.get_item(cursor_key)?;
+            break;
+        }
+        items.append(loads.call1((row.get_item(0)?,))?)?;
+    }
+    let result = PyDict::new(py);
+    result.set_item("items", items)?;
+    result.set_item("next_before", cursor)?;
+    if daily {
+        let status = db
+            .call_method1("execute", (ledger::PLAN_DAY_STATUS, (market, ident)))?
+            .call_method0("fetchone")?;
+        result.set_item(
+            "status",
+            if status.is_none() {
+                status
+            } else {
+                py.get_type::<PyDict>().call1((status,))?
+            },
+        )?;
+    }
+    Ok(result.into_any())
 }

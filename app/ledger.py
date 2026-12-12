@@ -22,7 +22,7 @@ from nasmarket_scan_native import (
     ledger_new_fill, ledger_embedded_manual, ledger_receipt, ledger_remember,
     ledger_schema, ledger_validate_symbol as validate_symbol, ledger_check_instrument,
     ledger_manual_fields, ledger_trade_fields, ledger_plan_fields as plan_fields, ledger_snapshot_rows,
-    ledger_book as _native_book, ledger_detail as _native_detail,
+    ledger_book as _native_book, ledger_read_record,
     ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan,
     ledger_manual_fill as _native_manual_fill, ledger_link_fill as _native_link_fill,
     ledger_group_review as _native_group_review, ledger_reconcile as _native_reconcile, ledger_archive as _native_archive,
@@ -48,17 +48,9 @@ def native_book(path, market, **query):
     return json.loads(result) if result is not None else None
 
 
-def native_record(path, market, ident, kind, **query):
-    if path is not None and query.get('before_bar', 0) <= 2**63-1:
-        from .native_cache import database_error
-        raw = _native_detail(path, market, ident, kind, database_error, **query)
-        if raw is not None:
-            result = json.loads(raw)
-            if result is None:
-                detail = '未找到交易档案' if kind.endswith('_refs') else '成交不存在' if kind == 'fill' else '计划不存在'
-                fail(detail, 404)
-            return result
-    return None
+def read_record(db, path, market, ident, kind, **query):
+    from .native_cache import database_error
+    return ledger_read_record(_host, db, path, market, ident, kind, database_error, **query)
 
 
 Market = Literal['CN', 'US']
@@ -503,54 +495,22 @@ def install(app, agent, connect_db, read_path=None):
     def edit_plan(market: Market, ident: str, body: UpdatePlan):
         return change_plan(market, ident, body)
 
-    def read_record(db, market, ident, kind, **params):
-        schema(db)
-        record = native_record(read_path(db) if read_path else None, market, ident, kind, **params)
-        if record is None:
-            db.execute('BEGIN')
-        return record
+    def detail(market, ident, kind, **params):
+        with connect_db() as db:
+            schema(db)
+            return read_record(db, read_path(db) if read_path else None, market, ident, kind, **params)
 
     @route('plans/{ident}', 'GET', '读取计划历次版本与关联成交')
     def get_plan(market: Market, ident: str):
-        with connect_db() as db:
-            record = read_record(db, market, ident, 'plan')
-            if record is not None:
-                return record
-            record = plan_record(db, market, ident)
-            links = db.execute('''SELECT id FROM ledger_fills WHERE market=? AND symbol=? AND alias_of IS NULL
-                AND json_extract(value,'$.plan_id')=? ORDER BY at,id''', (market, record['symbol'], ident))
-            latest = db.execute('SELECT value FROM ledger_plan_daily WHERE market=? AND id=? ORDER BY day DESC LIMIT 1',
-                                (market, ident)).fetchone()
-            candle = db.execute('SELECT value FROM ledger_plan_bars WHERE market=? AND id=? ORDER BY end DESC LIMIT 1',
-                                (market,ident)).fetchone()
-            return {**record,'latest_bar':json.loads(candle[0]) if candle else None, 'fill_ids': [row[0] for row in links], 'latest_daily': json.loads(latest[0]) if latest else None}
+        return detail(market, ident, 'plan')
 
     @route('plans/{ident}/bars', 'GET', '按所选周期读取已收盘的点位记录和失败状态')
     def get_bar_history(market: Market, ident: str, before: int | None = Query(None, gt=0), limit: int = Query(30,ge=1,le=365)):
-        with connect_db() as db:
-            record = read_record(db, market, ident, 'bars', before_bar=before or 2**62, limit=limit)
-            if record is not None:
-                return record
-            plan_record(db,market,ident)
-            rows = db.execute('SELECT value FROM ledger_plan_bars WHERE market=? AND id=? AND end<? ORDER BY end DESC LIMIT ?',
-                              (market,ident,before or 2**62,limit+1)).fetchall()
-            items = [json.loads(r[0]) for r in rows[:limit]]
-            return {'items':items,'next_before':items[-1]['close_time'] if len(rows)>limit else None}
+        return detail(market, ident, 'bars', before_bar=before or 2**62, limit=limit)
 
     @route('plans/{ident}/daily', 'GET', '查询收盘跟随点位及止损止盈触及历史')
     def get_daily(market: Market, ident: str, before: date | None = None, limit: int = Query(30, ge=1, le=365)):
-        with connect_db() as db:
-            record = read_record(db, market, ident, 'daily', before_day=str(before or date.max), limit=limit)
-            if record is not None:
-                return record
-            plan_record(db, market, ident)
-            rows = db.execute('''SELECT value FROM ledger_plan_daily WHERE market=? AND id=? AND day<?
-                ORDER BY day DESC LIMIT ?''', (market, ident, str(before or date.max), limit+1)).fetchall()
-            items = [json.loads(r[0]) for r in rows[:limit]]
-            status = db.execute('SELECT expected_day,checked_at,error FROM ledger_plan_daily_status WHERE market=? AND id=?',
-                                (market, ident)).fetchone()
-            return {'items':items, 'next_before':items[-1]['day'] if len(rows)>limit else None,
-                    'status':dict(status) if status else None}
+        return detail(market, ident, 'daily', before_day=str(before or date.max), limit=limit)
 
     @route('plans/{ident}', 'DELETE', '删除未被成交或复盘引用的交易计划')
     def remove_plan(market: Market, ident: str):
@@ -601,11 +561,7 @@ def install(app, agent, connect_db, read_path=None):
 
     @route('fills/{ident}', 'GET', '读取成交、事前计划版本及复盘')
     def get_fill(market: Market, ident: str):
-        with connect_db() as db:
-            record = read_record(db, market, ident, 'fill')
-            if record is not None:
-                return record
-            return fill_view(db, fill_data(db, market, ident))
+        return detail(market, ident, 'fill')
 
     @route('positions', 'POST', '同步完整或局部账户持仓截图')
     def positions(market: Market, body: Snapshot):
