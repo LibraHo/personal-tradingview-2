@@ -32,6 +32,7 @@ import{createPortal}from'react-dom';
 import{trendExtension,drawingTimeCoordinate}from'./TrendExtensions';
 import{drawingTimeAtX,moveTrendEndpoint,hitTestTrendEndpoint,type TimeSample}from'./trendGeometry';
 import type{PointerEvent as ReactPointerEvent}from'react';
+import {createChartFeed,mergeBars,sessionBars} from './chartFeed';
 import{backfillHistory,marketDateWindow}from'./historyTools';
 import{type SeriesMarker,CrosshairMode,TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
 import './analysis-tool.css';
@@ -92,7 +93,7 @@ const fillHistoryFor=(tile:Tile)=>tile.fillHistory?.symbol===tile.symbol?tile.fi
 const percent=(value:number|null)=>value===null?'—':`${value>0?'+':''}${value.toFixed(2)}%`;
 const priceText=(value:number|null,market:'US'|'CN')=>value===null?'—':`${market==='US'?'$':'¥'}${value.toFixed(2)}`;
 
-const mergeBars=(older:Bar[],newer:Bar[])=>[...new Map([...older,...newer].map(bar=>[bar.time,bar])).values()].sort((a,b)=>a.time-b.time);
+
 type TrendPoint={time:number;price:number};
 const defaultPinnedPeriods:Period[]=['5m','15m','60m','1d','1w'];
 const periods:Period[]=['1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'];
@@ -242,8 +243,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const lastPythonRun=useRef({key:'',time:0});
  const volumeSeries=useRef<{series:ISeriesApi<any>;colors?:Record<string,string>}[]>([]);
  const [historyCursor,setHistoryCursor]=useState<number|null>(null),[hasMore,setHasMore]=useState(true),[loadingOlder,setLoadingOlder]=useState(false),[historyError,setHistoryError]=useState('');
- const historicView=useRef(false);
- const historyInteraction=useRef(false),olderBusy=useRef(false),liveRef=useRef(false),pendingHistoryJump=useRef<{from:number;to:number}|null>(null);
+ const historyInteraction=useRef(false),olderBusy=useRef(false),pendingHistoryJump=useRef<{from:number;to:number}|null>(null);
  const activeIndicators=useMemo(()=>indicators.filter(ind=>tdxAvailable(ind.name,tile.symbol)&&appliesTo(ind,index,tile.period)),[indicators,index,tile.period,tile.symbol]);
  const needsRaw=activeIndicators.some(ind=>isChiefResonance(ind.name));
  const fillHistory=fillHistoryFor(tile);
@@ -276,19 +276,17 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const chartName=!isUS&&stockName&&/[\u3400-\u9fff]/.test(stockName)?stockName:tile.symbol.replace('US.','');
  const displayTime=isUS?{clock:etClock,day:etDay,full:etFull}:{clock:cnClock,day:cnDay,full:cnFull};
  const previousRefresh=useRef(version);
- const seriesRevision=useRef('');
+ const feedModel=useMemo(createChartFeed,[key,version]);
  const priceBasis=bars[0]?.adjustment;
  const [feed,setFeed]=useState({description:'',basis:'',notice:''});
  const [cacheSyncTime,setCacheSyncTime]=useState(0);
- useEffect(()=>{let stop=false,ws:WebSocket|null=null,timer:number|undefined,initialized=false,openedOnce=false,retryDelay=5000;
+ useEffect(()=>{let stop=false,ws:WebSocket|null=null,timer:number|undefined;
   if(loadedKey!==key)chartGroup.ready(index,false);pendingHistoryJump.current=null;
-  historyGeneration.current++;historicView.current=false;historyInteraction.current=false;olderBusy.current=false;setLoadingOlder(false);setHistoryCursor(null);setHasMore(true);setHistoryError('');
+  historyGeneration.current++;historyInteraction.current=false;olderBusy.current=false;setLoadingOlder(false);setHistoryCursor(null);setHasMore(true);setHistoryError('');
   const controller=new AbortController();
-  let liveSupported=!raw;
-  seriesRevision.current='';
-  setFeed({description:'',basis:'',notice:''});setLive(false);liveRef.current=false;
+  feedModel.reset(tile.symbol,tile.period,mode,raw,secureChart);
+  setFeed({description:'',basis:'',notice:''});setLive(false);
   if(fillHistory){
-   historicView.current=true;
    setHasMore(false);setBars([]);setStale(false);setError('');
    setFeed({description:'成交日历史行情',basis:'不复权',notice:fillHistory.day+' · 历史行情'});
    readFillDay(tile.symbol,fillHistory.day,tile.period,isLongPeriod(tile.period)?'regular':mode,controller.signal)
@@ -296,49 +294,73 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     .catch(error=>{if(!controller.signal.aborted){setError(String(error));setLoadedKey(key)}});
    return ()=>{controller.abort();historyGeneration.current++};
   }
-  const barsUrl=`/api/bars?symbol=${encodeURIComponent(tile.symbol)}&period=${tile.period}&mode=${isLongPeriod(tile.period)?'regular':mode}${basisQuery}`;
-  let requestId=0;
   let pushedDuringLoad:Map<number,Bar>|null=null;
+  const stopped=()=>stop||currentKey.current!==key;
   const load=async(force=false,preferCache=false)=>{
-   const id=++requestId;
+   const request=feedModel.begin(force);
    const pushes=new Map<number,Bar>();
    pushedDuringLoad=pushes;
-   const read=async(cacheFirst:boolean)=>{
-    const response=await fetch(barsUrl+(force?'&refresh=true':'')+(cacheFirst?'&prefer_cache=true':''),{signal:controller.signal});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.detail||'读取 K 线失败');
-    if(raw&&data.adjustment!=='none')throw Error('数据源未返回不复权 K 线');
-    if(stop||id!==requestId||historicView.current)return false;
-    const changed=!!seriesRevision.current&&seriesRevision.current!==data.series_revision;
-    const first=!initialized||changed;
-    if(changed){
-      pushes.clear();historyGeneration.current++;olderBusy.current=false;
+   const read=async(cache:boolean)=>{
+    const response=await fetch(cache?request.cached:request.url,{signal:controller.signal});
+    const {bars:rows,...meta}=await response.json();
+    if(stopped())return false;
+    if(!response.ok)throw Error(meta.detail||'读取 K 线失败');
+    const next=feedModel.snapshot(request.id,cache,meta);
+    if(!next)return false;
+    if('error' in next)throw Error(next.error);
+    if(next.changed){
+      pushes.clear();historyGeneration.current++;olderBusy.current=false;pendingHistoryJump.current=null;
       setLoadingOlder(false);setHasMore(true);setHistoryError('');
     }
-    seriesRevision.current=data.series_revision||'';
-    liveSupported=!raw && data.live_supported!==false;
-    setFeed({description:[data.provider,data.adjustment_label,data.history_notice,liveSupported&&data.live_provider!==data.provider?'实时 '+data.live_provider:'',liveSupported?'':(data.live_reason||'')+' · 定时刷新'].filter(Boolean).join(' · '),basis:data.adjustment_label||'',notice:data.history_notice||''});
-    initialized=true;
-    const incoming=pushes.size?mergeBars(data.bars,[...pushes.values()]):data.bars;
-    setBars(old=>first?incoming:mergeBars(old,incoming));
-    if(first)setHistoryCursor(data.bars[0]?.time||null);
-    setLoadedKey(key);setStale(data.stale);setError(data.error||'');
-    if(cacheFirst||data.last_success)setCacheSyncTime(data.last_success||0);
-    return data.revalidate===true;
+    if(!next.supported){clearTimeout(timer);ws?.close();setLive(false)}
+    setFeed(next.feed);
+    const incoming=pushes.size?mergeBars(rows,[...pushes.values()]):rows;
+    setBars(old=>next.first?incoming:mergeBars(old,incoming));
+    if(next.first)setHistoryCursor(rows[0]?.time||null);
+    setLoadedKey(key);setStale(next.stale);setError(next.warning);
+    if(next.sync!==null)setCacheSyncTime(next.sync);
+    return next.revalidate;
    };
    try{
     const revalidate=await read(preferCache);
-    if(preferCache&&!stop&&!ws)open();
-    if(revalidate&&!stop&&id===requestId)await read(false);
-   }catch(e){if(!stop&&id===requestId)setError(String(e))}
-   finally{if(pushedDuringLoad===pushes)pushedDuringLoad=null}
+    if(preferCache&&!stopped()&&!ws)open();
+    if(revalidate&&!stopped()&&pushedDuringLoad===pushes)await read(false);
+   }catch(e){
+    if(!stopped()&&pushedDuringLoad===pushes&&feedModel.finish(request.id))setError(String(e));
+   }finally{
+    if(pushedDuringLoad===pushes){pushedDuringLoad=null;if(!stopped())feedModel.finish(request.id)}
+   }
   };
-  const open=()=>{if(stop||!liveSupported)return;ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/${secureChart?'market/':''}stream?symbol=${encodeURIComponent(tile.symbol)}&period=${tile.period}&mode=${isLongPeriod(tile.period)?'regular':mode}`);ws.onopen=()=>{setLive(false);liveRef.current=false};ws.onmessage=e=>{if(stop||currentKey.current!==key)return;const msg=JSON.parse(e.data);if(msg.type==='status'&&msg.live_supported===false){liveSupported=false;setLive(false);return}if(msg.type==='status'&&msg.connected){setLive(true);liveRef.current=true;retryDelay=5000;if(openedOnce)load(true);openedOnce=true}if(msg.type==='heartbeat'){setLive(!!msg.connected);liveRef.current=!!msg.connected}if(msg.type==='bar'&&!historicView.current){if(msg.series_revision&&msg.series_revision!==seriesRevision.current){if(!pushedDuringLoad)void load(true);return}pushedDuringLoad?.set(msg.bar.time,msg.bar);setBars(old=>mergeBars(old,[msg.bar]))}if(msg.type==='error'){setError(msg.message);setLive(false);liveRef.current=false;if(msg.code==='permission_denied'){retryDelay=300000;setStale(true)}}};ws.onclose=()=>{if(stop)return;setLive(false);liveRef.current=false;if(liveSupported)timer=window.setTimeout(open,retryDelay)}};
-  const returnLive=(event:Event)=>{if((event as CustomEvent).detail!==index)return;historyGeneration.current++;historyInteraction.current=false;olderBusy.current=false;setLoadingOlder(false);initialized=false;historicView.current=false;pendingHistoryJump.current=null;fittedKey.current='';setHasMore(true);setHistoryError('');load(true)};window.addEventListener('market-return-live',returnLive);
+  const open=()=>{
+   if(stopped()||ws)return;
+   const path=feedModel.stream();if(!path)return;
+   clearTimeout(timer);
+   const socket=new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+path);
+   ws=socket;
+   socket.onopen=()=>{if(!stopped())setLive(false)};
+   socket.onmessage=e=>{
+    if(stopped()||socket!==ws)return;
+    const {bar,...meta}=JSON.parse(e.data);
+    const next=feedModel.message(meta);if(!next)return;
+    if(next.live!==undefined)setLive(next.live);
+    if(next.disconnect)socket.close();
+    if(next.error)setError(next.error);
+    if(next.stale)setStale(true);
+    if(next.reload)void load(true);
+    if(next.append){pushedDuringLoad?.set(bar.time,bar);setBars(old=>mergeBars(old,[bar]))}
+   };
+   socket.onclose=()=>{
+    if(stopped()||socket!==ws)return;
+    ws=null;setLive(false);
+    const delay=feedModel.close();
+    if(delay!==null)timer=window.setTimeout(open,delay);
+   };
+  };
+  const returnLive=(event:Event)=>{if((event as CustomEvent).detail!==index)return;historyGeneration.current++;historyInteraction.current=false;olderBusy.current=false;setLoadingOlder(false);feedModel.returnLive();pendingHistoryJump.current=null;fittedKey.current='';setHasMore(true);setHistoryError('');load(true)};window.addEventListener('market-return-live',returnLive);
   const force=previousRefresh.current!==version;
   previousRefresh.current=version;
   void load(force,true).then(()=>{if(!stop&&!ws)open()});
-  const poll=window.setInterval(()=>{if(document.visibilityState==='visible'&&(isLongPeriod(tile.period)||!liveRef.current))load(true)},300000);
+  const poll=window.setInterval(()=>{if(document.visibilityState==='visible'&&feedModel.poll())load(true)},300000);
   return()=>{window.removeEventListener('market-return-live',returnLive);historyGeneration.current++;stop=true;controller.abort();clearTimeout(timer);clearInterval(poll);ws?.close()}
  },[key,version]);
  const requestOlder=async(jumpToOlder=false,target?:{from:number;to:number})=>{
@@ -348,7 +370,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const requestKey=key,requestGeneration=historyGeneration.current;const stopped=()=>currentKey.current!==requestKey||historyGeneration.current!==requestGeneration;
   try{
    const result=await backfillHistory({before:historyCursor,target:target?.to,stopped,
-    fetchPage:async before=>{const r=await fetch(`/api/bars/older?symbol=${encodeURIComponent(tile.symbol)}&period=${tile.period}&mode=${isLongPeriod(tile.period)?'regular':mode}&before=${before}${basisQuery}`);const data=await r.json();if(!r.ok)throw Error(data.detail||'加载历史 K 线失败');if(data.series_revision!==seriesRevision.current)throw Error('行情来源或复权基准已更新，请返回实时图表重新加载');return data},
+    fetchPage:async before=>{
+      const r=await fetch(feedModel.older(before));const data=await r.json();
+      if(!r.ok)throw Error(data.detail||'加载历史 K 线失败');
+      const notice=feedModel.validate(data.series_revision);if(notice)throw Error(notice);
+      return data;
+    },
     onPage:data=>{if(data.bars.length){if(jumpToOlder&&target===undefined){pendingHistoryJump.current={from:data.bars[0].time,to:historyCursor};historyInteraction.current=false}setBars(old=>mergeBars(old,data.bars))}setHistoryCursor(data.next_before);setHasMore(Boolean(data.has_more));}
    });
    if(result.cancelled)return;
@@ -361,12 +388,13 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const target=marketDateWindow(dateTarget,isUS);if(!target||olderBusy.current||loadedKey!==key)return;
   const requestKey=key,generation=historyGeneration.current;const stopped=()=>currentKey.current!==requestKey||generation!==historyGeneration.current;
   historyInteraction.current=false;olderBusy.current=true;setLoadingOlder(true);setHistoryError('');setHistoryNotice('正在读取目标日期…');
-  try{const start=target.from-7*86400,end=Math.min(target.to+86400,Math.floor(Date.now()/1000));
-   const response=await fetch(`/api/bars/window?symbol=${encodeURIComponent(tile.symbol)}&period=${tile.period}&mode=${isLongPeriod(tile.period)?'regular':mode}&start=${start}&end=${end}${basisQuery}`);const data=await response.json();if(!response.ok)throw Error(data.detail||'目标日期加载失败');if(stopped())return;
-   if(data.series_revision!==seriesRevision.current){setHistoryNotice('行情来源或复权基准已更新，请返回实时图表重新加载');return}
-   if(!data.bars.length){setHistoryNotice('该日期附近没有行情：可能为休市、未上市或数据源不提供');return}
+  try{
+   const response=await fetch(feedModel.window(target));const data=await response.json();
+   if(!response.ok)throw Error(data.detail||'目标日期加载失败');if(stopped())return;
+   const notice=feedModel.validate(data.series_revision,true,!data.bars.length);
+   if(notice){setHistoryNotice(notice);return}
    // Keep a contiguous window: merging a distant date into today's bars hides the unrequested gap.
-   historicView.current=true;pendingHistoryJump.current=target;setHistoryCursor(data.bars[0].time);setHasMore(true);setBars(data.bars);setHistoryNotice('已载入目标日期；点击实时可回到最新行情');
+   pendingHistoryJump.current=target;setHistoryCursor(data.bars[0].time);setHasMore(true);setBars(data.bars);setHistoryNotice('已载入目标日期；点击实时可回到最新行情');
   }catch(e){if(!stopped())setHistoryError(String(e))}finally{if(!stopped()){olderBusy.current=false;setLoadingOlder(false)}}
  };
 
@@ -377,7 +405,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const timer=window.setTimeout(()=>onRange(chart.timeScale().getVisibleLogicalRange()),250);
   return()=>{clearTimeout(timer);chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange)};
  },[key,historyCursor,hasMore,loadingOlder,loadedKey,historyError]);
- const filtered=useMemo(()=>bars.filter(x=>mode==='all'||x.session!=='overnight').filter(x=>mode!=='regular'||x.session==='regular'),[bars,mode]);
+ const filtered=useMemo(()=>sessionBars(bars,mode),[bars,mode]);
  const resonanceName=activeIndicators.find(ind=>isChiefResonance(ind.name))?.name;
  const resonanceValues=useMemo(()=>resonanceName&&loadedKey===key&&!inputIssue(filtered,resonanceName,'{}')?compute(filtered,resonanceName,'{}'):null,[resonanceName,loadedKey,key,filtered]);
  const resonanceIndex=resonanceValues?.['共振'].lastIndexOf(1)??-1;
@@ -883,7 +911,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   <ChartMenu label="视图">
    <button disabled={!!fillHistory} aria-pressed={!fillHistory&&!tile.adjustment} onClick={()=>onBasis(undefined)}>价格口径 · 自动{needsRaw?'（主力共振使用不复权）':''}</button>
    <button disabled={!!fillHistory} aria-pressed={!!fillHistory||tile.adjustment==='none'} onClick={()=>onBasis('none')}>价格口径 · 固定不复权</button>
-   <button disabled={fillHistory?.contract} onClick={()=>{if(fillHistory){onFillHistory(undefined);return}historicView.current=false;setHistoryNotice('');setDateTarget('');window.dispatchEvent(new CustomEvent('market-return-live',{detail:index}))}}>返回实时</button>
+   <button disabled={fillHistory?.contract} onClick={()=>{if(fillHistory){onFillHistory(undefined);return}setHistoryNotice('');setDateTarget('');window.dispatchEvent(new CustomEvent('market-return-live',{detail:index}))}}>返回实时</button>
    <button disabled={loadedKey!==key||!filtered.length} onClick={resetView}>重置视图</button>
    <button aria-pressed={showExtremes} onClick={()=>{const value=!showExtremes;setShowExtremes(value);try{localStorage.setItem('chart-visible-extremes',value?'on':'off')}catch{}}}>区间高低</button>
   </ChartMenu>
