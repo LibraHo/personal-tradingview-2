@@ -116,6 +116,39 @@ pub fn quote_retry<'py>(app: &Obj<'py>, symbol: &Obj<'py>) -> PyResult<Bound<'py
     Ok(result)
 }
 
+pub(crate) fn unpack_pair<'py>(data: &Obj<'py>) -> PyResult<(Obj<'py>, Obj<'py>)> {
+    let py = data.py();
+    // Unpack like the provider's original two-value return contract.
+    use pyo3::exceptions::PyValueError;
+    let mut pair = match data.try_iter() {
+        Err(err)
+            if err.is_instance_of::<pyo3::exceptions::PyTypeError>(py)
+                && !data.get_type().hasattr("__iter__")?
+                && !data.get_type().hasattr("__getitem__")? =>
+        {
+            return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                "cannot unpack non-iterable {} object",
+                data.get_type().name()?
+            )));
+        }
+        result => result?,
+    };
+    let first = pair
+        .next()
+        .transpose()?
+        .ok_or_else(|| PyValueError::new_err("not enough values to unpack (expected 2, got 0)"))?;
+    let second = pair
+        .next()
+        .transpose()?
+        .ok_or_else(|| PyValueError::new_err("not enough values to unpack (expected 2, got 1)"))?;
+    if pair.next().transpose()?.is_some() {
+        return Err(PyValueError::new_err(
+            "too many values to unpack (expected 2)",
+        ));
+    }
+    Ok((first, second))
+}
+
 #[pyclass]
 pub struct QuoteNames {
     names: Py<PyDict>,
@@ -146,33 +179,7 @@ impl QuoteNames {
     fn collect(&self, group: &Obj<'_>, data: &Obj<'_>, cached: bool) -> PyResult<()> {
         let py = data.py();
         let (found, absent) = if cached {
-            // Unpack like the provider's original two-value return contract.
-            use pyo3::exceptions::PyValueError;
-            let mut pair = match data.try_iter() {
-                Err(err)
-                    if err.is_instance_of::<pyo3::exceptions::PyTypeError>(py)
-                        && !data.get_type().hasattr("__iter__")?
-                        && !data.get_type().hasattr("__getitem__")? =>
-                {
-                    return Err(pyo3::exceptions::PyTypeError::new_err(format!(
-                        "cannot unpack non-iterable {} object",
-                        data.get_type().name()?
-                    )));
-                }
-                result => result?,
-            };
-            let first = pair.next().transpose()?.ok_or_else(|| {
-                PyValueError::new_err("not enough values to unpack (expected 2, got 0)")
-            })?;
-            let second = pair.next().transpose()?.ok_or_else(|| {
-                PyValueError::new_err("not enough values to unpack (expected 2, got 1)")
-            })?;
-            if pair.next().transpose()?.is_some() {
-                return Err(PyValueError::new_err(
-                    "too many values to unpack (expected 2)",
-                ));
-            }
-            (first, second)
+            unpack_pair(data)?
         } else {
             let absent = PyList::empty(py);
             for code in group.try_iter()? {
@@ -196,4 +203,46 @@ impl QuoteNames {
         }
         Ok(result)
     }
+}
+
+#[pyfunction]
+pub fn names_request(
+    app: Obj<'_>,
+    symbols: &Obj<'_>,
+    prefer_cache: bool,
+) -> PyResult<crate::scan_io::ScanRequest> {
+    let codes = crate::quote_http::quote_codes(&app, symbols, true)?;
+    let request = QuoteNames::new(app.py(), prefer_cache);
+    let batches = app
+        .getattr("market_data")?
+        .call_method1("batches", (codes, "names"))?
+        .try_iter()?
+        .unbind();
+    let thread = app.getattr("asyncio")?.getattr("to_thread")?.unbind();
+    Ok(crate::scan_io::ScanRequest::new(move |io| async move {
+        loop {
+            let next = Python::with_gil(|py| -> PyResult<_> {
+                let Some(batch) = batches.bind(py).clone().next().transpose()? else {
+                    return Ok(None);
+                };
+                let group = batch.get_item(1)?;
+                let (cached, reader) = request.reader(&batch.get_item(0)?)?;
+                let pending = if reader.is_truthy()? {
+                    Some(thread.bind(py).call1((reader, &group))?.unbind())
+                } else {
+                    None
+                };
+                Ok(Some((group.unbind(), cached, pending)))
+            })?;
+            let Some((group, cached, pending)) = next else {
+                break;
+            };
+            let data = match pending {
+                Some(wait) => io.wait(wait).await?,
+                None => Python::with_gil(|py| PyDict::new(py).into_any().unbind()),
+            };
+            Python::with_gil(|py| request.collect(group.bind(py), data.bind(py), cached))?;
+        }
+        Python::with_gil(|py| Ok(request.result(py)?.into_any().unbind()))
+    }))
 }

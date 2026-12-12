@@ -117,6 +117,44 @@ impl OpeningSession {
             ((&self.symbol, "opening-range", &self.day), lock),
         )
     }
+    fn read(slf: Py<Self>) -> crate::scan_io::ScanRequest {
+        crate::scan_io::ScanRequest::new(move |io| async move {
+            let cached = Python::with_gil(|py| -> PyResult<_> {
+                Ok(slf
+                    .borrow_mut(py)
+                    .cached(py)?
+                    .map(|reply| reply.into_any().unbind()))
+            })?;
+            if let Some(reply) = cached {
+                return Ok(reply);
+            }
+            let pending = Python::with_gil(|py| {
+                let session = slf.borrow(py);
+                let app = session.app.bind(py);
+                let history = app.getattr("market_data")?.getattr("opening_five")?;
+                app.getattr("asyncio")?
+                    .call_method1("to_thread", (history, &session.symbol, &session.day))
+                    .map(Bound::unbind)
+            });
+            let rows = match pending {
+                Ok(wait) => io.wait(wait).await,
+                Err(e) => Err(e),
+            };
+            Python::with_gil(|py| {
+                let session = slf.borrow(py);
+                let result = rows.and_then(|data| session.select(py, data.bind(py)));
+                let reply = match result {
+                    Ok(result) => session.finish(py, &result)?,
+                    Err(e) if e.is_instance_of::<pyo3::exceptions::PyException>(py) => {
+                        session.failed(py, e.value(py).as_any())?
+                    }
+                    Err(e) => return Err(e),
+                };
+                Ok(reply.into_any().unbind())
+            })
+        })
+    }
+
     fn cached<'py>(&mut self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
         let app = self.app.bind(py);
         let saved = app.call_method1("public_setting", (&self.cache_key,))?;

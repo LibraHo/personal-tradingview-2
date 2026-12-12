@@ -24,6 +24,26 @@ class ChartLoadingTests(unittest.IsolatedAsyncioTestCase):
         self.key = ('US.CACHE', '5m', 'all')
         self.row = dict(time=int(time.time()), open=1, high=2, low=1, close=1, volume=1, turnover=1)
 
+    async def test_tail_records_only_observed_rows_and_shares_refresh(self):
+        key = self.key
+        with patch.object(market.market_data, 'history', side_effect=[0, 1]) as fetch, \
+                patch.object(market, 'save_sync_state') as save, \
+                patch.object(market, 'read_scan_bars', return_value=[self.row]) as read:
+            response = await market.scan_tail(*key, 3)
+            self.assertEqual(response['bars'], [self.row])
+            self.assertIn('series_revision', response)
+            save.assert_not_called()
+            self.assertFalse(market.last_fetch)
+            await market.scan_tail(*key, 3)
+            save.assert_called_once_with(key, 3)
+            # Simulate a chart refresh completing after the scanner joined the lock queue.
+            for scope in market.last_fetch:
+                market.last_fetch[scope] = float('inf')
+            await market.scan_tail(*key, 3)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(read.call_count, 3)
+            read.assert_called_with(key, 3, 10000)
+
     async def test_cached_chart_can_open_while_another_reader_refreshes(self):
         market.save_bars(self.key, [self.row])
         started, release = threading.Event(), threading.Event()

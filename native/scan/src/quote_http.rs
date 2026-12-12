@@ -282,3 +282,38 @@ pub fn quote_snapshot_result<'py>(
     out.set_item("adjustment", "none")?;
     Ok(out)
 }
+
+#[pyfunction]
+pub fn snapshot_request(app: Obj<'_>, symbols: &Obj<'_>) -> PyResult<crate::scan_io::ScanRequest> {
+    let codes = quote_codes(&app, symbols, false)?.unbind();
+    let app = app.unbind();
+    Ok(crate::scan_io::ScanRequest::new(move |io| async move {
+        let request = Python::with_gil(|py| {
+            let app = app.bind(py);
+            let snapshots = app.getattr("market_data")?.getattr("snapshots")?;
+            app.getattr("asyncio")?
+                .call_method1("to_thread", (snapshots, &codes))
+                .map(Bound::unbind)
+        });
+        let received = match request {
+            Ok(request) => io.wait(request).await,
+            Err(e) => Err(e),
+        };
+        Python::with_gil(|py| {
+            let result = received.and_then(|pair| {
+                let pair = pair.bind(py);
+                let (data, stale) = crate::quote_status::unpack_pair(pair)?;
+                quote_snapshot_result(app.bind(py), codes.bind(py), &data, &stale)
+            });
+            match result {
+                Ok(reply) => Ok(reply.into_any().unbind()),
+                Err(e) if e.is_instance_of::<PyException>(py) => Err(failure(
+                    py,
+                    503,
+                    &format!("报价快照不可用：{}", e.value(py).str()?),
+                )),
+                Err(e) => Err(e),
+            }
+        })
+    }))
+}

@@ -35,11 +35,13 @@ from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
 from nasmarket_scan_native import (
     history_scope, history_prices, history_metadata, history_freshness,
-    quote_status, quote_retry, QuoteNames, quote_feature, quote_search, quote_chip_summary, quote_codes, quote_snapshot_result,
+    quote_status, quote_retry, quote_feature, quote_search, quote_chip_summary, names_request, snapshot_request,
+    history_refresh, history_tail,
     OpeningSession, ChartStrategy, chart_indicator_bars, chart_indicator_result, chart_formula,
     formula_validation, formula_message as python_validation_error,
 )
 from .capital_flow import CapitalFlowService
+from .scan_io import drive
 
 ET = ZoneInfo('America/New_York')
 CN_TZ = ZoneInfo('Asia/Shanghai')
@@ -438,13 +440,7 @@ def search_symbols(q: str = '', market: str = 'CN', limit: int = 12):
 
 @app.get('/api/symbols/names')
 async def symbol_names(symbols: str, prefer_cache: bool = False):
-    codes = quote_codes(sys.modules[__name__], symbols, True)
-    request = QuoteNames(prefer_cache)
-    for feed, group in market_data.batches(codes, 'names'):
-        cached, reader = request.reader(feed)
-        result = await asyncio.to_thread(reader, group) if reader else {}
-        request.collect(group, result, cached)
-    return request.result()
+    return await drive(names_request(sys.modules[__name__], symbols, prefer_cache))
 
 
 @app.get('/api/chips/summary')
@@ -454,13 +450,7 @@ def chip_summary(market: str, offset: int = 0, limit: int = 20):
 
 @app.get('/api/quotes')
 async def quotes(symbols: str):
-    app_module = sys.modules[__name__]
-    codes = quote_codes(app_module, symbols, False)
-    try:
-        data, stale = await asyncio.to_thread(market_data.snapshots, codes)
-        return quote_snapshot_result(app_module, codes, data, stale)
-    except Exception as exc:
-        raise HTTPException(503, f'报价快照不可用：{exc}')
+    return await drive(snapshot_request(sys.modules[__name__], symbols))
 
 
 def cache_key(key):
@@ -476,31 +466,16 @@ async def refresh_history(key, days, force=False):
     started = time.monotonic()
     app = sys.modules[__name__]
     async with fetch_locks.setdefault(key, asyncio.Lock()):
-        known, success, latest = await asyncio.to_thread(sync_state, key)
-        fetch, failure = native_cache.history_admit(app, key, days, known, success, force, started)
-        if not fetch:
-            return failure
-        try:
-            span = refresh_span(key, days, known, latest, success) if known else days
-            await asyncio.to_thread(market_data.history, key, span)
-        except Exception as exc:
-            return native_cache.history_receipt(app, key, exc)
-        await asyncio.to_thread(save_sync_state, key, days)
-        return native_cache.history_receipt(app, key, None)
+        return await drive(history_refresh(app, key, days, started, force))
 
 
 @scoped
 async def scan_tail(symbol,period,mode,days):
     """Refresh only the scanner's missing tail and return the rows actually observed."""
-    key=validate(symbol,period,mode)
-    started=time.monotonic()
-    async with fetch_locks.setdefault(key,asyncio.Lock()):
-        if last_fetch.get(cache_key(key),0)<started:
-            count=await asyncio.to_thread(market_data.history,key,days)
-            if count:
-                await asyncio.to_thread(save_sync_state,key,days)
-                last_fetch[cache_key(key)]=time.monotonic()
-        return {'bars':await asyncio.to_thread(read_scan_bars,key,days,10000)}
+    key = validate(symbol, period, mode)
+    started = time.monotonic()
+    async with fetch_locks.setdefault(key, asyncio.Lock()):
+        return await drive(history_tail(sys.modules[__name__], key, days, started))
 
 
 async def actual_price_bars(*args, **kwargs):
@@ -579,14 +554,7 @@ async def opening_range(symbol: str, date: str | None = None):
     if (pending := session.forming()) is not None:
         return pending
     async with session.lock():
-        if (cached := session.cached()) is not None:
-            return cached
-        try:
-            rows = await asyncio.to_thread(market_data.opening_five, session.symbol, session.day)
-            result = session.select(rows)
-        except Exception as exc:
-            return session.failed(exc)
-        return session.finish(result)
+        return await drive(session.read())
 
 
 class PythonIndicatorRequest(BaseModel):
