@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from .market_data import (CAPABILITIES, MarketRoutes, DisabledFeed, RoutedStreams, QuotePermissionError, market_of)
 from .broker_provider import broker_config
 from .indicators import calculate, check_inputs
-from nasmarket_scan_native import indicator_worker, market_access, public_entry_html, chart_key, market_session_fields, ChartStream, stream_bars, stream_publish, stream_notify
+from nasmarket_scan_native import indicator_worker, market_access, public_entry_html, chart_key, market_session_fields, ChartStream, StreamMaintenance, stream_bars, stream_publish, stream_notify
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
 from . import drawing_api, native_cache, scan_calendar
@@ -285,38 +285,15 @@ def stream_connected(key):
 
 
 async def maintenance():
-    previous_prune = 0.0
+    driver = StreamMaintenance(sys.modules[__name__])
+    action = driver.advance()
     while True:
-        await asyncio.sleep(20)
         try:
-            for key,(queue,until) in list(strategy_leases.items()):
-                if until < time.monotonic():
-                    listeners.get(key,set()).discard(queue)
-                    strategy_leases.pop(key,None)
-            if time.monotonic() - previous_prune > 86400:
-                await asyncio.to_thread(prune_cache)
-                previous_prune = time.monotonic()
-            await asyncio.to_thread(streams.unsubscribe_unused)
-            for provider in market_data.configured_providers():
-                cleanup = getattr(provider, 'cleanup', None)
-                if cleanup:
-                    await asyncio.to_thread(cleanup)
-            for key in list(listeners):
-                try:
-                    if not listeners[key]:
-                        continue
-                    reconnect = not stream_connected(key)
-                    if reconnect and market_data.metadata(*key[:2])['live_supported']:
-                        await asyncio.to_thread(streams.subscribe, key)
-                    if reconnect or time.monotonic() - last_fetch.get(cache_key(key), 0) > max(REFRESH, 600):
-                        days = default_history_days(key[1], key[0])
-                        await refresh_history(key, days, force=True)
-                except QuotePermissionError:
-                    continue
-                except Exception as exc:
-                    streams.last_error = str(exc)
-        except Exception as exc:
-            streams.last_error = str(exc)
+            await action
+        except Exception as error:
+            action = driver.advance(error)
+        else:
+            action = driver.advance()
 
 
 @asynccontextmanager
@@ -728,7 +705,11 @@ def put_setting(key: str, setting: Setting):
 
 @app.websocket('/api/stream')
 async def stream(ws: WebSocket):
-    session = ChartStream(sys.modules[__name__], ws, os.getenv('TRUSTED_USER_HEADER', ''))
+    await run_chart_stream(ws, os.getenv('TRUSTED_USER_HEADER', ''))
+
+
+async def run_chart_stream(ws, trusted_header):
+    session = ChartStream(sys.modules[__name__], ws, trusted_header)
     try:
         action = session.advance(None)
         while action is not None:

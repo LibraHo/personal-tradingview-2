@@ -158,6 +158,7 @@ mod strategy_monitor;
 mod strategy_order;
 mod strategy_registry;
 mod strategy_store;
+mod stream_maintenance;
 mod symbol_search;
 mod symbol_snapshot;
 mod tdx;
@@ -663,6 +664,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_signals::scan_finish_monitor, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::chart_key, module)?)?;
     module.add_class::<chart_stream::ChartStream>()?;
+    module.add_class::<stream_maintenance::StreamMaintenance>()?;
     module.add_function(wrap_pyfunction!(chart_stream::stream_bars, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::stream_publish, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::stream_notify, module)?)?;

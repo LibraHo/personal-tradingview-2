@@ -100,6 +100,50 @@ async def login_reset_socket(path, prepare, finish_logout):
     return await asyncio.start_unix_server(reset, path=path)
 
 
+async def quote_stream_socket(path, main):
+    """Only the authenticated Rust listener owns the network WebSocket."""
+    class ProviderPipe:
+        def __init__(self, writer, fields):
+            self.writer = writer
+            self.query_params = dict(zip(('symbol', 'period', 'mode'), fields, strict=True))
+
+        async def accept(self):
+            self.writer.write(b'A\n')
+            await self.writer.drain()
+
+        async def send_json(self, message):
+            payload = json.dumps(message, ensure_ascii=False, separators=(',', ':'))
+            self.writer.write(b'M' + payload.encode('utf-8') + b'\n')
+            await self.writer.drain()
+
+        async def close(self, code):
+            self.writer.write(f'C{code}\n'.encode('ascii'))
+            await self.writer.drain()
+
+    async def receive(reader, writer):
+        tasks = []
+        try:
+            size = int.from_bytes(await reader.readexactly(4), 'big')
+            if size > 1_048_576:
+                return
+            pipe = ProviderPipe(writer, json.loads(await reader.readexactly(size)))
+            # Cancel a pending queue read immediately when the public client leaves.
+            tasks = [asyncio.create_task(main.run_chart_stream(pipe, '')),
+                     asyncio.create_task(reader.read(1))]
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            for task in tasks:
+                task.cancel()
+            writer.close()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    return await asyncio.start_unix_server(receive, path=path)
+
+
 async def worker_socket(path, dispatch):
     from fastapi import HTTPException
     from fastapi.encoders import jsonable_encoder
@@ -267,7 +311,10 @@ async def serve(role, host, port):
         ):
             await server.serve()
     elif socket:
-        async with await worker_socket(Path(socket).with_name('scanner.sock'), market_worker(main)):
+        async with (
+            await worker_socket(Path(socket).with_name('scanner.sock'), market_worker(main)),
+            await quote_stream_socket(Path(socket).with_name('quote-stream.sock'), main),
+        ):
             await server.serve()
     else:
         await server.serve()

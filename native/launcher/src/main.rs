@@ -10,6 +10,7 @@ mod broker_command;
 mod broker_read;
 mod cache_status;
 mod chart_http;
+mod chart_stream;
 mod drawing_routes;
 mod drawing_value;
 mod drawing_workspace;

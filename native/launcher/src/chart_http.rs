@@ -152,12 +152,16 @@ impl Chart {
         Some(res)
     }
 
-    fn access(&self, req: &Request<Body>) -> Option<Access> {
-        let trusted = self.trusted_header.is_empty()
+    fn trusted(&self, req: &Request<Body>) -> bool {
+        self.trusted_header.is_empty()
             || req
                 .headers()
                 .get(&self.trusted_header)
-                .is_some_and(|value| !value.as_bytes().is_empty());
+                .is_some_and(|value| !value.as_bytes().is_empty())
+    }
+
+    fn access(&self, req: &Request<Body>) -> Option<Access> {
+        let trusted = self.trusted(req);
         let header = |name| {
             req.headers()
                 .get(name)
@@ -242,6 +246,10 @@ impl Chart {
     ) -> Result<Response<Body>, Infallible> {
         let mut req = req.map(BodyExt::boxed_unsync);
         let path = req.uri().path();
+        if path == "/api/stream" && req.headers().contains_key(UPGRADE) {
+            let trusted = self.trusted(&req);
+            return Ok(crate::chart_stream::upgrade(&mut req, &self.socket, trusted).await);
+        }
         if path.starts_with("/assets/")
             && matches!(*req.method(), Method::GET | Method::HEAD)
             && !req.headers().contains_key(UPGRADE)
