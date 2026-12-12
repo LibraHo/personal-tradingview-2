@@ -2,14 +2,34 @@
 import time
 from functools import lru_cache
 
-from nasmarket_scan_native import OpenDTransport, opend_connect_quote, opend_query, opend_receive
+from nasmarket_scan_native import OpenDTransport, opend_connect_quote, opend_handshake_ready, opend_query, opend_receive
 
 
 @lru_cache(maxsize=2)
 def _receiver_class(factory):
     from moomoo.common import open_context_base
+    from . import opend_handshake as handshake
 
     class Context(factory):
+        def _send_init_connect_sync(self):
+            config = open_context_base.SysConfig
+            ret, msg, reply = self._query_sync(
+                handshake.pack_init, handshake.unpack_init,
+                client_ver=int(config.get_client_ver()), client_id=str(config.get_client_id()),
+                recv_notify=True, is_encrypt=self.is_encrypt(), push_proto_fmt=config.get_proto_fmt(),
+                ai_type=self._ai_type,
+            )
+            if ret == open_context_base.RET_OK:
+                self._handle_init_connect_rsp(reply)
+            return ret, msg
+
+        def _handle_init_connect_rsp(self, data):
+            with self._lock:
+                return opend_handshake_ready(self, open_context_base, data)
+
+        def keep_alive(self):
+            return self._query_async(handshake.pack_keep, handshake.unpack_keep, conn_id=self._opend_conn_id)
+
         def _get_sync_query_processor(self, pack_func, unpack_func):
             def query(**kwargs):
                 return opend_query(self, open_context_base, pack_func, unpack_func, kwargs, 'connected')

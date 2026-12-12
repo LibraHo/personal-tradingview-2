@@ -69,6 +69,7 @@ mod opend_chips;
 mod opend_commands;
 mod opend_fills;
 mod opend_funds;
+mod opend_handshake;
 mod opend_history;
 mod opend_options;
 mod opend_order_flow;
@@ -806,6 +807,16 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_packet::opend_pack_quote, module)?)?;
     module.add_function(wrap_pyfunction!(opend_receive::opend_receive, module)?)?;
     module.add_class::<opend_transport::OpenDTransport>()?;
+    module.add_function(wrap_pyfunction!(opend_handshake::opend_init_body, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_handshake::opend_keep_body, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_handshake::opend_handshake_reply,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_handshake::opend_handshake_ready,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         market_routes::scan_market_sources,
         module
