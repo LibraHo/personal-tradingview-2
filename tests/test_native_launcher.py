@@ -1,8 +1,9 @@
-"""Exercise the production launcher with stand-ins for the two ASGI workers."""
+"""Exercise the production launcher with real local and stand-in ASGI workers."""
 import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -71,3 +72,38 @@ sys.exit(int((root/(role+'.exit')).read_text()))
         self.assertEqual(self.run_fixture('chart',0),(0,[]))
         self.assertEqual(self.run_fixture('chart',7),(7,[]))
         self.assertEqual(self.run_fixture('chart',signal.SIGTERM),(0,['chart']))
+
+    def test_local_port_is_chart_only(self):
+        for mode, port in [('combined', '8089'), ('health-combined', '8089'),
+                           ('chart', '0'), ('chart', '65536'), ('chart', 'localhost')]:
+            with self.subTest(mode=mode, port=port):
+                result = subprocess.run([BINARY, mode, '--local-port', port], timeout=5)
+                self.assertEqual(result.returncode, 2)
+
+    def test_local_chart_and_probe(self):
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = str(sock.getsockname()[1])
+        with tempfile.TemporaryDirectory() as folder:
+            env = {**os.environ, 'DB_PATH':str(Path(folder)/'market.sqlite3'),
+                   'TRADING_DATA_DIR':folder, 'BROKER_PROVIDER':'disabled',
+                   'MARKET_DATA_PROVIDER':'disabled', 'MARKET_DATA_ROUTES':'{}',
+                   'OPENCLAW_BASE_URL':'', 'OPENCLAW_GATEWAY_TOKEN':''}
+            with subprocess.Popen([BINARY, 'chart', '--local-port', port], env=env) as child:
+                try:
+                    deadline = time.monotonic() + 30
+                    while True:
+                        self.assertIsNone(child.poll())
+                        try:
+                            with socket.create_connection(('127.0.0.1', int(port)), timeout=1):
+                                break
+                        except OSError:
+                            if time.monotonic() >= deadline:
+                                self.fail('local chart did not start')
+                            time.sleep(.1)
+                    subprocess.run([BINARY, 'health-chart', '--local-port', port], env=env,
+                                   check=True, timeout=5)
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
+                        self.assertEqual(child.wait(timeout=30), 0)

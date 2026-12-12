@@ -160,7 +160,7 @@ fn supervise(commands: Vec<Command>, timeout: Duration, chart_only: bool) -> io:
     result
 }
 
-fn launch(trading: bool) -> io::Result<u8> {
+fn launch(trading: bool, local_port: Option<u16>) -> io::Result<u8> {
     watch_signals()?;
     let directory = tempfile::Builder::new().prefix("nas-market-").tempdir()?;
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
@@ -182,6 +182,9 @@ fn launch(trading: bool) -> io::Result<u8> {
         listener
             .arg(mode)
             .env("NAS_MARKET_UPSTREAM_SOCKET", &socket);
+        if let Some(port) = local_port {
+            listener.arg("--local-port").arg(port.to_string());
+        }
         commands.extend([worker, listener]);
     }
     supervise(commands, Duration::from_secs(25), !trading)
@@ -190,18 +193,32 @@ fn launch(trading: bool) -> io::Result<u8> {
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let mode = args.next();
-    if args.next().is_some() {
-        return ExitCode::from(2);
-    }
-    let result = match mode.as_deref().and_then(|v| v.to_str()) {
-        Some("health-chart") => health::run(false),
-        Some("health-combined") => health::run(true),
-        Some("chart") => launch(false),
-        Some("combined") => launch(true),
-        Some("market-http") => watch_signals().and_then(|_| chart_http::run(false)),
-        Some("trade-https") => watch_signals().and_then(|_| chart_http::run(true)),
+    let mode = mode.as_deref().and_then(|v| v.to_str());
+    // The combined gateway forwards to a fixed market address. Only a
+    // standalone chart and its probe can opt into a local development port.
+    let local_port = match args.next() {
+        None => None,
+        Some(flag)
+            if flag == "--local-port"
+                && matches!(mode, Some("chart" | "market-http" | "health-chart")) =>
+        {
+            let port = args.next().and_then(|v| v.to_str()?.parse::<u16>().ok());
+            if matches!(port, None | Some(0)) || args.next().is_some() {
+                return ExitCode::from(2);
+            }
+            port
+        }
+        _ => return ExitCode::from(2),
+    };
+    let result = match mode {
+        Some("health-chart") => health::run(false, local_port.unwrap_or(8000)),
+        Some("health-combined") => health::run(true, 8000),
+        Some("chart") => launch(false, local_port),
+        Some("combined") => launch(true, None),
+        Some("market-http") => watch_signals().and_then(|_| chart_http::run(false, local_port)),
+        Some("trade-https") => watch_signals().and_then(|_| chart_http::run(true, None)),
         _ => {
-            eprintln!("usage: nas-market-run chart|combined|health-chart|health-combined");
+            eprintln!("usage: nas-market-run chart|health-chart [--local-port PORT] or nas-market-run combined|health-combined");
             return ExitCode::from(2);
         }
     };

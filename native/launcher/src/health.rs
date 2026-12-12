@@ -98,8 +98,7 @@ async fn status(
     }
 }
 
-async fn probe(secure: bool) -> io::Result<()> {
-    let port = if secure { 8443 } else { 8000 };
+async fn probe(secure: bool, port: u16) -> io::Result<()> {
     let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
     if !secure {
         return status(stream, "/api/status", port).await;
@@ -117,14 +116,14 @@ async fn probe(secure: bool) -> io::Result<()> {
     status(stream, "/health", port).await
 }
 
-pub fn run(combined: bool) -> io::Result<u8> {
+pub fn run(combined: bool, chart_port: u16) -> io::Result<u8> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            timeout(Duration::from_secs(3), probe(false)).await??;
+            timeout(Duration::from_secs(3), probe(false, chart_port)).await??;
             if combined {
-                timeout(Duration::from_secs(3), probe(true)).await??;
+                timeout(Duration::from_secs(3), probe(true, 8443)).await??;
             }
             Ok(0)
         })

@@ -601,7 +601,7 @@ async fn connection(
     }
 }
 
-async fn listen(trading: bool) -> io::Result<u8> {
+async fn listen(trading: bool, local_port: Option<u16>) -> io::Result<u8> {
     let socket = env::var_os("NAS_MARKET_UPSTREAM_SOCKET")
         .map(PathBuf::from)
         .ok_or_else(|| {
@@ -631,7 +631,11 @@ async fn listen(trading: bool) -> io::Result<u8> {
         )
     };
     let app = Arc::new(app);
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    let address = match local_port {
+        Some(local) => ("127.0.0.1", local),
+        None => ("0.0.0.0", port),
+    };
+    let listener = TcpListener::bind(address).await?;
     let (stop, _) = watch::channel(false);
     let mut connections = JoinSet::new();
     let mut timer = tokio::time::interval(super::POLL);
@@ -665,12 +669,12 @@ async fn listen(trading: bool) -> io::Result<u8> {
     Ok(0)
 }
 
-pub fn run(trading: bool) -> io::Result<u8> {
+pub fn run(trading: bool, local_port: Option<u16>) -> io::Result<u8> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?
-        .block_on(listen(trading))
+        .block_on(listen(trading, local_port))
 }
 
 #[cfg(test)]
