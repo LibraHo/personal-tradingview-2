@@ -45,6 +45,7 @@ mod limit_ladder;
 mod limit_pool;
 mod login_socket;
 mod macd_events;
+mod macd_lines;
 mod market_breadth;
 mod market_data;
 mod market_flow;
@@ -1181,6 +1182,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(macd, module)?)?;
+    macd_lines::register(module)?;
     module.add_function(wrap_pyfunction!(macd_events::macd_wave_events, module)?)?;
     module.add_function(wrap_pyfunction!(rsi, module)?)?;
     module.add_function(wrap_pyfunction!(bollinger, module)?)?;
