@@ -1,6 +1,6 @@
 import {recoverWorkspace,mergeDrawingMarkets,transition,radarScope,panelView,type Page} from './workspaceNavigation';
 import {readTemplates,templateUpdate,putTemplates,type Templates} from './workspaceTemplates';
-import {drawingEdits,copyDrawingRow,pasteDrawingRow,type DrawingClipboard,type DrawingSnapshot} from './drawingEdits';
+import {drawingEdits,drawingAction,canFinishPattern,copyDrawingRow,pasteDrawingRow,type DrawingClipboard,type DrawingSnapshot} from './drawingEdits';
 import {chartFocus,gridLayout,patchChart,symbolMarket,chartTarget,tradingEntry,type Tile} from './workspaceTiles';
 import {catalog,periodLabel,isLongPeriod,pinnedPeriods,toggleChartSlot,togglePeriodScope,routeIndicators,
  languageExample,newPythonInput,prepareCustom,type Period} from './indicatorControls';
@@ -20,7 +20,7 @@ import {useCapitalIndicators} from './useCapitalIndicators';
 import {capitalDefaults,isCapitalIndicator} from './capitalFlow';
 import {nineTurnLabels} from './nineTurn';
 import {chartSignalMarkers} from './chartSignalMarkers';
-import {patternNames,isPattern,multi,anchorHint,patternSegments,type Pattern} from './patternTools';
+import {patternNames,isPattern,anchorHint,patternSegments,type Pattern} from './patternTools';
 import {macdDivergences,macdNearCross,macdStructure} from './macdStructure';
 import './indicator-library.css';
 import {drawTdx,resonanceColors} from './tdxChart';
@@ -85,7 +85,7 @@ import ChartMenu from './ChartMenu';
 import './chart-toolbar.css';
 import {measureLine} from './MeasureLine';
 import {useChartTimeGrid} from './useChartTimeGrid';
-import {measureNames,measurePoints,type MeasureDrawing,type MeasureAxis,fibPrices,drawingStyle,normalizeDrawingRecords,drawingsForPeriod,updateDrawingRecords,newDrawingId,hitTestDrawing,type FibDrawing,type HorizontalDrawing,type TrendDrawing,type DrawingSelection} from './drawingTools';
+import {measureNames,type MeasureDrawing,type MeasureAxis,fibPrices,drawingStyle,normalizeDrawingRecords,drawingsForPeriod,updateDrawingRecords,newDrawingId,hitTestDrawing,type FibDrawing,type HorizontalDrawing,type TrendDrawing,type DrawingSelection} from './drawingTools';
 import {useBackgroundReport,type OpenReport} from './useBackgroundReport';
 import type {AnalysisChart} from './MarketAnalysis';
 import type {AnalysisDrawingBatch} from './AnalysisDrawings';
@@ -697,26 +697,28 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  useEffect(()=>{setHoverTime(null);setDrawingIssue('');setDraw('off');setAnchors([]);setTrendStart(null);setDrawingUndo(null);setSelectedDrawing(null);setHoveredDrawing(null);setDateTarget(fillHistory?.day||'');setHistoryNotice('')},[key]);
  useEffect(()=>{const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){cancelDrag.current();setDraw('off');setAnchors([]);setTrendStart(null);setSelectedDrawing(null);setHoveredDrawing(null)}};window.addEventListener('keydown',escape);return()=>window.removeEventListener('keydown',escape)},[]);
  const findDrawing=(p:any)=>{const candle=candleRef.current,chart=chartRef.current;return !candle||!chart||!p.point||drawingsHidden||(p.paneIndex!==undefined&&p.paneIndex!==0)?null:hitTestDrawing(geometry,p.point,drawings,trends,fibos,v=>candle.priceToCoordinate(v),timeToDrawingX,measures)};
- const measurePointAt=(point:{x:number;y:number})=>{
+ const actionAt=(point:{x:number;y:number},eventTime?:unknown,preview=false)=>{
   const chart=chartRef.current,candle=candleRef.current;
-  if(!chart||!candle||!barTimes.length||loadedKey!==key)return null;
+  if(!chart||!candle||draw==='off')return null;
   const scale=chart.timeScale(),price=candle.coordinateToPrice(point.y);
-  let time=timeAtX(geometry,scale,point.x);
-  if(typeof time!=='number'&&isPattern(draw)){
-   const logical=indexAtX(geometry,scale,point.x);
-   if(logical!==null){
-    const i=Math.round(logical),last=gridTimes.length-1;
-    time=toTime(i<0?gridTimes[0]+i*drawingStep:gridTimes[last]+(i-last)*drawingStep);
-   }
+  if(isPattern(draw)||measureAxis){
+   if(!barTimes.length||loadedKey!==key)return null;
+   const time=timeAtX(geometry,scale,point.x);
+   const grid=typeof time!=='number'&&isPattern(draw)?{
+    logical:indexAtX(geometry,scale,point.x),first:gridTimes[0],last:gridTimes[gridTimes.length-1],
+    lastIndex:gridTimes.length-1,step:drawingStep
+   }:undefined;
+   return drawingAction(draw,price,typeof time==='number'?time:null,trendStart,anchors,grid,preview);
   }
-  if(typeof time!=='number'||price===null||price<=0)return null;
-  const rounded=Number(price.toFixed(price>=1?2:4));
-  return time>0&&time<=4102444800&&rounded>0?{time,price:rounded}:null;
+  if(draw==='horizontal')return drawingAction(draw,price,null,null);
+  if(typeof eventTime==='number')return drawingAction(draw,price,eventTime,trendStart);
+  const samples=gridTimes.flatMap(time=>{const x=scale.timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});
+  return drawingAction(draw,price,drawingTimeAtX(geometry,point.x,samples,drawingStep,scale.options().barSpacing),trendStart);
  };
  drawingHover.current=(p:any)=>{
   if(measurePreview.current&&measureAxis&&trendStart&&p.point&&(p.paneIndex??0)===0){
-   const end=measurePointAt(p.point);
-   if(end)measurePreview.current.update(measurePoints(measureAxis,trendStart,end));
+   const action=actionAt(p.point,undefined,true);
+   if(action?.action==='measure')measurePreview.current.update(action.points);
   }
   const next=draw==='off'?findDrawing(p):null;setHoveredDrawing(old=>old?.id===next?.id&&old?.kind===next?.kind?old:next)};
  function finishPattern(tool:Pattern,points:TrendPoint[]){
@@ -740,24 +742,23 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const candle=candleRef.current,chart=chartRef.current;if(performance.now()<suppressDrawingClick.current||dragState.current||!candle||!chart||!p.point||(p.paneIndex!==undefined&&p.paneIndex!==0))return;
   if(draw==='off'){setSelectedDrawing(findDrawing(p));return}
   if(p.point.x<0||p.point.x>chart.paneSize().width||p.point.y<0||p.point.y>chart.panes()[0].getHeight())return;
-  if(isPattern(draw)){
-   const point=measurePointAt(p.point);if(!point)return;
-   if(anchors.length&&point.time<=anchors[anchors.length-1].time){setDrawingIssue('请从左到右选择不同 K 线上的锚点');return}
-   const next=[...anchors,point];setDrawingIssue('');
-   if(!multi(draw)&&next.length===5)finishPattern(draw,next);else setAnchors(next);
+  const action=actionAt(p.point,p.time);
+  if(!action)return;
+  if(action.action==='issue'){setDrawingIssue(action.message);return}
+  if(action.action==='anchor'){
+   const next=[...anchors,action.point];setDrawingIssue('');
+   if(action.finish&&isPattern(draw))finishPattern(draw,next);else setAnchors(next);
    return;
   }
-  if(measureAxis){
-   const end=measurePointAt(p.point);if(!end)return;
-   if(!trendStart){setTrendStart(end);return}
-   const points=measurePoints(measureAxis,trendStart,end);
-   if(points[0].time===points[1].time&&points[0].price===points[1].price)return;
-   const id=newDrawingId();saveMeasures([...measures,{id,axis:measureAxis,points,...drawingStyle({},'measure')}]);setSelectedDrawing({kind:'measure',id});
-   setTrendStart(null);setDraw('off');return;
+  if(action.action==='start'){setTrendStart(action.point);return}
+  const id=newDrawingId();
+  switch(action.action){
+   case 'measure':saveMeasures([...measures,{id,axis:action.axis,points:action.points,...drawingStyle({},'measure')}]);break;
+   case 'horizontal':saveHorizontal([...drawings,{id,price:action.price,...drawingStyle({},'horizontal')}]);break;
+   case 'fib':saveFibos([...fibos,{id,points:action.points,...drawingStyle({},'fib')}]);break;
+   case 'trend':saveTrends([...trends,{id,points:action.points,extend:'none',...drawingStyle({},'trend')}]);break;
   }
-  const price=candle.coordinateToPrice(p.point.y);if(price===null||Number(price)<=0)return;const drawPrice=Number(Number(price).toFixed(Number(price)>=1?2:4));
-  if(draw==='horizontal'){const id=newDrawingId();saveHorizontal([...drawings,{id,price:drawPrice,...drawingStyle({},'horizontal')}]);setSelectedDrawing({kind:'horizontal',id});setDraw('off')}
-  else{const samples=gridTimes.flatMap(time=>{const x=chart.timeScale().timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});const time=typeof p.time==='number'?p.time:drawingTimeAtX(geometry,p.point.x,samples,drawingStep,chart.timeScale().options().barSpacing);if(time===null)return;const point={time,price:drawPrice};if(!trendStart)setTrendStart(point);else if(point.time!==trendStart.time){if(draw==='fib'){const id=newDrawingId();saveFibos([...fibos,{id,points:[trendStart,point],...drawingStyle({},'fib')}]);setSelectedDrawing({kind:'fib',id})}else{const id=newDrawingId();saveTrends([...trends,{id,points:[trendStart,point],extend:'none' as const,...drawingStyle({},'trend')}]);setSelectedDrawing({kind:'trend',id})}setTrendStart(null);setDraw('off')}}
+  setSelectedDrawing({kind:action.action,id});setTrendStart(null);setDraw('off');
  };
  useEffect(()=>{const chart=chartRef.current;if(!chart)return;const handler=(p:any)=>drawingClick.current(p);chart.subscribeClick(handler);return()=>chart.unsubscribeClick(handler)},[index]);
  useEffect(()=>{const candle=candleRef.current,chart=chartRef.current;if(!candle||priceBasis==='hfq')return;const lines=depthLines.map(l=>candle.createPriceLine({price:l.price,color:l.side==='buy'?'#42d4a3':'#ff718b',lineWidth:2,lineStyle:l.cached?2:0,axisLabelVisible:true,title:`${l.cached?'缓存':'当前'}挂${l.side==='buy'?'买':'卖'} ${new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(l.qty)}股`}));return()=>{if(chartRef.current===chart)for(const line of lines)candle.removePriceLine(line)}},[depthLines,key,priceBasis]);
@@ -799,6 +800,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const change=snapshot?.change_percent??null;
  const {hoverIndex,projected,quoteIndex,quoteChange}=feedModel.readout(filtered,hoverTime,loadedKey===key);
  const quoteBar=filtered[quoteIndex];
+ const canFinish=useMemo(()=>isPattern(draw)&&canFinishPattern(draw,anchors.length),[draw,anchors.length]);
  const hint=isPattern(draw)?'第 '+(anchors.length+1)+' 点 · '+anchorHint(draw,anchors.length):draw==='off'?'':draw==='horizontal'?'点击价格':!trendStart?'点击起点':'点击终点';
  const candleReadout=<div className="candle-readout" role="group" aria-label={projected?'预测时间格':hoverIndex>=0?'所指 K 线行情':'最新 K 线行情'}>
 
@@ -809,7 +811,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   <span>低 <b>{quoteBar?.low.toFixed(2)??'—'}</b></span>
   <span>收 <b>{quoteBar?.close.toFixed(2)??'—'}</b></span>
   <span title="相对上一根 K 线收盘价的涨跌幅">单根涨跌 <b style={{color:quoteChange?quoteChange>0?appearance.upColor:appearance.downColor:undefined}}>{quoteChange===null?'—':`${quoteChange>0?'+':''}${quoteChange.toFixed(2)}%`}</b></span>
-  {hint&&<span role="status" className="draw-instruction">{hint} · Esc 取消</span>}{isPattern(draw)&&multi(draw)&&anchors.length>=5&&anchors.length%2===1&&<button onClick={()=>finishPattern(draw,anchors)}>完成形态</button>}
+  {hint&&<span role="status" className="draw-instruction">{hint} · Esc 取消</span>}{isPattern(draw)&&canFinish&&<button onClick={()=>finishPattern(draw,anchors)}>完成形态</button>}
  </div>;
  const resetView=()=>{const chart=chartRef.current;if(!chart||loadedKey!==key)return;historyInteraction.current=false;chartGroup.defer(index);resetChartViewport(chart,filtered.length,geometry)};
  const locateResonance=()=>{

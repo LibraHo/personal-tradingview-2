@@ -12,6 +12,16 @@ pub fn formula(d: &Value) -> Value {
     let above = matches!(string(&d["signal"]), "above" | "bullish");
     let params = &d["params"];
     let recipe = |kind: u8, periods: Value| json!({"kind":kind,"periods":periods,"above":above});
+    if source == "TREND" {
+        return if d["anchors"] == true {
+            json!({"kind":"trend","above":d["signal"]=="above"})
+        } else {
+            json!({"kind":"anchors"})
+        };
+    }
+    if source == "SIXPULSE" {
+        return json!({"kind":"pulse","red":d["signal"]=="reds","levels":d["tick"].as_f64().is_some_and(|tick|tick>0.)});
+    }
     if source == "PRICE" {
         return recipe(0, json!([]));
     }
@@ -102,6 +112,23 @@ pub fn formula(d: &Value) -> Value {
     }
 }
 
+// Interpret the indicator kernel's status separately from its raw f64 output.
+// A missing trigger price can still have a valid value and signal.
+pub fn estimate_status(d: &Value) -> Value {
+    let (ready, price, note) = match d["state"].as_str() {
+        Some("anchors") => (false, false, "请选择趋势线"),
+        Some("trend") => match d["status"].as_u64() {
+            Some(0) => (false, false, "需要覆盖两个锚点及之后的 K 线"),
+            Some(1) => (false, false, "趋势线超出有效价格范围"),
+            _ => (true, true, "按相邻两根 K 线各自的线位判断穿越"),
+        },
+        Some("formula") if d["hasPrice"] == true => (true, true, "当前 K 线触发试算"),
+        Some("formula") => (true, false, "当前参数下无独立触发价"),
+        _ => (false, false, "历史数据不足"),
+    };
+    json!({"ready":ready,"price":price,"note":note})
+}
+
 pub fn pulse(d: &Value) -> Value {
     let votes = items(&d["votes"]);
     if votes.len() != 6 || votes.iter().any(Value::is_null) {
@@ -116,9 +143,14 @@ pub fn pulse(d: &Value) -> Value {
     json!({"price":price,"value":value,"met":value as f64>=d["threshold"].as_f64().unwrap_or(f64::INFINITY),"bar_time":d["time"],"note":"当前 K 线转色试算"})
 }
 
+const LOW_COUNT: usize = 20;
+const ATR_PERIOD: u64 = 14;
+
 // Each set of lines shares one chart calculation and one condition id.
-pub fn references() -> Value {
-    json!([
+pub fn references(d: &Value) -> Value {
+    let atr = (d["count"].as_u64().unwrap_or(0) >= ATR_PERIOD)
+        .then(|| json!({"period":ATR_PERIOD}).to_string());
+    json!({"lowCount":LOW_COUNT,"atr":atr,"specs":[
         {"source":"SIXPULSE","exit":false,"threshold":6,"label":"六脉六红 · 试算价"},
         {"source":"SIXPULSE","exit":true,"threshold":3,"label":"六脉三绿 · 试算价"},
         {"source":"SIXPULSE","exit":true,"threshold":6,"label":"六脉六绿 · 试算价"},
@@ -127,7 +159,7 @@ pub fn references() -> Value {
         {"source":"EMA","lines":[["main","EMA 均线"]],"period":true},
         {"source":"BBI","lines":[["main","BBI"]]},
         {"source":"VWAP","lines":[["main","VWAP"]]}
-    ])
+    ]})
 }
 pub fn reference_prices(d: &Value) -> Value {
     let mut rows = Vec::new();
@@ -148,7 +180,7 @@ pub fn reference_prices(d: &Value) -> Value {
         add(&label, price, Some(index));
     }
     let lows = items(&d["lows"]);
-    if lows.len() == 20 && lows.iter().all(Value::is_number) {
+    if lows.len() == LOW_COUNT && lows.iter().all(Value::is_number) {
         add(
             "前 20 根低点",
             lows.iter()
@@ -157,7 +189,12 @@ pub fn reference_prices(d: &Value) -> Value {
             None,
         );
     }
-    if let (Some(entry), Some(atr)) = (d["entry"].as_f64(), d["atr"].as_f64()) {
+    let entry = if d["hasEntry"] == true {
+        &d["entry"]
+    } else {
+        &d["close"]
+    };
+    if let (Some(entry), Some(atr)) = (entry.as_f64(), d["atr"].as_f64()) {
         add("入场参考 − 2×ATR14", entry - 2. * atr, None);
     }
     Value::Array(rows)

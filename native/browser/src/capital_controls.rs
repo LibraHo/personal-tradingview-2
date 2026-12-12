@@ -89,11 +89,113 @@ fn groups(period: &str, dates: &Value) -> Value {
     json!(rows)
 }
 
+// A failed read may keep the previous sample only for the same request.
+// A stale response is itself a valid sample and carries its own warning.
+fn reply(d: &Value) -> Value {
+    if d["ok"] == true && d["points"] == true {
+        let warning = if d["stale"] == true {
+            d["error"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("资金流更新暂停，保留上次结果")
+        } else {
+            ""
+        };
+        return json!({"source":"sample","error":warning});
+    }
+    let message = d["failure"]
+        .as_str()
+        .or_else(|| d["detail"].as_str())
+        .unwrap_or("资金指标读取失败");
+    json!({"source":if d["same"]==true{"prior"}else{"none"},"error":message})
+}
+
+fn readout(d: &Value, flow: bool, us: bool, period: &str) -> Value {
+    let daily = daily_period(us, period);
+    let usd = d["currency"] == "USD";
+    let title = if flow {
+        let label = if d["cycle"] == "day" {
+            match period {
+                "1w" => "周净流入",
+                "1mo" => "月净流入",
+                _ => "日净流入",
+            }
+        } else if d["display"] == "delta" {
+            "单根净流入"
+        } else {
+            "当日累计"
+        };
+        format!("资金流 · {label} · 官方")
+    } else {
+        let side = match string(&d["direction"]) {
+            "buy" => "主动买入",
+            "sell" => "主动卖出",
+            _ => "全部方向",
+        };
+        format!("分类 VWAP · {side}")
+    };
+    let days = d["days"].as_u64().unwrap_or(0);
+    let issue = string(&d["issue"]);
+    let error = string(&d["error"]);
+    let (role, message) = if !issue.is_empty() {
+        (Some("alert"), issue.to_owned())
+    } else if d["received"] != true {
+        (Some("status"), "正在读取…".to_owned())
+    } else if !error.is_empty() {
+        (Some("alert"), error.to_owned())
+    } else if d["points"].as_u64().unwrap_or(0) == 0 && !(daily && days > 0) {
+        (Some("status"), "暂无符合口径的成交数据".to_owned())
+    } else if d["hover"] == -1 {
+        (None, "所指位置暂无指标数据".to_owned())
+    } else if let Some(date) = d["date"].as_str() {
+        let unit = if !flow {
+            "不复权成交价"
+        } else if usd {
+            "万美元"
+        } else {
+            "万元人民币"
+        };
+        (None, format!("{date} · {unit}"))
+    } else {
+        (
+            None,
+            format!(
+                "已取得 {} 数据，当前图表无对应数据点",
+                string(&d["tradeDate"])
+            ),
+        )
+    };
+    let coverage = if flow || d["sample"] != true {
+        Value::Null
+    } else if daily {
+        json!({"text":format!("局部样本 · 已采集 {days} 个交易日 · 缺失日期留空，非完整周期均价")})
+    } else {
+        let mut suffix = format!(" · {} 笔", d["count"].as_u64().unwrap_or(0));
+        if let Some(excluded) = d["excluded"].as_u64().filter(|n| *n > 0) {
+            suffix.push_str(&format!(" · 已过滤 {excluded} 笔"));
+        }
+        if d["gap"] == true {
+            suffix.push_str(" · 发现缺口，已重新累计")
+        }
+        suffix.push_str(if usd {
+            " · 美东时间"
+        } else {
+            " · 北京时间"
+        });
+        json!({"zone":if us{"America/New_York"}else{"Asia/Shanghai"},"prefix":"局部累计 · ","suffix":suffix})
+    };
+    json!({"title":title,"label":if flow{"资金流数据状态"}else{"分类 VWAP 数据状态"},
+        "divisor":if flow{10000}else{1},"digits":if flow{2}else{4},"coverage":coverage,
+        "message":message,"role":role})
+}
+
 pub(super) fn view(d: &Value) -> Value {
     let flow = d["name"] == "CAPITAL_FLOW";
     let us = string(&d["symbol"]).starts_with("US.");
     let period = string(&d["period"]);
     match string(&d["op"]) {
+        "reply" => reply(d),
+        "readout" => readout(d, flow, us, period),
         "groups" => groups(period, &d["dates"]),
         "catalog" => json!({"CAPITAL_FLOW":FLOW,"CLASSIFIED_VWAP":VWAP}),
         "defaults" => defaults(flow, us),

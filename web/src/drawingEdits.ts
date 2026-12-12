@@ -80,3 +80,30 @@ export function pasteDrawingRow(current:DrawingSnapshot,clip:DrawingClipboard,sy
  const rows=[...current[copy.kind],item] as Layers[DrawingKind];
  return {rows,selection:{kind:copy.kind,id},clipboard:{...clip,count:plan.count}};
 }
+
+type Point=import('./drawingTools').DrawingPoint;
+type Tool='horizontal'|'trend'|'fib'|'measureTime'|'measurePrice'|import('./patternTools').Pattern;
+type Grid={logical:number|null;first:number;last:number;lastIndex:number;step:number};
+type Click=
+ | {action:'issue';message:string}
+ | {action:'anchor';point:Point;finish:boolean}
+ | {action:'start';point:Point}
+ | {action:'horizontal';price:number}
+ | {action:'measure';axis:MeasureDrawing['axis'];end:Point}
+ | {action:'trend'|'fib';end:Point};
+
+export function drawingAction(tool:Tool,price:number|null,time:number|null,start:Point|null,
+ anchors:Point[]=[],grid?:Grid,preview=false){
+ const rounded=price===null?null:Number(price.toFixed(price>=1?2:4));
+ const action=edit<Click|null>('click',{tool,price,rounded,time,start,preview,grid,count:anchors.length,lastTime:anchors.at(-1)?.time});
+ if(action&&'end' in action){
+  if(!start)return null;
+  const points:[Point,Point]=[start,action.end];
+  return {...action,points};
+ }
+ return action;
+}
+
+export function canFinishPattern(tool:import('./patternTools').Pattern,count:number){
+ return edit<boolean>('can_finish',{tool,count});
+}

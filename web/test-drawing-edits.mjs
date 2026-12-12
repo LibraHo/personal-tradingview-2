@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
 
-const {copyDrawingRow,pasteDrawingRow,drawingEdits}=await loadTS('drawingEdits');
+const {copyDrawingRow,pasteDrawingRow,drawingEdits,drawingAction,canFinishPattern}=await loadTS('drawingEdits');
 const first={time:1,price:100},last={time:2,price:120};
 const state={
  horizontal:[{id:'h',price:100},{id:'j',price:120}],
@@ -59,3 +59,39 @@ assert.deepEqual(events.map(([key])=>key),['history','hidden','clear']);
 events.length=0;
 assert.equal(edits.save('trend',[...full,shared,full[0]],true),false);
 assert.deepEqual(events.map(([key])=>key),['issue']);
+
+for(const price of [1.005,1.125,0.123456,0.00001]){
+ const digits=price>=1?2:4;
+ assert.equal(drawingAction('horizontal',price,null,null).price,Number(price.toFixed(digits)));
+}
+for(const tool of ['trend','fib']){
+ assert.equal(drawingAction(tool,0,1,null),null);
+ assert.deepEqual(drawingAction(tool,100,1,null),{action:'start',point:first});
+ assert.equal(drawingAction(tool,120,1,first),null);
+ const line=drawingAction(tool,120,0,first);
+ assert.equal(line.action,tool);
+ assert.equal(line.points[0],first);
+ assert.deepEqual(line.points[1],{time:0,price:120});
+}
+assert.equal(drawingAction('measureTime',120,1,first),null);
+assert.equal(drawingAction('measurePrice',100.001,2,first),null);
+assert.deepEqual(drawingAction('measurePrice',100,2,first,[],undefined,true).points,[first,first]);
+assert.deepEqual(drawingAction('measureTime',120,2,first).points,[first,{time:2,price:100}]);
+assert.deepEqual(drawingAction('measurePrice',120,2,first).points,[first,{time:1,price:120}]);
+for(const tool of ['measurePrice','flag']){
+ assert.equal(drawingAction(tool,.00001,1,null),null);
+ assert.equal(drawingAction(tool,1,0,null),null);
+ assert.equal(drawingAction(tool,1,4102444801,null),null);
+ assert.equal(drawingAction(tool,1,4102444800,null).point.time,4102444800);
+}
+const anchors=[first,last,{time:3,price:100},{time:4,price:120}];
+for(const tool of ['doubleTop','doubleBottom','flag','multiTop','multiBottom']){
+ const multi=tool.startsWith('multi');
+ assert.match(drawingAction(tool,100,4,null,anchors).message,/从左到右/);
+ assert.equal(drawingAction(tool,100,5,null,anchors).finish,!multi);
+ assert.deepEqual([3,4,5,6,7].map(n=>canFinishPattern(tool,n)),[false,false,multi,false,multi]);
+}
+const grid={logical:-1.5,first:100,last:200,lastIndex:3,step:10};
+assert.equal(drawingAction('flag',100,null,null,[],grid).point.time,90);
+assert.equal(drawingAction('flag',100,null,null,[],{...grid,logical:3.5}).point.time,210);
+assert.equal(drawingAction('measureTime',100,null,null,[],grid),null);

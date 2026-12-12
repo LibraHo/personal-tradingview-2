@@ -89,3 +89,29 @@ export function projectCapital(bars:Candle[],source:CapitalData,period:string,na
  }
  return result;
 }
+
+export type CapitalResult={data?:CapitalData;error?:string;request:string};
+export type CapitalReply={ok:boolean;data?:CapitalData & {detail?:unknown};failure?:string};
+export function capitalReply(request:string,previous:CapitalResult|undefined,reply:CapitalReply):CapitalResult{
+ const {ok,data,failure}=reply;
+ const plan=capital<{source:'sample'|'prior'|'none';error:string}>('reply',{
+  ok,points:Array.isArray(data?.points),same:previous?.request===request,
+  stale:data?.stale,error:data?.error,detail:typeof data?.detail==='string'?data.detail:undefined,failure,
+ });
+ return {request,error:plan.error,data:plan.source==='sample'?data:plan.source==='prior'?previous?.data:undefined};
+}
+
+type Coverage={text:string}|{zone:string;prefix:string;suffix:string};
+type Readout={title:string;label:string;role:'alert'|'status'|null;message:string;
+ divisor:number;digits:number;coverage:Coverage|null};
+export function capitalReadout(name:string,symbol:string,period:string,settings:Record<string,any>|null,
+ result:CapitalResult|undefined,issue:string|undefined,hover:number|null,date?:string){
+ const data=result?.data;
+ // Transfer only the selected point's metadata, even as the crosshair moves.
+ return capital<Readout>('readout',{
+  name,symbol,period,display:settings?.display,direction:settings?.direction,issue,hover,date,
+  received:!!result,error:result?.error,sample:!!data,cycle:data?.cycle,currency:data?.currency,
+  points:data?.points.length,days:data?.daily_points?.length,tradeDate:data?.trade_date,
+  count:data?.sample_count,excluded:data?.excluded_count,gap:data?.gap,
+ });
+}

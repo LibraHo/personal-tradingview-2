@@ -20,6 +20,10 @@ assert.equal(estimatePlanCondition(breakdown,{...trend,signal:'below'}).met,true
 assert.equal(estimatePlanCondition(trendBars.map((b,i)=>i===3?{...b,close:13}:b),trend).met,false);
 assert.equal(estimatePlanCondition(trendBars.slice(1),trend).met,null);
 assert.equal(estimatePlanCondition(trendBars,{...trend,params:{}}).met,null);
+assert.deepEqual(estimatePlanCondition([],trend),{price:null,value:null,met:null,bar_time:0,note:'历史数据不足'});
+assert.equal(estimatePlanCondition(trendBars,{...trend,params:{}}).note,'请选择趋势线');
+assert.equal(estimatePlanCondition(trendBars.slice(1),trend).note,'需要覆盖两个锚点及之后的 K 线');
+assert.equal(estimatePlanCondition(trendBars,{...trend,params:{...trend.params,price2:0.1}}).note,'趋势线超出有效价格范围');
 const trial=price=>[...bars.slice(0,-1),{...last,close:price,high:Math.max(last.high,price),low:Math.min(last.low,price)}];
 const conditionMet=(condition,price)=>{
   if(condition.source==='PRICE')return condition.signal==='above'?price>=condition.threshold:price<=condition.threshold;

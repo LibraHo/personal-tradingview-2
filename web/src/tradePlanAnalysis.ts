@@ -166,52 +166,61 @@ function loadPlanBars(bars: Bar[], reset?: unknown) {
   return engine;
 }
 
-type Formula={kind:number;periods:number[];above:boolean;scale?:number;reset?:unknown;error?:string};
-function estimateFormula({source,line,signal,params}: PlanCondition) {
-  const numbers=Object.fromEntries(['period','fast','slow','signal','stddev'].map(key=>[key,Number(params?.[key])]));
-  const recipe=planDraftModel<Formula|null>('formula',{source,line,signal,params,
-    numbers:{...numbers,periods:Array.isArray(params?.periods)?params.periods.map(Number):undefined}});
-  if(recipe?.error)throw Error(recipe.error);
+type Formula =
+  | {kind:number;periods:number[];above:boolean;scale?:number;reset?:unknown}
+  | {kind:'trend';above:boolean}
+  | {kind:'anchors'}
+  | {kind:'pulse';red:boolean;levels:boolean};
+
+function estimateFormula({source,line,signal,params}: PlanCondition, tick:number): Formula|null {
+  const fields = source==='TREND' ? {anchors:validTrendAnchors(params)} :
+    source==='SIXPULSE' ? {tick} : {params,numbers:{
+      ...Object.fromEntries(['period','fast','slow','signal','stddev'].map(key=>[key,Number(params?.[key])])),
+      periods:Array.isArray(params?.periods)?params.periods.map(Number):undefined,
+    }};
+  const recipe=planDraftModel<Formula|{error:string}|null>('formula',{source,line,signal,...fields});
+  if(recipe && 'error' in recipe)throw Error(recipe.error);
   return recipe;
+}
+
+// Keep unrounded kernel values, including signed zero, out of the JSON bridge.
+function planEstimate(time:number,state='empty',price=NaN,value=NaN,met=0,status?:number):PlanEstimate {
+  const result=planDraftModel<{ready:boolean;price:boolean;note:string}>('estimate_status',
+    {state,status,hasPrice:!Number.isNaN(price)});
+  return {price:result.price?price:null,value:result.ready?value:null,met:result.ready?Boolean(met):null,
+    bar_time:time,note:result.note};
 }
 
 export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tick = 0.01): PlanEstimate {
   const last = bars.at(-1);
-  const empty = { price: null, value: null, met: null, bar_time: last?.time ?? 0, note: '历史数据不足' };
-  if (!last) return empty;
-  if (condition.source === 'TREND') {
-    const p = condition.params;
-    if (!validTrendAnchors(p)) return {...empty, note:'请选择趋势线'};
+  if (!last) return planEstimate(0);
+  const formula = estimateFormula(condition,tick);
+  if (!formula) return planEstimate(last.time);
+  if (formula.kind === 'anchors') return planEstimate(last.time,'anchors');
+  if (formula.kind === 'trend') {
+    const p = condition.params as TrendAnchors;
     const engine = loadPlanBars(bars);
-    const ptr = engine.plan_trend(p.time1, p.price1, p.time2, p.price2, condition.signal === 'above');
+    const ptr = engine.plan_trend(p.time1, p.price1, p.time2, p.price2, formula.above);
     const [status, price, met] = new Float64Array(engine.memory.buffer, ptr, 3);
-    if (status === 0) return {...empty, note:'需要覆盖两个锚点及之后的 K 线'};
-    if (status === 1) return {...empty, note:'趋势线超出有效价格范围'};
-    return {price, value:last.close, met:Boolean(met), bar_time:last.time, note:'按相邻两根 K 线各自的线位判断穿越'};
+    return planEstimate(last.time,'trend',price,last.close,met,status);
   }
-  if (condition.source === 'SIXPULSE') {
+  if (formula.kind === 'pulse') {
     const params = advancedParams('SIXPULSE', condition.params)!;
     const prepared = prepareSixPulsePrice(bars, params);
-    if (!prepared) return empty;
-    const red = condition.signal === 'reds', votes = prepared.evaluate(last.close).votes;
-    const levels = Number.isFinite(tick)&&tick>0 ? prepared.levels(tick,[[red,condition.threshold,'条件']]) : [];
+    if (!prepared) return planEstimate(last.time);
+    const {red} = formula, votes = prepared.evaluate(last.close).votes;
+    const levels = formula.levels ? prepared.levels(tick,[[red,condition.threshold,'条件']]) : [];
     return planDraftModel<PlanEstimate|null>('pulse',{
       red,threshold:condition.threshold,time:last.time,votes:sixPulseRows.map(name=>votes[name]),levels,
-    })??empty;
+    })??planEstimate(last.time);
   }
-  const formula = estimateFormula(condition);
-  if (!formula) return empty;
   const engine = loadPlanBars(bars, formula.reset);
   const params = engine.plan_periods(formula.periods.length);
   new Float64Array(engine.memory.buffer, params, formula.periods.length).set(formula.periods);
   const ptr = engine.plan_estimate(formula.kind, formula.scale ?? 0, tick, condition.threshold, formula.above);
-  if (!ptr) return empty;
+  if (!ptr) return planEstimate(last.time);
   const [price, value, met] = new Float64Array(engine.memory.buffer, ptr, 3);
-  return {
-    price: Number.isNaN(price) ? null : price,
-    value, met: Boolean(met), bar_time: last.time,
-    note: Number.isNaN(price) ? '当前参数下无独立触发价' : '当前 K 线触发试算',
-  };
+  return planEstimate(last.time,'formula',price,value,met);
 }
 
 // Up to eight decimal places match the editor's supported price precision.
@@ -251,7 +260,8 @@ export function planReferencePrices(
     | {source:'SIXPULSE';exit:boolean;threshold:number;label:string}
     | {source:Exclude<PlanSource,'SIXPULSE'>;lines:[PlanCondition['line'],string][];period?:boolean};
   const rows:{label:string;price:number|null;condition:PlanCondition;line?:boolean;suffix?:string}[]=[];
-  for(const spec of planDraftModel<ReferenceSpec[]>('references')){
+  const inputs=planDraftModel<{specs:ReferenceSpec[];lowCount:number;atr:string|null}>('references',{count:bars.length});
+  for(const spec of inputs.specs){
     if(spec.source==='SIXPULSE'){
       const condition=newPlanCondition(spec.source,period,spec.exit,indicators);
       condition.threshold=spec.threshold;
@@ -266,9 +276,9 @@ export function planReferencePrices(
     }
   }
   const prices=planDraftModel<[string,number,number|null][]>('reference_prices',{
-    rows:rows.map(({condition,...row})=>row),entry:entry??last.close,
-    lows:bars.slice(-21,-1).map(bar=>bar.low),
-    atr:bars.length>=14?latestValue(compute(bars,'ATR','{"period":14}'),'main'):null,
+    rows:rows.map(({condition,...row})=>row),entry,hasEntry:entry!=null,close:last.close,
+    lows:bars.slice(-inputs.lowCount-1,-1).map(bar=>bar.low),
+    atr:inputs.atr?latestValue(compute(bars,'ATR',inputs.atr),'main'):null,
   });
   return prices.map(([label,price,index])=>({
     label,price:planPrice(price),period,bar_time:last.time,...(index===null?{}:{condition:rows[index].condition}),

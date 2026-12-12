@@ -1,36 +1,44 @@
 import {useEffect,useMemo,useState} from 'react';
 import type {Indicator} from './indicators';
-import {capitalRequest,capitalPoll,type CapitalData} from './capitalFlow';
+import {capitalRequest,capitalPoll,capitalReply,type CapitalReply,type CapitalResult} from './capitalFlow';
 
-export type CapitalResult={data?:CapitalData;error?:string;request:string};
+export type {CapitalResult};
 export function useCapitalIndicators(symbol:string,period:string,indicators:Indicator[]){
  const [results,setResults]=useState<Record<string,CapitalResult>>({});
- const specs=indicators.map(ind=>({id:ind.id,name:ind.name,params:ind.params}));
- const fingerprint=JSON.stringify(specs);
+ const fingerprint=JSON.stringify(indicators.map(({id,name,params})=>({id,name,params})));
+ const specs=useMemo(()=>{
+  const rows=JSON.parse(fingerprint) as Pick<Indicator,'id'|'name'|'params'>[];
+  return rows.map(ind=>({...ind,request:JSON.stringify([symbol,period,ind.name,ind.params])}));
+ },[symbol,period,fingerprint]);
  useEffect(()=>{
-  const specs=JSON.parse(fingerprint) as {id:string;name:string;params:string}[];
   const interval=capitalPoll(symbol,period,specs.map(ind=>ind.name));
   let stopped=false,timer:ReturnType<typeof setTimeout>;
   const controller=new AbortController();
+  const read=async(url:string):Promise<CapitalReply>=>{
+   const response=await fetch(url,{signal:controller.signal,cache:'no-store'});
+   return {ok:response.ok,data:await response.json()};
+  };
   const poll=async()=>{
    if(!document.hidden){
-    const requests=new Map<string,Promise<CapitalData>>();
+    const requests=new Map<string,Promise<CapitalReply>>();
     await Promise.all(specs.map(async ind=>{
-     const request=symbol+':'+period+':'+ind.params;
+     let reply:CapitalReply;
      try{
       const url=capitalRequest(ind.name,ind.params,symbol,period);
-      if(!requests.has(url))requests.set(url,fetch(url,{signal:controller.signal,cache:'no-store'}).then(async r=>{const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'资金指标读取失败');return data}));
-      const data=await requests.get(url)!;
-      if(!stopped)setResults(old=>({...old,[ind.id]:{request,data,error:data.stale?(data.error||'资金流更新暂停，保留上次结果'):''}}));
+      if(!requests.has(url))requests.set(url,read(url));
+      reply=await requests.get(url)!;
      }catch(e){
-      if(!stopped)setResults(old=>({...old,[ind.id]:{request,error:e instanceof Error?e.message:String(e),data:old[ind.id]?.request===request?old[ind.id]?.data:undefined}}));
+      reply={ok:false,failure:e instanceof Error?e.message:String(e)};
      }
+     if(!stopped)setResults(old=>({...old,[ind.id]:capitalReply(ind.request,old[ind.id],reply)}));
     }));
    }
    if(!stopped)timer=setTimeout(poll,interval);
   };
   if(specs.length)void poll();
   return()=>{stopped=true;clearTimeout(timer);controller.abort()};
- },[symbol,period,fingerprint]);
- return useMemo(()=>Object.fromEntries((JSON.parse(fingerprint) as typeof specs).map(ind=>[ind.id,results[ind.id]?.request===symbol+':'+period+':'+ind.params?results[ind.id]:undefined])),[results,symbol,period,fingerprint]);
+ },[symbol,period,specs]);
+ return useMemo(()=>Object.fromEntries(specs.map(ind=>[
+  ind.id,results[ind.id]?.request===ind.request?results[ind.id]:undefined,
+ ])),[results,specs]);
 }

@@ -83,6 +83,83 @@ fn shifted(d: &Value) -> Value {
         .collect::<Vec<_>>())
 }
 
+fn multi(tool: &str) -> bool {
+    matches!(tool, "multiBottom" | "multiTop")
+}
+
+// Patterns may extend beyond the visible grid. Match Math.round, including
+// negative half-steps, before extrapolating from the corresponding edge.
+fn anchor_time(d: &Value) -> Option<f64> {
+    if let Some(t) = d["time"].as_f64() {
+        return Some(t);
+    }
+    let grid = &d["grid"];
+    let x = grid["logical"].as_f64()?;
+    let i = x.floor() + if x - x.floor() >= 0.5 { 1. } else { 0. };
+    let step = grid["step"].as_f64()?;
+    if i < 0. {
+        Some(grid["first"].as_f64()? + i * step)
+    } else {
+        Some(grid["last"].as_f64()? + (i - grid["lastIndex"].as_f64()?) * step)
+    }
+}
+
+fn click(d: &Value) -> Option<Value> {
+    let tool = string(&d["tool"]);
+    let raw = d["price"].as_f64()?;
+    if raw <= 0. {
+        return None;
+    }
+    // The host supplies Number.toFixed output to retain exact decimal ties.
+    let price = d["rounded"].as_f64()?;
+    if tool == "horizontal" {
+        return Some(json!({"action":"horizontal","price":price}));
+    }
+    let pattern = multi(tool) || matches!(tool, "doubleBottom" | "doubleTop" | "flag");
+    let measure = matches!(tool, "measureTime" | "measurePrice");
+    let time = if pattern {
+        anchor_time(d)?
+    } else {
+        d["time"].as_f64()?
+    };
+    // Trend/Fib accept synthetic times and tiny positive prices rounded to 0.
+    if (pattern || measure) && (time <= 0. || time > 4_102_444_800. || price <= 0.) {
+        return None;
+    }
+    let point = json!({"time":time,"price":price});
+    if pattern {
+        if d["lastTime"].as_f64().is_some_and(|last| time <= last) {
+            return Some(json!({"action":"issue","message":"请从左到右选择不同 K 线上的锚点"}));
+        }
+        let finish = !multi(tool) && d["count"] == 4;
+        return Some(json!({"action":"anchor","point":point,"finish":finish}));
+    }
+    if !measure && !matches!(tool, "trend" | "fib") {
+        return None;
+    }
+    let start = &d["start"];
+    if start.is_null() {
+        return Some(json!({"action":"start","point":point}));
+    }
+    let t = start["time"].as_f64()?;
+    let p = start["price"].as_f64()?;
+    if measure {
+        let (axis, end_time, end_price) = if tool == "measureTime" {
+            ("horizontal", time, p)
+        } else {
+            ("vertical", t, price)
+        };
+        // Returning to the start collapses the preview without committing it.
+        if d["preview"] != true && t == end_time && p == end_price {
+            return None;
+        }
+        return Some(
+            json!({"action":"measure","axis":axis,"end":{"time":end_time,"price":end_price}}),
+        );
+    }
+    (time != t).then(|| json!({"action":tool,"end":point}))
+}
+
 pub(super) fn view(d: &Value) -> Value {
     match string(&d["op"]) {
         "copy" => json!(items(&d["matches"]).iter().position(|m| m == true)),
@@ -91,6 +168,11 @@ pub(super) fn view(d: &Value) -> Value {
             .enumerate()
             .filter_map(|(i, m)| (m != true).then_some(i))
             .collect::<Vec<_>>()),
+        "click" => click(d).unwrap_or(Value::Null),
+        "can_finish" => {
+            let n = d["count"].as_u64().unwrap_or_default();
+            json!(multi(string(&d["tool"])) && n >= 5 && n % 2 == 1)
+        }
         "paste" => paste(d),
         "shift" => shifted(d),
         "save" | "visibility" | "undo" => history(d),
