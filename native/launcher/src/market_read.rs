@@ -23,11 +23,12 @@ enum Shape {
 
 impl Query {
     pub fn parse(method: &Method, path: &str, args: &str) -> Option<Self> {
-        if !(method == Method::GET || (method == Method::POST && path == "/api/quote/retry")) {
-            return None;
-        }
         let name = path.strip_prefix("/api/")?;
-        if name == "quote/retry" && method != Method::POST {
+        let expected = match name {
+            "quote/retry" | "watchlists/import" | "watchlists/import-moomoo" => Method::POST,
+            _ => Method::GET,
+        };
+        if method != expected {
             return None;
         }
         let params: HashMap<_, _> = form_urlencoded::parse(args.as_bytes()).collect();
@@ -63,6 +64,9 @@ impl Query {
                 json!(["health", []])
             }
             "status" => json!(["status", [get("market").unwrap_or("US")]]),
+            "watchlists/import" | "watchlists/import-moomoo" => {
+                json!(["import_watchlists", [get("market")]])
+            }
             "quote/retry" => json!(["retry_quote", [symbol?]]),
             "quotes" | "v1/quotes" => json!(["quotes", [get("symbols")?]]),
             "depth" => json!(["depth", [symbol?]]),

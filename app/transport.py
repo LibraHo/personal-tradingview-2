@@ -181,7 +181,7 @@ def market_worker(main):
         'option_volume_profile', 'search_symbols', 'chip_summary',
     )}
     asynchronous = {name: getattr(main, name) for name in (
-        'quotes', 'bars_response', 'bars_window', 'older_bars', 'indicators', 'opening_range',
+        'quotes', 'bars_response', 'bars_window', 'older_bars', 'indicators', 'opening_range', 'import_watchlists',
     )}
 
     async def dispatch(method, args):
@@ -189,6 +189,13 @@ def market_worker(main):
             return await asyncio.to_thread(sync[method], *args)
         if method in asynchronous:
             return await asynchronous[method](*args)
+        if method == 'strategy_evaluate':
+            return await main.strategy_evaluate(main.StrategyEvaluation.model_validate(args[0]))
+        if method in ('python_indicator', 'validate_python_indicator'):
+            request = main.PythonIndicatorRequest.model_validate(args[0])
+            if method == 'validate_python_indicator':
+                return await asyncio.to_thread(main.validate_python_indicator, request)
+            return await main.python_indicator(request)
         if method == 'time_grid':
             symbol, period, mode, day, label = args
             return await main.app.state.time_grid(symbol, period, mode, date.fromisoformat(day), label)

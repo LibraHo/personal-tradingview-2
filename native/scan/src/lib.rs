@@ -679,6 +679,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_plan::scan_operand_history, module)?)?;
     module.add_function(wrap_pyfunction!(scan_plan::scan_rule_history, module)?)?;
     module.add_function(wrap_pyfunction!(watchlists::watchlist_import, module)?)?;
+    module.add_function(wrap_pyfunction!(watchlists::watchlist_sync, module)?)?;
     module.add_function(wrap_pyfunction!(watchlists::watchlist_merge, module)?)?;
     module.add_function(wrap_pyfunction!(watchlists::watchlist_validate, module)?)?;
     module.add_function(wrap_pyfunction!(settings::get_public_setting, module)?)?;

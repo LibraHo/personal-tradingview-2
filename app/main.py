@@ -45,7 +45,7 @@ ET = ZoneInfo('America/New_York')
 CN_TZ = ZoneInfo('Asia/Shanghai')
 DB = os.getenv('DB_PATH', '/data/market.sqlite3')
 
-from nasmarket_scan_native import watchlist_import, watchlist_merge, watchlist_validate
+from nasmarket_scan_native import watchlist_sync, watchlist_merge
 from nasmarket_scan_native import get_public_setting, put_public_setting, setting as _native_setting
 
 MAX_STREAMS = int(os.getenv('MAX_ACTIVE_STREAMS', '32'))
@@ -669,24 +669,7 @@ merge_moomoo_groups = merge_watchlists
 @app.post('/api/watchlists/import-moomoo', include_in_schema=False)
 @app.post('/api/watchlists/import')
 async def import_watchlists(market: str | None = None):
-    if market is not None and market not in ('US','CN'):
-        raise HTTPException(400,'市场须为 US 或 CN')
-    selected = (market,) if market else ('US','CN')
-    by_source = {}
-    for m in selected:
-        feed = market_data.for_market(m, 'watchlists')
-        by_source.setdefault(feed.provider.source_id, (feed, []))[1].append(m)
-    imports = []
-    for provider, (feed, markets) in by_source.items():
-        try:
-            remote = await asyncio.to_thread(feed.feature('watchlists'))
-            watchlist_validate(remote)
-            imports.append((provider, markets, remote))
-        except ValueError as exc:
-            raise HTTPException(422,str(exc))
-        except Exception as exc:
-            raise HTTPException(502,f'读取 {provider} 自选分组失败：{exc}')
-    return watchlist_import(DB, imports, SYMBOL_RE, native_cache.database_error)
+    return await asyncio.to_thread(watchlist_sync, sys.modules[__name__], market)
 
 
 def public_setting(key, payload=None, initialize=False):

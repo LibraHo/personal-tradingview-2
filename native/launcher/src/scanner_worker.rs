@@ -18,6 +18,7 @@ use std::path::Path;
 
 enum Action {
     Query(crate::market_read::Query),
+    Chart(crate::chart_command::Command),
     Run,
     Retry,
     Control(&'static str),
@@ -80,6 +81,15 @@ fn failed() -> Response<Body> {
 
 impl Route {
     pub fn parse(method: &Method, path: &str, args: &str) -> Option<Self> {
+        if method == Method::POST {
+            if let Some(command) = crate::chart_command::Command::parse(path) {
+                return Some(Self {
+                    action: Action::Chart(command),
+                    id: String::new(),
+                    scope: None,
+                });
+            }
+        }
         if let Some(query) = crate::market_read::Query::parse(method, path, args) {
             let scope = path
                 .starts_with("/api/v1/")
@@ -167,6 +177,7 @@ impl Route {
         };
         let id = &self.id;
         let message = match self.action {
+            Action::Chart(command) => return command.encode(&body).map(Ok),
             Action::Query(ref query) => return Some(Ok(query.request.clone())),
             Action::Create | Action::Stock => {
                 return crate::monitor_input::create(&body, matches!(self.action, Action::Stock))
@@ -286,7 +297,7 @@ impl Route {
         let mut bytes = Bytes::new();
         if matches!(
             self.action,
-            Action::Run | Action::Create | Action::Edit | Action::Stock
+            Action::Chart(_) | Action::Run | Action::Create | Action::Edit | Action::Stock
         ) {
             if !small_json(req) {
                 return None;

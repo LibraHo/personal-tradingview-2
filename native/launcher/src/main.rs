@@ -9,6 +9,7 @@ mod api_inventory;
 mod broker_command;
 mod broker_read;
 mod cache_status;
+mod chart_command;
 mod chart_http;
 mod chart_stream;
 mod drawing_routes;

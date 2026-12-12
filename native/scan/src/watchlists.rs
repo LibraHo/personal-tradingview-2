@@ -266,3 +266,73 @@ pub fn watchlist_import(
     })
     .map_err(|e| crate::history_write::sqlite_error(db_error, e))?
 }
+
+/// Read each distinct provider once before opening the workspace transaction.
+/// This runs on the worker thread so network waits do not stall chart updates.
+#[pyfunction]
+#[pyo3(signature=(app,market))]
+pub fn watchlist_sync(
+    py: Python<'_>,
+    app: &Bound<'_, PyAny>,
+    market: Option<&str>,
+) -> PyResult<Py<PyAny>> {
+    use crate::settings::http_error;
+    if market.is_some_and(|m| !MARKETS.contains(&m)) {
+        return Err(http_error(py, 400, Some("市场须为 US 或 CN")));
+    }
+    let routes = app.getattr("market_data")?;
+    let by_source = PyDict::new(py);
+    for code in MARKETS
+        .into_iter()
+        .filter(|code| market.is_none() || market == Some(*code))
+    {
+        let feed = routes.call_method1("for_market", (code, "watchlists"))?;
+        let source = feed.getattr("provider")?.getattr("source_id")?;
+        if let Some(entry) = by_source.get_item(&source)? {
+            entry.get_item(1)?.call_method1("append", (code,))?;
+        } else {
+            by_source.set_item(&source, (feed, PyList::new(py, [code])?))?;
+        }
+    }
+    let imports = PyList::empty(py);
+    for (source, entry) in by_source {
+        let result = entry
+            .get_item(0)?
+            .call_method1("feature", ("watchlists",))
+            .and_then(|fetch| fetch.call0())
+            .and_then(|remote| {
+                watchlist_validate(&remote)?;
+                Ok(remote)
+            });
+        let remote = match result {
+            Ok(groups) => groups,
+            Err(error) if error.is_instance_of::<PyValueError>(py) => {
+                return Err(http_error(
+                    py,
+                    422,
+                    Some(&error.value(py).str()?.to_string()),
+                ))
+            }
+            Err(error) if error.is_instance_of::<pyo3::exceptions::PyException>(py) => {
+                return Err(http_error(
+                    py,
+                    502,
+                    Some(&format!(
+                        "读取 {} 自选分组失败：{}",
+                        source.str()?,
+                        error.value(py).str()?
+                    )),
+                ))
+            }
+            Err(error) => return Err(error),
+        };
+        imports.append((source, entry.get_item(1)?, remote))?;
+    }
+    watchlist_import(
+        py,
+        app.getattr("DB")?.extract()?,
+        imports.into_any().unbind(),
+        app.getattr("SYMBOL_RE")?.unbind(),
+        &app.getattr("native_cache")?.getattr("database_error")?,
+    )
+}
