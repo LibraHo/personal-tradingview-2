@@ -100,66 +100,27 @@ impl<'a> From<&'a [String; 6]> for Window<'a> {
     }
 }
 
-pub fn symbol(code: &str, market: &str) -> bool {
-    let Some((exchange, id)) = code.split_once('.') else {
-        return false;
-    };
-    match market {
-        "US" => {
-            exchange.eq_ignore_ascii_case("US")
-                && (1..=12).contains(&id.len())
-                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
-        }
-        "CN" => {
-            (exchange.eq_ignore_ascii_case("SH") || exchange.eq_ignore_ascii_case("SZ"))
-                && id.len() == 6
-                && id.bytes().all(|b| b.is_ascii_digit())
-        }
-        _ => false,
-    }
-}
+pub use crate::review_tokens::symbol;
 
 pub fn mentions(market: &str, fields: [&str; 4]) -> Vec<(String, String)> {
     let mut names: Vec<(String, String)> = Vec::new();
     let mut indices: HashMap<String, usize> = HashMap::new();
     for field in fields {
-        let mut rest = field;
-        while let Some(open) = rest.find("[[") {
-            let text = &rest[open + 2..];
-            // A nested '[' can start another mention. Always advance on invalid
-            // input, without rescanning an arbitrarily long malformed suffix.
-            let boundary = text
-                .char_indices()
-                .take(100)
-                .find(|(_, c)| matches!(c, '[' | ']' | '\r' | '\n'));
-            if let Some((end, ']')) = boundary {
-                if text[end..].starts_with("]]") {
-                    let token = &text[..end];
-                    let (code, name) = token
-                        .split_once('|')
-                        .map_or((token, None), |(c, n)| (c, Some(n)));
-                    if symbol(code, market)
-                        && name.is_none_or(|s| {
-                            !s.is_empty() && !s.contains('|') && s.chars().count() <= 80
-                        })
-                    {
-                        let key = code.to_ascii_uppercase();
-                        let name = name.unwrap_or("").trim_matches(|c: char| {
-                            c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-                        });
-                        let i = *indices.entry(key.clone()).or_insert_with(|| {
-                            names.push((key, String::new()));
-                            names.len() - 1
-                        });
-                        if names[i].1.is_empty() {
-                            names[i].1 = name.to_owned();
-                        }
-                        rest = &text[end + 2..];
-                        continue;
-                    }
-                }
+        for token in crate::review_tokens::tokens(field) {
+            if !symbol(token.key, market) || token.label.is_some_and(|s| s.chars().count() > 80) {
+                continue;
             }
-            rest = &rest[open + 1..];
+            let key = token.key.to_ascii_uppercase();
+            let name = token.label.unwrap_or("").trim_matches(|c: char| {
+                c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+            });
+            let i = *indices.entry(key.clone()).or_insert_with(|| {
+                names.push((key, String::new()));
+                names.len() - 1
+            });
+            if names[i].1.is_empty() {
+                names[i].1 = name.to_owned();
+            }
         }
     }
     names

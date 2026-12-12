@@ -297,7 +297,7 @@ fn reserve(pending: &mut Option<(Value, String)>, key: Value, candidate: &Value)
 
 // Match URLSearchParams for opaque pagination cursors, including spaces,
 // non-ASCII monitor identifiers and '+' in time exponents.
-fn query_field(input: &str) -> String {
+pub(super) fn query_field(input: &str) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     for byte in input.bytes() {

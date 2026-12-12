@@ -1,3 +1,4 @@
+import {browserInstance} from './browserModel';
 export type ReviewMarket='CN'|'US';
 export type Discipline={id:string;market:ReviewMarket;title:string;active:boolean;revision:number};
 export type ReviewSymbol={symbol:string;name:string;note:string};
@@ -15,51 +16,54 @@ export function marketToday(market:ReviewMarket,now=new Date()){
  const get=(type:string)=>parts.find(p=>p.type===type)!.value;
  return `${get('year')}-${get('month')}-${get('day')}`;
 }
-export function shiftDay(day:string,offset:number){const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+offset);return date.toISOString().slice(0,10)}
-export function normalizeReviewSymbol(raw:string,market:ReviewMarket){
- let code=raw.trim().toUpperCase();
- if(market==='US'&&/^(SH|SZ)\./.test(code))throw Error('此处只能关联美股标的');
- if(market==='CN'&&/^\d{6}$/.test(code))code=(code.startsWith('6')?'SH.':'SZ.')+code;
- if(market==='US'&&!code.startsWith('US.'))code='US.'+code;
- if(!(market==='US'?/^US\.[A-Z0-9.]{1,12}$/:/^(SH|SZ)\.\d{6}$/).test(code))throw Error(market==='CN'?'请输入 A 股代码，如 SH.600519 或 SZ.000001':'请输入美股代码，如 AAPL；类别股请使用点号，如 BRK.B');
- return code;
+export function shiftDay(day:string,offset:number){return reviewModel<string>('shift',{day,offset})}
+type ReviewEngine={memory:WebAssembly.Memory;review_input(n:number):number;review_output():number;review_len():number};
+let engine:ReviewEngine;
+const encoder=new TextEncoder(),decoder=new TextDecoder();
+export function reviewModel<T>(action:string,fields:Record<string,unknown>):T{
+ const core=engine??=browserInstance() as unknown as ReviewEngine;
+ // DOM selection and maxlength can split a surrogate pair. Preserve its single
+ // position when sending a projection to UTF-8, leaving the source draft intact.
+ const bytes=encoder.encode(JSON.stringify([action,fields],(_,v)=>typeof v==='string'?v.replace(/[\ud800-\udfff]/gu,'\ufffd'):v));
+ const input=core.review_input(bytes.length);
+ new Uint8Array(core.memory.buffer,input,bytes.length).set(bytes);
+ const ptr=core.review_output();
+ const result=JSON.parse(decoder.decode(new Uint8Array(core.memory.buffer,ptr,core.review_len())));
+ if(result?.error)throw Error(result.error);
+ return result;
 }
-
-export function reviewMentions(text:string, market:ReviewMarket){
- const code=market==='CN'?'(?:SH|SZ)\\.[0-9]{6}':'US\\.[A-Z0-9.]{1,12}';
- const pattern=new RegExp('\\[\\[('+code+')(?:\\|([^\\[\\]|\\r\\n]{1,80}))?\\]\\]','gi');
- return Array.from(text.matchAll(pattern),match=>({
-  symbol:match[1].toUpperCase(),name:match[2]?.trim()||'',index:match.index,length:match[0].length,
- }));
+type Range={index:number;length:number};
+export type Citation=Range&{kind:'plan'|'fill';id:string;label:string};
+export type Mention=Range&MentionedSymbol;
+type Journal={mentioned:MentionedSymbol[];symbolCount:number;rules:(Pick<Discipline,'title'|'id'|'active'>&{checked:boolean})[];citations:Citation[]};
+export function normalizeReviewSymbol(raw:string,market:ReviewMarket){return reviewModel<string>('normalize',{raw,market})}
+export function reviewMentions(text:string,market:ReviewMarket){return reviewModel<Mention[]>('mentions',{text,market})}
+export function reviewLinks(text:string,market:ReviewMarket){return reviewModel<(Mention|Citation)[]>('links',{text,market})}
+export function reviewJournal(value:Partial<DailyDraft>,market:ReviewMarket,data?:ReviewDashboard){
+ return reviewModel<Journal>('journal',{value,market,rules:data?.rules,previous:data?.entry?.violations});
 }
-
-export function collectReviewMentions(fields:DailyDraft,market:ReviewMarket){
- const items=new Map<string,MentionedSymbol>();
- for(const value of [fields.context,fields.reason,fields.lesson,fields.plan]){
-  for(const {symbol,name} of reviewMentions(value,market)){
-   if(!items.get(symbol)?.name)items.set(symbol,{symbol,name});
-  }
- }
- return [...items.values()];
-}
+export function collectReviewMentions(value:DailyDraft,market:ReviewMarket){return reviewJournal(value,market).mentioned}
 export type StoredReviewDraft<T>={version:1;value:T;saved?:boolean;owner?:string;lineage?:string};
 export function readReviewDraft<T extends {revision:number}>(raw:string|null):StoredReviewDraft<T>|null{
  try{const parsed=JSON.parse(raw||'null');return parsed?.version===1&&parsed.value&&typeof parsed.value.revision==='number'?parsed:null}catch{return null}
 }
+export function draftDecision<T extends {revision:number}>(stored:StoredReviewDraft<T>|null,base:number,owner:string,lineage?:string,equal=false){
+ const latest=stored&&{revision:stored.value.revision,owner:stored.owner,lineage:stored.lineage,saved:stored.saved};
+ return reviewModel<{ack:'commit'|'advance'|'keep';dirty:boolean;reuse:boolean;restore:boolean;discard:boolean;revision:number}>('draft',{latest,base,owner,lineage,equal});
+}
 export function acknowledgeReviewDraft<T extends {revision:number}>(raw:string|null,snapshot:T,revision:number,owner:string,lineage:string):StoredReviewDraft<T>{
  const latest=readReviewDraft<T>(raw);
- if(latest&&(latest.owner!==owner||latest.lineage!==lineage))return latest;
- // A save finishing in an unmounted editor must preserve edits made in its replacement.
- if(latest&&JSON.stringify(latest.value)!==JSON.stringify(snapshot)){
-  if(latest.value.revision===snapshot.revision)return {version:1,value:{...latest.value,revision},saved:false,owner,lineage};
-  return latest;
- }
- // Keep a saved receipt until fresh server data arrives, including during navigation.
- return {version:1,value:{...snapshot,revision},saved:true,owner,lineage};
+ const {ack}=draftDecision(latest,snapshot.revision,owner,lineage,JSON.stringify(latest?.value)===JSON.stringify(snapshot));
+ if(ack==='keep')return latest!;
+ return {version:1,value:{...(ack==='advance'?latest!.value:snapshot),revision},saved:ack==='commit',owner,lineage};
 }
 export async function reviewRequest<T>(path:string,init?:RequestInit):Promise<T>{
  const response=await fetch('/api/review/'+path,{...init,headers:{'Content-Type':'application/json',...init?.headers}});
  const data=await response.json().catch(()=>null);
- if(!response.ok)throw Error(typeof data?.detail==='string'?data.detail:response.status===422?'请检查填写内容和长度':`读取或保存失败（${response.status}），请重试`);
+ if(!response.ok)throw Error(reviewModel<string>('failure',{detail:data?.detail,status:response.status}));
  return data;
+}
+export function journalRequest<T>(kind:'daily'|'weekly'|'rule'|'addRule'|'export',market:ReviewMarket,key?:string,body?:unknown){
+ const {path,method}=reviewModel<{path:string;method:string}>('request',{kind,market,key});
+ return reviewRequest<T>(path,{method,body:JSON.stringify(body)});
 }
