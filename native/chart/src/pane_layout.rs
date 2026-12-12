@@ -20,20 +20,38 @@ fn maximum(a: f64, b: f64) -> f64 {
 }
 
 #[no_mangle]
-pub extern "C" fn pane_layout(
-    width: f64,
-    height: f64,
-    separators: usize,
-    total_stretch: f64,
-    ratio: f64,
-) {
+pub extern "C" fn pane_layout(width: f64, height: f64, separators: usize, ratio: f64, visible: u8) {
     BUFFER.with_borrow_mut(|b| {
-        // Widths measured by the host and the time-axis height precede the pane weights.
-        let (axes, weights) = b.split_at_mut(4);
-        for size in &mut axes[..3] {
-            *size += *size % 2.0;
+        // Header: axis minimums, measured time height and three spare slots.
+        // Each pane contributes stretch, measured left and measured right widths.
+        let (axes, rows) = b.split_at_mut(7);
+        let mut total_stretch = 0.;
+        let count = rows.len() / 3;
+        for i in 0..count {
+            let weight = rows[3 * i];
+            total_stretch += weight;
+            axes[0] = maximum(axes[0], rows[3 * i + 1]);
+            axes[1] = maximum(axes[1], rows[3 * i + 2]);
+            rows[i] = weight;
+        }
+        axes[2] = maximum(axes[2], axes[3]);
+        for (i, size) in axes[..3].iter_mut().enumerate() {
+            if visible & (1 << i) == 0 {
+                *size = 0.;
+            } else {
+                *size += *size % 2.0;
+            }
         }
         axes[3] = maximum(width - axes[0] - axes[1], 0.0);
+        // A hidden time row must also give both corner canvases back their space.
+        if visible & 4 != 0 {
+            axes[4] = axes[3];
+            axes[5] = axes[0];
+            axes[6] = axes[1];
+        } else {
+            axes[4..].fill(0.);
+        }
+        let weights = &mut rows[..count];
         let available = maximum(height - (separators as f64 + axes[2]), 0.0);
         let unit = available / total_stretch;
         let mut used = 0.0;

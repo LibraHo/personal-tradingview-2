@@ -97,7 +97,7 @@ type Engine=FormatKernel & {
  pane_separator_weight(id:number,y:number,lower:boolean):number;
  pane_separator_end(id:number):boolean;
  pane_layout_buffer(length:number):number;
- pane_layout(width:number,height:number,separators:number,totalStretch:number,ratio:number):void;
+ pane_layout(width:number,height:number,separators:number,ratio:number,visible:number):void;
  pane_request_height(target:number,height:number):void;
  axis_cursor_probe(top:number,bottom:number,upper:boolean):number;
  axis_cursor_width(mode:number,line:boolean,label:boolean):boolean;

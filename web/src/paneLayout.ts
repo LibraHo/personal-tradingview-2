@@ -13,15 +13,19 @@ const development = {
  left:'_internal_leftPriceAxisWidget', right:'_internal_rightPriceAxisWidget', optimalWidth:'_internal_optimalWidth',
  stretch:'_internal_stretchFactor', options:'_private__options', width:'_private__width', height:'_private__height',
  time:'_private__timeAxisWidget', optimalHeight:'_internal_optimalHeight', state:'_internal_state',
- setState:'_internal_setState', setSize:'_internal_setSize', setAxis:'_internal_setPriceAxisSize',
- setHeight:'_internal_setPaneHeight', timeSizes:'_internal_setSizes', setWidth:'_internal_setWidth',
+ setState:'_internal_setState', size:'_private__size', resizing:'_private__isSettingSize',
+ base:'_private__canvasBinding', overlay:'_private__topCanvasBinding', cell:'_private__cell', paneCell:'_private__paneCell',
+ leftCorner:'_private__leftStub', rightCorner:'_private__rightStub', dirty:'_private__invalidated',
+ changed:'_private__sizeChanged', fire:'_internal_fire',
+ setHeight:'_internal_setPaneHeight', setWidth:'_internal_setWidth',
  savedLeft:'_private__leftPriceAxisWidth', savedRight:'_private__rightPriceAxisWidth',
  request:'_internal_changePanesHeight', paneHeight:'_internal_height', setStretch:'_internal_setStretchFactor', update:'_internal_fullUpdate',
 };
 const production:typeof development = {
  widget:'hv',model:'sn',adjust:'LM',panes:'Gn',widgets:'nM',separators:'sM',leftVisible:'IM',rightVisible:'VM',
  left:'yw',right:'Pw',optimalWidth:'Cm',stretch:'F_',options:'yn',width:'k_',height:'oo',time:'vM',optimalHeight:'Kw',
- state:'yv',setState:'ew',setSize:'km',setAxis:'gw',setHeight:'Ed',timeSizes:'Yw',setWidth:'H_',savedLeft:'rM',savedRight:'hM',
+ state:'yv',setState:'ew',size:'nm',resizing:'lm',base:'wm',overlay:'Mm',cell:'uv',paneCell:'tw',
+ leftCorner:'Lw',rightCorner:'zw',dirty:'xt',changed:'Nw',fire:'p',setHeight:'Ed',setWidth:'H_',savedLeft:'rM',savedRight:'hM',
  request:'Ld',paneHeight:'$t',setStretch:'W_',update:'ka',
 };
 
@@ -40,35 +44,58 @@ export function installPaneLayout(chart:IChartApi,kernel:ReturnType<typeof plotG
 
  const bindScroll=paneScrollBinder(kernel,dev);
  (host[f.widgets] as Host[]).forEach(bindScroll);
+ function resize(widget:Host|null,width:number,height:number,kind:'pane'|'price'|'time'|'corner'){
+  if(!widget)return;
+  const previous=widget[f.size];
+  if(previous?.width===width&&previous.height===height)return;
+  const size={width,height};
+  widget[f.size]=size;
+  if(kind==='corner'){
+   widget[f.base].resizeCanvasElement(size);
+   widget[f.dirty]=true;
+  }else{
+   widget[f.resizing]=true;
+   try{
+    widget[f.base].resizeCanvasElement(size);
+    widget[f.overlay].resizeCanvasElement(size);
+   }finally{widget[f.resizing]=false}
+  }
+  const cell=widget[kind==='pane'?f.paneCell:f.cell];
+  cell.style.width=width+'px';cell.style.height=height+'px';
+  if(kind==='time')widget[f.changed][f.fire](size);
+ }
+
  host[f.adjust]=()=>{
   const widgets:Host[]=host[f.widgets], panes:Host[]=model[f.panes](), options=host[f.options];
   widgets.forEach(bindScroll);
   const left=host[f.leftVisible](), right=host[f.rightVisible](), time=host[f.time];
-  let leftWidth=0,rightWidth=0,totalStretch=0;
-  for(const w of widgets){
-   if(left)leftWidth=Math.max(leftWidth,w[f.left]()[f.optimalWidth](),options.leftPriceScale.minimumWidth);
-   if(right)rightWidth=Math.max(rightWidth,w[f.right]()[f.optimalWidth](),options.rightPriceScale.minimumWidth);
-   totalStretch+=w[f.stretch]();
-  }
   const visible=options.timeScale.visible;
-  const timeHeight=visible?Math.max(time[f.optimalHeight](),options.timeScale.minimumHeight):0;
-  const length=4+widgets.length;
-  const ptr=kernel.pane_layout_buffer(length);
-  const buffer=new Float64Array(kernel.memory.buffer,ptr,length);
-  buffer.set([leftWidth,rightWidth,timeHeight,0]);
-  panes.forEach((pane,i)=>{buffer[4+i]=pane[f.stretch]()});
-  kernel.pane_layout(host[f.width],host[f.height],host[f.separators].length,totalStretch,window.devicePixelRatio||1);
-  // DOM or axis callbacks may synchronously invalidate a different chart.
-  const layout=buffer.slice(), width=layout[3];
+  // Label formatters can reenter another chart. Collect measurements before borrowing WASM memory.
+  const metrics=new Float64Array(7+widgets.length*3);
+  metrics.set([options.leftPriceScale.minimumWidth,options.rightPriceScale.minimumWidth,options.timeScale.minimumHeight]);
   widgets.forEach((w,i)=>{
-   const height=layout[4+i];
+   metrics[7+3*i]=panes[i][f.stretch]();
+   if(left)metrics[8+3*i]=w[f.left]()[f.optimalWidth]();
+   if(right)metrics[9+3*i]=w[f.right]()[f.optimalWidth]();
+  });
+  if(visible)metrics[3]=time[f.optimalHeight]();
+  const mask=(left?1:0)|(right?2:0)|(visible?4:0);
+  const ptr=kernel.pane_layout_buffer(metrics.length);
+  const buffer=new Float64Array(kernel.memory.buffer,ptr,metrics.length);
+  buffer.set(metrics);
+  kernel.pane_layout(host[f.width],host[f.height],host[f.separators].length,window.devicePixelRatio||1,mask);
+  const layout=buffer.slice(0,7+widgets.length), width=layout[3];
+  widgets.forEach((w,i)=>{
+   const height=layout[7+i];
    w[f.setState](panes[i]);
-   w[f.setSize]({width,height});
-   if(left)w[f.setAxis](layout[0],'left');
-   if(right)w[f.setAxis](layout[1],'right');
+   resize(w,width,height,'pane');
+   if(left)resize(w[f.left](),layout[0],height,'price');
+   if(right)resize(w[f.right](),layout[1],height,'price');
    if(w[f.state]())model[f.setHeight](w[f.state](),height);
   });
-  time[f.timeSizes]({width:visible?width:0,height:layout[2]},visible?layout[0]:0,visible?layout[1]:0);
+  resize(time,layout[4],layout[2],'time');
+  resize(time[f.leftCorner],layout[5],layout[2],'corner');
+  resize(time[f.rightCorner],layout[6],layout[2],'corner');
   model[f.setWidth](width);
   host[f.savedLeft]=layout[0];host[f.savedRight]=layout[1];
  };
