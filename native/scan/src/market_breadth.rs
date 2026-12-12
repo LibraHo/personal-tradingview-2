@@ -141,3 +141,185 @@ pub fn breadth_totals<'py>(
     result.set_item("industry_diffusion", diffusion)?;
     Ok(result)
 }
+
+/// One breadth run visits the deduplicated watchlist, then the sector and
+/// weighting proxies. A proxy failure stays in its original slot.
+#[pyclass]
+pub struct UsBreadth {
+    #[pyo3(get)]
+    requests: Py<PyList>,
+    expected: usize,
+    rows: Py<PyList>,
+    failures: Py<PyList>,
+    proxies: Py<PyList>,
+}
+
+#[pymethods]
+impl UsBreadth {
+    #[new]
+    fn new(
+        watch: &Bound<'_, PyAny>,
+        sectors: &Bound<'_, PyAny>,
+        state: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let py = watch.py();
+        let symbols = pyo3::types::PySet::empty(py)?;
+        for group in watch.get_item("groups")?.try_iter()? {
+            for symbol in group?
+                .call_method1("get", ("symbols", PyList::empty(py)))?
+                .try_iter()?
+            {
+                let symbol = symbol?;
+                if symbol.call_method1("startswith", ("US.",))?.is_truthy()?
+                    && !symbol.contains(".LIST")?
+                    && !symbol.contains(".BK")?
+                {
+                    symbols.add(symbol)?;
+                }
+            }
+        }
+        let expected = symbols.len();
+        state.set_item("total", expected + 13)?;
+        let requests = PyList::empty(py);
+        for symbol in py
+            .import("builtins")?
+            .call_method1("sorted", (&symbols,))?
+            .try_iter()?
+        {
+            requests.append((symbol?, py.None()))?;
+        }
+        for proxy in sectors.try_iter()? {
+            let proxy = proxy?;
+            let symbol = pyo3::types::PyString::new(py, "US.")
+                .as_any()
+                .add(proxy.get_item(0)?)?;
+            requests.append((symbol, proxy.get_item(1)?))?;
+        }
+        requests.append(("US.SPY", "市值加权"))?;
+        requests.append(("US.RSP", "等权"))?;
+        Ok(Self {
+            requests: requests.unbind(),
+            expected,
+            rows: PyList::empty(py).unbind(),
+            failures: PyList::empty(py).unbind(),
+            proxies: PyList::empty(py).unbind(),
+        })
+    }
+
+    #[pyo3(signature=(symbol, name, history))]
+    fn observe(
+        &self,
+        symbol: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+        history: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let py = symbol.py();
+        let sample = breadth_sample(py, symbol, history, name)?;
+        if name.is_some() {
+            &self.proxies
+        } else {
+            &self.rows
+        }
+        .bind(py)
+        .append(sample)
+    }
+
+    #[pyo3(signature=(symbol, name, error))]
+    fn failed(
+        &self,
+        symbol: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+        error: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let py = symbol.py();
+        let row = PyDict::new(py);
+        row.set_item("symbol", symbol)?;
+        if let Some(name) = name {
+            row.set_item("name", name)?;
+        }
+        let detail = py
+            .import("builtins")?
+            .call_method1("getattr", (error, "detail", error))?;
+        row.set_item("error", detail.str()?)?;
+        if name.is_some() {
+            &self.proxies
+        } else {
+            &self.failures
+        }
+        .bind(py)
+        .append(row)
+    }
+
+    fn finish<'py>(
+        &self,
+        service: &Bound<'py, PyAny>,
+        select_feed: &Bound<'py, PyAny>,
+        datetime: &Bound<'py, PyAny>,
+        zone: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let py = service.py();
+        let rows = self.rows.bind(py);
+        let proxies = self.proxies.bind(py);
+        let totals = breadth_totals(py, rows, proxies, self.expected)?;
+        let feed = py.import("builtins")?.call_method1(
+            "getattr",
+            (service.getattr("main")?, "market_data", py.None()),
+        )?;
+        let history = select_feed.call1((feed, "US", "history"))?;
+        let out = PyDict::new(py);
+        out.set_item("market", "US")?;
+        out.set_item(
+            "source",
+            if history.is_truthy()? {
+                history.getattr("provider")?.getattr("source_id")?
+            } else {
+                py.None().into_bound(py)
+            },
+        )?;
+        out.set_item(
+            "scope",
+            "NAS 美股关注列表去重样本（可能含 ETF），不是全市场或标普500成分股",
+        )?;
+        // Keep the on-the-wire field order of archived V1 reports.
+        for key in ["expected", "denominator", "coverage"] {
+            out.set_item(key, totals.as_any().get_item(key)?)?;
+        }
+        out.set_item("rows", rows)?;
+        out.set_item("failures", self.failures.bind(py))?;
+        for key in [
+            "above_ma20_ratio",
+            "above_ma50_ratio",
+            "high_low_denominator",
+            "new_high",
+            "new_low",
+            "up",
+            "down",
+            "flat",
+            "up_ratio",
+        ] {
+            out.set_item(key, totals.as_any().get_item(key)?)?;
+        }
+        out.set_item("proxies", proxies)?;
+        let date = if rows.is_empty() {
+            py.None().into_bound(py)
+        } else {
+            datetime
+                .call_method1(
+                    "fromtimestamp",
+                    (
+                        rows.get_item(0)?.get_item("time")?,
+                        zone.call1(("America/New_York",))?,
+                    ),
+                )?
+                .call_method0("date")?
+                .call_method0("isoformat")?
+        };
+        out.set_item("trade_date", date)?;
+        out.set_item("definition", "最近完成交易日；MA20/MA50含当日收盘；新高/新低为当日收盘严格超过/低于前252根日线收盘极值；不足253根从该指标分母排除。均采用与图表一致的价格口径。")?;
+        out.set_item(
+            "industry_diffusion",
+            totals.as_any().get_item("industry_diffusion")?,
+        )?;
+        Ok(out)
+    }
+}

@@ -1021,6 +1021,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(review::review_mentions, module)?)?;
     module.add_class::<trade_log::TradeLog>()?;
     module.add_function(wrap_pyfunction!(market_breadth::breadth_sample, module)?)?;
+    module.add_class::<market_breadth::UsBreadth>()?;
     module.add_function(wrap_pyfunction!(market_breadth::breadth_totals, module)?)?;
     module.add_function(wrap_pyfunction!(limit_pool::limit_pool, module)?)?;
     module.add_function(wrap_pyfunction!(limit_ladder::limit_ladder, module)?)?;

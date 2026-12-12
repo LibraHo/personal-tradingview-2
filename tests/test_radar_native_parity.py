@@ -100,7 +100,7 @@ class RadarParity(unittest.TestCase):
         async def replay(mod,n,empty):
             reads=[]
             async def load(code,period):
-                reads.append((code,period))
+                reads.append((code,period,state['done'],state['total']))
                 index=int(code[7:]) if code.startswith('US.TEST') else sum(map(ord,code))%9
                 length=sizes[(index+n)%len(sizes)]
                 values=[float(i+1) for i in range(length)]
@@ -111,13 +111,16 @@ class RadarParity(unittest.TestCase):
                 if index in (11,12) and rows: del rows[-1]['close' if index==11 else 'time']
                 for i in reversed(range(0,len(rows),17)):
                     rows.insert(i,dict(confirmed=False))
-                if index==13: raise RuntimeError('测试源未授权')
+                if index==13:
+                    error=RuntimeError('行情读取失败')
+                    error.detail='测试源未授权'
+                    raise error
                 return rows
-            service=SimpleNamespace(watchlists=lambda:dict(groups=[{'symbols':[] if empty else symbols+symbols+['US.BK1','SH.600000']}]),
+            service=SimpleNamespace(watchlists=lambda:dict(groups=[{'symbols':[] if empty else symbols+symbols+['US.BK1','US.TEST.LIST','SH.600000']}]),
                                     main=SimpleNamespace(),load=load)
             state={'done':0}
             data=await mod.Analytics.us(SimpleNamespace(service=service),state)
-            return data,state,reads
+            return json.dumps(data,ensure_ascii=False),state,reads
         for n in range(len(sizes)):
             for empty in [True,False]:
                 expected=asyncio.run(replay(prior,n,empty))

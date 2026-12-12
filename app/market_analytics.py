@@ -11,7 +11,7 @@ from .radar import select_feed
 
 
 from nasmarket_scan_native import (
-    CohortFeedback, board_pools, breadth_sample, breadth_totals, cohort_ladder,
+    CohortFeedback, UsBreadth, board_pools, cohort_ladder,
     limit_dates, limit_pool,
 )
 
@@ -139,28 +139,15 @@ class Analytics:
                 result['feedback'][key]=feedback.result()
         return result
 
-    async def us(self,state):
-        s=self.service;watch=s.watchlists()
-        symbols=sorted({c for g in watch['groups'] for c in g.get('symbols',[]) if c.startswith('US.') and '.LIST' not in c and '.BK' not in c})
-        state['total']=len(symbols)+13
-        rows=[];failed=[]
-        for symbol in symbols:
-            try:
-                history=await s.load(symbol,'1d')
-                rows.append(breadth_sample(symbol,history,None))
-            except Exception as e:failed.append({'symbol':symbol,'error':str(getattr(e,'detail',e))})
-            state['done']+=1
+    async def us(self, state):
         from .radar import US_SECTORS
-        proxies=[]
-        for code,name in [*US_SECTORS,('SPY','市值加权'),('RSP','等权')]:
+        service = self.service
+        run = UsBreadth(service.watchlists(), US_SECTORS, state)
+        for symbol, name in run.requests:
             try:
-                history=await s.load('US.'+code,'1d')
-                proxies.append(breadth_sample('US.'+code,history,name))
-            except Exception as e:proxies.append({'symbol':'US.'+code,'name':name,'error':str(getattr(e,'detail',e))})
-            state['done']+=1
-        totals=breadth_totals(rows,proxies,len(symbols))
-        history = select_feed(getattr(s.main, 'market_data', None), 'US', 'history')
-        return {'market':'US', 'source':history.provider.source_id if history else None, 'scope':'NAS 美股关注列表去重样本（可能含 ETF），不是全市场或标普500成分股',
-            **totals,'rows':rows,'failures':failed,'proxies':proxies,
-            'trade_date':datetime.fromtimestamp(rows[0]['time'],ZoneInfo('America/New_York')).date().isoformat() if rows else None,
-            'definition':'最近完成交易日；MA20/MA50含当日收盘；新高/新低为当日收盘严格超过/低于前252根日线收盘极值；不足253根从该指标分母排除。均采用与图表一致的价格口径。'}
+                history = await service.load(symbol, '1d')
+                run.observe(symbol, name, history)
+            except Exception as error:
+                run.failed(symbol, name, error)
+            state['done'] += 1
+        return run.finish(service, select_feed, datetime, ZoneInfo)
