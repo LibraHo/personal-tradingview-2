@@ -155,7 +155,9 @@ mod plan_import;
 #[allow(dead_code)]
 mod ledger_instrument;
 mod operator_login;
+mod scan_audit;
 mod scan_history;
+mod scan_rules;
 mod scan_history_html;
 mod scan_panel;
 mod security_search;

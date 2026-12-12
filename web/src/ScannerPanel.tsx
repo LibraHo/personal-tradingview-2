@@ -1,4 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
+import {ruleText,ruleHint,checkText,periodName,lineName} from './scanRuleModel';
+export {ruleText} from './scanRuleModel';
 import {createScanner} from './scanPanelModel';
 import {catalog,operators,operand,defaultRule,type Operand,type Rule} from './scanner';
 import {tdxCatalog} from './tdxIndicators';
@@ -17,47 +19,19 @@ import ScanJobDetails from './ScanJobDetails';
 import ScanJobHistory,{JobControls,formatScanTime} from './ScanJobHistory';
 type Group={id:string;name:string;symbols:string[]};
 const periods=['1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'];
-const labels:Record<string,string>={main:'数值',REDS:'红灯数',GREENS:'绿灯数',close:'收盘价',open:'开盘价',high:'最高价',low:'最低价',volume:'成交量',average:'平均成交量',macd:'DIF',signal:'DEA',hist:'柱值',upper:'上轨',mid:'中轨',lower:'下轨'};
-const periodName=(p:string)=>({'1d':'日线','1w':'周线','1mo':'月线'}[p]||p.replace('m',' 分钟'));
-function operandText(o:Operand){
- const base=o.name==='NUMBER'?String(o.value):`${catalog[o.name]?.label.split(' · ')[0]||o.name} · ${labels[o.line]||o.line}`;
- return `${o.offset?`${o.offset}根前的 `:''}${base}${o.scale&&o.scale!==1?` × ${o.scale}`:''}`;
-}
-export function ruleText(r:Rule){
- const mode=r.temporal||'current';
- const timing=r.offset===1?'上一根':r.offset?`${r.offset}根前`:'当前';
- const range=r.max_count===r.min_count?`恰好 ${r.min_count}`:r.max_count?`${r.min_count??1}–${r.max_count}`:`至少 ${r.min_count??1}`;
- const history=mode==='streak'?(r.max_count?`，连续第 ${r.max_count===r.min_count?r.min_count:range} 根`:`，已连续至少 ${r.min_count??1} 根`):mode==='all'?`，最近 ${r.window??1} 根每根满足`:mode==='any'?`，最近 ${r.window??1} 根至少一次`:mode==='count'?`，最近 ${r.window??1} 根满足 ${range} 次`:'';
- const simpleRed=r.left.name==='SIXPULSE'&&r.left.line==='REDS'&&!r.left.offset&&(r.left.scale??1)===1&&r.right.name==='NUMBER'&&r.right.value===6&&(r.right.scale??1)===1&&!r.right.offset&&['eq','reach'].includes(r.op);
- const condition=simpleRed?(r.op==='reach'?'刚变六红':'六红'):`${operandText(r.left)} ${operators[r.op]||r.op} ${operandText(r.right)}`;
- return `${r.period?periodName(r.period)+' · ':''}${timing}：${condition}${history}`;
-}
 function availableInMarket(name:string,market:'CN'|'US'){
  return !tdxCatalog[name]?.market||tdxCatalog[name].market===market;
 }
 export function OperandEditor({value,onChange,market,label}:{value:Operand;onChange:(v:Operand)=>void;market:'CN'|'US';label:string}){
   return <div className="scan-operand">
     <label>{label}<select aria-label={label} value={value.name} onChange={e=>onChange(operand(e.target.value))}>{Object.entries(catalog).filter(([key])=>availableInMarket(key,market)).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</select></label>
-    {value.name==='NUMBER'?<label className="scan-threshold">比较数值<input aria-label="比较数值" type="number" value={value.value} onChange={e=>onChange({...value,value:Number(e.target.value)})}/></label>:<label>输出线<select aria-label="指标输出" value={value.line} onChange={e=>onChange({...value,line:e.target.value})}>{catalog[value.name].lines.map(line=><option key={line} value={line}>{labels[line]||line}</option>)}</select></label>}
+    {value.name==='NUMBER'?<label className="scan-threshold">比较数值<input aria-label="比较数值" type="number" value={value.value} onChange={e=>onChange({...value,value:Number(e.target.value)})}/></label>:<label>输出线<select aria-label="指标输出" value={value.line} onChange={e=>onChange({...value,line:e.target.value})}>{catalog[value.name].lines.map(line=><option key={line} value={line}>{lineName(line)}</option>)}</select></label>}
     <details className="scan-operand-extra"><summary>历史取值与参数{value.offset?` · ${value.offset}根前`:''}{value.scale!==undefined&&value.scale!==1?` · ×${value.scale}`:''}</summary>
     {value.name!=='NUMBER'&&<label>取值偏移（0＝当前，非比较阈值）<input aria-label="指标偏移" type="number" min="0" max="250" value={value.offset??0} onChange={e=>onChange({...value,offset:Number(e.target.value)})}/></label>}
     <label>输出倍数<input aria-label="输出倍数" type="number" step="0.1" value={value.scale??1} onChange={e=>onChange({...value,scale:Number(e.target.value)})}/></label>
     {Object.entries(value.params).map(([key,n])=><label key={key}>{key}<input aria-label={key} type="number" min="1" max="500" value={n} onChange={e=>onChange({...value,params:{...value.params,[key]:Number(e.target.value)}})}/></label>)}
     </details>
   </div>;
-}
-function ruleHint(r:Rule){
- const hints:Record<string,string>={rise_eq:'前一根 < 阈值，本根 = 阈值；阈值为 3 时，仅从下方升到 3，2→4 不算。',fall_eq:'前一根 > 阈值，本根 = 阈值；阈值为 3 时，仅从上方降到 3，4→2 不算。',cross_above:'前一根 ≤ 阈值，本根 > 阈值；2→3 不算超过 3，3→4 才算。',cross_below:'前一根 ≥ 阈值，本根 < 阈值；4→3 不算小于 3，3→2 才算。',reach:'前一根 < 阈值，本根 ≥ 阈值；阈值为 3 时，2→3、2→4 都算。',fall:'前一根 > 阈值，本根 ≤ 阈值；阈值为 3 时，4→3、4→2 都算。',enter_eq:'前一根 ≠ 阈值，本根 = 阈值；阈值为 3 时，2→3、4→3 算，3→3 不算。',eq:'只判断相等，可持续满足，不要求刚发生变化。',lt:'只判断当前小于，可持续满足，不要求刚发生变化。',lte:'只判断当前小于等于，可持续满足，不要求刚发生变化。',gt:'只判断当前大于，可持续满足，不要求刚发生变化。',gte:'只判断当前大于等于，可持续满足，不要求刚发生变化。'};
- const six=r.left.name==='SIXPULSE'&&['REDS','GREENS'].includes(r.left.line)&&!r.left.offset&&(r.left.scale??1)===1&&r.right.name==='NUMBER'&&(r.right.scale??1)===1;
- const allowed=six&&['lt','lte','eq','gt','gte'].includes(r.op)?Array.from({length:7},(_,v)=>v).filter(v=>({lt:v<r.right.value,lte:v<=r.right.value,eq:v===r.right.value,gt:v>r.right.value,gte:v>=r.right.value}[r.op])):null;
- return (hints[r.op]||'')+(allowed?` 当前允许的${labels[r.left.line]}：${allowed.length?allowed.join('、'):'无'}。`:'');
-}
-function checkText(c:any,r:Rule|undefined,i:number){
- const n=(v:any)=>typeof v==='number'?String(Number(v.toFixed(3))):'—';
- if(!r)return `${i+1}: ${n(c.left)} / ${n(c.right)}`;
- const symbols:Record<string,string>={gt:'>',gte:'≥',lt:'<',lte:'≤',eq:'=',cross_above:'>',cross_below:'<',reach:'≥',fall:'≤',enter_eq:'=',rise_eq:'=',fall_eq:'='};
- const change=['cross_above','cross_below','reach','fall','enter_eq','rise_eq','fall_eq'].includes(r.op);
- return `${r.name||'条件 '+(i+1)}：${operandText(r.left)} ${n(c.left)} ${symbols[r.op]||r.op} ${r.right.name==='NUMBER'?'':operandText(r.right)+' '}${n(c.right)}${change?`；前一根 ${n(c.previous_left)}（比较值 ${n(c.previous_right)}）`:''}；${c.ok?'满足':'不满足'}${c.left_time?`；取值 ${formatScanTime(c.left_time)}`:''}${c.streak!==undefined?`；连续${c.streak_exact?'':'至少'}${c.streak}根`:''}${c.count!==undefined?`；${c.window}根中${c.count}次`:''}`;
 }
 function HistoryEditor({rule:r,onChange}:{rule:Rule;onChange:(r:Rule)=>void}){
  const mode=r.temporal||'current';
@@ -311,7 +285,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
    {!!job.controls?.length&&<details><summary>任务操作记录</summary>{job.controls.map((entry:any,index:number)=><p key={index}>{entry.action==='pause'?'暂停':entry.action==='resume'?'继续':'取消'} · {formatScanTime(entry.time)}</p>)}</details>}
   </div>
   {job.monitor_id&&<RunPushAudit job={job}/>}
-  <ScanJobDetails job={job}/>
+  <ScanJobDetails key={job.id} job={job}/>
   {rows.length>0?<div className="scan-table"><table className="market-table"><thead><tr><th>名称 / 代码</th><th>周期 / 所属分组</th><th>触发时间（北京）</th><th>命中条件</th></tr></thead><tbody>{rows.map((r:any)=><tr key={r.symbol+r.period}><td><button onClick={()=>onOpen(r.symbol,r.period)}>{names[r.symbol]||r.name||r.symbol}</button><small>{r.symbol}</small></td><td>{periodName(r.period)}<small>{r.groups?.join('、')}</small></td><td>{formatScanTime(r.time)}<small>{r.confirmed?'收盘确认':'盘中预览'}</small></td><td>{(r.checks||[]).map((c:any,i:number)=><div className="scan-check" key={i}>{checkText(c,job.plan?.rules?.[i],i)}</div>)}</td></tr>)}</tbody></table></div>:<div className="scan-result-empty">{empty}</div>}
   {job.error&&<p role="alert">{job.error}</p>}
   {job.failures?.length>0&&<details className="scan-failures"><summary>{job.failures.length} 项未能判断 · 查看失败原因</summary>{job.failures.map((r:any)=><p key={r.symbol+r.period}>{r.symbol} · {periodName(r.period)}{r.detected_at?' · '+formatScanTime(r.detected_at):''}：{r.error}</p>)}</details>}

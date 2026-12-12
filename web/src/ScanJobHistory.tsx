@@ -30,7 +30,7 @@ function sync(parent:Element, source:Element) {
     cursor=old.nextSibling;
     if(old.isEqualNode(next))continue;
     if(old instanceof Element && next instanceof Element){
-      for(const name of old.getAttributeNames())if(!next.hasAttribute(name))old.removeAttribute(name);
+      for(const name of old.getAttributeNames())if(!next.hasAttribute(name)&&!(name==='open'&&old.tagName==='DETAILS'))old.removeAttribute(name);
       for(const {name,value} of Array.from(next.attributes))if(old.getAttribute(name)!==value)old.setAttribute(name,value);
       sync(old,next);
     }else old.nodeValue=next.nodeValue;
@@ -38,7 +38,7 @@ function sync(parent:Element, source:Element) {
   while(cursor){const after=cursor.nextSibling;parent.removeChild(cursor);cursor=after}
 }
 
-function useMarkup<T extends HTMLElement>(html:string) {
+export function useMarkup<T extends HTMLElement>(html:string) {
   const ref=useRef<T>(null);
   useLayoutEffect(()=>{
     const source=document.createElement('div');

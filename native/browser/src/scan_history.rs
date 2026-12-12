@@ -67,7 +67,7 @@ fn phase(code: &str) -> Option<&str> {
         _ => return None,
     })
 }
-fn source(job: &Value) -> &'static str {
+pub(super) fn source(job: &Value) -> &'static str {
     if job["source"] == "monitor" || truth(&job["monitor_id"]) {
         "NAS 定时监控"
     } else {
@@ -269,6 +269,12 @@ pub extern "C" fn scan_history_view(kind: u32) -> *const u8 {
             6 => Value::String(crate::scan_history_html::history(&data)),
             7 => Value::String(crate::scan_history_html::controls(&data)),
             8 => Value::String(crate::scan_history_html::receipts(&data)),
+            9 => Value::String(crate::scan_audit::render(&data)),
+            10 => Value::String(crate::scan_rules::summary(&data)),
+            11 => Value::String(crate::scan_rules::hint(&data)),
+            12 => Value::String(crate::scan_rules::check(&data)),
+            13 => Value::String(crate::scan_rules::period(data.as_str().unwrap_or_default())),
+            14 => json!(crate::scan_rules::line(data.as_str().unwrap_or_default())),
             _ => json!(source(&data)),
         };
         b.output.clear();

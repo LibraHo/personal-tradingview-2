@@ -4,7 +4,7 @@ type Core = {memory: WebAssembly.Memory; scan_history_input(size:number):number;
   scan_history_view(kind:number):number; scan_history_size():number};
 let core: Core;
 const encoder=new TextEncoder(),decoder=new TextDecoder();
-function project<T>(kind:number, payload:unknown):T {
+export function project<T>(kind:number, payload:unknown):T {
   core ??= browserInstance() as unknown as Core;
   const bytes=encoder.encode(JSON.stringify(payload));
   const input=core.scan_history_input(bytes.length);

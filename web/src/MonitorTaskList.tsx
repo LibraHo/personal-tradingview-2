@@ -48,7 +48,7 @@ export default function MonitorTaskList({tasks,newestId,loaded,loadError,onRetry
    const command=model.change(task,operation);
    await scannerApi(command.path,command.method);
    close();onMessage(command.message);
-     await onRefresh();
+   await onRefresh();
   }catch(e){setError((e as Error).message)}finally{model.end();setPending('')}
  }
  const {matching,currentPage,filters,detail,start,end,total,paging}=model.list(tasks,{
