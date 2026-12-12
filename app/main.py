@@ -9,7 +9,7 @@ import re
 import sqlite3
 import sys
 import time
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, wraps
 from datetime import datetime, timedelta, timezone
@@ -34,6 +34,7 @@ from .entry_urls import https_origin
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
 from nasmarket_scan_native import (
+    history_scope, history_prices, history_metadata, history_freshness,
     quote_status, quote_retry, QuoteNames, quote_feature, quote_search, quote_chip_summary, quote_codes, quote_snapshot_result,
     OpeningSession, ChartStrategy, chart_indicator_bars, chart_indicator_result, chart_formula,
     formula_validation, formula_message as python_validation_error,
@@ -224,30 +225,11 @@ _scope = ContextVar('market_cache_scope', default=None)
 
 
 def scope_for(symbol, period=None):
-    pinned = _scope.get()
-    if pinned is not None:
-        return pinned
-    meta = market_data.metadata(symbol, period)
-    basis = meta['adjustment']
-    identity = meta['provider']
-    if meta['live_supported'] and meta['live_provider'] != identity:
-        identity += '~' + meta['live_provider']
-    revision = (str(datetime.now(ET if symbol.upper().startswith('US.') else CN_TZ).date())
-                if basis == 'qfq' else 'stable')
-    provider = market_data.for_market(symbol).provider
-    version_for = getattr(provider, 'cache_revision', None)
-    if version_for and (version := version_for(symbol.upper(), period)):
-        revision = f'{version}-{revision}'
-    return f'{identity}/{basis}/{revision}'
+    return history_scope(sys.modules[__name__], symbol, period)
 
 
 def chart_prices(symbol, adjustment):
-    if adjustment is None:
-        return nullcontext()
-    feed = market_data.for_market(symbol)
-    if adjustment != 'none' or adjustment not in feed.provider.adjustments:
-        raise HTTPException(422, '当前历史行情源不支持指定的复权口径')
-    return feed.using_adjustment(adjustment)
+    return history_prices(market_data, symbol, adjustment)
 
 
 def scoped(function):
@@ -272,20 +254,14 @@ def scoped(function):
         token = _scope.set(scope)
         try:
             result = await function(*args, **kwargs)
-            if isinstance(result, dict):
-                result.update(market_data.metadata(symbol, period), series_revision=scope)
-                if 'bars' in result:
-                    feed = market_data.for_market(symbol)
-                    history_status = getattr(feed.provider, 'history_status', None)
-                    if history_status:
-                        try:
-                            info = await asyncio.to_thread(history_status, symbol.upper())
-                            result['stale'] = bool(result.get('stale') or info.get('stale'))
-                            for field in ('archive_as_of', 'history_notice'):
-                                if field in info:
-                                    result[field] = info[field]
-                        except Exception:
-                            result.update(stale=True, history_notice=f'{feed.provider.source_id} 无法确认历史数据更新时间')
+            read = history_metadata(market_data, result, symbol, period, scope)
+            if read is not None:
+                provider, callback, code = read
+                try:
+                    info = await asyncio.to_thread(callback, code)
+                    history_freshness(result, provider, info)
+                except Exception:
+                    history_freshness(result, provider, None)
             return result
         finally:
             _scope.reset(token)

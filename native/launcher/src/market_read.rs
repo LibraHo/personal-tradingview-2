@@ -46,6 +46,12 @@ impl Query {
                 .ok()
                 .map(|v| v.unwrap_or(default))
         };
+        let optional_days = || get("days").map(str::parse::<i64>).transpose().ok();
+        let adjustment = || match get("adjustment") {
+            None => Some(None),
+            Some("none") => Some(Some("none")),
+            _ => None,
+        };
         let market = get("market").unwrap_or("CN");
         let kind = get("kind").unwrap_or("industry");
         let page = get("page").unwrap_or("");
@@ -87,6 +93,73 @@ impl Query {
                 "chip_summary",
                 [get("market")?, integer("offset", 0)?, integer("limit", 20)?]
             ]),
+            "bars" => json!([
+                "bars_response",
+                [
+                    symbol?,
+                    get("period").unwrap_or("5m"),
+                    get("mode").unwrap_or("all"),
+                    optional_days()?,
+                    integer("limit", 5000)?,
+                    boolean(get("refresh").unwrap_or("false"))?,
+                    boolean(get("prefer_cache").unwrap_or("false"))?,
+                    adjustment()?
+                ]
+            ]),
+            "bars/window" => json!([
+                "bars_window",
+                [
+                    symbol?,
+                    get("period")?,
+                    get("mode")?,
+                    get("start")?.parse::<i64>().ok()?,
+                    get("end")?.parse::<i64>().ok()?,
+                    adjustment()?
+                ]
+            ]),
+            "bars/older" => json!([
+                "older_bars",
+                [
+                    symbol?,
+                    get("period")?,
+                    get("mode")?,
+                    get("before")?.parse::<i64>().ok()?,
+                    integer("limit", 1000)?,
+                    adjustment()?
+                ]
+            ]),
+            "indicators" => json!([
+                "indicators",
+                [
+                    symbol?,
+                    get("period")?,
+                    get("mode")?,
+                    get("name")?,
+                    get("params").unwrap_or("{}"),
+                    get("reset").unwrap_or("session"),
+                    optional_days()?
+                ]
+            ]),
+            "opening-range" => json!(["opening_range", [symbol?, get("date")]]),
+            "chart/time-grid" => {
+                let day = get("day")?;
+                let anchor = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+                if anchor.to_string() != day
+                    || !(1..=9999).contains(&chrono::Datelike::year(&anchor))
+                {
+                    return None;
+                }
+                json!([
+                    "time_grid",
+                    [
+                        symbol?,
+                        get("period")?,
+                        get("mode")?,
+                        day,
+                        get("label").unwrap_or("start")
+                    ]
+                ])
+            }
             "v1/bars" => {
                 let code = symbol?;
                 let market = if code.to_uppercase().starts_with("US.") {

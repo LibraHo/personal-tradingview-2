@@ -41,6 +41,7 @@ mod history_page;
 mod history_projection;
 mod history_read;
 mod history_request;
+mod history_scope;
 mod history_write;
 mod hour_bars;
 mod indicator_input;
@@ -561,6 +562,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(nine_turn, module)?)?;
     module.add_function(wrap_pyfunction!(aroon, module)?)?;
     module.add_function(wrap_pyfunction!(chart_grid::market_chart_grid, module)?)?;
+    module.add_class::<chart_grid::GridRequest>()?;
     module.add_function(wrap_pyfunction!(chart_grid::chart_grid, module)?)?;
     module.add_function(wrap_pyfunction!(settings::setting, module)?)?;
     module.add_function(wrap_pyfunction!(scan_signals::scan_record_signals, module)?)?;
@@ -1343,6 +1345,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(history_request::history_admit, module)?)?;
     module.add_function(wrap_pyfunction!(history_request::history_receipt, module)?)?;
     module.add_class::<history_page::HistoryPage>()?;
+    module.add_function(wrap_pyfunction!(history_scope::history_scope, module)?)?;
+    module.add_function(wrap_pyfunction!(history_scope::history_prices, module)?)?;
+    module.add_function(wrap_pyfunction!(history_scope::history_metadata, module)?)?;
+    module.add_function(wrap_pyfunction!(history_scope::history_freshness, module)?)?;
     module.add_class::<history_request::BarsRequest>()?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;

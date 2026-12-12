@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import time
 from zoneinfo import ZoneInfo
 
-from nasmarket_scan_native import radar_breadth as distribution_summary, radar_cache, radar_rows
+from nasmarket_scan_native import GridRequest, radar_breadth as distribution_summary, radar_cache, radar_rows
 
 BOARD = re.compile(r'^(?:SH|SZ|US)\.(?:BK|LIST)[0-9]{1,10}$')
 SYMBOL = re.compile(r'^(?:US\.[A-Z0-9.]{1,12}|(?:SH|SZ)\.(?:[0-9]{6}|(?:BK|LIST)[0-9]{1,10}))$')
@@ -205,35 +205,17 @@ def install(app, bridge, connect_db, external=None, opend_radar=None):
 
     @app.get('/api/chart/time-grid')
     async def time_grid(symbol: str, period: str, mode: str, day: date, label: str = 'start'):
-        from .chart_projection import chart_grid
-        from .opend_market import PERIODS
-        if (not SYMBOL.fullmatch(symbol) or period not in PERIODS or mode not in ('regular', 'extended', 'all')
-                or label not in ('start', 'end', 'date') or not 1970 <= day.year < 2100):
-            raise HTTPException(422, '图表时间轴参数无效')
-        market = 'US' if symbol.startswith('US.') else 'CN'
-        provider = select_feed(external, symbol, 'trading_days').provider if external is not None else radar
-        ranged = getattr(provider, 'trading_days_between', None)
-        if ranged:
-            # Bound vendor requests. Reuse the same calendar cache across symbols and chart periods.
-            start = day.replace(day=1)
-            end = start + timedelta(days=365 if period in ('1d', '1w', '1mo', '240m') else 90)
-            try:
-                days = await invoke(ranged, symbol, start, end)
-            except HTTPException:
-                # Some feeds have only published the current year. Retain its confirmed sessions.
-                year_end = date(start.year, 12, 31)
-                if end <= year_end:
-                    raise
-                days = await invoke(ranged, symbol, start, year_end)
-        else:
-            days = await invoke(radar.trading_days, symbol)
-            if day < datetime.now(ZoneInfo('America/New_York' if market == 'US' else 'Asia/Shanghai')).date() - timedelta(days=100):
-                days = {}
-        if mode == 'all' and external is not None:
-            history = select_feed(external, symbol, 'history').provider
-            if getattr(history, 'overnight', True) is False:
-                mode = 'extended'
-        return {'times': chart_grid(days, market, period, mode, label, day)}
+        grid = GridRequest(symbol, period, mode, day, label, radar, external, select_feed)
+        try:
+            days = await grid.request(invoke, False)
+        except HTTPException:
+            retry = grid.request(invoke, True)
+            if retry is None:
+                raise
+            days = await retry
+        return grid.result(days, external, select_feed, time.time())
+
+    app.state.time_grid = time_grid
 
     @app.get('/api/radar/catalog')
     async def catalog(market: str = 'CN', kind: str = 'industry'):

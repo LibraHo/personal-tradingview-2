@@ -1,48 +1,12 @@
-//! Project chart slots using only sessions published by the selected feed.
-use chrono::{Datelike, Duration, NaiveDate, TimeZone};
-use chrono_tz::{America::New_York, Asia::Shanghai, Tz};
-use pyo3::{prelude::*, types::PyDict};
+//! Adapt exchange calendars and legacy date formats to the Rust grid.
+use crate::{market_routes::attr, settings::http_error};
+use chrono::{Datelike, Duration, NaiveDate};
+use nas_market_storage::chart_grid::{project, spans};
+use pyo3::{
+    prelude::*,
+    types::{PyDict, PyString},
+};
 use std::collections::BTreeMap;
-
-fn timestamp(day: NaiveDate, minute: i64, zone: Tz) -> Option<i64> {
-    let wall_time = day
-        .and_hms_opt(0, 0, 0)?
-        .checked_add_signed(Duration::minutes(minute))?;
-    Some(zone.from_local_datetime(&wall_time).earliest()?.timestamp())
-}
-
-fn group(day: NaiveDate, period: &str) -> (i32, u32) {
-    match period {
-        "1w" => (day.iso_week().year(), day.iso_week().week()),
-        "1mo" => (day.year(), day.month()),
-        _ => (day.year(), day.ordinal()),
-    }
-}
-
-fn spans(cn: bool, morning: bool, afternoon: bool, all: bool, extended: bool) -> Vec<(i64, i64)> {
-    let mut spans = Vec::with_capacity(4);
-    if cn {
-        if !afternoon {
-            spans.push((570, 690))
-        }
-        if !morning {
-            spans.push((780, 900))
-        }
-    } else {
-        let close = if morning { 780 } else { 960 };
-        if all {
-            spans.push((-240, 240))
-        }
-        if all || extended {
-            spans.push((240, 570))
-        }
-        spans.push((570, close));
-        if all || extended {
-            spans.push((close, 1200))
-        }
-    }
-    spans
-}
 
 #[pyfunction]
 pub fn chart_grid(
@@ -53,21 +17,6 @@ pub fn chart_grid(
     label: &str,
     anchor: &str,
 ) -> Option<Vec<i64>> {
-    let zone = match market {
-        "US" => New_York,
-        "CN" => Shanghai,
-        _ => return None,
-    };
-    let anchor = NaiveDate::parse_from_str(anchor, "%Y-%m-%d").ok()?;
-    let minutes = match period {
-        "1m" | "5m" | "15m" | "30m" | "60m" | "120m" | "240m"
-            if !(market == "CN" && period == "240m") =>
-        {
-            Some(period.strip_suffix('m')?.parse::<i64>().ok()?)
-        }
-        "1d" | "1w" | "1mo" | "240m" => None,
-        _ => return None,
-    };
     let mut calendar = BTreeMap::new();
     for (key, value) in days.iter() {
         let iso = key.extract::<String>().ok()?;
@@ -78,48 +27,7 @@ pub fn chart_grid(
         }
         calendar.insert(day, value.extract::<String>().ok()?);
     }
-    let mut times = Vec::new();
-    let mut previous = group(anchor, period);
-    for (day, kind) in calendar.range(anchor..) {
-        if !matches!(kind.as_str(), "WHOLE" | "MORNING" | "AFTERNOON") {
-            continue;
-        }
-        let Some(width) = minutes else {
-            let current = group(*day, period);
-            if current != previous {
-                times.push(timestamp(*day, 0, zone)?);
-                previous = current;
-            }
-            continue;
-        };
-        let mut add_span = |open, close| -> Option<()> {
-            let mut slot = timestamp(*day, open, zone)?;
-            let stop = timestamp(*day, close, zone)?;
-            while slot < stop {
-                times.push(if label == "end" {
-                    (slot + width * 60).min(stop)
-                } else {
-                    slot
-                });
-                slot += width * 60;
-            }
-            Some(())
-        };
-        for (opening, closing) in spans(
-            market == "CN",
-            kind == "MORNING",
-            kind == "AFTERNOON",
-            mode == "all",
-            mode == "extended",
-        ) {
-            add_span(opening, closing)?;
-        }
-        // Finish the final session even when it takes the grid past the slot limit.
-        if times.len() >= 2400 {
-            break;
-        }
-    }
-    Some(times)
+    project(&calendar, market, period, mode, label, anchor)
 }
 
 fn date_group<'py>(
@@ -252,4 +160,164 @@ pub fn market_chart_grid<'py>(
         }
     }
     Ok(times)
+}
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+/// Calendar pages start at the first of the month to share provider cache entries.
+/// Some calendars publish only through December, so bound a second attempt to that year.
+#[pyclass(frozen)]
+pub struct GridRequest {
+    symbol: String,
+    market: &'static str,
+    period: String,
+    mode: String,
+    label: String,
+    anchor: NaiveDate,
+    first: NaiveDate,
+    end: NaiveDate,
+    ranged: bool,
+    reader: Py<PyAny>,
+}
+
+fn as_date(py: Python<'_>, day: NaiveDate) -> PyResult<Obj<'_>> {
+    py.import("datetime")?
+        .call_method1("date", (day.year(), day.month(), day.day()))
+}
+
+#[pymethods]
+impl GridRequest {
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        symbol: String,
+        period: String,
+        mode: String,
+        day: &Obj<'_>,
+        label: String,
+        radar: &Obj<'_>,
+        external: &Obj<'_>,
+        select: &Obj<'_>,
+    ) -> PyResult<Self> {
+        let invalid = || http_error(day.py(), 422, Some("图表时间轴参数无效"));
+        let anchor = NaiveDate::parse_from_str(
+            &day.call_method0("isoformat")?.extract::<String>()?,
+            "%Y-%m-%d",
+        )
+        .map_err(|_| invalid())?;
+        if !nas_market_storage::scan_scope::radar_symbol(&symbol, true)
+            || !matches!(
+                period.as_str(),
+                "1m" | "5m" | "15m" | "30m" | "60m" | "120m" | "240m" | "1d" | "1w" | "1mo"
+            )
+            || !matches!(mode.as_str(), "regular" | "extended" | "all")
+            || !matches!(label.as_str(), "start" | "end" | "date")
+            || !(1970..2100).contains(&anchor.year())
+        {
+            return Err(invalid());
+        }
+        let market = if symbol.starts_with("US.") {
+            "US"
+        } else {
+            "CN"
+        };
+        let first = anchor.with_day(1).ok_or_else(invalid)?;
+        let horizon = if matches!(period.as_str(), "1d" | "1w" | "1mo" | "240m") {
+            365
+        } else {
+            90
+        };
+        let end = first + Duration::days(horizon);
+        let provider = if external.is_none() {
+            radar.clone()
+        } else {
+            select
+                .call1((external, &symbol, "trading_days"))?
+                .getattr("provider")?
+        };
+        let (reader, ranged) = match attr(&provider, "trading_days_between")? {
+            Some(method) if method.is_truthy()? => (method, true),
+            _ => (radar.getattr("trading_days")?, false),
+        };
+        Ok(Self {
+            symbol,
+            market,
+            period,
+            mode,
+            label,
+            anchor,
+            first,
+            end,
+            ranged,
+            reader: reader.unbind(),
+        })
+    }
+
+    fn request<'py>(&self, invoke: &Obj<'py>, retry: bool) -> PyResult<Option<Obj<'py>>> {
+        let py = invoke.py();
+        let read = self.reader.bind(py);
+        if !self.ranged {
+            return if retry {
+                Ok(None)
+            } else {
+                Ok(Some(invoke.call1((read, &self.symbol))?))
+            };
+        }
+        let end = if retry {
+            if self.end.year() == self.first.year() {
+                return Ok(None);
+            }
+            NaiveDate::from_ymd_opt(self.first.year(), 12, 31).unwrap()
+        } else {
+            self.end
+        };
+        Ok(Some(invoke.call1((
+            read,
+            &self.symbol,
+            as_date(py, self.first)?,
+            as_date(py, end)?,
+        ))?))
+    }
+
+    fn result<'py>(
+        &self,
+        days: &Obj<'py>,
+        external: &Obj<'py>,
+        select: &Obj<'py>,
+        now: f64,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let py = days.py();
+        let mut days = days.clone();
+        if !self.ranged {
+            let zone = crate::calendar::market_zone(self.market == "US");
+            if let Some(local) = crate::monitor_clock::local(now, zone) {
+                if self.anchor < local.date_naive() - Duration::days(100) {
+                    days = PyDict::new(py).into_any();
+                }
+            }
+        }
+        let mut mode = self.mode.as_str();
+        if mode == "all" && !external.is_none() {
+            let history = select
+                .call1((external, &self.symbol, "history"))?
+                .getattr("provider")?;
+            if let Some(flag) = attr(&history, "overnight")? {
+                if flag.is(&false.into_pyobject(py)?) {
+                    mode = "extended";
+                }
+            }
+        }
+        let times = market_chart_grid(
+            py,
+            &days,
+            PyString::new(py, self.market).as_any(),
+            PyString::new(py, &self.period).as_any(),
+            PyString::new(py, mode).as_any(),
+            PyString::new(py, &self.label).as_any(),
+            &as_date(py, self.anchor)?,
+        )?;
+        let response = PyDict::new(py);
+        response.set_item("times", times)?;
+        Ok(response)
+    }
 }

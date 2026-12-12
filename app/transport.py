@@ -113,7 +113,10 @@ async def worker_socket(path, dispatch):
             method, args = json.loads(await reader.readexactly(size))
             try:
                 value = await dispatch(method, args)
-                status, payload = 200, JSONResponse(jsonable_encoder(value)).body
+                if isinstance(value, JSONResponse):
+                    status, payload = value.status_code, value.body
+                else:
+                    status, payload = 200, JSONResponse(jsonable_encoder(value)).body
             except HTTPException as exc:
                 status, payload = exc.status_code, JSONResponse({'detail': exc.detail}).body
             writer.write(status.to_bytes(2, 'big') + payload)
@@ -124,6 +127,29 @@ async def worker_socket(path, dispatch):
             writer.close()
 
     return await asyncio.start_unix_server(receive, path=path)
+
+
+def market_worker(main):
+    """Bind only the methods accepted by the public Rust market listener."""
+    from datetime import date
+    sync = {name: getattr(main, name) for name in (
+        'status', 'retry_quote', 'depth', 'order_flow', 'capital_flow', 'classified_vwap',
+        'option_volume_profile', 'search_symbols', 'chip_summary',
+    )}
+    asynchronous = {name: getattr(main, name) for name in (
+        'quotes', 'bars_response', 'bars_window', 'older_bars', 'indicators', 'opening_range',
+    )}
+
+    async def dispatch(method, args):
+        if method in sync:
+            return await asyncio.to_thread(sync[method], *args)
+        if method in asynchronous:
+            return await asynchronous[method](*args)
+        if method == 'time_grid':
+            symbol, period, mode, day, label = args
+            return await main.app.state.time_grid(symbol, period, mode, date.fromisoformat(day), label)
+        return await main.app.state.scanner_dispatch(method, args)
+    return dispatch
 
 
 async def broker_read_socket(path, rpc, strategy_reads):
@@ -187,9 +213,9 @@ async def serve(role, host, port):
                            ssl_key=Path(os.getenv('TRADING_TLS_KEY','/tls/key.pem')),
                            ssl_protocol_min=SSLProtocols.tls12)
     else:
-        from .main import app
+        from . import main
+        app = main.app
         archive_provider = app.state.archive_provider
-        scanner_dispatch = app.state.scanner_dispatch
     if socket:
         from starlette.responses import JSONResponse
         # Capture the routes installed for this provider configuration before wrapping ASGI.
@@ -241,7 +267,7 @@ async def serve(role, host, port):
         ):
             await server.serve()
     elif socket:
-        async with await worker_socket(Path(socket).with_name('scanner.sock'), scanner_dispatch):
+        async with await worker_socket(Path(socket).with_name('scanner.sock'), market_worker(main)):
             await server.serve()
     else:
         await server.serve()

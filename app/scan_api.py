@@ -270,11 +270,6 @@ def install(app, service):
         if method == 'health':
             status = await asyncio.to_thread(service.main.status)
             return status, service.worker is not None and not service.worker.done()
-        if method in ('status', 'retry_quote', 'depth', 'order_flow', 'capital_flow',
-                      'classified_vwap', 'option_volume_profile', 'search_symbols', 'chip_summary'):
-            return await asyncio.to_thread(getattr(service.main, method), *args)
-        if method == 'quotes':
-            return await service.main.quotes(*args)
         if method == 'bars':
             symbol, period, market = args
             rows = await invoke(service.load, symbol, period)

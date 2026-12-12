@@ -3,6 +3,7 @@ use rusqlite::{Connection, OpenFlags, Result};
 use std::{path::Path, time::Duration};
 
 pub mod archive_status;
+pub mod chart_grid;
 pub mod jobs;
 pub mod scan_submit;
 pub mod scan_schedule;
