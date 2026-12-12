@@ -1615,6 +1615,47 @@ function checkTickRegistries(module) {
  return count;
 }
 
+function checkSeriesStyles(charts){
+ const dev='_private__convertMouseParams' in charts[0];
+ const [seriesKey,colorerKey,styleKey,valueKey]=dev
+  ?['_internal__series','_internal_barColorer','_internal_barStyle','_internal_value']:['ae','Sa','Sh','Wt'];
+ const rowKeys=['color','borderColor','wickColor','lineColor','topColor','bottomColor','topLineColor',
+  'bottomLineColor','topFillColor1','topFillColor2','bottomFillColor1','bottomFillColor2'];
+ const keys=dev?rowKeys.map(k=>'_internal_'+k):['R','Ht','hh','vt','ah','oh','_h','uh','dh','fh','ph','mh'];
+ const options=Object.fromEntries([...rowKeys,'upColor','downColor','borderUpColor','borderDownColor',
+  'wickUpColor','wickDownColor'].map((k,i)=>[k,'#'+(i+130).toString(16).padStart(6,'1')]));
+ let count=0;
+ for(const type of [LineSeries,HistogramSeries,BarSeries,CandlestickSeries,AreaSeries,BaselineSeries,null]){
+  const pair=charts.map(c=>type?c.addSeries(type):c.addCustomSeries({
+   defaultOptions:()=>customSeriesDefaultOptions,priceValueBuilder:r=>[r.close],isWhitespace:r=>r.close===undefined,
+   update(){},renderer:()=>({draw(){}}),
+  }));
+  try{
+   pair.forEach(s=>s.setData([{time:100,open:10,close:9,low:8,high:12,value:9},{time:101,open:10,close:10,low:8,high:12,value:10}]));
+   const colorers=pair.map(s=>s[seriesKey][colorerKey]());
+   const compare=(name,fn)=>{
+    const outputs=colorers.map(c=>{
+     try{return ['style',Object.entries(fn(c))]}catch(e){return ['error',e.name,e.message]}
+    });
+    if(JSON.stringify(outputs[0])!==JSON.stringify(outputs[1]))throw Error('series style '+[type?.type,name]+JSON.stringify(outputs));
+    count++;
+   };
+   for(const base of [8,10,12]){
+    pair.forEach(s=>s.applyOptions({...options,baseValue:{type:'price',price:base}}));
+    for(const i of [-1,0,1,2])compare('lookup '+i,c=>c[styleKey](i));
+    for(const price of [8,10,12,NaN])for(const fill of [undefined,null,'','#de0044','mixed']){
+     const row={[valueKey]:[10,15,5,price]};
+     keys.forEach((key,i)=>{if(fill!==undefined)row[key]=fill==='mixed'?(i%2?null:'#6600bb'):fill});
+     compare([base,price,fill],c=>c[styleKey](-20,{[valueKey]:row}));
+    }
+    for(const value of [null,{[valueKey]:[undefined,1,1,1]},{[valueKey]:[1,1,1,null]}])
+     compare('incomplete row',c=>c[styleKey](0,{[valueKey]:value}));
+   }
+  }finally{pair.forEach((s,i)=>charts[i].removeSeries(s))}
+ }
+ return count;
+}
+
 function checkSeriesPriceValues(charts){
  const dev='_private__convertMouseParams' in charts[0];
  const f=dev?{source:'_internal__series',model:'_internal_model',time:'_internal_timeScale',scale:'_internal_priceScale',
@@ -1782,7 +1823,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=checkSeriesPriceValues(charts)+checkHorizontalLines(charts)+checkPublicMouseEvents(module)+checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
+  let comparisons=checkSeriesStyles(charts)+checkSeriesPriceValues(charts)+checkHorizontalLines(charts)+checkPublicMouseEvents(module)+checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));

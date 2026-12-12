@@ -223,4 +223,5 @@ mod hover;
 mod pane_model;
 mod pane_sources;
 mod series;
+mod series_styles;
 mod time_window;

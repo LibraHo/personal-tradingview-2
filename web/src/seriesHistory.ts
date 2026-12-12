@@ -33,15 +33,19 @@ const prodFields:typeof devFields={
  original:'Qr',behavior:'Pu',type:'bh',values:'ul',whitespace:'cl',custom:'ig',data:'ue',value:'Wt',
  response:'dg',historical:'fg',append:'Va',
 };
-const types=['Line','Histogram','Bar','Candlestick','Area','Baseline','Custom'];
-const colorNames=['color','borderColor','wickColor','lineColor','topColor','bottomColor',
+export const seriesTypes=['Line','Histogram','Bar','Candlestick','Area','Baseline','Custom'];
+export const colorNames=['color','borderColor','wickColor','lineColor','topColor','bottomColor',
  'topLineColor','bottomLineColor','topFillColor1','topFillColor2','bottomFillColor1','bottomFillColor2'];
 const prodColors:Record<string,string>={color:'R',borderColor:'Ht',wickColor:'hh',lineColor:'vt',topColor:'ah',bottomColor:'oh',
  topLineColor:'_h',bottomLineColor:'uh',topFillColor1:'dh',topFillColor2:'fh',bottomFillColor1:'ph',bottomFillColor2:'mh'};
 
+export function colorField(name:string,dev:boolean){
+ return dev?'_internal_'+name:prodColors[name];
+}
+
 function styles(kind:string,engine:Pick<HistoryEngine,'series_color_fields'>,dev:boolean) {
- const mask=engine.series_color_fields(types.indexOf(kind));
- return colorNames.flatMap((name,i)=>(mask&(1<<i))?[[name,dev?'_internal_'+name:prodColors[name]]]:[]);
+ const mask=engine.series_color_fields(seriesTypes.indexOf(kind));
+ return colorNames.flatMap((name,i)=>(mask&(1<<i))?[[name,colorField(name,dev)]]:[]);
 }
 
 export function publicSeriesRow(kind:string,engine:Pick<HistoryEngine,'series_color_fields'>,dev:boolean) {
@@ -62,7 +66,6 @@ export function publicSeriesRow(kind:string,engine:Pick<HistoryEngine,'series_co
 
 export function installSeriesHistory<T>(layer:Fields,engine:HistoryEngine,key:(t:T)=>number,dev:boolean){
  const f=dev?devFields:prodFields;
- const colorField=(name:string)=>dev?'_internal_'+name:prodColors[name];
  const behavior=layer[f.behavior] as {createConverterToInternalObj(items:Fields[]):(t:unknown)=>T;preprocessData(item:Fields):void;fillWeightsForPoints(slots:Slot<T>[],start:number):void};
  const members=(group:Fields)=>group[f.mapping] as Map<Fields,Fields>;
  function originalTime(group:Fields):Time{
@@ -87,7 +90,7 @@ export function installSeriesHistory<T>(layer:Fields,engine:HistoryEngine,key:(t
       const result=engine.series_custom_extrema(),range=new Float64Array(engine.memory.buffer,result,2);
       row[f.value]=[last,range[0],range[1],last];
       const {time:_time,color,...data}=item;
-      row[f.data]=data;row[colorField('color')]=color;
+      row[f.data]=data;row[colorField('color',dev)]=color;
      }else{
       const v=item.value;
       row[f.value]=kind==='Bar'||kind==='Candlestick'?[item.open,item.high,item.low,item.close]:[v,v,v,v];
