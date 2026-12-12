@@ -19,14 +19,16 @@ def main():
     if not reference or not (reference / 'web/src/OptionsPanel.tsx').is_file():
         parser.error('supply the frozen V1 checkout with --reference')
     for fixture, alias, component in [('option-panel', 'frozen-option-panel', 'OptionsPanel'),
-                                      ('main-mark-settings', 'frozen-mark-panel', 'MainMarkSettings')]:
+                                      ('main-mark-settings', 'frozen-mark-panel', 'MainMarkSettings'),
+                                      ('report-archive', 'frozen-report-archive', 'MarketAnalysis')]:
         check(reference, fixture, alias, component)
 
 
 def check(reference, fixture, alias, component):
     build = """import { build } from 'vite';
     await build({logLevel:'warn',esbuild:{jsx:'automatic'},
-      resolve:{alias:{[process.argv[3]]:process.argv[2]},dedupe:['react','react-dom']},
+      resolve:{alias:{[process.argv[3]]:process.argv[2],
+        'frozen-analysis-client':process.argv[2].replace(/[^/]+$/, 'marketAnalysisClient.ts')},dedupe:['react','react-dom','lucide-react','lightweight-charts']},
       build:{target:'esnext',outDir:process.argv[1],emptyOutDir:true,
         rollupOptions:{input:process.argv[4]}}});"""
     with tempfile.TemporaryDirectory() as dist:

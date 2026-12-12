@@ -1,52 +1,24 @@
 import {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {ChartNoAxesCombined, ChevronRight, History, LoaderCircle, PencilRuler, Sparkles, X} from 'lucide-react';
-import {analysisPath, readArchive} from './marketAnalysisClient';
+import {ChartNoAxesCombined, History, LoaderCircle, PencilRuler, Sparkles, X} from 'lucide-react';
+import {analysisPath} from './marketAnalysisClient';
 import AnalysisDrawings, {type AnalysisDrawingBatch} from './AnalysisDrawings';
-import type {OpenReport, Report} from './useBackgroundReport';
+import {mountReportHistory} from './reportHistoryHost';
+import type {OpenReport} from './useBackgroundReport';
 import {periodNames, type PlanPeriod} from './tradeBookClient';
 import './market-analysis.css';
 
 type Mode = 'regular' | 'extended' | 'all';
 export type AnalysisChart = {symbol:string; period:PlanPeriod; mode:Mode; adjustment?:'none'};
 type Options = {enabled:boolean; higher:PlanPeriod[]; defaults:PlanPeriod[];indicators:Record<string,string>};
-type ArchiveRow = AnalysisChart & {id:string; started:string; completed:string};
-type ArchivePage = {reports:ArchiveRow[]; next:number|null};
 const stamp = (value:string)=>new Date(value).toLocaleString('zh-CN',{hour12:false});
 
 function ReportHistory({onOpen}:{onOpen:(item:OpenReport)=>void}) {
-  const [rows,setRows]=useState<ArchiveRow[]>([]);
-  const [next,setNext]=useState<number|null>(null);
-  const [cursor,setCursor]=useState<number|null>(null);
-  const [busy,setBusy]=useState(true),[error,setError]=useState('');
-  const [attempt,retry]=useState(0);
-  const selection=useRef<AbortController|null>(null);
-  useEffect(()=>()=>selection.current?.abort(),[]);
-  useEffect(()=>{
-    const control=new AbortController();
-    setBusy(true);setError('');
-    readArchive<ArchivePage>(cursor?'?before='+cursor:'',control.signal).then(page=>{
-      if(!control.signal.aborted){setRows(old=>cursor?[...old,...page.reports]:page.reports);setNext(page.next)}
-    }).catch(e=>{if(!control.signal.aborted)setError(e.message)}).finally(()=>{if(!control.signal.aborted)setBusy(false)});
-    return ()=>control.abort();
-  },[cursor,attempt]);
-  async function open(row:ArchiveRow) {
-    selection.current?.abort();
-    const control=new AbortController();selection.current=control;setError('');
-    try {
-      const result=await readArchive<Report>('/'+encodeURIComponent(row.id),control.signal);
-      if(!control.signal.aborted) onOpen({chart:{symbol:row.symbol,period:row.period,mode:row.mode},result});
-    } catch(e){if(!control.signal.aborted)setError((e as Error).message)}
-  }
-  return <section className="analysis-card" aria-label="分析归档"><h3>分析记录</h3>
-    {rows.length>0&&<ul className="report-archive">{rows.map(row=><li key={row.id}>
-      <button type="button" onClick={()=>void open(row)}><strong>{row.symbol} · {periodNames[row.period]}</strong>
-        <span>{sessions[row.mode]} · <time dateTime={row.completed}>{stamp(row.completed)}</time></span><ChevronRight size={15} aria-hidden="true"/></button></li>)}</ul>}
-    {busy&&<p role="status">正在读取归档…</p>}
-    {!busy&&!error&&!rows.length&&<p>本浏览器还没有已完成的分析。</p>}
-    {error&&<p role="alert">{error} <button onClick={()=>retry(n=>n+1)}>重试</button></p>}
-    {next&&!busy&&<button onClick={()=>setCursor(next)}>更早的分析</button>}
-  </section>;
+  const root=useRef<HTMLElement>(null),open=useRef(onOpen);
+  open.current=onOpen;
+  useEffect(()=>{if(root.current)return mountReportHistory(root.current,item=>open.current(item))},[]);
+  return <section className="analysis-card" aria-label="分析归档" ref={root}/>;
+
 }
 
 const sessions = {regular:'常规时段', extended:'盘前、常规及盘后', all:'全时段'};

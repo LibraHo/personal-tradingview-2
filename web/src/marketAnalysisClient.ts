@@ -1,3 +1,4 @@
+import {browserInstance} from './browserModel';
 import {getChartCsrf,secureChart} from './secureChart';
 
 export const analysisPath = secureChart ? '/api/trade/market-analysis' : '/api/market-analysis';
@@ -46,6 +47,7 @@ export async function readArchive<T>(suffix:string,signal?:AbortSignal) {
 
 export async function waitAnalysis<T>(id:string,signal:AbortSignal,archived=false):Promise<T> {
   const path=analysisPath+'/jobs/'+encodeURIComponent(id);
+  const wasm=browserInstance() as unknown as {report_poll_action(archived:boolean,failures:number,status:number):number};
   let failures=0;
   for (;;) {
     await pause(signal,1200);
@@ -53,11 +55,12 @@ export async function waitAnalysis<T>(id:string,signal:AbortSignal,archived=fals
     try {
       response=await fetch(path,{signal,cache:'no-store'});
     } catch(error) {
-      if(signal.aborted || (!archived && ++failures>=4)) throw error;
+      if(signal.aborted || wasm.report_poll_action(archived,failures++,-1)===3) throw error;
       continue;
     }
-    if([502,503,504].includes(response.status) && (archived || ++failures<4)) continue;
-    if(archived && response.status===404) return readArchive<T>('/'+encodeURIComponent(id),signal);
+    const action=wasm.report_poll_action(archived,failures,response.status);
+    if(action===1){failures++;continue}
+    if(action===2) return readArchive<T>('/'+encodeURIComponent(id),signal);
     const job=await responseData<{state:'running'|'done'|'failed';result:T;message?:string}>(response);
     failures=0;
     if(job.state==='done') return job.result;
