@@ -1,6 +1,6 @@
 """Source-separated breadth and limit-pool statistics. Missing values stay missing."""
-import asyncio
 import json
+import sys
 import time
 import threading
 import urllib.parse
@@ -8,11 +8,11 @@ import urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from .radar import select_feed
-
+from .scan_io import drive
 
 from nasmarket_scan_native import (
-    CohortFeedback, UsBreadth, board_pools, cohort_ladder,
-    analytics_task, checked_limit_pool, limit_dates, limit_pool, limit_pool_report,
+    analytics_board, analytics_cn, analytics_us, analytics_report, board_snapshot,
+    analytics_task, checked_limit_pool, cohort_ladder, limit_pool,
 )
 
 
@@ -69,67 +69,20 @@ class Analytics:
         return checked_limit_pool(method(kind, day), day, self.pool_source)
 
     def limit_board(self, day=None):
-        now=datetime.now(ZoneInfo('Asia/Shanghai'))
-        today=now.date().isoformat()
-        days=self.service.calendar.days('SH.600000')
-        dates=limit_dates(days,today,now.hour,now.minute,True)
-        day=day or dates[0]
-        if day not in dates:
-            raise ValueError('请选择最近五个交易日')
-        def fetch():
-            sealed=self.read_pool('up',day)['rows']
-            opened=self.read_pool('broken',day)['rows']
-            return board_pools(day,sealed,opened)
-        snapshot=self.service.radar.cached('limit-board:v3:'+self.pool_source+':'+day,120,fetch,lock=self.board_lock)
-        return {**snapshot,'dates':dates,'source':self.pool_source+'沪深涨停池、炸板池'}
+        return analytics_board(self, sys.modules[__name__], day)
 
     def get(self, market, refresh=False):
         return analytics_task(self, market, refresh, time.time)
 
-    async def run(self,market):
-        state=self.state[market]
+    async def run(self, market):
         try:
-            result=await (self.cn(state) if market=='CN' else self.us(state))
-            state.update(status='completed',result=result,updated=time.time())
-        except Exception as e:state.update(status='failed',error=str(e),updated=time.time())
-        finally:self.tasks.pop(market,None)
+            await drive(analytics_report(self, market, time.time))
+        finally:
+            self.tasks.pop(market, None)
 
-    async def cn(self,state):
-        s=self.service;days=await asyncio.to_thread(s.calendar.days,'SH.600000')
-        now=datetime.now(ZoneInfo('Asia/Shanghai'));today=str(now.date())
-        current,previous=limit_dates(days,today,now.hour,now.minute,False)
-        pools={};state['total']=5
-        for name, day in [('up',current), ('broken',current), ('down',current), ('previous',previous), ('strong',previous)]:
-            try:pools[name]=await asyncio.to_thread(s.radar.cached,'pool:'+self.pool_source+':'+name+':'+day,120,lambda key=name,d=day:self.read_pool(key,d))
-            except Exception as e:pools[name]={'error':str(e),'rows':None}
-            state['done']+=1
-        result = limit_pool_report(current, previous, pools, self.pool_source,
-                                   self.snapshot_feed.provider.source_id, ladder)
-        for key in ('previous','strong'):
-            cohort=pools[key].get('rows')
-            if cohort is None:result['feedback'][key]={'error':pools[key]['error']};continue
-            feedback=CohortFeedback(previous,current,cohort)
-            for start in range(0,len(cohort),100):
-                codes=feedback.codes(start)
-                try:
-                    quotes, stale = await asyncio.to_thread(self.snapshot_feed.snapshots, codes)
-                except (ValueError, RuntimeError, OSError) as exc:
-                    result['feedback'][key] = {'error':str(exc), 'source':self.snapshot_feed.provider.source_id}
-                    break
-                feedback.record(codes,quotes,stale)
-            else:
-                result['feedback'][key]=feedback.result()
-        return result
+    async def cn(self, state):
+        return await drive(analytics_cn(self, state, sys.modules[__name__]))
 
     async def us(self, state):
         from .radar import US_SECTORS
-        service = self.service
-        run = UsBreadth(service.watchlists(), US_SECTORS, state)
-        for symbol, name in run.requests:
-            try:
-                history = await service.load(symbol, '1d')
-                run.observe(symbol, name, history)
-            except Exception as error:
-                run.failed(symbol, name, error)
-            state['done'] += 1
-        return run.finish(service, select_feed, datetime, ZoneInfo)
+        return await drive(analytics_us(self.service, state, US_SECTORS, sys.modules[__name__]))

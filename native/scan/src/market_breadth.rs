@@ -323,3 +323,56 @@ impl UsBreadth {
         Ok(out)
     }
 }
+
+/// Keep the watchlist and all sector proxies on one snapshot of the symbol
+/// list. A provider or sample failure affects only the corresponding row.
+#[pyfunction]
+pub fn analytics_us(
+    service: Py<PyAny>,
+    state: Py<PyAny>,
+    sectors: Py<PyAny>,
+    host: Py<PyAny>,
+) -> crate::scan_io::ScanRequest {
+    crate::scan_io::ScanRequest::new(move |io| async move {
+        let (run, requests) = Python::with_gil(|py| -> PyResult<_> {
+            let watch = service.bind(py).call_method0("watchlists")?;
+            let run = UsBreadth::new(&watch, sectors.bind(py), state.bind(py))?;
+            let requests = run
+                .requests
+                .bind(py)
+                .extract::<Vec<(Py<PyAny>, Option<Py<PyAny>>)>>()?;
+            Ok((run, requests))
+        })?;
+        for (symbol, name) in requests {
+            let request = Python::with_gil(|py| service.call_method1(py, "load", (&symbol, "1d")));
+            let history = match request {
+                Ok(work) => io.wait(work).await,
+                Err(e) => Err(e),
+            };
+            Python::with_gil(|py| -> PyResult<()> {
+                let label = name.as_ref().map(|n| n.bind(py));
+                let code = symbol.bind(py);
+                if let Err(err) = history.and_then(|bars| run.observe(code, label, bars.bind(py))) {
+                    if !err.is_instance_of::<pyo3::exceptions::PyException>(py) {
+                        return Err(err);
+                    }
+                    run.failed(code, label, err.value(py))?;
+                }
+                let state = state.bind(py);
+                state.set_item("done", state.get_item("done")?.add(1)?)
+            })?;
+        }
+        Python::with_gil(|py| {
+            let host = host.bind(py);
+            Ok(run
+                .finish(
+                    service.bind(py),
+                    &host.getattr("select_feed")?,
+                    &host.getattr("datetime")?,
+                    &host.getattr("ZoneInfo")?,
+                )?
+                .into_any()
+                .unbind())
+        })
+    })
+}

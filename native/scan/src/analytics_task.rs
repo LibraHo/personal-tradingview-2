@@ -46,3 +46,39 @@ pub fn analytics_task<'py>(
     }
     states.get_item(market)
 }
+
+#[pyfunction]
+pub fn analytics_report(
+    host: Py<PyAny>,
+    market: String,
+    clock: Py<PyAny>,
+) -> crate::scan_io::ScanRequest {
+    crate::scan_io::ScanRequest::new(move |io| async move {
+        let (state, job) = Python::with_gil(|py| -> PyResult<_> {
+            let state = host.bind(py).getattr("state")?.get_item(&market)?.unbind();
+            let method = if market == "CN" { "cn" } else { "us" };
+            let job = host.call_method1(py, method, (&state,));
+            Ok((state, job))
+        })?;
+        let result = match job {
+            Ok(job) => io.wait(job).await,
+            Err(err) => Err(err),
+        };
+        Python::with_gil(|py| {
+            let state = state.bind(py);
+            match result {
+                Ok(data) => {
+                    state.set_item("status", "completed")?;
+                    state.set_item("result", data)?;
+                }
+                Err(err) if err.is_instance_of::<pyo3::exceptions::PyException>(py) => {
+                    state.set_item("status", "failed")?;
+                    state.set_item("error", err.value(py).str()?)?;
+                }
+                Err(err) => return Err(err),
+            }
+            state.set_item("updated", clock.call0(py)?)?;
+            Ok(py.None())
+        })
+    })
+}

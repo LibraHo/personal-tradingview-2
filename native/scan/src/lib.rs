@@ -1202,6 +1202,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<trade_log::TradeLog>()?;
     module.add_class::<trade_journal::TradeJournal>()?;
     module.add_function(wrap_pyfunction!(market_breadth::breadth_sample, module)?)?;
+    module.add_function(wrap_pyfunction!(analytics_task::analytics_report, module)?)?;
+    module.add_function(wrap_pyfunction!(market_breadth::analytics_us, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_feedback::analytics_cn, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_feedback::analytics_board, module)?)?;
+    module.add_function(wrap_pyfunction!(limit_feedback::board_snapshot, module)?)?;
     module.add_function(wrap_pyfunction!(analytics_task::analytics_task, module)?)?;
     module.add_class::<market_breadth::UsBreadth>()?;
     module.add_function(wrap_pyfunction!(market_breadth::breadth_totals, module)?)?;
