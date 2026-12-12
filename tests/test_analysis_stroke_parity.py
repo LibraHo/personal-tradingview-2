@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import random
 import unittest
-from unittest.mock import patch
 
 from app import analysis_drawings as drawings
 
@@ -49,16 +48,16 @@ class AnalysisStrokeParityTests(unittest.TestCase):
             cases.append([[i+1,p,p+1,p-1,p,volumes[i%len(volumes)]] for i,p in enumerate(closes)])
         baseline=[[i,10,10,10,10,0] for i in range(32)]
         cases.extend([baseline, [[*r[:5],None] for r in baseline]])
+        digest=hashlib.sha256()
         seen=set()
         for bars in cases:
-            if ref:
-                expected=ref.range_candidates(bars)
-            else:
-                with patch.object(drawings,'_native_ranges',None):
-                    expected=drawings.range_candidates(bars)
             result=drawings.range_candidates(bars)
-            self.assertEqual(json.dumps(result,sort_keys=True),json.dumps(expected,sort_keys=True))
+            encoded=json.dumps(result,sort_keys=True)
+            digest.update(encoded.encode())
+            if ref:
+                self.assertEqual(encoded,json.dumps(ref.range_candidates(bars),sort_keys=True))
             seen.update(r['id'] for r in result)
+        self.assertEqual(digest.hexdigest(),'19e955eef556e9c2399150129a6e1990544e10665aacc92b5a9147dbaa92bcdd')
         self.assertEqual(seen,{'volume-band','consolidation'})
 
     def test_support_and_resistance_sides_evidence_and_ids(self):
@@ -67,18 +66,39 @@ class AnalysisStrokeParityTests(unittest.TestCase):
             spec = spec_from_file_location('app._reference_levels',Path(root)/'app/analysis_drawings.py')
             ref = module_from_spec(spec)
             spec.loader.exec_module(ref)
+        digest=hashlib.sha256()
         seen = set()
         for bars in fixtures():
             for value in (0, 0.00001, 99.0, 102, bars[-1][4] if bars else 1):
+                actual=drawings.level_candidates(bars,value)
+                encoded=json.dumps(actual,sort_keys=True)
+                digest.update(encoded.encode())
                 if ref:
-                    expected = ref.level_candidates(bars,value)
-                else:
-                    with patch.object(drawings,'_native_levels',None):
-                        expected = drawings.level_candidates(bars,value)
-                actual = drawings.level_candidates(bars,value)
-                self.assertEqual(json.dumps(actual,sort_keys=True),json.dumps(expected,sort_keys=True))
+                    self.assertEqual(encoded,json.dumps(ref.level_candidates(bars,value),sort_keys=True))
                 seen.update(hit['id'] for hit in actual)
+        self.assertEqual(digest.hexdigest(),'0628490775e5dce48365de70e6fa343302047151703a3a2f11d85df1b86829eb')
         self.assertEqual(seen, {'support','resistance'})
+
+    def test_noncanonical_price_arithmetic_against_v1(self):
+        root=os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not root:
+            self.skipTest('requires frozen V1 for exception comparisons')
+        spec=spec_from_file_location('app._reference_price_edges',Path(root)/'app/analysis_drawings.py')
+        old=module_from_spec(spec)
+        spec.loader.exec_module(old)
+        def outcome(fn,*args):
+            try:
+                return json.dumps(fn(*args),sort_keys=True)
+            except Exception as error:
+                return type(error).__name__,str(error)
+        for base in (0,10**50):
+            rows=[[i+1,base+102,base+105,base+97,base+101+(i%3),None if i%4 else 10**54+i] for i in range(23)]
+            for col,value in ((1,base),(2,0),(3,0),(3,-1),(3,None),(4,base-1000),(4,base+1000),(5,-100)):
+                bars=[r.copy() for r in rows]
+                bars[5][col]=value
+                for name,args in [('range_candidates',(bars,)),('level_candidates',(bars,base+100))]:
+                    with self.subTest(base=base,col=col,value=value,name=name):
+                        self.assertEqual(outcome(getattr(drawings,name),*args),outcome(getattr(old,name),*args))
 
     def test_all_geometry_ids_wick_times_and_truncated_chain(self):
         ref = None

@@ -1,22 +1,14 @@
 """Generate sample-backed chart geometry; the agent can select only candidate IDs."""
 import hashlib
 import json
-from statistics import median
 
 from fastapi import HTTPException
 from nasmarket_scan_native import (
     analysis_adaptive_strokes, analysis_confirmed_bars as confirmed_bars, analysis_retracement,
     analysis_stroke_preview, analysis_valid_bars as valid_bars, analysis_stroke_points,
-    analysis_pivots as pivots, analysis_swing_points as swing_anchors,
+    analysis_price_levels, analysis_price_ranges, analysis_pivots as pivots, analysis_swing_points as swing_anchors,
 )
 from .chart_patterns import chart_patterns
-
-try:
-    from nasmarket_scan_native import (level_tests as _native_levels,
-                                       range_tests as _native_ranges)
-except ImportError:
-    _native_levels = _native_ranges = None
-
 
 FOCUS = {'levels': '最新价附近、经价格反应验证的支撑位与压力位', 'range': '震荡区间和成交密集带', 'strokes': '按交替分型连接的参考笔',
          'fibonacci': '最近确认波段的斐波那契回撤'}
@@ -40,50 +32,8 @@ def geometry(kind, *anchors):
     return {'id': 'ai-' + digest, **shape}
 
 
-def _python_level_tests(bars, reference):
-    if len(bars) < 5 or reference <= 0:
-        return []
-    ranges = [max(row[2], prev[4]) - min(row[3], prev[4]) for prev, row in zip(bars, bars[1:])]
-    volatility = median(ranges[-14:])
-    if volatility <= 0:
-        return []
-    band = volatility * .25
-    candidates = []
-    for column, direction in [(3,1), (2,-1)]:
-        # Orient both cases so that a favorable reaction has a positive sign.
-        touches = []
-        for i in range(2,len(bars)-2):
-            level = bars[i][column]
-            distance = direction * (reference - level)
-            if not 0 < distance <= 3 * volatility:
-                continue
-            neighbors = bars[i-2:i] + bars[i+1:i+3]
-            if any(direction*(r[column]-level)<0 for r in neighbors):
-                continue
-            reaction = max(direction*(r[4]-level) for r in bars[i+1:i+3])
-            if reaction < .75 * volatility:
-                continue
-            if any(direction*(r[4]-level)<-band for r in bars[i+1:]):
-                continue
-            touches.append((i,level,reaction))
-        ranked = []
-        for i,level,reaction in touches:
-            tests = []
-            for index,price,_ in touches:
-                if abs(price-level)<=band and (not tests or index-tests[-1]>=3):
-                    tests.append(index)
-            distance = abs(reference-level)/volatility
-            ranked.append((distance / (1 + .35*min(len(tests)-1,3)), -i, i, level, reaction, len(tests)))
-        if ranked:
-            _,_,i,level,reaction,count = min(ranked)
-            candidates.append((i, column, count, reaction))
-    return candidates
-
-
 def level_candidates(bars, reference):
-    hits = _native_levels(bars, reference) if _native_levels is not None else None
-    if hits is None:
-        hits = _python_level_tests(bars, reference)
+    hits = analysis_price_levels(bars, reference)
     candidates = []
     for i, column, count, reaction in hits:
         level = bars[i][column]
@@ -108,56 +58,14 @@ def _volume_band(bottom,top,share):
 
 
 def range_candidates(bars):
-    found = _native_ranges(bars) if _native_ranges is not None else None
-    if found is not None:
-        consolidation, band = found
-        groups = []
-        if consolidation is not None:
-            top,bottom,upper,lower,fraction = consolidation
-            groups.append(_consolidation(bars[top],bars[bottom],upper,lower,fraction))
-        if band is not None:
-            bottom,top,share = band
-            groups.append(_volume_band(bars[bottom],bars[top],share))
-        return groups
-    if len(bars) < 12:
-        return []
+    consolidation, band = analysis_price_ranges(bars)
     groups = []
-    # Most recent qualifying consolidation. Both boundaries require repeated tests.
-    for end in range(len(bars), max(11, len(bars)-20), -1):
-        window = bars[end-12:end]
-        top = max(window, key=lambda x: x[2])
-        bottom = min(window, key=lambda x: x[3])
-        width = top[2] - bottom[3]
-        if width <= 0 or width / bottom[3] > 0.08:
-            continue
-        hits_top = sum(top[2] - r[2] <= width * .12 for r in window)
-        hits_bottom = sum(r[3] - bottom[3] <= width * .12 for r in window)
-        if min(hits_top, hits_bottom) >= 2:
-            groups.append(_consolidation(top,bottom,hits_top,hits_bottom,width/bottom[3]))
-            break
-
-    # Allocate each candle's entire volume to its typical price. This is a proxy,
-    # not tick-level volume at price. Boundaries are observed closes of that bin.
-    low = min(r[3] for r in bars)
-    high = max(r[2] for r in bars)
-    volume = sum(r[5] or 0 for r in bars)
-    if high > low and volume > 0:
-        buckets = [[] for _ in range(8)]
-        for r in bars:
-            typical = (r[2] + r[3] + r[4]) / 3
-            buckets[min(7, int(8 * (typical-low)/(high-low)))].append(r)
-        dense = max(buckets, key=lambda b: sum(r[5] or 0 for r in b))
-        share = sum(r[5] or 0 for r in dense) / volume
-        if len(dense) >= 3 and share >= .25:
-            # Representative actual closes, restricted to the selected price interval.
-            index = buckets.index(dense)
-            lo = low + (high-low) * index / 8
-            hi = low + (high-low) * (index+1) / 8
-            anchors = [r for r in dense if lo <= r[4] <= hi]
-            if len(anchors) >= 2:
-                bottom, top = min(anchors, key=lambda r:r[4]), max(anchors, key=lambda r:r[4])
-                if top[4] > bottom[4]:
-                    groups.append(_volume_band(bottom,top,share))
+    if consolidation is not None:
+        top,bottom,upper,lower,fraction = consolidation
+        groups.append(_consolidation(bars[top],bars[bottom],upper,lower,fraction))
+    if band is not None:
+        bottom,top,share = band
+        groups.append(_volume_band(bars[bottom],bars[top],share))
     return groups
 
 

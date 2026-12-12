@@ -8,6 +8,7 @@ mod analysis_archive;
 mod analysis_jobs;
 mod analysis_levels;
 mod analysis_patterns;
+mod analysis_price_tests;
 mod analysis_ranges;
 mod analysis_report;
 mod analysis_sample;
@@ -458,6 +459,14 @@ fn compare_series(
 #[pymodule]
 fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(
+        analysis_price_tests::analysis_price_ranges,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_price_tests::analysis_price_levels,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
         analysis_windows::analysis_valid_bars,
         module
     )?)?;
@@ -905,7 +914,15 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         analysis_strokes::analysis_stroke_points,
         module
     )?)?;
+    module.add_class::<analysis_archive::ConnectedReportArchive>()?;
+    module.add_function(wrap_pyfunction!(
+        analysis_archive::analysis_archive_owner,
+        module
+    )?)?;
     module.add_class::<analysis_archive::ReportArchive>()?;
+    module.add_function(wrap_pyfunction!(analysis_jobs::analysis_submit, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_jobs::analysis_run, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_jobs::analysis_poll, module)?)?;
     module.add_class::<analysis_jobs::AnalysisRegistry>()?;
     module.add_function(wrap_pyfunction!(review::ledger_detail, module)?)?;
     module.add_function(wrap_pyfunction!(review::ledger_save_plan, module)?)?;

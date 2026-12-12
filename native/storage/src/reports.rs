@@ -2,6 +2,17 @@
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Result};
 use std::{path::Path, time::Duration};
 
+pub const TABLE: &str = "CREATE TABLE IF NOT EXISTS chart_reports (
+    seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, job_id TEXT UNIQUE NOT NULL,
+    symbol TEXT NOT NULL, period TEXT NOT NULL, mode TEXT NOT NULL,
+    started TEXT NOT NULL, completed TEXT NOT NULL, report TEXT NOT NULL)";
+pub const INDEX: &str = "CREATE INDEX IF NOT EXISTS chart_reports_owner ON chart_reports(owner, seq DESC)";
+pub const INSERT: &str = "INSERT INTO chart_reports(owner,job_id,symbol,period,mode,started,completed,report)
+    VALUES(?,?,?,?,?,?,?,?)";
+pub const PAGE: &str = "SELECT seq,job_id AS id,symbol,period,mode,started,completed FROM chart_reports
+    WHERE owner=? AND seq<? ORDER BY seq DESC LIMIT 31";
+pub const GET: &str = "SELECT report FROM chart_reports WHERE owner=? AND job_id=?";
+
 pub struct ReportRow {
     pub seq: i64,
     pub fields: [String; 6],
@@ -15,30 +26,18 @@ pub fn open(path: &Path, market: bool) -> Result<Connection> {
         db.busy_timeout(Duration::from_secs(10))?;
         db
     };
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS chart_reports (
-      seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, job_id TEXT UNIQUE NOT NULL,
-      symbol TEXT NOT NULL, period TEXT NOT NULL, mode TEXT NOT NULL,
-      started TEXT NOT NULL, completed TEXT NOT NULL, report TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS chart_reports_owner ON chart_reports(owner, seq DESC);",
-    )?;
+    db.execute(TABLE, [])?;
+    db.execute(INDEX, [])?;
     Ok(db)
 }
 
 pub fn save(db: &Connection, fields: [&str; 8]) -> Result<()> {
-    db.execute(
-        "INSERT INTO chart_reports(owner,job_id,symbol,period,mode,started,completed,report)
-        VALUES(?,?,?,?,?,?,?,?)",
-        fields,
-    )?;
+    db.execute(INSERT, fields)?;
     Ok(())
 }
 
 pub fn page(db: &Connection, owner: &str, before: i64) -> Result<(Vec<ReportRow>, Option<i64>)> {
-    let mut statement = db.prepare(
-        "SELECT seq,job_id,symbol,period,mode,started,completed FROM chart_reports
-        WHERE owner=? AND seq<? ORDER BY seq DESC LIMIT 31",
-    )?;
+    let mut statement = db.prepare(PAGE)?;
     let rows = statement.query_map(params![owner, before], |r| {
         Ok(ReportRow {
             seq: r.get(0)?,
@@ -64,7 +63,7 @@ pub fn page(db: &Connection, owner: &str, before: i64) -> Result<(Vec<ReportRow>
 
 pub fn get(db: &Connection, owner: &str, job: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT report FROM chart_reports WHERE owner=? AND job_id=?",
+        GET,
         params![owner, job],
         |r| r.get(0),
     )

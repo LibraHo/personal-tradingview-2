@@ -79,3 +79,91 @@ impl ReportArchive {
         })
     }
 }
+
+/// SQLite connection factories retain their URI, adapters, row factory, and transaction scope.
+#[pyclass(frozen)]
+pub struct ConnectedReportArchive {
+    factory: Py<PyAny>,
+}
+
+#[pymethods]
+impl ConnectedReportArchive {
+    #[new]
+    fn new(factory: Py<PyAny>) -> Self {
+        Self { factory }
+    }
+
+    fn save(&self, py: Python<'_>, fields: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.with_db(py, |db| {
+            db.call_method1("execute", (store::INSERT, fields))?;
+            Ok(())
+        })
+    }
+
+    fn get<'py>(
+        &self,
+        py: Python<'py>,
+        owner: &Bound<'py, PyAny>,
+        job: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.with_db(py, |db| {
+            let row = db
+                .call_method1("execute", (store::GET, (owner, job)))?
+                .call_method0("fetchone")?;
+            if row.is_truthy()? {
+                row.get_item(0)
+            } else {
+                Ok(py.None().into_bound(py))
+            }
+        })
+    }
+
+    fn page<'py>(
+        &self,
+        py: Python<'py>,
+        owner: &Bound<'py, PyAny>,
+        before: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let rows = self.with_db(py, |db| {
+            db.call_method1("execute", (store::PAGE, (owner, before)))?
+                .call_method0("fetchall")
+        })?;
+        let dict = py.import("builtins")?.getattr("dict")?;
+        let reports = PyList::empty(py);
+        for row in rows.try_iter()?.take(30) {
+            reports.append(dict.call1((row?,))?)?;
+        }
+        let result = PyDict::new(py);
+        result.set_item("reports", reports)?;
+        result.set_item(
+            "next",
+            if rows.len()? > 30 {
+                rows.get_item(29)?.get_item("seq")?
+            } else {
+                py.None().into_bound(py)
+            },
+        )?;
+        Ok(result)
+    }
+}
+
+impl ConnectedReportArchive {
+    fn with_db<'py, T>(
+        &self,
+        py: Python<'py>,
+        f: impl FnOnce(&Bound<'py, PyAny>) -> PyResult<T>,
+    ) -> PyResult<T> {
+        crate::python_db::with_connection(self.factory.bind(py), |db| {
+            db.call_method1("execute", (store::TABLE,))?;
+            db.call_method1("execute", (store::INDEX,))?;
+            f(db)
+        })
+    }
+}
+
+#[pyfunction]
+pub fn analysis_archive_owner(token: &Bound<'_, PyAny>) -> PyResult<String> {
+    Ok(nas_market_trading::sha256_hex(
+        token.call_method0("encode")?.extract()?,
+    ))
+}

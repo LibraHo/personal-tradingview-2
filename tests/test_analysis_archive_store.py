@@ -83,6 +83,26 @@ class ReportArchiveStoreTests(unittest.TestCase):
         with self.connect() as db:
             self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0],'wal')
 
+    def test_caller_connection_retains_shared_memory_and_rollback(self):
+        uri='file:analysis_archive_fixture?mode=memory&cache=shared'
+        with closing(sqlite3.connect(uri,uri=True)) as keeper:
+            @contextmanager
+            def shared():
+                with closing(sqlite3.connect(uri,uri=True)) as db, db:
+                    db.row_factory=sqlite3.Row
+                    yield db
+            writer=archive.ReportArchive(shared,lambda:uri)
+            reader=self.reference.ReportArchive(shared)
+            for i in range(32):
+                self.save(writer,self.owner,'memory-'+str(i))
+            self.assertEqual(writer.page(self.owner,2**63-1),reader.page(self.owner,2**63-1))
+            self.assertEqual(writer.page(self.owner,3),reader.page(self.owner,3))
+            self.assertEqual(writer.get(self.owner,'memory-7'),reader.get(self.owner,'memory-7'))
+            self.assertIsNone(writer.get(self.other,'memory-7'))
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.save(writer,self.owner,'memory-7')
+            self.assertEqual(keeper.execute('SELECT COUNT(*) FROM chart_reports').fetchone(),(32,))
+
     def test_duplicate_writers_leave_one_complete_report(self):
         self.market.page(self.owner,1)
         ready=Barrier(4)
