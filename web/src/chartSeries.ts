@@ -1,3 +1,4 @@
+import {installSeriesPriceValues,type PriceValuesKernel} from './seriesPriceValues';
 import {installHorizontalPriceLines,type PriceLineKernel} from './horizontalPriceLine';
 import {installChartMouseEvents} from './chartMouseEvents';
 import {installPaneApi} from './paneApi';
@@ -11,7 +12,7 @@ import type {IChartApi} from 'lightweight-charts';
 
 type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
-type Kernel=ReturnType<typeof plotGeometry> & FormatKernel & CommitKernel & PriceLineKernel & {
+type Kernel=ReturnType<typeof plotGeometry> & FormatKernel & CommitKernel & PriceLineKernel & PriceValuesKernel & {
  memory:WebAssembly.Memory;
  series_color_fields(kind:number):number;
  series_valid_input(value:number):boolean;
@@ -131,6 +132,7 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
    [f.indices]:()=>indices??=Array.from(new Float64Array(kernel.memory.buffer,kernel.series_indices(state.id),registeredCount)),
   };
   const publicRow=installSeriesInput(host,api,source,kernel,dev,chart.horzBehaviour());
+  installSeriesPriceValues(source,kernel,state.id,dev,()=>rows,refresh,lookup);
   installSeriesFormatter(source,kernel,dev);
   installSeriesListeners(api,kernel,dev);
   const original=dev?'_internal_originalTime':'Qr';

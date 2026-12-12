@@ -36,6 +36,7 @@ struct Series {
     segments: Vec<u32>,
     blocks: Vec<Bounds>,
     result: [f64; 2],
+    price_rows: [u32; 2],
     logical_range: [f64; 4],
 }
 
@@ -174,6 +175,31 @@ pub extern "C" fn series_buffer(id: u32, count: usize) -> *mut f64 {
 #[no_mangle]
 pub extern "C" fn series_find(id: u32, index: f64, direction: i32) -> i32 {
     SERIES.with_borrow(|all| all.get(&id).map_or(-1, |s| s.search(index, direction)))
+}
+
+/// The anchor can be to the right of the viewport and the last visible price can
+/// be to its left. On a sparse calendar these rows need not overlap the viewport.
+#[no_mangle]
+pub extern "C" fn series_price_rows(id: u32, left: f64, right: f64, global: bool) -> *const u32 {
+    SERIES.with_borrow_mut(|all| {
+        let Some(s) = all.get_mut(&id) else {
+            return std::ptr::null();
+        };
+        let first = s.search(left, 1);
+        if first < 0 {
+            return std::ptr::null();
+        }
+        let last = if global {
+            s.rows.len() as i32 - 1
+        } else {
+            s.search(right, -1)
+        };
+        if last < 0 {
+            return std::ptr::null();
+        }
+        s.price_rows = [first as u32, last as u32];
+        s.price_rows.as_ptr()
+    })
 }
 
 /// Logical counts include empty timeline slots. Only expose original times

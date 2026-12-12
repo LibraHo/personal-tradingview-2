@@ -1615,6 +1615,55 @@ function checkTickRegistries(module) {
  return count;
 }
 
+function checkSeriesPriceValues(charts){
+ const dev='_private__convertMouseParams' in charts[0];
+ const f=dev?{source:'_internal__series',model:'_internal_model',time:'_internal_timeScale',scale:'_internal_priceScale',
+  empty:'_internal_isEmpty',range:'_internal_visibleStrictRange',left:'_internal_left',right:'_internal_right',first:'_internal_firstValue',
+  bar:'_internal_firstBar',last:'_internal_lastValueData',coord:'_internal_priceToCoordinate',format:'_internal_formatPrice',
+  absolute:'_internal_formatPriceAbsolute',percent:'_internal_formatPricePercentage'}:
+  {source:'ae',model:'Qt',time:'Et',scale:'Ft',empty:'Zi',range:'Ee',left:'Na',right:'bi',first:'Lt',bar:'za',last:'Ae',
+   coord:'Nt',format:'Ji',absolute:'xa',percent:'Ca'};
+ let count=0;
+ const anchor=charts.map(c=>c.addSeries(LineSeries));
+ anchor.forEach(s=>s.setData(Array.from({length:12},(_,i)=>({time:100+i,value:i+1}))));
+ try{
+  for(const type of [LineSeries,HistogramSeries,BarSeries,CandlestickSeries,AreaSeries,BaselineSeries,null]){
+   const pair=charts.map(c=>type?c.addSeries(type):c.addCustomSeries({
+    defaultOptions:()=>customSeriesDefaultOptions,priceValueBuilder:r=>[r.close],isWhitespace:r=>r.close===undefined,
+    update(){},renderer:()=>({draw(){}}),
+   }));
+   try{
+    for(const input of [[],[1],[2,6,9]]){
+     pair.forEach(s=>s.setData(input.map((n,i)=>({time:100+n,open:8,high:13,low:5,close:i+7,value:i+7,
+      ...(i%2?{color:'#e75268',lineColor:'#e75268'}:{})}))));
+     for(const bounds of [null,[-9,-2],[-1,2],[1,1],[3,5],[6,6],[6,12],[10,14]])for(const empty of [0,1,2]){
+      const snapshots=pair.map((series,i)=>{
+       const source=series[f.source],model=source[f.model],scale=source[f.scale],calls=[];
+       const range=bounds&&{[f.left]:()=>bounds[0],[f.right]:()=>bounds[1]};
+       const time={[f.range]:()=>range,[f.empty]:()=>empty===1};
+       const format=name=>(...args)=>{calls.push([name,...args]);return name+':'+args.join(',')};
+       source[f.model]=()=>({[f.time]:()=>time});
+       source[f.scale]=()=>({[f.empty]:()=>empty===2,[f.coord]:format('y'),[f.format]:format('price'),
+        [f.absolute]:format('absolute'),[f.percent]:format('percent')});
+       try{
+        const bar=source[f.bar](),first=source[f.first](),key=t=>charts[i].horzBehaviour().key(t);
+        const value=dev?'_internal_value':'Wt';
+        const stamp=bar?.[dev?'_internal_time':'wt'], base=first?.[dev?'_internal_timePoint':'Oa'];
+        return [bar&&[bar[dev?'_internal_index':'$n'],bar[value],key(stamp)],first&&[first[value],key(base),stamp===base],
+         source[f.last](true),source[f.last](false),calls];
+       }
+       finally{source[f.model]=model;source[f.scale]=scale}
+      });
+      if(JSON.stringify(snapshots[0])!==JSON.stringify(snapshots[1]))throw Error('series prices '+[type?.type,input,bounds,empty]+JSON.stringify(snapshots));
+      count++;
+     }
+    }
+   }finally{pair.forEach((s,i)=>charts[i].removeSeries(s))}
+  }
+ }finally{anchor.forEach((s,i)=>charts[i].removeSeries(s))}
+ return count;
+}
+
 function checkHorizontalLines(charts){
  const dev='_private__convertMouseParams' in charts[0];
  const f=dev?{series:'_internal__series',base:'_private__baseHorizontalLineView',last:'_private__priceLineView',
@@ -1733,7 +1782,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=checkHorizontalLines(charts)+checkPublicMouseEvents(module)+checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
+  let comparisons=checkSeriesPriceValues(charts)+checkHorizontalLines(charts)+checkPublicMouseEvents(module)+checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));
