@@ -929,6 +929,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         monitor_edits::scan_monitor_delete,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(monitor_views::scan_cached_days, module)?)?;
     module.add_function(wrap_pyfunction!(monitor_views::scan_monitor_views, module)?)?;
     module.add_function(wrap_pyfunction!(
         notification_bindings::notification_legacy_route,

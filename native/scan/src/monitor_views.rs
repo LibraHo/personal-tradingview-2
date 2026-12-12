@@ -9,13 +9,7 @@ use pyo3::{
 };
 
 // Unary plus drops the id column's TEXT affinity so SQLite can seek the two JSON expression indexes.
-const ROWS: &str = "SELECT m.payload,r.bindings,
-    (SELECT h.payload FROM scan_job_history h WHERE json_extract(h.payload,'$.monitor_id')=+m.id
-     AND h.status IN ('queued','running','pausing','paused','cancelling') ORDER BY h.created DESC,h.id DESC LIMIT 1),
-    (SELECT h.payload FROM scan_job_history h WHERE json_extract(h.payload,'$.monitor_id')=+m.id
-     AND h.status IN ('completed','partial','failed','cancelled','interrupted')
-     ORDER BY json_extract(h.payload,'$.finished') DESC,h.id DESC LIMIT 1)
-    FROM scan_monitors m LEFT JOIN monitor_push_routes r ON r.monitor_id=m.id";
+const ROWS: &str = include_str!("../../storage/src/monitor_rows.sql");
 
 #[pyfunction(signature=(db,ident=None))]
 pub fn notification_monitor_routes<'py>(
@@ -157,4 +151,32 @@ pub fn scan_monitor_views<'py>(
         row.set_item("schedule_state", schedule.call1((&row, &now, &workspace))?)?;
     }
     Ok(rows)
+}
+
+/// Only expose the current feed's cached day classifications to the listener.
+/// Missing entries remain pending. Never refresh a calendar while listing monitors.
+#[pyfunction]
+pub fn scan_cached_days<'py>(
+    service: &Bound<'py, PyAny>,
+    keys: Vec<(String, String)>,
+    now: f64,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = service.py();
+    let cache = service.getattr("session_calendars")?;
+    let feed = service.call_method0("feed_identity")?;
+    let result = PyList::empty(py);
+    for (market, day) in keys {
+        let entry = cache.call_method1("get", ((market, &feed, &day),))?;
+        if entry.is_none() || entry.get_item(0)?.le(now)? || entry.get_item(1)?.is_none() {
+            result.append(py.None())?;
+        } else {
+            let kind = entry.get_item(1)?.call_method1("get", (day,))?;
+            if kind.is_truthy()? {
+                result.append(kind)?
+            } else {
+                result.append("")?
+            }
+        }
+    }
+    Ok(result)
 }

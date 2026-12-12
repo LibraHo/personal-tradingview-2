@@ -1,5 +1,5 @@
-//! Scanner actions that need the live scheduler. Authorize at the public listener,
-//! then send one framed command to the process that owns the running tasks.
+//! Authorize scanner actions before touching the journal or the live scheduler.
+//! Keep queue changes and runner cancellation with the process that owns them.
 use crate::{
     broker_read::exchange,
     chart_http::{full, response, small_json, Body},
@@ -288,6 +288,18 @@ impl Route {
         Some(res)
     }
 
+    async fn committed_monitor(&self, db: &Path, socket: &Path, id: String) -> Response<Body> {
+        // A failed projection can only retry a read, never the original write.
+        if let Some(rows) = crate::monitor_read::read(db, socket, Some(id.clone())).await {
+            return self.reply(200, rows).unwrap_or_else(failed);
+        }
+        let query = json!(["monitors", [id]]).to_string();
+        match exchange(&socket.with_file_name("scanner.sock"), query.as_bytes()).await {
+            Ok((code, data)) => self.reply(code, data).unwrap_or_else(failed),
+            Err(_) => failed(),
+        }
+    }
+
     pub async fn serve(
         self,
         db: &Path,
@@ -325,6 +337,24 @@ impl Route {
         if let Err(reply) = self.check(db, req.headers()).await? {
             return Some(reject(reply));
         }
+        if matches!(self.action, Action::Monitors | Action::Monitor) {
+            let id = matches!(self.action, Action::Monitor).then(|| self.id.clone());
+            // Unusual historical rows and OS-only time zones use the scheduler adapter.
+            if let Some(rows) = crate::monitor_read::read(db, socket, id).await {
+                return self.reply(200, rows);
+            }
+        }
+        if let Action::Enable(enabled) = self.action {
+            use crate::monitor_read::Toggle;
+            match crate::monitor_read::toggle(db, &self.id, enabled).await {
+                Toggle::Updated => {
+                    return Some(self.committed_monitor(db, socket, self.id.clone()).await)
+                }
+                Toggle::Rejected(reply) => return Some(reject(reply)),
+                Toggle::Failed => return Some(failed()),
+                Toggle::Unsupported => {}
+            }
+        }
         let command = match self.command(db, bytes, key).await? {
             Ok(cmd) => cmd,
             Err(reply) => return Some(reject(reply)),
@@ -335,6 +365,18 @@ impl Route {
         // Once sent, even a lost reply may represent a committed write. Never proxy it again.
         Some(
             match exchange(&socket.with_file_name("scanner.sock"), &command).await {
+                Ok((200, data))
+                    if matches!(
+                        self.action,
+                        Action::Create | Action::Stock | Action::Edit | Action::Enable(_)
+                    ) =>
+                {
+                    match serde_json::from_slice::<Option<String>>(&data) {
+                        Ok(Some(id)) => self.committed_monitor(db, socket, id).await,
+                        Ok(None) => reject(Reply::detail(404, "记录不存在")),
+                        Err(_) => failed(),
+                    }
+                }
                 Ok((200, data)) if matches!(self.action, Action::Query(_)) => {
                     let Action::Query(read) = &self.action else {
                         unreachable!()

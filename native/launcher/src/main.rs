@@ -25,6 +25,7 @@ mod market_forward;
 mod market_read;
 mod market_stream;
 mod monitor_input;
+mod monitor_read;
 mod notification_backlog;
 mod notification_edits;
 mod notification_routes;

@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
-from nasmarket_scan_native import (scan_monitor_views, allowed_scopes, scoped_require, scoped_token_read as token_scopes,
+from nasmarket_scan_native import (scan_monitor_views, scan_cached_days, allowed_scopes, scoped_require, scoped_token_read as token_scopes,
                                    scoped_token_issue, scoped_token_list, scoped_token_revoke)
 from .entry_urls import event_chart_url
 from nasmarket_scan_native import scan_market_menu
@@ -265,7 +265,7 @@ def install(app, service):
         with service.db() as db:
             return scan_monitor_views(db, ident, time.time, service.schedule_state)
 
-    async def scanner_dispatch(method, args):
+    async def scanner_dispatch(method, args, *, receipt=False):
         """Private calls from the chart listener share this event loop and its queue."""
         if method == 'health':
             status = await asyncio.to_thread(service.main.status)
@@ -289,6 +289,8 @@ def install(app, service):
             ident, request_id, force, reuse_seconds, source = args
             plan = await invoke(service.get, 'plans', ident)
             return await invoke(service.submit, plan, None, request_id, force, reuse_seconds, source)
+        if method == "monitor_calendar":
+            return scan_cached_days(service, *args)
         if method == 'monitors':
             return await asyncio.to_thread(monitor_rows, *args)
         if method in ('create', 'stock'):
@@ -296,22 +298,24 @@ def install(app, service):
                 monitor = await invoke(asyncio.to_thread, service.create_stock_watch, args[0])
             else:
                 monitor = await invoke(service.create_monitor, args[0])
-            return await asyncio.to_thread(monitor_rows, monitor['id'])
-        if method == 'edit':
+            ident = monitor['id']
+        elif method == 'edit':
             ident, updates = args
             await invoke(service.update_monitor, ident, updates, set(updates))
-            return await asyncio.to_thread(monitor_rows, ident)
-        if method == 'enabled':
+        elif method == 'enabled':
             ident, enabled = args
             try:
                 found = service.set_monitor_flags(ident, enabled=enabled, next_run=0, force_run=enabled)
             except JobConflict as error:
                 raise HTTPException(409, str(error)) from error
-            return await asyncio.to_thread(monitor_rows, ident) if found else []
-        commands = {'retry': service.retry, 'control': service.control, 'delete': service.delete_monitor}
-        if method not in commands:
-            raise HTTPException(404, '记录不存在')
-        return await invoke(commands[method], *args)
+            if not found:
+                return None if receipt else []
+        else:
+            commands = {'retry': service.retry, 'control': service.control, 'delete': service.delete_monitor}
+            if method not in commands:
+                raise HTTPException(404, '记录不存在')
+            return await invoke(commands[method], *args)
+        return ident if receipt else await asyncio.to_thread(monitor_rows, ident)
 
     app.state.scanner_dispatch = scanner_dispatch
 

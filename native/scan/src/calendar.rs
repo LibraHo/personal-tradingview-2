@@ -1,6 +1,6 @@
 //! Regular-session close times and confirmation on the market's supplied calendar.
-use chrono::{Datelike, Days, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Timelike};
-use chrono_tz::{America::New_York, Asia::Shanghai, Tz};
+use chrono::{Datelike, Days, Duration, NaiveDate, NaiveDateTime, TimeZone, Timelike};
+use chrono_tz::Tz;
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
@@ -165,24 +165,7 @@ impl Session<'_> {
     }
 }
 
-/// ZoneInfo uses the earlier occurrence of a repeated local time and the
-/// pre-transition offset when a wall time falls in a forward clock jump.
-pub(super) fn wall_timestamp(zone: Tz, local: NaiveDateTime) -> Option<i64> {
-    if let Some(dt) = zone.from_local_datetime(&local).earliest() {
-        return Some(dt.timestamp());
-    }
-    let previous = local.checked_sub_days(Days::new(1))?;
-    let offset = zone.from_local_datetime(&previous).single()?.offset().fix();
-    Some(local.and_utc().timestamp() - i64::from(offset.local_minus_utc()))
-}
-
-pub(super) fn market_zone(us: bool) -> Tz {
-    if us {
-        New_York
-    } else {
-        Shanghai
-    }
-}
+pub(super) use nas_market_storage::monitor_clock::{market_zone, wall_timestamp};
 
 #[pyfunction]
 pub fn session_fields(stamp: i64, us: bool) -> Option<(&'static str, String, String)> {
