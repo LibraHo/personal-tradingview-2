@@ -132,6 +132,22 @@ impl OpenDQuoteSession {
             )
         })
     }
+    fn option_profile<'py>(
+        slf: &Bound<'py, Self>,
+        symbol: &Obj<'py>,
+        expiry: &Obj<'py>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        with_manager(&slf.getattr("lock")?, |_| {
+            let ctx = slf.call_method0("ensure")?;
+            crate::option_queries::panel(
+                &ctx,
+                symbol,
+                expiry,
+                &slf.getattr("rate_limit")?,
+                market(slf.py())?.as_any(),
+            )
+        })
+    }
     fn snapshots<'py>(slf: &Bound<'py, Self>, symbols: &Obj<'py>) -> PyResult<(Obj<'py>, bool)> {
         crate::opend_quotes::snapshots(
             slf.as_any(),

@@ -48,6 +48,14 @@ pub fn option_volumes<'py>(
     chain: &Bound<'py, PyAny>,
     fetch: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyList>> {
+    project_volumes(py, chain, |codes| fetch.call1((codes,)))
+}
+
+pub(crate) fn project_volumes<'py>(
+    py: Python<'py>,
+    chain: &Bound<'py, PyAny>,
+    fetch: impl Fn(Bound<'py, PyList>) -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyList>> {
     // All accepted strikes are positive finite doubles, so their unsigned
     // IEEE representation has the same order as their numeric value.
     let mut strikes: BTreeMap<u64, Volume<'py>> = BTreeMap::new();
@@ -69,7 +77,7 @@ pub fn option_volumes<'py>(
     }
     let codes = contracts.keys();
     for start in (0..codes.len()).step_by(400) {
-        let batch = fetch.call1((codes.get_slice(start, (start + 400).min(codes.len())),))?;
+        let batch = fetch(codes.get_slice(start, (start + 400).min(codes.len())))?;
         for incoming in batch.try_iter()? {
             let row = incoming?;
             let contract = contracts.get_item(row.get_item("code")?)?;

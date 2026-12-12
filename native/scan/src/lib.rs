@@ -108,6 +108,7 @@ mod opend_trade_quote;
 mod opend_transport;
 mod opening_range;
 mod opening_session;
+mod option_queries;
 mod order_commit;
 mod order_normalize;
 mod order_numbers;
@@ -1606,6 +1607,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(market_data::normalize_bar, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::normalize_snapshots, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::chip_levels, module)?)?;
+    option_queries::register(module)?;
     module.add_function(wrap_pyfunction!(market_flow::ticker_rows, module)?)?;
     module.add_function(wrap_pyfunction!(depth::depth_channel, module)?)?;
     module.add_function(wrap_pyfunction!(depth::depth_read, module)?)?;

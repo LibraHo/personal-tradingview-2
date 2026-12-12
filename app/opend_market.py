@@ -13,8 +13,7 @@ from nasmarket_scan_native import (
 
 from .depth import DepthFeed
 from .hour_bars import aggregate_hours, hour_bucket, is_us_hour
-from .market_flow import option_profile, quote_result
-from . import opend_history, opend_options
+from . import opend_history
 from .opend_wire import pack_snapshot
 from .opend_connection import connect_quote_context
 from .opend_chips import ChipPages, request_page
@@ -135,16 +134,6 @@ class OpenDMarket(OpenDQuoteSession):
 
     def ticks(self, symbol):
         return self.ticker_feed.read_ticks(symbol)
-
-    def option_profile(self, symbol, expiry):
-        with self.lock:
-            ctx = self.ensure()
-            if expiry:
-                return {'rows': option_profile(ctx, symbol, expiry, self.rate_limit)}
-            self.rate_limit()
-            dates = opend_options.market_expirations(ctx, symbol, quote_result)
-            today = datetime.now(ET).date().isoformat()
-            return {'expirations': sorted({day for day in dates if day >= today})}
 
     def search_symbols(self, query, limit=12, market='CN'):
         return search_directory(self, self.connect_db, query, limit, market)
