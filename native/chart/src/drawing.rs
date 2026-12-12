@@ -15,8 +15,13 @@ pub extern "C" fn drawing_x(
     } else if time >= tb {
         xb + (time - tb) / step * spacing
     } else {
-        xa + (xb - xa) * (time - ta) / (tb - ta)
+        drawing_interpolate(time, ta, xa, tb, xb)
     }
+}
+
+#[no_mangle]
+pub extern "C" fn drawing_interpolate(time: f64, ta: f64, xa: f64, tb: f64, xb: f64) -> f64 {
+    xa + (xb - xa) * (time - ta) / (tb - ta)
 }
 
 // JavaScript Math.round resolves half-way values toward positive infinity.
@@ -40,7 +45,12 @@ pub extern "C" fn drawing_time(
     spacing: f64,
 ) -> f64 {
     if x < xa {
-        (ta + nearest((x - xa) / spacing) * step).max(1.0)
+        let stamp = ta + nearest((x - xa) / spacing) * step;
+        if stamp < 1.0 {
+            1.0
+        } else {
+            stamp
+        }
     } else if x > xb {
         tb + nearest((x - xb) / spacing) * step
     } else if (x - xa).abs() <= (x - xb).abs() {
@@ -176,4 +186,60 @@ pub extern "C" fn measure_box(
         bounds.set([x.min(width - w).max(0.0), y.min(height - h).max(0.0), w, h]);
         bounds.as_ptr().cast()
     })
+}
+
+// The browser owns the timeline. Ask only for the samples needed to bracket the
+// pointer, including on sparse charts. A nested projection may run in a getter.
+struct GridSearch {
+    low: u32,
+    high: u32,
+    target: f64,
+}
+
+impl GridSearch {
+    fn midpoint(&self) -> u32 {
+        self.low + (self.high - self.low) / 2
+    }
+    fn probe(&self) -> f64 {
+        if self.high - self.low <= 1 {
+            -1.0 - f64::from(self.low)
+        } else {
+            f64::from(self.midpoint())
+        }
+    }
+}
+
+thread_local! {
+    static GRID_SEARCH: std::cell::RefCell<Vec<GridSearch>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn drawing_grid_begin(size: u32, target: f64) -> f64 {
+    let search = GridSearch {
+        low: 0,
+        high: size.saturating_sub(1),
+        target,
+    };
+    let probe = search.probe();
+    GRID_SEARCH.with_borrow_mut(|stack| stack.push(search));
+    probe
+}
+
+#[no_mangle]
+pub extern "C" fn drawing_grid_sample(value: f64) -> f64 {
+    GRID_SEARCH.with_borrow_mut(|stack| {
+        let search = stack.last_mut().expect("active drawing grid");
+        let mid = search.midpoint();
+        if value <= search.target {
+            search.low = mid;
+        } else {
+            search.high = mid;
+        }
+        search.probe()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn drawing_grid_end() {
+    GRID_SEARCH.with_borrow_mut(|stack| stack.pop());
 }

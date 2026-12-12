@@ -30,3 +30,48 @@ for(const endpoints of [[{time:100,price:20},{time:102,price:20}],line.points]){
   assert.equal(hitTestTrendEndpoint(geometry,pt,item,p=>p,t=>t),original.hitTestTrendEndpoint(pt,item,p=>p,t=>t));
  }
 }
+
+const reference=process.env.NAS_MARKET_V1_REFERENCE||process.env.NAS_MARKET_V1_TRADE_REFERENCE;
+if(reference){
+ const {loadTS,loadFrozenTS}=await import('./test-load-ts.mjs');
+ const v1=await loadFrozenTS(reference,'trendGeometry'),rays=await loadTS('TrendExtensions');
+ const oldRays=await loadFrozenTS(reference,'TrendExtensions');
+ let checks=0;
+ for(const times of [[],[5],[2,2,5,11,11],[3,5,19,54,55,109,200]]){
+  const grid=times.map((time,index)=>({time,x:Math.floor(index/2)*6.25-3}));
+  for(const time of [-400,0,...times,4.5,10.01,55.1,440,Infinity,NaN]){
+   for(const step of [0,1,60,300,NaN]){
+    assert.equal(projectDrawingTime(geometry,time,grid,step,4.5),v1.projectDrawingTime(time,grid,step,4.5));checks++;
+    assert.equal(drawingTimeAtX(geometry,time,grid,step,4.5),v1.drawingTimeAtX(time,grid,step,4.5));checks++;
+    for(const mask of [0,1,2,3,7]){
+     const replay=(fn,args)=>{
+      const reads=[];
+      const scale={timeToCoordinate(t){
+       reads.push(t);const i=times.indexOf(t);return i>=0&&(mask&(1<<(i%3)))?grid[i].x:null;
+      },options:()=>({barSpacing:4.5})};
+      return [fn(...args,{timeScale:()=>scale},time,times,step),reads];
+     };
+     assert.deepEqual(replay(rays.drawingTimeCoordinate,[geometry]),replay(oldRays.drawingTimeCoordinate,[]));checks++;
+    }
+   }
+  }
+ }
+ console.log(checks+' drawing coordinate and scale callback checks matched V1');
+}
+
+// This sparse array uses the maximum legal JS length without allocating a dense grid.
+let probes=0;
+const size=2**32-1;
+const virtual=new Proxy(new Array(size),{get(target,key){
+ if(typeof key==='string'&&/^\d+$/.test(key)){
+  const i=Number(key);assert.ok(i<size);probes++;
+  if(probes===5)assert.equal(projectDrawingTime(geometry,700,samples,300,10),25);
+  return {time:i*10,x:i*2};
+ }
+ return Reflect.get(target,key);
+}});
+assert.equal(projectDrawingTime(geometry,3e10+5,virtual,10,2),6e9+1);
+assert.ok(probes<40);
+probes=0;
+assert.equal(drawingTimeAtX(geometry,6e9+1,virtual,10,2),3e10);
+assert.ok(probes<40);

@@ -6,7 +6,11 @@ export type DrawingGeometry={
  measure_rows(horizontal:boolean,width:number,full:number,dates:number):number;
  measure_visible(ax:number,ay:number,bx:number,by:number,width:number,height:number):boolean;
  measure_box(horizontal:boolean,ax:number,ay:number,bx:number,by:number,width:number,height:number,textWidth:number,rows:number):number;
+ drawing_grid_begin(size:number,target:number):number;
+ drawing_grid_sample(value:number):number;
+ drawing_grid_end():void;
  drawing_x(time:number,ta:number,xa:number,tb:number,xb:number,step:number,spacing:number):number;
+ drawing_interpolate(time:number,ta:number,xa:number,tb:number,xb:number):number;
  drawing_time(x:number,ta:number,xa:number,tb:number,xb:number,step:number,spacing:number):number;
  valid_endpoint(time:number,price:number,otherTime:number):boolean;
  endpoint_hit(x:number,y:number,ax:number,ay:number,bx:number,by:number):number;
@@ -17,23 +21,31 @@ export type DrawingGeometry={
  measure_distance(x:number,y:number,ax:number,ay:number,bx:number,by:number):number;
 };
 
-function bracket(samples:TimeSample[],key:keyof TimeSample,value:number){
- let lo=0,hi=samples.length-1;
- while(hi-lo>1){
-  const mid=(lo+hi)>>1;
-  if(samples[mid][key]<=value)lo=mid;else hi=mid;
- }
- return [samples[lo],samples[hi]];
+export function drawingBracket(geometry:DrawingGeometry,size:number,target:number,sample:(index:number)=>number){
+ let probe=geometry.drawing_grid_begin(size,target);
+ try{
+  while(probe>=0)probe=geometry.drawing_grid_sample(sample(probe));
+  const low=-1-probe;
+  return [low,Math.min(low+1,size-1)] as const;
+ }finally{geometry.drawing_grid_end()}
 }
 
 export function projectDrawingTime(geometry:DrawingGeometry,time:number,samples:TimeSample[],step:number,spacing:number):number|null{
  if(!samples.length||!Number.isFinite(time))return null;
- const [a,b]=bracket(samples,'time',time);
- return geometry.drawing_x(time,a.time,a.x,b.time,b.x,step,spacing);
+ const first=samples[0],last=samples[samples.length-1];
+ const edge=time<=first.time?first:time>=last.time?last:null;
+ if(edge)return geometry.drawing_x(time,edge.time,edge.x,edge.time,edge.x,step,spacing);
+ const [i,j]=drawingBracket(geometry,samples.length,time,index=>samples[index].time);
+ const a=samples[i],b=samples[j];
+ return geometry.drawing_interpolate(time,a.time,a.x,b.time,b.x);
 }
 export function drawingTimeAtX(geometry:DrawingGeometry,x:number,samples:TimeSample[],step:number,spacing:number):number|null{
  if(!samples.length||!Number.isFinite(x))return null;
- const [a,b]=bracket(samples,'x',x);
+ const first=samples[0],last=samples[samples.length-1];
+ const edge=x<first.x?first:x>last.x?last:null;
+ if(edge)return geometry.drawing_time(x,edge.time,edge.x,edge.time,edge.x,step,spacing);
+ const [i,j]=drawingBracket(geometry,samples.length,x,index=>samples[index].x);
+ const a=samples[i],b=samples[j];
  return geometry.drawing_time(x,a.time,a.x,b.time,b.x,step,spacing);
 }
 export function moveTrendEndpoint(geometry:DrawingGeometry,line:TrendDrawing,index:number,point:DrawingPoint):TrendDrawing{

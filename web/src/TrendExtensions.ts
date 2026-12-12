@@ -1,12 +1,12 @@
 import type {IChartApi,ISeriesPrimitive,Time,SeriesAttachedParameter,UTCTimestamp} from 'lightweight-charts';
 import {drawingStyle,type TrendDrawing} from './drawingTools';
-import {projectDrawingTime,type DrawingGeometry} from './trendGeometry';
+import {drawingBracket,projectDrawingTime,type DrawingGeometry} from './trendGeometry';
 
 export function drawingTimeCoordinate(geometry:DrawingGeometry,chart:IChartApi,time:number,times:number[],step:number):number|null{
  const scale=chart.timeScale(),exact=scale.timeToCoordinate(time as UTCTimestamp);if(exact!==null)return exact;
  if(!times.length)return null;
- let lo=0,hi=times.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(times[mid]<=time)lo=mid;else hi=mid}
- const indices=time<times[0]?[0]:time>times[times.length-1]?[times.length-1]:[lo,hi];
+ const indices=time<times[0]?[0]:time>times[times.length-1]?[times.length-1]:
+  drawingBracket(geometry,times.length,time,index=>times[index]);
  const samples=indices.flatMap(i=>{const x=scale.timeToCoordinate(times[i] as UTCTimestamp);return x===null?[]:[{time:times[i],x}]});
  return projectDrawingTime(geometry,time,samples,step,scale.options().barSpacing);
 }
