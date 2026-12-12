@@ -14,7 +14,7 @@ from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
-    ScanCacheCoverage, ScanTail, scan_check_tail, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
+    scan_market_sources, ScanCacheCoverage, ScanTail, scan_check_tail, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
 from .scan_engine import validate_plan, evaluate, HistoryShortage
@@ -274,22 +274,7 @@ class ScanService:
         return feed.identity if hasattr(feed, 'identity') else f'{feed.provider.source_id}/{feed.adjustment}'
 
     def market_sources(self, market=None, raw_prices=False):
-        feed = getattr(self.main, 'market_data', None)
-        if not feed:
-            return {}
-        sources = {}
-        for scope in (market,) if market else ('CN', 'US'):
-            history = select_feed(feed, scope, 'history')
-            sources[scope] = {'history': history.provider.source_id, 'adjustment': history.adjustment,
-                              'live': select_feed(feed, scope, 'live').provider.source_id,
-                              'calendar': select_feed(feed, scope, 'trading_days').provider.source_id}
-            if raw_prices:
-                sources[scope]['adjustment'] = 'none'
-            if hasattr(feed, 'metadata'):
-                with history.using_adjustment('none') if raw_prices and 'none' in history.provider.adjustments else nullcontext():
-                    meta = feed.metadata(scope)
-                sources[scope].update({key:meta[key] for key in ('live_supported','live_reason') if key in meta})
-        return sources
+        return scan_market_sources(getattr(self.main, 'market_data', None), market, raw_prices, select_feed)
 
     @staticmethod
     def timing_version(plan):

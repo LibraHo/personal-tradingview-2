@@ -66,9 +66,8 @@ struct Config {
     schema: Option<String>,
     #[serde(default)]
     js_mime: String,
-    #[serde(default)]
-    watch_sources: crate::watchlists::Sources,
-    scanner_feed: Option<String>,
+    #[serde(flatten)]
+    scanner: scanner::Sources,
     cache_retention: Option<[i64; 3]>,
 }
 
@@ -382,8 +381,7 @@ impl Chart {
                             credential.as_deref(),
                             &query,
                             &chart.config.public_origin,
-                            &chart.config.watch_sources,
-                            chart.config.scanner_feed.as_deref(),
+                            &chart.config.scanner,
                             body.as_deref(),
                         )
                     })
@@ -618,13 +616,12 @@ mod tests {
             peer_header: "x-private-fixture".into(),
             schema: Some(r#"{"info":"fixture"}"#.into()),
             js_mime: "text/javascript".into(),
-            scanner_feed: Some("fixture-feed".into()),
             cache_retention: Some([30, 1825, 3650]),
-            watch_sources: [(
-                "US".into(),
-                [Some("disabled".into()), Some("disabled".into())],
-            )]
-            .into(),
+            scanner: scanner::Sources {
+                scanner_feed: Some("fixture-feed".into()),
+                scanner_market_menu: Some(r#"{"markets":["CN","US"]}"#.into()),
+                watch_sources: [("US".into(), [Some("disabled".into()), Some("disabled".into())])].into(),
+            },
         };
         let state = Chart {
             socket: root.join("chart.sock"),
@@ -1227,6 +1224,8 @@ mod tests {
         .unwrap();
         let (mut client, _stop, _) = fixture(dir.path()).await;
         for (method, path, user, bearer, status, challenge) in [
+            (Method::GET, "/api/v1/markets", "", "Bearer reader", 200, false),
+            (Method::GET, "/api/v1/markets", "user", "", 401, true),
             (
                 Method::GET,
                 "/api/scanner/plans/snapshot/results",

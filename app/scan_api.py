@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from nasmarket_scan_native import (scan_monitor_views, allowed_scopes, scoped_require, scoped_token_read as token_scopes,
                                    scoped_token_issue, scoped_token_list, scoped_token_revoke)
 from .entry_urls import event_chart_url
+from nasmarket_scan_native import scan_market_menu
 from .scan_service import JobConflict, dump
 from .monitor_validity import MAX_EXPIRY
 
@@ -349,11 +350,7 @@ def install(app, service):
 
     @api.get('/markets')
     def markets():
-        sources = service.market_sources()
-        adjustments = {row['adjustment'].upper() for row in sources.values()}
-        return {'markets':['CN','US'], 'categories':{'CN':['industry','concept'],'US':['industry','concept','theme','etf']},
-                'market_sources':sources, 'session':'regular',
-                'adjustment':next(iter(adjustments)) if len(adjustments) == 1 else 'MIXED' if adjustments else None}
+        return scan_market_menu(service.market_sources())
 
     async def radar_query(method, *args):
         try:

@@ -395,6 +395,9 @@ def compare_scanner(old,new,legacy,database,trusted):
         for name in (*HEADERS,'www-authenticate'):
             assert a.headers.get(name)==b.headers.get(name),(method,path,name)
         count+=1
+    for token in ('', 'fixture-revoked', 'fixture-reader', 'fixture-manager', 'fixture-admin', 'fixture-full'):
+        headers = {'Authorization':'Bearer '+token} if token else {}
+        check('GET', '/api/v1/markets', headers)
     for base in ('/api/scanner','/api/v1'):
         for identity in ({},trusted,{'Authorization':'Basic x'},{'Authorization':'bearer fixture-missing'},
                          {'Authorization':'Bearer fixture-revoked'},{'Authorization':'Bearer fixture-reader'},

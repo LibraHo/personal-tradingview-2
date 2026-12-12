@@ -10,7 +10,16 @@ use rusqlite::{params_from_iter, types::Value, Connection, OptionalExtension};
 use serde_json::value::RawValue;
 use std::path::Path;
 
+#[derive(serde::Deserialize)]
+pub struct Sources {
+    #[serde(default)]
+    pub watch_sources: crate::watchlists::Sources,
+    pub scanner_feed: Option<String>,
+    pub scanner_market_menu: Option<String>,
+}
+
 enum Operation {
+    Markets,
     Review(crate::review_routes::Route),
     ReviewEdit(crate::review_edits::Edit),
     PlanEdit(crate::scanner_plans::Edit),
@@ -64,6 +73,7 @@ impl Route {
             .decode_utf8()
             .ok()?;
         let operation = match (method, suffix.as_ref()) {
+            (&Method::GET, "markets") if api => Operation::Markets,
             (&Method::GET, "tokens") if api => Operation::Tokens,
             (&Method::POST, "tokens") if api => Operation::Issue,
             (&Method::POST, "scope-preview") => Operation::ScopePreview,
@@ -125,8 +135,7 @@ impl Route {
         credential: Option<&str>,
         query: &str,
         origin: &str,
-        sources: &crate::watchlists::Sources,
-        feed: Option<&str>,
+        configuration: &Sources,
         body: Option<&[u8]>,
     ) -> Option<Result<Reply, rusqlite::Error>> {
         // FastAPI decodes JSON syntax before dependencies. Delegate unusual
@@ -164,6 +173,7 @@ impl Route {
                 }
             }
             let reply = match &self.operation {
+                Operation::Markets => configuration.scanner_market_menu.as_ref().map(|json| Reply {code: 200, json: json.clone()}),
                 Operation::ReviewEdit(edit) => {
                     tx.commit()?;
                     return edit
@@ -177,7 +187,7 @@ impl Route {
                 Operation::ScopePreview => crate::watchlists::preview(
                     &tx,
                     object.as_ref().expect("preview body decoded"),
-                    sources,
+                    &configuration.watch_sources,
                 )?,
                 Operation::Tokens => crate::scanner_tokens::list(&tx, false)?,
                 Operation::Issue => {
@@ -206,7 +216,7 @@ impl Route {
                         json: format!(r#"{{"items":[{}]}}"#, items.join(",")),
                     })
                 }
-                Operation::Results(id) => crate::scanner_results::read(&tx, id, query, feed)?,
+                Operation::Results(id) => crate::scanner_results::read(&tx, id, query, configuration.scanner_feed.as_deref())?,
                 Operation::Plan(id) => {
                     let row = tx
                         .query_row("SELECT payload FROM scan_plans WHERE id=?", [id], |r| {
@@ -226,7 +236,7 @@ impl Route {
                     })
                 }
                 Operation::PlanEdit(edit) => edit.apply(&tx, body.unwrap_or_default())?,
-                Operation::Watchlists => crate::watchlists::read(&tx, query, sources)?,
+                Operation::Watchlists => crate::watchlists::read(&tx, query, &configuration.watch_sources)?,
                 Operation::Events => events(&tx, query, origin)?,
                 Operation::Jobs => crate::scanner_jobs::list(&tx, query)?,
                 Operation::Job(id) => crate::scanner_jobs::get(&tx, id, query, false)?,

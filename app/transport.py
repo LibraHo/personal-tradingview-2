@@ -141,6 +141,10 @@ async def serve(role, host, port):
                           cache_retention=[RETENTION_DAYS, DAILY_RETENTION_DAYS, LONG_RETENTION_DAYS],
                           watch_sources=watchlist_sources(market_data),
                           scanner_feed=scanner_feed_identity(market_data))
+            if config['scanner_feed'] is not None:
+                from .main import scan_service
+                from nasmarket_scan_native import scan_market_menu
+                config['scanner_market_menu'] = JSONResponse(scan_market_menu(scan_service.market_sources())).body.decode('utf-8')
         options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')
         app = socket_peer(app, header.encode('ascii'), secure)
 

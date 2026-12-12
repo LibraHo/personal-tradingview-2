@@ -806,6 +806,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_packet::opend_pack_quote, module)?)?;
     module.add_function(wrap_pyfunction!(opend_receive::opend_receive, module)?)?;
     module.add_class::<opend_transport::OpenDTransport>()?;
+    module.add_function(wrap_pyfunction!(
+        market_routes::scan_market_sources,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(market_routes::scan_market_menu, module)?)?;
     module.add_function(wrap_pyfunction!(opend_query::opend_query, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_quotes::opend_snapshot_request,

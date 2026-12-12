@@ -288,3 +288,93 @@ pub fn market_batch_quotes<'py>(
     }
     Ok((result, stale.unbind()))
 }
+
+#[pyfunction]
+pub fn scan_market_sources<'py>(
+    feed: &Bound<'py, PyAny>,
+    market: &Bound<'py, PyAny>,
+    raw: bool,
+    select: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = feed.py();
+    let sources = PyDict::new(py);
+    if !feed.is_truthy()? {
+        return Ok(sources);
+    }
+    let markets = if market.is_truthy()? {
+        vec![market.clone()]
+    } else {
+        ["CN", "US"]
+            .iter()
+            .map(|m| PyString::new(py, m).into_any())
+            .collect()
+    };
+    for scope in markets {
+        let history = select.call1((feed, &scope, "history"))?;
+        let values = PyDict::new(py);
+        values.set_item(
+            "history",
+            history.getattr("provider")?.getattr("source_id")?,
+        )?;
+        values.set_item("adjustment", history.getattr("adjustment")?)?;
+        for (key, cap) in [("live", "live"), ("calendar", "trading_days")] {
+            values.set_item(
+                key,
+                select
+                    .call1((feed, &scope, cap))?
+                    .getattr("provider")?
+                    .getattr("source_id")?,
+            )?;
+        }
+        if raw {
+            values.set_item("adjustment", "none")?;
+        }
+        if feed.hasattr("metadata")? {
+            let read = || feed.call_method1("metadata", (&scope,));
+            let meta = if raw
+                && history
+                    .getattr("provider")?
+                    .getattr("adjustments")?
+                    .contains("none")?
+            {
+                crate::python_db::with_manager(
+                    &history.call_method1("using_adjustment", ("none",))?,
+                    |_| read(),
+                )?
+            } else {
+                read()?
+            };
+            for key in ["live_supported", "live_reason"] {
+                if meta.contains(key)? {
+                    values.set_item(key, meta.get_item(key)?)?;
+                }
+            }
+        }
+        sources.set_item(scope, values)?;
+    }
+    Ok(sources)
+}
+
+#[pyfunction]
+pub fn scan_market_menu<'py>(sources: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+    let py = sources.py();
+    let adjustments = pyo3::types::PySet::empty(py)?;
+    for row in sources.call_method0("values")?.try_iter()? {
+        adjustments.add(row?.get_item("adjustment")?.call_method0("upper")?)?;
+    }
+    let basis = match adjustments.len() {
+        0 => py.None().into_bound(py),
+        1 => adjustments.try_iter()?.next().unwrap()?,
+        _ => PyString::new(py, "MIXED").into_any(),
+    };
+    let categories = PyDict::new(py);
+    categories.set_item("CN", ["industry", "concept"])?;
+    categories.set_item("US", ["industry", "concept", "theme", "etf"])?;
+    let menu = PyDict::new(py);
+    menu.set_item("markets", ["CN", "US"])?;
+    menu.set_item("categories", categories)?;
+    menu.set_item("market_sources", sources)?;
+    menu.set_item("session", "regular")?;
+    menu.set_item("adjustment", basis)?;
+    Ok(menu)
+}
