@@ -20,7 +20,8 @@ def main():
         parser.error('supply the frozen V1 checkout with --reference')
     for fixture, alias, component in [('option-panel', 'frozen-option-panel', 'OptionsPanel'),
                                       ('main-mark-settings', 'frozen-mark-panel', 'MainMarkSettings'),
-                                      ('report-archive', 'frozen-report-archive', 'MarketAnalysis')]:
+                                      ('report-archive', 'frozen-report-archive', 'MarketAnalysis'),
+                                      ('fibonacci', 'frozen-fibonacci', 'FibonacciLevels')]:
         check(reference, fixture, alias, component)
 
 

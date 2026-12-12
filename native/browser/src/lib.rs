@@ -135,6 +135,7 @@ pub extern "C" fn theme_error() -> u8 {
 
 mod book;
 mod capital;
+mod fibonacci;
 mod flow;
 mod flow_options;
 mod flow_view;
