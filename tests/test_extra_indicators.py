@@ -92,6 +92,41 @@ class ExtraIndicatorTests(unittest.TestCase):
                         self.assertEqual(json.dumps(actual), json.dumps(expected))
         self.assertEqual(len(hits), 4*len(DEFAULTS)*4)
 
+    def test_compatibility_path_retains_scalar_types_and_error_order(self):
+        from decimal import Decimal
+        from fractions import Fraction
+        root=os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not root:self.skipTest('requires the original scalar formulas')
+        spec=importlib.util.spec_from_file_location('legacy_extra_numeric',Path(root)/'app/extra_indicators.py')
+        old=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+        def capture(fn,*args):
+            try:return repr(fn(*args))
+            except Exception as error:return type(error).__name__,str(error)
+        with patch.object(extra_indicators,'_native_extra',None):
+            for closes in ([0,1,0,-3,8],[2**88,2**88+1,2**88-5,0],
+                           [Decimal('2.1'),Decimal('3.04'),Decimal('-4.10'),Decimal('0')],
+                           [Fraction(1,3),Fraction(2,7),Fraction(-5,9),Fraction(0)],
+                           [float('inf'),-0.,float('nan'),7.5], [False,True,3,5]):
+                for name in DEFAULTS:
+                    for params in ({'period':1},{'period':3,'smoothK':2,'smoothD':1}):
+                        rows=bars(closes)
+                        for seq in (lambda:rows,lambda:tuple(rows),lambda:iter(rows)):
+                            with self.subTest(name=name, closes=repr(closes), params=params):
+                                self.assertEqual(capture(old.calculate_extra,seq(), name,params),
+                                                 capture(extra_indicators.calculate_extra,seq(),name,params))
+            for name in DEFAULTS:
+                for row in ({},{'close':3},{'volume':3},{'close':3,'volume':6},{'close':3,'volume':6,'high':7}):
+                    for params in ({'period':False},{'smoothK':'bad'},{}):
+                        self.assertEqual(capture(old.calculate_extra,[row],name,params),
+                                         capture(extra_indicators.calculate_extra,[row],name,params))
+            for values in ([None,1,2,None,3],[Decimal('3.5'),Decimal('2'),Decimal('2')],
+                           [True,False,1],[17,-0.,float('nan'),float('inf')],[]):
+                for n in (0,1,2,5,-1):
+                    for fn,args in [('rolling_sum',()),('average',()),('extreme',(True,)),('extreme',(False,))]:
+                        self.assertEqual(capture(getattr(old,fn),values,n,*args),
+                                         capture(getattr(extra_indicators,fn),values,n,*args))
+
     def test_validation_and_warmup(self):
         for name in DEFAULTS:
             for invalid in (0, -2, 1.5, 2001, True, '20', None, float('inf'), float('nan')):

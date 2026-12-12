@@ -24,6 +24,7 @@ mod drawing_api;
 mod drawings;
 mod extended_session;
 mod extra;
+mod extra_numeric;
 mod history;
 mod history_lifecycle;
 mod history_page;
@@ -998,6 +999,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_signals, module)?)?;
     module.add_function(wrap_pyfunction!(extra::msigm8, module)?)?;
     module.add_function(wrap_pyfunction!(extra::advanced_indicator, module)?)?;
+    module.add_function(wrap_pyfunction!(extra_numeric::extra_period, module)?)?;
+    module.add_function(wrap_pyfunction!(extra_numeric::extra_average, module)?)?;
+    module.add_function(wrap_pyfunction!(extra_numeric::extra_rolling_sum, module)?)?;
+    module.add_function(wrap_pyfunction!(extra_numeric::extra_extreme, module)?)?;
+    module.add_function(wrap_pyfunction!(extra_numeric::extra_lines, module)?)?;
     module.add_function(wrap_pyfunction!(extra::extra_indicator, module)?)?;
     module.add_function(wrap_pyfunction!(extra::directional, module)?)?;
     module.add_function(wrap_pyfunction!(
