@@ -104,6 +104,7 @@ impl OperatorAction {
 enum Admission {
     Delegate,
     Allowed,
+    Drawing(crate::market_forward::Route),
     Logout(String),
     Reply(Response<Body>),
 }
@@ -204,6 +205,12 @@ impl Trade {
         })
     }
 
+    fn drawing_token() -> io::Result<String> {
+        let database = env::var_os("DB_PATH").map(PathBuf::from)
+            .unwrap_or_else(|| "/data/market.sqlite3".into());
+        crate::drawing_routes::token(&database)
+    }
+
     fn admit(&self, method: &Method, path: &str, headers: &HeaderMap) -> io::Result<Admission> {
         let header = |name: &str| headers.get(name).map_or(Some(""), |h| h.to_str().ok());
         let (Some(origin), Some(host), Some(site), Some(cookie), Some(csrf), Some(size)) = (
@@ -257,6 +264,35 @@ impl Trade {
                 serde_json::json!({"detail":detail}).to_string(),
             )));
         }
+        if matches!(access, Access::DrawingToken)
+            && self.market_loopback
+            && matches!(
+                *method,
+                Method::GET | Method::POST | Method::PATCH | Method::PUT | Method::DELETE
+            )
+        {
+            let Some(authorization) = header("authorization") else {
+                return Ok(Admission::Delegate);
+            };
+            let token = Self::drawing_token()?;
+            if !token.is_ascii() {
+                return Ok(Admission::Delegate);
+            }
+            if !nas_market_trading::market_gateway::bearer_matches(authorization, &token) {
+                return Ok(Admission::Reply(response(
+                    StatusCode::UNAUTHORIZED,
+                    "application/json",
+                    r#"{"detail":"需要有效的画线 API Token"}"#,
+                )));
+            }
+            if path.split('/').any(|part| matches!(part, "." | "..")) {
+                return Ok(Admission::Delegate);
+            }
+            return Ok(match crate::market_forward::Route::drawing(method, path) {
+                Some(route) => Admission::Drawing(route),
+                None => Admission::Reply(secure_error(404, "画线接口不存在")),
+            });
+        }
         if method == Method::POST && path == "/api/trade/logout" {
             if let Access::Session(owner) = access {
                 return Ok(Admission::Logout(owner));
@@ -288,9 +324,6 @@ impl Trade {
                     && !host.is_empty()
                     && !headers.contains_key("x-forwarded-proto") =>
             {
-                let database = env::var_os("DB_PATH")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| "/data/market.sqlite3".into());
                 #[derive(serde::Serialize)]
                 struct DrawingToken {
                     token: String,
@@ -298,7 +331,7 @@ impl Trade {
                     scope: &'static str,
                 }
                 let data = DrawingToken {
-                    token: crate::drawing_routes::token(&database)?,
+                    token: Self::drawing_token()?,
                     base_url: format!("https://{host}"),
                     scope: "drawings_only",
                 };
@@ -477,6 +510,12 @@ impl Trade {
             match tokio::task::spawn_blocking(move || trade.admit(&method, &path, &headers)).await {
                 Ok(Ok(Admission::Reply(res))) => return res,
                 Ok(Ok(Admission::Allowed)) => admitted = true,
+                Ok(Ok(Admission::Drawing(route))) => {
+                    if req.body().size_hint().exact().is_some() {
+                        let target = SocketAddr::from(([127, 0, 0, 1], 8000));
+                        return route.send(target, &self.upstream_user_agent, req.map(BodyExt::boxed_unsync)).await;
+                    }
+                }
                 Ok(Ok(Admission::Logout(owner))) => {
                     let trade = Arc::clone(self);
                     return tokio::spawn(async move {
@@ -798,7 +837,7 @@ mod tests {
         {
             Admission::Reply(res) => Some(res),
             Admission::Allowed => None,
-            Admission::Logout(_) | Admission::Delegate => panic!("unexpected schema fallback"),
+            Admission::Drawing(_) | Admission::Logout(_) | Admission::Delegate => panic!("unexpected admission"),
         };
         let mut headers = HeaderMap::new();
         let auth = reply(&Method::GET, "/api/trade/auth", &headers).unwrap();

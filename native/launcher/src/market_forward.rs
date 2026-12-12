@@ -14,6 +14,16 @@ pub struct Route {
 }
 
 impl Route {
+    // Constructed only for the independently authenticated drawing gateway.
+    pub fn drawing(method: &Method, raw: &str) -> Option<Self> {
+        let path = raw.strip_prefix("/api/drawings/")?;
+        let policy = chart_proxy::route("drawing", method.as_str(), path)?;
+        Some(Self {
+            policy,
+            path: raw.to_owned(),
+        })
+    }
+
     pub fn parse(method: &Method, raw: &str) -> Option<Self> {
         if raw.contains('%') || raw.split('/').any(|s| matches!(s, "." | "..")) {
             return None;
@@ -193,6 +203,7 @@ mod tests {
                 false,
             ),
             ("/api/v1/scope-preview", "/api/v1/scope-preview", true),
+            ("/api/drawings/objects", "/api/drawings/objects", true),
         ] {
             let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
             let target = listener.local_addr().unwrap();
@@ -222,7 +233,13 @@ mod tests {
                             }
                             assert_eq!(req.headers()[CONTENT_TYPE], "application/json");
                             assert_eq!(req.headers()[USER_AGENT], "test-agent");
-                            assert_eq!(req.headers()["idempotency-key"], "offline-1");
+                            if expected.starts_with("/api/drawings/") {
+                                assert_eq!(req.headers()[IF_MATCH], r#""3""#);
+                                assert!(!req.headers().contains_key("idempotency-key"));
+                            } else {
+                                assert_eq!(req.headers()["idempotency-key"], "offline-1");
+                                assert!(!req.headers().contains_key(IF_MATCH));
+                            }
                             assert_eq!(req.into_body().collect().await.unwrap().to_bytes(), "{}");
                             Ok::<_, Infallible>(
                                 Response::builder()
@@ -239,6 +256,7 @@ mod tests {
             let req = Request::post(format!("{path}?symbol=US.BRK%2EB&v=1&v=2"))
                 .header(AUTHORIZATION, "Bearer fixture")
                 .header("idempotency-key", "offline-1")
+                .header(IF_MATCH, r#""3""#)
                 .header(COOKIE, "fixture=secret")
                 .header("x-csrf-token", "fixture-csrf")
                 .header("origin", "https://example.test")
@@ -246,7 +264,12 @@ mod tests {
                 .header("x-forwarded-for", "fixture")
                 .body(full("{}"))
                 .unwrap();
-            let route = Route::parse(req.method(), req.uri().path()).unwrap();
+            let route = if path.starts_with("/api/drawings/") {
+                Route::drawing(req.method(), req.uri().path())
+            } else {
+                Route::parse(req.method(), req.uri().path())
+            }
+            .unwrap();
             let result = route
                 .send(target, &HeaderValue::from_static("test-agent"), req)
                 .await;

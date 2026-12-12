@@ -322,6 +322,40 @@ def replay(client, volume, database):
     return outputs
 
 
+def replay_drawing_gateway(client, database):
+    # Both gateways call the same isolated upstream, reset to the same drawing revision.
+    with sqlite3.connect(database) as db:
+        db.execute("DELETE FROM settings WHERE key IN ('workspace','drawing_revision')")
+    token = os.environ['DRAWING_API_TOKEN']
+    base = dict(symbol='US.SPY', period='1d', kind='horizontal', id='gateway-1', price=14.5)
+    item = 'objects/gateway-1?symbol=US.SPY&period=1d&kind=horizontal'
+    trace = []
+    def send(method, path, status, body=None, **headers):
+        r = client.request(method, '/api/drawings/'+path, headers={'Authorization':'Bearer '+token,
+            'Origin':'https://external-chart.example', **headers}, json=body)
+        assert r.status_code == status, (method,path,r.status_code,r.text)
+        with sqlite3.connect(database) as db:
+            saved = db.execute("SELECT key,value FROM settings WHERE key IN ('workspace','drawing_revision') ORDER BY key").fetchall()
+        trace.append((method,path,r.status_code,r.content,saved,
+                      [r.headers.get(k) for k in ('cache-control','www-authenticate','content-type','x-frame-options')]))
+    for header in ('', 'bearer '+token, 'Bearer incorrect'):
+        send('GET','capabilities',401,Authorization=header)
+        send('PATCH','unknown',401,Authorization=header)
+    send('GET','capabilities',200)
+    send('POST','capabilities',404)
+    send('POST','objects',201,base)
+    send('POST','objects',200,base)
+    send('GET','objects?symbol=US.TEST&symbol=US.SPY&period=1d',200)
+    send('PATCH',item,409,{'price':20},**{'If-Match':'"0"'})
+    send('PATCH',item,200,{'price':20},**{'If-Match':'"1"'})
+    send('PUT','visibility',200,{'symbol':'US.SPY','period':'1d','hidden':True})
+    send('DELETE',item,200)
+    send('GET','objects',200)
+    send('PUT','objects',404)
+    send('POST','objects',413,{'text':'x'*33000},Authorization='invalid')
+    return trace
+
+
 def compare_simulated_commands(repo, root, trade_api, binary, cert, env):
     fixtures = str(repo/'tests')
     sys.path.insert(0, fixtures)
@@ -369,7 +403,8 @@ def check(reference):
         root=Path(temp)
         sys.path.insert(0,str(reference.resolve()))
         os.environ.update(TRADING_DATA_DIR=str(root/'v1'),DB_PATH=str(root/'v1.sqlite'),BROKER_PROVIDER='disabled',
-                          MARKET_DATA_PROVIDER='disabled', MARKET_DATA_ROUTES='{}', DRAWING_API_TOKEN='offline-drawing-token-fixture-for-cloud')
+                          MARKET_DATA_PROVIDER='disabled', MARKET_DATA_ROUTES='{}', MARKET_INTERNAL_URL='http://127.0.0.1:8000',
+                          DRAWING_API_TOKEN='offline-drawing-token-fixture-for-cloud')
         from app import trade_api
         assert Path(trade_api.__file__).resolve().is_relative_to(reference.resolve())
         with TestClient(trade_api.app,base_url='https://127.0.0.1:8443') as client:
@@ -394,6 +429,12 @@ def check(reference):
                         if time.monotonic()>deadline: raise TimeoutError('trade readiness')
                         time.sleep(.1)
                     actual=replay(client,root/'v2',root/'v2.sqlite')
+                    with TestClient(trade_api.app,base_url='https://127.0.0.1:8443') as old:
+                        drawing_expected = replay_drawing_gateway(old,root/'v2.sqlite')
+                    drawing_actual = replay_drawing_gateway(client,root/'v2.sqlite')
+                    for a,b in zip(drawing_actual,drawing_expected,strict=True):
+                        assert a==b, (a,b)
+                    print(f'{len(drawing_actual)} drawing gateway responses and database revisions matched V1')
                 for index,(a,b) in enumerate(zip(expected,actual,strict=True)):
                     assert a==b,(index,a,b)
                 print(f'{len(actual)} V1 TLS login and session responses matched')
