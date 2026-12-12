@@ -1,7 +1,7 @@
 """Read-only inputs for the order flow and option volume panels."""
 from nasmarket_scan_native import ticker_rows as project_ticks, option_volumes
 
-from . import opend_order_flow
+from . import opend_options, opend_order_flow
 
 def quote_result(result):
     ret, data = result
@@ -12,10 +12,10 @@ def quote_result(result):
 
 def option_profile(ctx, symbol, expiry, rate_limit):
     rate_limit()
-    chain = quote_result(ctx.get_option_chain(symbol, start=expiry, end=expiry))
+    chain = opend_options.market_chain(ctx, symbol, expiry, quote_result)
     def snapshots(codes):
         rate_limit()
-        return quote_result(ctx.get_market_snapshot(codes))
+        return opend_options.volume_snapshots(ctx, codes, quote_result)
 
     return option_volumes(chain, snapshots)
 

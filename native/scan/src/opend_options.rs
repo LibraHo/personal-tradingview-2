@@ -30,10 +30,12 @@ pub fn opend_expirations(raw: &[u8]) -> PyResult<(i32, String, Option<Vec<String
     )
 }
 #[pyfunction]
+#[pyo3(signature=(raw, labels, profile=false))]
 pub fn opend_contracts<'py>(
     py: Python<'py>,
     raw: &[u8],
     labels: &Bound<'py, PyDict>,
+    profile: bool,
 ) -> PyResult<(i32, String, Option<Bound<'py, PyList>>)> {
     let page = match order_flow::decode::<options::Chain>(raw)
         .map_err(|e| PyValueError::new_err(e.to_string()))?
@@ -58,6 +60,16 @@ pub fn opend_contracts<'py>(
         let terms = contract.terms.as_ref();
         let row = PyDict::new(py);
         row.set_item("code", code(&info.security)?)?;
+        if profile {
+            row.set_item("option_type", name("side", terms.map(|v| v.side))?)?;
+            if let Some(terms) = terms {
+                row.set_item("strike_price", terms.strike)?;
+            } else {
+                row.set_item("strike_price", "N/A")?;
+            }
+            rows.append(row)?;
+            continue;
+        }
         row.set_item("name", info.name)?;
         row.set_item("lot_size", info.lot)?;
         row.set_item("stock_type", name("stock", info.kind)?)?;
@@ -94,6 +106,36 @@ pub fn opend_contracts<'py>(
             "option_settlement_mode",
             name("settlement", terms.and_then(|v| v.settlement))?,
         )?;
+        rows.append(row)?;
+    }
+    Ok((0, String::new(), Some(rows)))
+}
+
+/// Pandas infers one volume dtype per snapshot batch. Mixed batches convert all
+/// integer volumes to float before V1 truncates them, including integers above 2^53.
+#[pyfunction]
+pub fn opend_option_snapshot_volumes<'py>(
+    py: Python<'py>,
+    raw: &[u8],
+    symbol: &Bound<'py, PyAny>,
+) -> PyResult<(i32, String, Option<Bound<'py, PyList>>)> {
+    let quotes = match nas_market_opend::snapshot::decode(raw)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+    {
+        Ok(page) => page,
+        Err(msg) => return Ok((-1, msg, None)),
+    };
+    let floating = quotes.iter().any(|quote| quote.hp_volume.is_some());
+    let rows = PyList::empty(py);
+    for quote in quotes {
+        let row = PyDict::new(py);
+        let security = quote.security.unwrap_or_default();
+        row.set_item("code", symbol.call1((security.market, security.code))?)?;
+        if floating {
+            row.set_item("volume", quote.hp_volume.unwrap_or(quote.volume as f64))?;
+        } else {
+            row.set_item("volume", quote.volume)?;
+        }
         rows.append(row)?;
     }
     Ok((0, String::new(), Some(rows)))

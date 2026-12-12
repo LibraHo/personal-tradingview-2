@@ -569,6 +569,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(opend_options::opend_expirations, module)?)?;
     module.add_function(wrap_pyfunction!(opend_options::opend_contracts, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_options::opend_option_snapshot_volumes,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(broker_options::opend_option_book, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_trade_quote::opend_ticket_quotes,

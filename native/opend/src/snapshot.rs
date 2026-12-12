@@ -1,5 +1,5 @@
-//! Selected fields of Qot_GetSecuritySnapshot (3203) for watchlist quotes.
-//! Trading and derivative queries use additional fields and do not use this projection.
+//! Selected fields of Qot_GetSecuritySnapshot (3203) for watchlists and option volumes.
+//! Trading snapshots have a separate projection.
 use prost::Message;
 
 #[derive(Clone, PartialEq, Message)]
@@ -77,6 +77,10 @@ pub struct Quote {
     pub previous: f64,
     #[prost(double, tag = "12")]
     pub last: f64,
+    #[prost(int64, tag = "13")]
+    pub volume: i64,
+    #[prost(double, optional, tag = "43")]
+    pub hp_volume: Option<f64>,
     #[prost(message, optional, tag = "37")]
     pub pre: Option<SessionQuote>,
     #[prost(message, optional, tag = "38")]
