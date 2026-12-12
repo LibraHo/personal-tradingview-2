@@ -59,6 +59,7 @@ mod msigm8_numeric;
 mod notification_bindings;
 mod notifications;
 mod opend_accounts;
+mod opend_broker;
 mod opend_capacity;
 mod opend_chips;
 mod opend_commands;
@@ -525,6 +526,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         opend_trade_quote::opend_ticket_quote,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(broker_archive::archive_time, module)?)?;
+    module.add_class::<opend_broker::OpenDBrokerAdapter>()?;
     module.add_class::<broker_rpc::BrokerRpc>()?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
     module.add_class::<scan_session_gate::ScanSessionGate>()?;

@@ -191,10 +191,7 @@ pub fn archive_fill<'py>(py: Python<'py>, row: &Bound<'py, PyAny>) -> PyResult<B
         .and_then(|s| local_time(&s.to_cow().ok()?))
     {
         Some(local) => PyString::new(py, &local).into_any(),
-        None => py
-            .import("app.opend_broker")?
-            .getattr("_archive_time")?
-            .call1((time,))?,
+        None => archive_time(&time)?,
     };
     result.update(archive_instrument(py, row)?.as_mapping())?;
     result.set_item("at", at)?;
@@ -244,4 +241,56 @@ pub fn broker_records<'py>(
         result.append(out)?;
     }
     Ok(result)
+}
+
+/// Use the runtime's ISO parser for offset-bearing or non-standard SDK timestamps. Normalise
+/// fractional seconds to the six digits accepted by every supported interpreter.
+#[pyfunction]
+pub fn archive_time<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    use pyo3::types::PySlice;
+    let py = value.py();
+    let parse = || -> PyResult<Bound<'py, PyAny>> {
+        let raw = value.str()?;
+        let matches = py
+            .import("re")?
+            .call_method1("finditer", (r"(?<=\d:\d\d)\.(\d+)(?=Z|[+-]|$)", &raw))?;
+        let parts = PyList::empty(py);
+        let mut start = 0isize;
+        for found in matches.try_iter()? {
+            let found = found?;
+            let (from, to) = found.call_method0("span")?.extract::<(isize, isize)>()?;
+            parts.append(raw.get_item(PySlice::new(py, start, from, 1))?)?;
+            parts.append(".")?;
+            let fraction = found
+                .get_item(1)?
+                .get_item(PySlice::new(py, 0, 6, 1))?
+                .call_method1("ljust", (6, "0"))?;
+            parts.append(fraction)?;
+            start = to;
+        }
+        parts.append(raw.get_item(PySlice::new(py, start, isize::MAX, 1))?)?;
+        let text = PyString::new(py, "").call_method1("join", (parts,))?;
+        let iso = if text.call_method1("endswith", ("Z",))?.is_truthy()? {
+            text.call_method1("removesuffix", ("Z",))?.add("+00:00")?
+        } else {
+            text
+        };
+        py.import("datetime")?
+            .getattr("datetime")?
+            .call_method1("fromisoformat", (iso,))
+    };
+    let mut at = match parse() {
+        Err(cause) if cause.is_instance_of::<PyValueError>(py) => {
+            let err = reject(py, "券商成交时间无效")?;
+            err.set_cause(py, Some(cause));
+            return Err(err);
+        }
+        other => other?,
+    };
+    if at.getattr("tzinfo")?.is_none() {
+        let opts = PyDict::new(py);
+        opts.set_item("tzinfo", py.import("app.opend_broker")?.getattr("ET")?)?;
+        at = at.call_method("replace", (), Some(&opts))?;
+    }
+    at.call_method0("isoformat")
 }
