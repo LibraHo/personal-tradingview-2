@@ -1,6 +1,7 @@
 //! Build browser preview requests. Only the caller can send the returned object.
 //! The host supplies ECMAScript property access, Number and toFixed intrinsics.
 mod option_panel;
+mod terminal;
 
 #[link(wasm_import_module = "ticket")]
 extern "C" {
