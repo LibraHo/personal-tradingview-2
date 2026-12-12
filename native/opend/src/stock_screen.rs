@@ -1,10 +1,10 @@
 //! Qot_StockScreen (3252), proto2. Only the fields needed by the chip panel are read.
 use prost::Message;
 
-const CODE: i32 = 1101;
-const MARKET_CAP: i32 = 2301;
-const PROFIT: i32 = 5101;
-const OVERLAP: i32 = 5102;
+pub const CODE: i32 = 1101;
+pub const MARKET_CAP: i32 = 2301;
+pub const PROFIT: i32 = 5101;
+pub const OVERLAP: i32 = 5102;
 
 #[derive(Clone, PartialEq, Message)]
 struct Property {
@@ -132,7 +132,7 @@ struct Response {
     results: Option<Results>,
 }
 
-fn stock_symbol(market: &str, code: &str) -> Option<String> {
+pub fn stock_symbol(market: &str, code: &str) -> Option<String> {
     let bytes = code.as_bytes();
     let prefix = match market {
         "US" if (1..=12).contains(&bytes.len())

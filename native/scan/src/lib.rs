@@ -926,6 +926,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_class::<opend_chips::StockScreenCache>()?;
+    module.add_function(wrap_pyfunction!(opend_chips::stock_screen_fill, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_chips::stock_screen_object, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_chips::stock_screen_key, module)?)?;
+
     module.add_function(wrap_pyfunction!(opend_chips::stock_screen_request, module)?)?;
     module.add_function(wrap_pyfunction!(opend_chips::stock_screen_page, module)?)?;
     module.add_function(wrap_pyfunction!(opend_streams::opend_kline, module)?)?;

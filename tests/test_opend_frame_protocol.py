@@ -49,7 +49,7 @@ def check_packets():
                         opend_chips.fill_request(reference, market, 7, 150)
                         protocol = ProtoId.Qot_StockScreen
                         expected = utils.pack_pb_req(reference, protocol, conn_id)
-                        body = opend_chips._native_request(market, 7, 150)
+                        body = opend_chips.stock_screen_request(market, 7, 150)
                         frame = opend_wire.pack_quote(body, chips.Request, protocol, conn_id)
                         assert frame == expected, (encryption, fmt, market)
                         checked += 1

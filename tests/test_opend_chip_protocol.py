@@ -29,7 +29,7 @@ else:
 
 
 def reference():
-    root = os.getenv('NAS_MARKET_V1_REFERENCE')
+    root = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
     return load('chip_reference', Path(root)/'app/opend_chips.py') if root else opend_chips
 
 
@@ -57,12 +57,12 @@ def replies():
 
 
 class ChipProtocolTests(unittest.TestCase):
-    @unittest.skipUnless(opend_chips._native_request, 'requires the Rust extension')
+    @unittest.skipUnless(opend_chips.stock_screen_request, 'requires the Rust extension')
     def test_frozen_sdk_wire_bytes(self):
         request = bytes.fromhex('0a2b0a060a040801100212050a0308cd081205320308ed271205320308ee27220708021a0308fd11280030c801')
         reply = bytes.fromhex('0800222b122612100a0e0a0308cd0810011a0542524b2e42121232100a0308ed27100431000000000000000020fd02')
-        self.assertEqual(opend_chips._native_request('US',0,200),request)
-        self.assertEqual(opend_chips._native_page(reply,'US'),
+        self.assertEqual(opend_chips.stock_screen_request('US',0,200),request)
+        self.assertEqual(opend_chips.stock_screen_page(reply,'US'),
                          (0,'',{'rows':[{'symbol':'US.BRK.B','profit_ratio':0.,'interval_overlap':None}], 'total':381}))
 
     @unittest.skipUnless(pb, 'official message descriptors are checked in the application image')
@@ -84,8 +84,11 @@ class ChipProtocolTests(unittest.TestCase):
                     sdk = {'moomoo.common.pb.Qot_StockScreen_pb2':pb,
                            'moomoo.quote.quote_query':SimpleNamespace(ProtoId=SimpleNamespace(Qot_StockScreen=3252),pack_pb_req=pack)}
                     ctx = SimpleNamespace(_get_sync_query_processor=processor,get_sync_conn_id=lambda:91)
-                    with patch.object(opend_chips,'_native_page',None):
+                    if ref is opend_chips:
+                        code, detail, page = ref.stock_screen_object(msg,market)
+                    else:
                         code, detail, page = ref.chip_page(msg,market)
+                        self.assertEqual(opend_chips.stock_screen_object(msg,market),(code,detail,page))
                     with patch.dict(sys.modules,sdk), patch.object(opend_chips, 'pack_quote',
                             side_effect=lambda body, kind, proto, conn: pack(kind.FromString(body), proto, conn)):
                         if code:
@@ -95,9 +98,42 @@ class ChipProtocolTests(unittest.TestCase):
                         else:
                             self.assertEqual(opend_chips.request_page(ctx,market,offset,limit),page)
                     self.assertEqual(transmitted, [(3252,91,expected.SerializeToString())])
-        if opend_chips._native_page:
+        if opend_chips.stock_screen_page:
             with self.assertRaises(ValueError):
-                opend_chips._native_page(b'\x80', 'CN')
+                opend_chips.stock_screen_page(b'\x80', 'CN')
+
+    def test_cache_replay_matches_v1(self):
+        ref=reference()
+        if ref is opend_chips:
+            self.skipTest('requires frozen V1')
+        def replay(module):
+            cache=module.ChipPages()
+            calls=[]
+            seen={}
+            def fetch(market,offset,limit):
+                calls.append((market,offset,limit))
+                if offset == 9:
+                    raise RuntimeError('upstream failure')
+                return {'index':len(calls)}
+            cases=[(20*n,'US' if n%2 else 'CN',n,100) for n in range(70)]
+            cases.extend([(1500,'US',1,100),(1500,'CN',68,100),(1501,'CN',68,100),
+                          (1560,'CN',68,100),(1560,'US',9,100)])
+            cases.extend((1600+i/2,'CN',i,20) for i in range(11))
+            cases.extend((1630,market,offset,limit) for market,offset,limit in [
+                ('US',2**31-1,200),('CN',2**63,1),('US',True,20),('US',0,False),
+                ('CN',1,201),('DE',0,50),([],0,10)])
+            snapshots=[]
+            for at,market,offset,limit in cases:
+                with patch.object(module.time,'monotonic',return_value=at):
+                    try:
+                        page=cache.get(market,offset,limit,fetch)
+                        i=page['index']
+                        value=(page,seen.setdefault(i,page) is page)
+                    except Exception as e:
+                        value=(type(e).__name__,str(e))
+                snapshots.append((value,len(calls)))
+            return snapshots,calls
+        self.assertEqual(replay(opend_chips),replay(ref))
 
     def test_failed_requests_consume_quota_and_refresh_waiters_share_a_page(self):
         cache = opend_chips.ChipPages()
