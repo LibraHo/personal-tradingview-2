@@ -190,3 +190,54 @@ pub fn chart_formula<'py>(
     }
     Ok(result)
 }
+
+/// User code continues to run in the isolated indicator worker. Read the
+/// cached chart with its adjustment context before taking a worker slot.
+#[pyfunction]
+pub fn chart_formula_request<'py>(
+    app: Obj<'py>,
+    request: Obj<'py>,
+) -> PyResult<crate::scan_io::ScanRequest> {
+    let key = formula_validation(&app, &request, true)?;
+    let symbol = key.get_item(0)?;
+    let days = app.call_method1("default_history_days", (key.get_item(1)?, &symbol))?;
+    let prices = app.call_method1("chart_prices", (symbol, request.getattr("adjustment")?))?;
+    let read = app
+        .call_method1(
+            "scoped_thread",
+            (prices, app.getattr("read_bars")?, key, days, 5000),
+        )?
+        .unbind();
+    let app = app.unbind();
+    let request = request.unbind();
+    Ok(crate::scan_io::ScanRequest::new(move |io| async move {
+        let rows = io.wait(read).await?;
+        let pending = Python::with_gil(|py| {
+            if !rows.bind(py).is_truthy()? {
+                return Err(http_error(py, 409, Some("请先加载该图表的 K 线")));
+            }
+            let app = app.bind(py);
+            let request = request.bind(py);
+            app.call_method1(
+                "limited_thread",
+                (
+                    app.getattr("python_slots")?,
+                    app.getattr("run_python_indicator")?,
+                    request.getattr("code")?,
+                    rows,
+                    request.getattr("inputs")?,
+                ),
+            )
+            .map(Bound::unbind)
+        })?;
+        io.wait(pending).await.map_err(|e| {
+            Python::with_gil(|py| {
+                if e.is_instance_of::<PyValueError>(py) {
+                    http_error(py, 400, Some(&e.value(py).to_string()))
+                } else {
+                    e
+                }
+            })
+        })
+    }))
+}

@@ -169,3 +169,108 @@ impl ChartStrategy {
         Ok(())
     }
 }
+
+fn strategy_failure(app: &Obj<'_>, error: PyErr) -> PyErr {
+    use crate::settings::http_error;
+    use pyo3::exceptions::{PyRuntimeError, PySyntaxError, PyTypeError};
+    let py = app.py();
+    if error.is_instance_of::<PyValueError>(py)
+        || error.is_instance_of::<PySyntaxError>(py)
+        || error.is_instance_of::<PyTypeError>(py)
+    {
+        return match crate::chart_indicators::formula_message(error.value(py).as_any()) {
+            Ok(message) => http_error(py, 400, Some(&message)),
+            Err(e) => e,
+        };
+    }
+    let denied = app
+        .getattr("QuotePermissionError")
+        .is_ok_and(|kind| error.is_instance(py, &kind));
+    if denied || error.is_instance_of::<PyRuntimeError>(py) {
+        return http_error(
+            py,
+            if denied { 403 } else { 503 },
+            Some(&error.value(py).to_string()),
+        );
+    }
+    error
+}
+
+#[pyfunction]
+pub fn chart_evaluation<'py>(
+    app: Obj<'py>,
+    request: Obj<'py>,
+    rules: Obj<'py>,
+) -> PyResult<crate::scan_io::ScanRequest> {
+    let py = app.py();
+    let strategy =
+        ChartStrategy::new(app.clone(), request, rules).map_err(|e| strategy_failure(&app, e))?;
+    let run = Py::new(py, strategy)?;
+    let app = app.unbind();
+    Ok(crate::scan_io::ScanRequest::new(move |io| async move {
+        execute(&io, &run)
+            .await
+            .map_err(|e| Python::with_gil(|py| strategy_failure(app.bind(py), e)))
+    }))
+}
+
+// Acquire the quote subscription before requesting history. Only the indicator
+// evaluation consumes a worker slot. The raw-price lookup is independent of it.
+async fn execute(io: &crate::scan_io::Io, run: &Py<ChartStrategy>) -> PyResult<Py<PyAny>> {
+    let lease = Python::with_gil(|py| run.borrow(py).lease(py).map(|v| v.map(Bound::unbind)))?;
+    if let Some(queue) = lease {
+        let pending = Python::with_gil(|py| {
+            let strategy = run.borrow(py);
+            let app = strategy.app.bind(py);
+            let subscribe = app.getattr("streams")?.getattr("subscribe")?;
+            app.getattr("asyncio")?
+                .call_method1("to_thread", (subscribe, &strategy.key))
+                .map(Bound::unbind)
+        });
+        let subscribed = match pending {
+            Ok(wait) => io.wait(wait).await,
+            Err(e) => Err(e),
+        };
+        if let Err(error) = subscribed {
+            Python::with_gil(|py| run.borrow(py).release(py, queue.bind(py)))?;
+            return Err(error);
+        }
+    }
+    let history = Python::with_gil(|py| run.borrow(py).bars(py).map(Bound::unbind))?;
+    let response = io.wait(history).await?;
+    let work = Python::with_gil(|py| {
+        let strategy = run.borrow(py);
+        let app = strategy.app.bind(py);
+        app.call_method1(
+            "limited_thread",
+            (
+                app.getattr("python_slots")?,
+                run.bind(py).getattr("evaluate")?,
+                &response,
+            ),
+        )
+        .map(Bound::unbind)
+    })?;
+    let result = io.wait(work).await?;
+    let raw = Python::with_gil(|py| {
+        run.borrow(py)
+            .quote(py, result.bind(py), response.bind(py))
+            .map(|v| v.map(Bound::unbind))
+    })?;
+    if let Some(request) = raw {
+        let snapshot = io.wait(request).await;
+        Python::with_gil(|py| match snapshot {
+            Ok(data) => ChartStrategy::raw_close(result.bind(py), data.bind(py)),
+            Err(e) => {
+                let exception = run.borrow(py).app.bind(py).getattr("HTTPException")?;
+                if !e.is_instance(py, &exception) {
+                    return Err(e);
+                }
+                result
+                    .bind(py)
+                    .set_item("execution_issue", e.value(py).getattr("detail")?.str()?)
+            }
+        })?;
+    }
+    Ok(result)
+}

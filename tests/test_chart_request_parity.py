@@ -1,6 +1,6 @@
 """Replay opening-range caching, chart indicator requests and leased strategy quotes against V1."""
 import asyncio
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import importlib
 import sqlite3
 import tempfile
@@ -68,6 +68,41 @@ class ChartRequestParity(unittest.IsolatedAsyncioTestCase):
                         out.append((repr(result),fetch.call_args))
             return out
         self.assertEqual(await replay(old_market()),await replay(main))
+
+    async def test_formula_reads_adjusted_cache_before_worker_slot(self):
+        async def replay(m, rows, fail):
+            events = []
+            slots = asyncio.Semaphore(1)
+
+            @contextmanager
+            def prices(symbol, adjustment):
+                events.append(('open', symbol, adjustment))
+                try:
+                    yield
+                finally:
+                    events.append(('close',))
+
+            def read(key, days, limit):
+                events.append(('cache', key, days, limit, slots.locked()))
+                return rows
+
+            def worker(code, bars, inputs):
+                events.append(('worker', code, bars, inputs, slots.locked()))
+                if fail:
+                    raise ValueError('invalid input')
+                return {'values': [10]}
+
+            request = m.PythonIndicatorRequest(symbol='US.AAPL', adjustment='none', code='result = C')
+            with patch.object(m, 'chart_prices', prices), patch.object(m, 'read_bars', read), \
+                    patch.object(m, 'python_slots', slots), patch.object(m, 'run_python_indicator', worker):
+                try:
+                    response = await m.python_indicator(request)
+                except m.HTTPException as exc:
+                    response = exc.status_code, exc.detail
+                return response, events, slots.locked()
+
+        for rows, fail in [([], False), ([{'close': 10}], False), ([{'close': 10}], True)]:
+            self.assertEqual(await replay(old_market(), rows, fail), await replay(main, rows, fail))
 
     async def test_strategy_shared_queues_and_unadjusted_quote_selection(self):
         async def replay(m, case, lease):

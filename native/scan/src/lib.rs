@@ -1328,6 +1328,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chart_indicators::chart_formula, module)?)?;
     module.add_class::<chart_strategy::ChartStrategy>()?;
     module.add_function(wrap_pyfunction!(chart_indicators::formula_message, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        chart_indicators::chart_formula_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(chart_strategy::chart_evaluation, module)?)?;
     module.add_class::<opening_session::OpeningSession>()?;
     module.add_function(wrap_pyfunction!(opening_range::opening_day_fields, module)?)?;
     module.add_function(wrap_pyfunction!(opening_range::opening_select, module)?)?;

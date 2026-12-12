@@ -37,11 +37,11 @@ from nasmarket_scan_native import (
     history_scope, history_prices, history_metadata, history_freshness,
     quote_status, quote_retry, quote_feature, quote_search, quote_chip_summary, names_request, snapshot_request,
     history_refresh, history_tail,
-    OpeningSession, ChartStrategy, chart_indicator_bars, chart_indicator_result, chart_formula,
-    formula_validation, formula_message as python_validation_error,
+    OpeningSession, chart_evaluation, chart_indicator_bars, chart_indicator_result, chart_formula,
+    formula_validation, chart_formula_request,
 )
 from .capital_flow import CapitalFlowService
-from .scan_io import drive
+from .scan_io import drive, limited_thread, scoped_thread
 
 ET = ZoneInfo('America/New_York')
 CN_TZ = ZoneInfo('Asia/Shanghai')
@@ -518,14 +518,7 @@ async def _history_page(page):
     if terminal is not None:
         return terminal
     async with page.lock():
-        fetch = page.fetch(await page.coverage())
-        if fetch is not None:
-            try:
-                await fetch
-            except Exception as exc:
-                raise page.failed(exc) from exc
-            page.remember()
-        return page.result(await page.read())
+        return await drive(page.load())
 
 
 @app.get('/api/bars/older')
@@ -573,17 +566,7 @@ def validate_python_indicator(request: PythonIndicatorRequest):
 
 @app.post('/api/python-indicator')
 async def python_indicator(request: PythonIndicatorRequest):
-    key = formula_validation(sys.modules[__name__], request, True)
-    days = default_history_days(key[1], key[0])
-    with chart_prices(key[0], request.adjustment):
-        bars_data = await asyncio.to_thread(read_bars, key, days, 5000)
-    if not bars_data:
-        raise HTTPException(409, '请先加载该图表的 K 线')
-    try:
-        async with python_slots:
-            return await asyncio.to_thread(run_python_indicator, request.code, bars_data, request.inputs)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
+    return await drive(chart_formula_request(sys.modules[__name__], request))
 
 
 class Setting(BaseModel):
@@ -600,31 +583,7 @@ class StrategyEvaluation(BaseModel):
 @app.post('/api/strategy/evaluate')
 async def strategy_evaluate(request: StrategyEvaluation):
     from . import strategy_rules
-    try:
-        run = ChartStrategy(sys.modules[__name__], request, strategy_rules)
-        if (queue := run.lease()) is not None:
-            try:
-                await asyncio.to_thread(streams.subscribe, run.key)
-            except Exception:
-                run.release(queue)
-                raise
-        response = await run.bars()
-        async with python_slots:
-            result = await asyncio.to_thread(run.evaluate, response)
-        if (quote := run.quote(result, response)) is not None:
-            try:
-                raw = await quote
-            except HTTPException as exc:
-                result['execution_issue'] = str(exc.detail)
-            else:
-                run.raw_close(result, raw)
-        return result
-    except (ValueError,SyntaxError,TypeError) as exc:
-        raise HTTPException(400,python_validation_error(exc))
-    except QuotePermissionError as exc:
-        raise HTTPException(403,str(exc))
-    except RuntimeError as exc:
-        raise HTTPException(503,str(exc))
+    return await drive(chart_evaluation(sys.modules[__name__], request, strategy_rules))
 
 
 def merge_watchlists(workspace, remote_groups, provider='opend', selected_markets=('US','CN')):

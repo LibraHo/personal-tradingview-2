@@ -156,6 +156,30 @@ impl HistoryPage {
         app.getattr("fetch_locks")?
             .call_method1("setdefault", (self.key.bind(py), lock))
     }
+    fn load(slf: Py<Self>) -> crate::scan_io::ScanRequest {
+        crate::scan_io::ScanRequest::new(move |io| async move {
+            let probe = Python::with_gil(|py| slf.borrow(py).coverage(py).map(Bound::unbind))?;
+            let covered = io.wait(probe).await?;
+            let fetch = Python::with_gil(|py| {
+                slf.borrow_mut(py)
+                    .fetch(py, covered.bind(py))
+                    .map(|v| v.map(Bound::unbind))
+            })?;
+            if let Some(fetch) = fetch {
+                if let Err(error) = io.wait(fetch).await {
+                    return Python::with_gil(|py| {
+                        let mapped = slf.borrow(py).failed(error.value(py).as_any())?;
+                        mapped.set_cause(py, Some(error));
+                        Err(mapped)
+                    });
+                }
+                Python::with_gil(|py| slf.borrow(py).remember(py))?;
+            }
+            let read = Python::with_gil(|py| slf.borrow(py).read(py).map(Bound::unbind))?;
+            let rows = io.wait(read).await?;
+            Python::with_gil(|py| Ok(slf.borrow(py).result(rows.bind(py))?.into_any().unbind()))
+        })
+    }
     fn coverage<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let app = self.app.bind(py);
         let native = app.getattr("native_cache")?;
