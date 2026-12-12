@@ -33,6 +33,7 @@ def replay():
                               _OpenContextBase__host='localhost', _OpenContextBase__port=1,
                               _reconnect=lambda:None, conn_str=lambda:'fixture', is_encrypt=lambda:True)
         ctx._callback_executor = executor()
+        ctx._new_callback_executor = executor
         ctx._reconnect_timer = timer(3,None) if pending else None
         ctx._clear = lambda:sdk.OpenContextBase._clear(ctx)
         ctx._close_callback_executor = lambda:sdk.OpenContextBase._close_callback_executor(ctx)

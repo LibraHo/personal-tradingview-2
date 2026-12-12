@@ -108,10 +108,7 @@ pub fn opend_receive(ctx: &Obj<'_>, sdk: &Obj<'_>) -> PyResult<()> {
         let err = sdk
             .getattr("PacketErr")?
             .getattr(if ok { "Ok" } else { "Invalid" })?;
-        let push = sdk
-            .getattr("ProtoId")?
-            .call_method1("is_proto_id_push", (frame.protocol,))?
-            .is_truthy()?;
+        let push = nas_market_opend::receive::is_push(frame.protocol);
         let logger = sdk.getattr("logger")?;
         let direction = if push { "Push" } else { "Recv" };
         let event = format!(

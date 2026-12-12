@@ -4,11 +4,54 @@ import threading
 import time
 from functools import lru_cache
 
-from nasmarket_scan_native import OpenDLifecycle, OpenDSockets, OpenDTransport, opend_context_start, opend_connect_quote, opend_handshake_ready, opend_query, opend_receive
+from nasmarket_scan_native import OpenDCallbacks, OpenDLifecycle, OpenDSockets, OpenDTransport, opend_context_start, opend_connect_quote, opend_handshake_ready, opend_query, opend_receive
 
 
 _manager_lock = threading.Lock()
 _manager = None
+
+
+_callbacks_lock = threading.Lock()
+_callbacks = {}
+_callbacks_stopping = False
+
+
+def _start_callbacks(sdk):
+    queue = OpenDCallbacks()
+    def worker():
+        try:
+            queue.run(sdk)
+        finally:
+            with _callbacks_lock:
+                _callbacks.pop(threading.current_thread(), None)
+    thread = threading.Thread(target=worker, name="opend-callbacks",
+                              daemon=sdk.SysConfig.get_all_thread_daemon())
+    with _callbacks_lock:
+        if _callbacks_stopping:
+            queue.close()
+            return queue
+        _callbacks[thread] = queue
+        try:
+            thread.start()
+        except BaseException:
+            del _callbacks[thread]
+            raise
+    return queue
+
+
+def _stop_callbacks():
+    global _callbacks_stopping
+    with _callbacks_lock:
+        _callbacks_stopping = True
+        workers = list(_callbacks.items())
+    for _, queue in workers:
+        queue.close()
+    for thread, _ in workers:
+        thread.join()
+
+
+# Stop non-daemon callback workers before threading waits for them at interpreter exit.
+threading._register_atexit(_stop_callbacks)
 
 
 def _poll_sockets(manager, stopped):
@@ -45,6 +88,16 @@ def _receiver_class(factory):
         def __init__(self, host, port, is_encrypt=None, is_async_connect=False, ai_type=0):
             opend_context_start(self, open_context_base, _socket_manager, host, port,
                                 is_encrypt, is_async_connect, ai_type)
+
+        def _new_callback_executor(self):
+            return _start_callbacks(open_context_base)
+
+        def handle_push(self, conn_id, proto_id, serial_no, rsp_pb, err, msg):
+            if err is open_context_base.PacketErr.Ok:
+                self._callback_executor.push(self, proto_id, serial_no, rsp_pb)
+
+        def packet_callback(self, proto_id, serial_no, rsp_pb):
+            return OpenDCallbacks.deliver(self, open_context_base, proto_id, serial_no, rsp_pb)
 
         def close(self, reason=open_context_base.CloseReason.Close):
             return OpenDLifecycle.close(self, open_context_base, reason)

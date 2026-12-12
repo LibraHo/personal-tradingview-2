@@ -225,11 +225,20 @@ pub fn opend_context_start(
     let py = ctx.py();
     ctx.setattr("_OpenContextBase__host", host)?;
     ctx.setattr("_OpenContextBase__port", port)?;
-    ctx.setattr("_callback_executor", sdk.call_method0("CallbackExecutor")?)?;
+    ctx.setattr(
+        "_callback_executor",
+        ctx.call_method0("_new_callback_executor")?,
+    )?;
     ctx.setattr("_net_mgr", manager.call0()?)?;
     ctx.setattr(
         "_handler_ctx",
-        sdk.call_method1("HandlerContext", (ctx.getattr("_is_proc_run")?,))?,
+        Py::new(
+            py,
+            crate::opend_handlers::OpenDHandlers::new(
+                py.import("moomoo.common.handler_context")?.as_any(),
+                ctx.getattr("_is_proc_run")?.unbind(),
+            )?,
+        )?,
     )?;
     ctx.setattr("_lock", sdk.call_method0("RLock")?)?;
     let start = sdk.getattr("ContextStatus")?.getattr("START")?;

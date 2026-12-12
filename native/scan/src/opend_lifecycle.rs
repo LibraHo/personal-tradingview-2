@@ -27,10 +27,13 @@ fn clear(ctx: &Obj<'_>, sdk: &Obj<'_>) -> PyResult<()> {
     Ok(())
 }
 
-fn close_executor(ctx: &Obj<'_>, sdk: &Obj<'_>) -> PyResult<()> {
+fn close_executor(ctx: &Obj<'_>) -> PyResult<()> {
     let executor = ctx.getattr("_callback_executor")?;
     if ctx.getattr("_auto_reconnect")?.is_truthy()? {
-        ctx.setattr("_callback_executor", sdk.call_method0("CallbackExecutor")?)?;
+        ctx.setattr(
+            "_callback_executor",
+            ctx.call_method0("_new_callback_executor")?,
+        )?;
     }
     if executor.is_truthy()? {
         executor.call_method0("close")?;
@@ -39,7 +42,7 @@ fn close_executor(ctx: &Obj<'_>, sdk: &Obj<'_>) -> PyResult<()> {
 }
 
 fn release_session(ctx: &Obj<'_>, sdk: &Obj<'_>) -> PyResult<()> {
-    close_executor(ctx, sdk)?;
+    close_executor(ctx)?;
     ctx.call_method1(
         "_pop_all_req_info",
         (sdk.getattr("PacketErr")?.getattr("Disconnect")?,),
@@ -199,7 +202,7 @@ impl OpenDLifecycle {
             clear(ctx, sdk)?;
             match state.as_str() {
                 "START" | "WAIT_RECONNECT" => {
-                    close_executor(ctx, sdk)?;
+                    close_executor(ctx)?;
                     ctx.setattr("_status", "CLOSED")?;
                 }
                 "CONNECTED" | "READY" | "CONNECTING" => {

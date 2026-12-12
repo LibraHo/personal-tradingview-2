@@ -1,6 +1,30 @@
 //! Complete inbound packet boundaries. Preserve the SDK's handling of a header-only receive.
 use sha1::{Digest, Sha1};
 
+pub const HANDLERS: &[(u32, &str)] = &[
+    (1003, "SysNotifyHandlerBase"),
+    (1004, "KeepAliveHandlerBase"),
+    (2208, "TradeOrderHandlerBase"),
+    (2218, "TradeDealHandlerBase"),
+    (3005, "StockQuoteHandlerBase"),
+    (3007, "CurKlineHandlerBase"),
+    (3009, "RTDataHandlerBase"),
+    (3011, "TickerHandlerBase"),
+    (3013, "OrderBookHandlerBase"),
+    (3015, "BrokerHandlerBase"),
+    (3019, "PriceReminderHandlerBase"),
+    (3310, "OptionEventHandlerBase"),
+    (3261, "IndicatorCalcHandlerBase"),
+    (3450, "EventContractOrderBookHandlerBase"),
+    (3451, "EventContractKlineHandlerBase"),
+    (3452, "EventContractTickerHandlerBase"),
+];
+
+/// Heartbeats have a registered decoder but are replies to client requests.
+pub fn is_push(protocol: u32) -> bool {
+    protocol != 1004 && HANDLERS.iter().any(|&(code, _)| code == protocol)
+}
+
 pub const HEADER: usize = 44;
 pub struct Frame {
     pub protocol: u32,

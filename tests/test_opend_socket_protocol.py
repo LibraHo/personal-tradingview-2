@@ -86,6 +86,10 @@ def sdk_contexts():
              patch.object(utils.SysConfig, 'get_client_ver', return_value=100), \
              (patch.object(sdk.NetManager, 'default', side_effect=AssertionError('SDK socket manager called'))
               if native else nullcontext()), \
+             (patch.object(sdk, 'CallbackExecutor', side_effect=AssertionError('SDK callback worker called'))
+              if native else nullcontext()), \
+             (patch.object(sdk, 'HandlerContext', side_effect=AssertionError('SDK callback registry called'))
+              if native else nullcontext()), \
              (patch.object(factory, 'on_api_socket_reconnected', return_value=(0, ''))
               if factory is OpenSecTradeContext else nullcontext()):
             task = pool.submit(serve, server)
