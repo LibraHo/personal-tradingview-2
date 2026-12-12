@@ -3,6 +3,9 @@ import {logPrice} from './priceCoordinates';
 import type {plotGeometry} from './plotGeometry';
 
 const development={
+  mode:'_internal_mode',change:'_internal_setMode',auto:'_internal_autoScale',inverted:'_internal_isInverted',
+  valid:'_internal_isValid',refresh:'_internal_updateFormatter',builder:'_private__markBuilder',rebuild:'_internal_rebuildTickMarks',
+  changed:'_private__modeChanged',fire:'_internal_fire',
   update:'_private__recalculatePriceRangeImpl', stored:'_private__priceRange', set:'_internal_setPriceRange',
   custom:'_internal_isCustomPriceRange', options:'_private__options', invalid:'_private__invalidatedForRange',
   bars:'_internal_visibleBars', left:'_internal_left',right:'_internal_right',sources:'_internal_sourcesForAutoScale',
@@ -13,6 +16,7 @@ const development={
   formula:'_private__logFormula',digits:'_internal_logicalOffset',offset:'_internal_coordOffset',snapshot:'_private__priceRangeSnapshot',
 };
 const production:typeof development={
+  mode:'_e',change:'Ao',auto:'hs',inverted:'Fo',valid:'do',refresh:'vl',builder:'Vo',rebuild:'Kl',changed:'Mo',fire:'p',
   update:'x_',stored:'rr',set:'Wo',custom:'Oo',options:'yn',invalid:'co',bars:'fo',left:'Na',right:'bi',sources:'g_',
   visible:'It',first:'Lt',value:'Wt',info:'la',range:'ar',low:'Je',high:'Qe',margins:'lr',edges:'Xl',pad:'Ql',
   above:'vo',below:'mo',marks:'Co',invalidate:'Lo',step:'S_',formula:'ko',digits:'Ol',offset:'Nl',snapshot:'uo',
@@ -29,6 +33,46 @@ export function installAutoScale(scale:Host,kernel:ReturnType<typeof plotGeometr
   const f=dev?development:production;
   const Type=rangeTypes.get(kernel)??priceRangeType(kernel,dev);
   rangeTypes.set(kernel,Type);
+  type ScaleOptions={mode:number;autoScale:boolean;invertScale:boolean};
+  const options=()=>scale[f.options] as ScaleOptions;
+  scale[f.mode]=()=>({[f.auto]:options().autoScale,[f.inverted]:options().invertScale,[f.mode]:options().mode});
+  scale[f.change]=(request:Record<string,number|boolean|undefined>)=>{
+    const old=call<Record<string,number|boolean>>(scale,f.mode);
+    const previous=old[f.mode] as number;
+    const requested=request[f.mode] as number|undefined;
+    const action=kernel.price_mode_actions(previous,requested??NaN,requested!==undefined);
+    if(request[f.auto]!==undefined)options().autoScale=request[f.auto] as boolean;
+    if(action&1){
+      options().mode=requested!;
+      if(action&2)options().autoScale=true;
+      (scale[f.invalid] as Host)[f.valid]=false;
+    }
+    const bounds=(inverse:boolean)=>{
+      const range=scale[f.stored] as Range|null;
+      if(range===null)return null;
+      const formula=scale[f.formula] as Formula;
+      const convert=(value:number)=>logPrice(value,formula[f.digits],formula[f.offset],inverse);
+      return [convert(range[f.low]()),convert(range[f.high]())] as const;
+    };
+    if(action&(4|8)){
+      const inverse=Boolean(action&4);
+      if(inverse&&!bounds(true)?.every(Number.isFinite))options().autoScale=true;
+      else{
+        const converted=bounds(inverse);
+        if(converted)call(scale,f.set,new Type(...converted));
+      }
+    }
+    const changed=previous!==options().mode;
+    for(const unit of [2,3]){
+      if(kernel.price_mode_refresh(changed,previous,options().mode,unit))call(scale,f.refresh);
+    }
+    if(request[f.inverted]!==undefined && old[f.inverted]!==request[f.inverted]){
+      options().invertScale=request[f.inverted] as boolean;
+      scale[f.marks]=null;
+      call(scale[f.builder] as Host,f.rebuild);
+    }
+    call(scale[f.changed] as Host,f.fire,old,call(scale,f.mode));
+  };
   scale[f.update]=()=>{
     const options=scale[f.options] as {mode:number;autoScale:boolean};
     if(call(scale,f.custom) && !options.autoScale)return;

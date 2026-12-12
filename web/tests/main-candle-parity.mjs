@@ -425,6 +425,50 @@ function checkPriceRangeObjects(types, dev){
  return cases;
 }
 
+function checkPriceModeChanges(scales,dev){
+ const f=dev?{change:'_internal_setMode',mode:'_internal_mode',auto:'_internal_autoScale',invert:'_internal_isInverted',
+  options:'_private__options',stored:'_private__priceRange',invalid:'_private__invalidatedForRange',valid:'_internal_isValid',
+  refresh:'_internal_updateFormatter',builder:'_private__markBuilder',rebuild:'_internal_rebuildTickMarks',marks:'_private__marksCache',
+  channel:'_private__modeChanged',fire:'_internal_fire',low:'_internal_minValue',high:'_internal_maxValue'}:
+  {change:'Ao',mode:'_e',auto:'hs',invert:'Fo',options:'yn',stored:'rr',invalid:'co',valid:'do',refresh:'vl',builder:'Vo',
+   rebuild:'Kl',marks:'Co',channel:'Mo',fire:'p',low:'Je',high:'Qe'};
+ let count=0;
+ for(const previous of [0,1,2,3])for(const target of [undefined,0,1,2,3]){
+  for(const range of [null,[-.25,8],[-400,400],[-0,1e-17]]){
+   for(const reenter of [false,true]){
+    const logs=scales.map(scale=>{
+     const keys=[f.options,f.stored,f.invalid,f.refresh,f.builder,f.marks,f.channel];
+     const saved=keys.map(k=>Object.getOwnPropertyDescriptor(scale,k));
+     const log=[];
+     const Type=scale[f.stored].constructor;
+     try{
+      scale[f.options]={...scale[f.options],mode:previous,autoScale:false,invertScale:false};
+      scale[f.stored]=range&&new Type(...range);
+      scale[f.invalid]={[f.valid]:true};
+      scale[f.marks]=[];
+      scale[f.builder]={[f.rebuild](){log.push('invert',scale[f.marks]===null)}};
+      let refreshed=false;
+      scale[f.refresh]=()=>{
+       log.push('format',scale[f.options].mode);
+       if(reenter&&!refreshed){refreshed=true;scale[f.change]({[f.mode]:3,[f.invert]:true})}
+      };
+      scale[f.channel]={[f.fire](a,b){log.push('event',a[f.mode],a[f.auto],a[f.invert],b[f.mode],b[f.auto],b[f.invert])}};
+      scale[f.change]({[f.mode]:target,[f.auto]:false,[f.invert]:true});
+      const r=scale[f.stored];
+      return log.concat(r?.[f.low](),r?.[f.high](),scale[f.invalid][f.valid]);
+     }finally{
+      keys.forEach((k,i)=>{if(saved[i])Object.defineProperty(scale,k,saved[i]);else delete scale[k]});
+     }
+    });
+    if(logs[0].length!==logs[1].length||logs[0].some((v,i)=>!Object.is(v,logs[1][i])))
+     throw Error('price mode change '+[previous,target,range,reenter]+' '+JSON.stringify(logs));
+    count++;
+   }
+  }
+ }
+ return count;
+}
+
 async function checkAutoScale(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
@@ -451,7 +495,11 @@ async function checkAutoScale(charts){
    await new Promise(r=>requestAnimationFrame(r));
    const [a,b]=main.map(s=>{const host=s[f.source][f.scale](),r=host[f.range](),form=host[f.formula];
     return [r?.[f.low](),r?.[f.high](),host[f.above],host[f.below],form[f.digits],form[f.offset],s.priceToCoordinate(base),s.priceToCoordinate(high)]});
-   if(count===0)count+=checkPriceRangeObjects(main.map(s=>s[f.source][f.scale]()[f.range]().constructor),dev);
+   if(count===0){
+    const scales=main.map(s=>s[f.source][f.scale]());
+    count+=checkPriceRangeObjects(scales.map(s=>s[f.range]().constructor),dev);
+    count+=checkPriceModeChanges(scales,dev);
+   }
    if(a.some((x,i)=>!Object.is(x,b[i])))throw Error('price autoscale '+[mode,base,high,visible]+' '+JSON.stringify([a,b]));
    count++;
   }

@@ -1,5 +1,7 @@
 import type {FormatKernel} from './chartFormatters';
 type Engine=FormatKernel & {
+ price_mode_actions(old:number,requested:number,supplied:boolean):number;
+ price_mode_refresh(changed:boolean,old:number,current:number,unit:number):boolean;
  price_range_merge(a:number,b:number,lower:boolean):number;
  price_range_empty(low:number,high:number):number;
  price_range_scale(value:number,low:number,high:number,factor:number):number;

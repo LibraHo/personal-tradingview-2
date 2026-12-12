@@ -101,3 +101,28 @@ pub extern "C" fn price_range_scale(value: f64, low: f64, high: f64, factor: f64
 pub extern "C" fn price_range_shift(value: f64, delta: f64) -> f64 {
     if delta.is_finite() { value + delta } else { value }
 }
+
+/// Tell the host which writes and price conversion to apply to a partial scale update.
+/// An omitted target also exits the previous logarithmic range representation in V1.
+#[no_mangle]
+pub extern "C" fn price_mode_actions(old: f64, requested: f64, supplied: bool) -> u32 {
+    let mut actions = 0;
+    if supplied {
+        actions |= 1;
+        if requested == 2. || requested == 3. {
+            actions |= 2;
+        }
+    }
+    if old == 1. && requested != old {
+        actions |= 4;
+    } else if requested == 1. && requested != old {
+        actions |= 8;
+    }
+    actions
+}
+
+/// Evaluate each formatter after the previous callback, which can re-enter this scale.
+#[no_mangle]
+pub extern "C" fn price_mode_refresh(changed: bool, old: f64, current: f64, unit: f64) -> bool {
+    changed && (old == unit || current == unit)
+}
