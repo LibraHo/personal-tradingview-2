@@ -139,25 +139,5 @@ pub fn cached_bars<'py>(
     if !rows.is_truthy()? {
         return Ok(PyList::empty(py).into_any());
     }
-    let context = app.call_method("_bar_context", (symbol, period, scope), Some(&kw))?;
-    let context = context.downcast::<PyTuple>()?;
-    let provider = context.get_item(0)?;
-    let adjustment = context.get_item(1)?;
-    let label = context.get_item(2)?;
-    let fields = app.getattr("session_fields")?;
-    let native = !app
-        .getattr("scan_calendar")?
-        .getattr("native_session_fields")?
-        .is_none();
-    if fast {
-        rows.call_method1(
-            "project",
-            (observed, provider, adjustment, label, fields, native),
-        )
-    } else {
-        cache.call_method1(
-            "decode_history",
-            (rows, observed, provider, adjustment, label, fields, native),
-        )
-    }
+    crate::history_access::project(app, &symbol, &period, &scope, &rows, observed, fast)
 }

@@ -1,11 +1,8 @@
 """Rust history request policy and SQLite cache drivers."""
-import http.client
-import json
 import os
-from pathlib import Path
-from urllib.parse import urlencode
 
-from nasmarket_scan_native import (job_command, BarsRequest, HistoryPage, history_days, history_needs_refresh, history_refresh_span, history_admit, history_receipt,
+from nasmarket_scan_native import (history_loopback, history_row, recent_history, market_cache_info, prune_market_history,
+                                   job_command, BarsRequest, HistoryPage, history_days, history_needs_refresh, history_refresh_span, history_admit, history_receipt,
                                    adapted_history_rows, cached_bars, covering_start, decode_history, history_page_days, history_status, initialize_history,
                                    persist_bars, prune_history, remember_window, save_sync_state, sync_state)
 
@@ -78,29 +75,4 @@ def database_error(code, message):
 
 
 def read(database, scope, key, since, limit):
-    symbol, period, mode = key
-    query = urlencode(dict(database=str(Path(database).resolve()), scope=scope, symbol=symbol,
-                           period=period, mode=mode, since=since, limit=limit))
-    try:
-        port = int(PORT)
-    except (TypeError, ValueError):
-        return None
-    if not 1 <= port <= 65535:
-        return None
-    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=6)
-    try:
-        connection.request('GET', '/internal/cache/bars?' + query)
-        response = connection.getresponse()
-        if response.status == 200:
-            rows = json.loads(response.read())
-            if isinstance(rows, list) and all(
-                isinstance(row, dict) and row.get('scope') == scope
-                and (row.get('symbol'), row.get('period'), row.get('mode')) == key
-                for row in rows
-            ):
-                return rows
-    except (OSError, http.client.HTTPException, ValueError):
-        pass
-    finally:
-        connection.close()
-    return None
+    return history_loopback(PORT, database, scope, key, since, limit)

@@ -108,14 +108,7 @@ def init_db():
 
 
 def prune_cache():
-    now = datetime.now(ET)
-    def cutoff(days):
-        return int((now - timedelta(days=days)).timestamp())
-    native_cache.prune_history(
-        DB, str((now - timedelta(days=2)).date()), time.time() - BROWSED_CACHE_DAYS * 86400, cutoff(RETENTION_DAYS),
-        cutoff(CN_VOLUME_HISTORY_DAYS), cutoff(DAILY_RETENTION_DAYS), cutoff(LONG_RETENTION_DAYS),
-        native_cache.database_error,
-    )
+    return native_cache.prune_market_history(sys.modules[__name__])
 
 
 def validate(symbol, period, mode, *, fill_history=False):
@@ -129,28 +122,8 @@ def session_fields(ts, symbol='US.AAPL'):
 _session_fields = lru_cache(maxsize=4096)(market_session_fields)
 
 
-def _bar_context(symbol, period, scope, *, batch=False):
-    sources, adjustment, _ = scope.split('/')
-    history = market_data.for_market(symbol)
-
-    def time_label(provider):
-        feed = history if history.provider.source_id == provider else market_data.for_market(symbol, 'live')
-        return feed.time_label(symbol, period)
-
-    return sources.partition('~')[0], adjustment, lru_cache(maxsize=None)(time_label) if batch else time_label
-
-
-def _decode_rows(rows, include_observation, context):
-    if not isinstance(rows, list):
-        rows = list(rows)
-    return native_cache.decode_history(rows, include_observation, *context, session_fields,
-                                       scan_calendar.native_session_fields is not None)
-
-
 def row_to_bar(row, include_observation=False):
-    d = dict(row)
-    scope = d.get('scope') or scope_for(d['symbol'], d['period'])
-    return _decode_rows([d], include_observation, _bar_context(d['symbol'], d['period'], scope))[0]
+    return native_cache.history_row(sys.modules[__name__], row, include_observation)
 
 
 def _read_cached_bars(key, since, limit=None, *, before=None, through=None, include_observation=False):
@@ -163,14 +136,7 @@ def save_bars(key, bars):
 
 
 def read_bars(key, days, limit, *, include_observation=False):
-    since = int((datetime.now(ET) - timedelta(days=days)).timestamp())
-    if native_cache.PORT and 0 <= limit <= 10000:
-        scope = scope_for(*key[:2])
-        rows = native_cache.read(DB, scope, key, since, limit)
-        if rows is not None:
-            context = _bar_context(*key[:2], scope, batch=True)
-            return _decode_rows(rows, include_observation, context)
-    return _read_cached_bars(key, since, limit, include_observation=include_observation)
+    return native_cache.recent_history(sys.modules[__name__], key, days, limit, include_observation)
 
 
 def read_scan_bars(key, days, limit):
@@ -389,15 +355,7 @@ def retry_quote(symbol: str):
 
 @app.get('/api/cache/status')
 def cache_status(symbol: str | None = None):
-    if symbol is not None and not SYMBOL_RE.fullmatch(symbol.upper()):
-        raise HTTPException(400, '股票代码无效')
-    scopes = {period: scope_for(symbol, period) for period in PERIODS} if symbol else {}
-    total, rows, size = native_cache.history_status(
-        DB, (symbol or '').upper(), scopes, list(set(scopes.values())), native_cache.database_error,
-    )
-    return {'storage': 'NAS SQLite', 'total_bars': total, 'bytes': size,
-            'intraday_retention_days': RETENTION_DAYS, 'daily_retention_days': DAILY_RETENTION_DAYS, 'long_retention_days': LONG_RETENTION_DAYS,
-            'series': rows}
+    return native_cache.market_cache_info(sys.modules[__name__], symbol)
 
 
 @app.get('/api/trading-config')

@@ -38,6 +38,7 @@ mod extended_session;
 mod extra;
 mod extra_numeric;
 mod history;
+mod history_access;
 mod history_fetch;
 mod history_lifecycle;
 mod history_page;
@@ -1687,6 +1688,14 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         history_read::adapted_history_rows,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        history_access::prune_market_history,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(history_access::market_cache_info, module)?)?;
+    module.add_function(wrap_pyfunction!(history_access::history_row, module)?)?;
+    module.add_function(wrap_pyfunction!(history_access::recent_history, module)?)?;
+    module.add_function(wrap_pyfunction!(history_access::history_loopback, module)?)?;
     module.add_function(wrap_pyfunction!(history_read::cached_bars, module)?)?;
     module.add_function(wrap_pyfunction!(history::read_history, module)?)?;
     module.add_function(wrap_pyfunction!(
