@@ -6,8 +6,16 @@ const NORMAL_RETRY: u32 = 5_000;
 const DENIED_RETRY: u32 = 300_000;
 const REVISION_NOTICE: &str = "行情来源或复权基准已更新，请返回实时图表重新加载";
 
+#[derive(Clone, Copy)]
+enum Navigation {
+    Earlier { before: i64, jump: bool },
+    Date { from: i64, to: i64 },
+}
+
 #[derive(Default)]
 struct Feed {
+    navigation: Option<Navigation>,
+    sequence: u32,
     query: String,
     long: bool,
     raw: bool,
@@ -95,6 +103,8 @@ impl Feed {
         };
         let raw = config["raw"] == true;
         *self = Self {
+            sequence: self.sequence,
+            request: self.request,
             query: format!("symbol={symbol}&period={period}&mode={mode}"),
             long,
             raw,
@@ -117,6 +127,9 @@ impl Feed {
         let changed = !self.revision.is_empty() && self.revision != revision;
         let first = !self.initialized || changed;
         self.revision = revision.to_owned();
+        if changed {
+            self.navigation = None;
+        }
         self.initialized = true;
         self.supported = !self.raw && meta["live_supported"] != false;
         if !self.supported {
@@ -186,9 +199,104 @@ impl Feed {
         }
     }
 
+    fn older_url(&self, before: i64) -> String {
+        format!(
+            "/api/bars/older?{}&before={before}{}",
+            self.query,
+            self.basis()
+        )
+    }
+    fn window_url(&self, from: i64, to: i64, now: i64) -> String {
+        let start = from - 7 * 86400;
+        let end = (to + 86400).min(now);
+        format!(
+            "/api/bars/window?{}&start={start}&end={end}{}",
+            self.query,
+            self.basis()
+        )
+    }
+    fn basis(&self) -> &'static str {
+        if self.raw {
+            "&adjustment=none"
+        } else {
+            ""
+        }
+    }
+    fn navigate(&mut self, e: &Value) -> Option<Value> {
+        if self.navigation.is_some() || e["ready"] != true {
+            return None;
+        }
+        let (action, url) = if let Some(target) = e["target"].as_object() {
+            let from = target.get("from")?.as_i64()?;
+            let to = target.get("to")?.as_i64()?;
+            (
+                Navigation::Date { from, to },
+                self.window_url(from, to, e["now"].as_i64()?),
+            )
+        } else {
+            let before = e["before"].as_i64()?;
+            if before <= 0 || e["more"] != true {
+                return None;
+            }
+            (
+                Navigation::Earlier {
+                    before,
+                    jump: e["jump"] == true,
+                },
+                self.older_url(before),
+            )
+        };
+        self.sequence = self.sequence.wrapping_add(1);
+        self.navigation = Some(action);
+        Some(json!({"id":self.sequence,"url":url}))
+    }
+
+    fn validate(&mut self, revision: &Value, window: bool, empty: bool) -> Option<&'static str> {
+        if text(revision) != self.revision {
+            return Some(REVISION_NOTICE);
+        }
+        if window {
+            if empty {
+                return Some("该日期附近没有行情：可能为休市、未上市或数据源不提供");
+            }
+            self.historic = true;
+        }
+        None
+    }
+
+    // Only return the next viewport and cursor. Bar objects stay on the host.
+    fn page(&mut self, e: &Value) -> Option<Value> {
+        if e["id"] != self.sequence {
+            return None;
+        }
+        let action = self.navigation?;
+        let date = matches!(action, Navigation::Date { .. });
+        let first = e["first"].as_i64();
+        if let Some(message) = self.validate(&e["revision"], date, first.is_none()) {
+            return Some(if date {
+                json!({"notice":message})
+            } else {
+                json!({"error":message})
+            });
+        }
+        Some(match action {
+            Navigation::Date { from, to } => json!({
+                "replace":true,"cursor":first,"more":true,"jump":{"from":from,"to":to},
+                "notice":"已载入目标日期；点击实时可回到最新行情"
+            }),
+            Navigation::Earlier { before, jump } => {
+                let next = e["next"].as_i64().unwrap_or(0);
+                let progress =
+                    chart_feed_page(before as f64, next as f64, e["more"] == true, f64::NAN);
+                json!({"replace":false,"cursor":if progress==0{before}else{next},"more":progress>=2,
+                    "jump":first.filter(|_|jump).map(|from|json!({"from":from,"to":before}))})
+            }
+        })
+    }
+
     fn event(&mut self, e: &Value) -> Value {
         let q = &self.query;
-        let basis = if self.raw { "&adjustment=none" } else { "" };
+        let basis = self.basis();
         match text(&e["action"]) {
             "plan" => plan(e),
             "formulas" => formula_requests(e),
@@ -257,28 +365,30 @@ impl Feed {
                 }
                 json!(current && !self.historic)
             }
-            "window" => {
-                let start = e["from"].as_i64().unwrap_or_default() - 7 * 86400;
-                let end = (e["to"].as_i64().unwrap_or_default() + 86400)
-                    .min(e["now"].as_i64().unwrap_or_default());
-                json!(format!(
-                    "/api/bars/window?{q}&start={start}&end={end}{basis}"
-                ))
-            }
-            "older" => json!(format!("/api/bars/older?{q}&before={}{basis}", e["before"])),
+            "window" => json!(self.window_url(
+                e["from"].as_i64().unwrap_or_default(),
+                e["to"].as_i64().unwrap_or_default(),
+                e["now"].as_i64().unwrap_or_default()
+            )),
+            "older" => json!(self.older_url(e["before"].as_i64().unwrap_or_default())),
             "validate" => {
-                if text(&e["revision"]) != self.revision {
-                    return json!(REVISION_NOTICE);
+                json!(self.validate(&e["revision"], e["window"] == true, e["empty"] == true))
+            }
+            "navigate" => self.navigate(e).unwrap_or_default(),
+            "page" => self.page(e).unwrap_or_default(),
+            "endNavigation" => {
+                let active = e["id"] == self.sequence && self.navigation.is_some();
+                if active {
+                    self.navigation = None;
                 }
-                if e["window"] == true {
-                    if e["empty"] == true {
-                        return json!("该日期附近没有行情：可能为休市、未上市或数据源不提供");
-                    }
-                    self.historic = true;
-                }
+                json!(active)
+            }
+            "cancelNavigation" => {
+                self.navigation = None;
                 Value::Null
             }
             "return" => {
+                self.navigation = None;
                 self.initialized = false;
                 self.historic = false;
                 Value::Null

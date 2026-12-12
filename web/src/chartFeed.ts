@@ -16,6 +16,11 @@ type Snapshot = {error:string} | {
   first:boolean; changed:boolean; supported:boolean; stale:boolean; warning:string;
   feed:{description:string;basis:string;notice:string}; sync:number|null; revalidate:boolean;
 };
+type HistoryRange={from:number;to:number};
+type HistoryQuery={ready:boolean;target:HistoryRange}|{ready:boolean;before:number|null;more:boolean;jump:boolean};
+type HistoryResult={error:string}|{notice:string}|{
+  replace:boolean;cursor:number;more:boolean;jump:HistoryRange|null;notice?:string;
+};
 type StreamAction = {append?:boolean; reload?:boolean; live?:boolean; error?:string; stale?:boolean; disconnect?:boolean};
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 const engine = () => browserInstance() as unknown as Engine;
@@ -40,6 +45,11 @@ export function createChartFeed(){
     message:(meta:object)=>event<StreamAction|null>('message',{meta}),
     close:()=>event<number|null>('close'),
     poll:()=>event<boolean>('poll'),
+    navigate:(query:HistoryQuery)=>event<{id:number;url:string}|null>('navigate',{...query,now:Math.floor(Date.now()/1000)}),
+    page:(id:number,data:{bars:Bar[];series_revision:string;next_before?:number;has_more?:boolean})=>
+      event<HistoryResult|null>('page',{id,first:data.bars[0]?.time,revision:data.series_revision,next:Number(data.next_before),more:!!data.has_more}),
+    endNavigation:(id:number)=>event<boolean>('endNavigation',{id}),
+    cancelNavigation:()=>event<void>('cancelNavigation'),
     returnLive:()=>event<void>('return'),
     older:(before:number)=>event<string>('older',{before}),
     window:(target:{from:number;to:number})=>event<string>('window',{...target,now:Math.floor(Date.now()/1000)}),

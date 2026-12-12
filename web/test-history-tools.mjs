@@ -70,3 +70,39 @@ assert.equal(jobs.delay,350);
 assert.deepEqual(jobs.jobs[0].body,{symbol:'US.TEST',period:'1d',mode:'regular',adjustment:'none',code:'hello',inputs:{period:2}});
 assert.deepEqual(alignFormula(bars,{time:[20,10,20],values:{x:[9,3,2],y:[null,5]}}),{x:[3,2,null],y:[5,null,null]});
 console.log('Chart periods, forecast grid and custom study alignment passed');
+
+const history=createChartFeed();
+history.reset('US.TEST','1d','all',false,false);
+const loadSeries=revision=>{
+  const {id}=history.begin(false);
+  history.snapshot(id,false,{series_revision:revision});
+  history.finish(id);
+};
+loadSeries('a');
+const older={ready:true,before:100,more:true,jump:true};
+const date={ready:true,target:{from:1000,to:2000}};
+const pending=history.navigate(older);
+assert.equal(history.navigate(date),null);
+loadSeries('b');
+const jump=history.navigate(date);
+assert.equal(history.page(pending.id,{bars,series_revision:'a'}),null);
+assert.equal(history.endNavigation(pending.id),false);
+assert.ok(history.page(jump.id,{bars:[],series_revision:'b'}).notice);
+assert.ok(history.endNavigation(jump.id));
+assert.equal(history.poll(),true);
+const day=history.navigate(date);
+const page=history.page(day.id,{bars,series_revision:'b'});
+assert.equal(page.replace,true);
+assert.deepEqual(page.jump,date.target);
+assert.equal(history.poll(),false);
+history.endNavigation(day.id);
+const cancelledPage=history.navigate(older);
+history.returnLive();
+assert.equal(history.page(cancelledPage.id,{bars,series_revision:'b'}),null);
+const click=history.navigate(older);
+assert.deepEqual(history.page(click.id,{bars,series_revision:'b',next_before:10,has_more:true}),
+  {replace:false,cursor:10,more:true,jump:{from:10,to:100}});
+history.endNavigation(click.id);
+const scroll=history.navigate({...older,jump:false});
+assert.deepEqual(history.page(scroll.id,{bars:[],series_revision:'b',next_before:100,has_more:true}),
+  {replace:false,cursor:100,more:false,jump:null});
