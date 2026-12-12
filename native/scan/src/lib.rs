@@ -45,6 +45,8 @@ mod hour_bars;
 mod indicator_input;
 mod indicator_worker;
 mod job_store;
+mod ledger_conditions;
+mod ledger_input;
 mod limit_feedback;
 mod limit_ladder;
 mod limit_pool;
@@ -951,6 +953,37 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(review::ledger_link_fill, module)?)?;
     module.add_function(wrap_pyfunction!(review::ledger_book, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_save_entry, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_input::ledger_validate_symbol,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_input::ledger_check_instrument,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(ledger_input::ledger_trade_fields, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_input::ledger_manual_fields,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_input::ledger_snapshot_rows,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_conditions::ledger_condition,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_conditions::ledger_condition_ids,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(ledger_conditions::ledger_levels, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_conditions::ledger_quantity,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(ledger_input::ledger_plan_fields, module)?)?;
     module.add_function(wrap_pyfunction!(review::ledger_schema, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_schema, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_rules, module)?)?;

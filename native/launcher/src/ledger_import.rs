@@ -2,7 +2,6 @@
 use crate::{
     http_reply::Reply,
     ledger_edits::{canonical, outcome},
-    ledger_routes::symbol,
 };
 use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use nas_market_storage::{ledger, ledger_archive, ledger_fills};
@@ -82,52 +81,19 @@ fn instrument(data: &mut Object) -> Option<Value> {
       "expiry":expiry,"right":right,"strike":number(data,"strike",true,true)?}),
     )
 }
-fn valid_option(row: &Value) -> bool {
-    let code = row["code"].as_str().unwrap();
-    let Some((prefix, strike)) = code.rsplit_once(['P', 'C']) else {
-        return false;
-    };
-    if !(1..=10).contains(&strike.len())
-        || !strike.bytes().all(|b| b.is_ascii_digit())
-        || prefix.len() < 6
-    {
-        return false;
-    }
-    let (root, expiry) = prefix.split_at(prefix.len() - 6);
-    let symbol = row["symbol"].as_str().unwrap();
-    let Some(adjustment) = root.strip_prefix(symbol) else {
-        return false;
-    };
-    let date = row["expiry"].as_str().unwrap();
-    adjustment.bytes().all(|b| b.is_ascii_digit())
-        && expiry == format!("{}{}{}", &date[2..4], &date[5..7], &date[8..])
-        && row["right"].as_str() == code.get(prefix.len()..prefix.len() + 1)
-        && strike
-            .parse::<u64>()
-            .ok()
-            .is_some_and(|v| Some(v as f64 / 1000.) == row["strike"].as_f64())
-}
 fn instrument_error(row: &Value, market: &str) -> Option<&'static str> {
-    let underlying = row["symbol"].as_str().unwrap();
-    let code = row["code"].as_str().unwrap();
-    if !symbol(underlying, market) {
-        return Some("请填写当前市场的标的代码");
-    }
-    let attrs = [&row["expiry"], &row["strike"], &row["right"]];
-    if row["kind"] == "stock" {
-        return (code != underlying || attrs.iter().any(|v| !v.is_null()))
-            .then_some("正股代码须与标的相同，且不能带期权字段");
-    }
-    if code == underlying || attrs.iter().any(|v| v.is_null()) {
-        return Some("期权须提供独立合约代码、到期日、行权价和认购/认沽");
-    }
-    if market == "US" {
-        return (!valid_option(row)).then_some("期权合约代码与标的、到期日、行权价或方向不一致");
-    }
-    let valid = code.split_once('.').is_some_and(|(venue, id)| {
-        matches!(venue, "SH" | "SZ") && id.len() == 8 && id.bytes().all(|b| b.is_ascii_digit())
-    });
-    (!valid).then_some("A 股期权代码格式应为 SH. 或 SZ. 加八位合约代码")
+    let expiry = row["expiry"]
+        .as_str()
+        .map(|date| format!("{}{}{}", &date[2..4], &date[5..7], &date[8..]));
+    nas_market_storage::ledger_instrument::instrument_error(
+        market,
+        row["symbol"].as_str()?,
+        row["code"].as_str()?,
+        row["kind"] == "stock",
+        expiry.as_deref(),
+        row["strike"].as_f64(),
+        row["right"].as_str(),
+    )
 }
 fn integral_options(row: &Value) -> bool {
     row["kind"] != "option" || row["qty"].as_f64().is_some_and(|n| n.fract() == 0.)

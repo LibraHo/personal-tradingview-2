@@ -76,34 +76,30 @@ fn condition(v: &Value) -> Option<Value> {
         }
         return Some(Value::Object(out));
     }
-    let defaults = match kind {
-        "SIXPULSE" => {
-            json!({"fast":8,"slow":13,"signal":5,"kdjPeriod":8,"smoothK":3,"smoothD":3,"rsiFast":5,"rsiSlow":13,
-            "lwrPeriod":13,"lwrSmooth1":3,"lwrSmooth2":3,"bbi1":3,"bbi2":6,"bbi3":12,"bbi4":24,"mtmFast":5,"mtmFastSmooth":3,"mtmSlow":13,"mtmSlowSmooth":8})
-        }
-        "BOLL" => json!({"period":20,"stddev":2}),
-        "SMA" | "EMA" => json!({"period":20}),
-        "BBI" => json!({"periods":[3,6,12,24]}),
-        "VWAP" => json!({"reset":"session"}),
-        "MACD" => json!({"fast":12,"slow":26,"signal":9}),
-        "RSI" => json!({"period":14}),
-        "PRICE" => json!({}),
-        _ => return None,
-    };
-    let signals = match kind {
-        "SIXPULSE" => ["reds", "greens"],
-        "MACD" => ["bullish", "bearish"],
-        _ => ["above", "below"],
-    };
-    choice(&out["signal"], &signals)?;
-    if (kind == "SIXPULSE" && (threshold.fract() != 0. || !(1.0..=6.0).contains(&threshold)))
-        || (kind == "RSI" && (threshold <= 0. || threshold >= 100.))
-        || (kind == "PRICE" && threshold <= 0.)
-        || (kind == "BOLL" && out["line"] == "main")
+    use nas_market_storage::plan_conditions::{self, DefaultParam};
+    let mut defaults = Object::new();
+    for (key, value) in plan_conditions::defaults(kind)? {
+        defaults.insert(
+            (*key).into(),
+            match value {
+                DefaultParam::Number(n) => json!(n),
+                DefaultParam::Periods => json!(plan_conditions::BBI_PERIODS),
+                DefaultParam::Session => json!("session"),
+            },
+        );
+    }
+    if plan_conditions::signal_error(
+        kind,
+        out["signal"].as_str()?,
+        out["line"].as_str()?,
+        threshold,
+        false,
+    )
+    .is_some()
     {
         return None;
     }
-    let mut normalized = shape(params, defaults)?;
+    let mut normalized = shape(params, Value::Object(defaults))?;
     for (key, value) in &mut normalized {
         match key.as_str() {
             "reset" => choice(value, &["session", "day", "never"])?,

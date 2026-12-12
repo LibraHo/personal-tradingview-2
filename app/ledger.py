@@ -10,7 +10,11 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException, Query
-from nasmarket_scan_native import ledger_schema
+from nasmarket_scan_native import (
+    ledger_condition, ledger_condition_ids, ledger_levels, ledger_quantity,
+    ledger_schema, ledger_validate_symbol as validate_symbol, ledger_check_instrument,
+    ledger_manual_fields, ledger_trade_fields, ledger_plan_fields as plan_fields, ledger_snapshot_rows,
+)
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 
@@ -87,11 +91,6 @@ def digest(value):
     return hashlib.sha256(dump(value).encode('utf8')).hexdigest()
 
 
-def validate_symbol(symbol, market):
-    if not re.fullmatch(SYMBOL[market], symbol) or (market == 'US' and OPTION.fullmatch(symbol)):
-        fail('请填写当前市场的标的代码')
-
-
 class Input(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True, allow_inf_nan=False)
 
@@ -112,50 +111,7 @@ class PlanCondition(Input):
 
     @model_validator(mode='after')
     def valid_indicator_condition(self):
-        if self.source == 'TREND':
-            p = self.params
-            if (self.signal not in ('above', 'below') or self.line != 'main'
-                    or set(p) != {'time1', 'price1', 'time2', 'price2'}
-                    or not all(type(p[k]) is int and 0 < p[k] <= 8640000000000 for k in ('time1', 'time2'))
-                    or p['time1'] >= p['time2']
-                    or not all(type(p[k]) in (float, int) and 0 < p[k] <= sys.float_info.max
-                               for k in ('price1', 'price2'))):
-                raise ValueError('趋势线需要两个按时间排列的有效价格锚点和穿越方向')
-            return self
-        from .sixpulse import DEFAULTS
-        allowed = {'SIXPULSE': set(DEFAULTS), 'BOLL': {'period', 'stddev'}, 'SMA': {'period'},
-                   'EMA': {'period'}, 'BBI': {'periods'}, 'VWAP': {'reset'},
-                   'MACD': {'fast', 'slow', 'signal'}, 'RSI': {'period'}, 'PRICE': set()}
-        signals = ('reds', 'greens') if self.source == 'SIXPULSE' else ('bullish', 'bearish') if self.source == 'MACD' else ('above', 'below')
-        if self.signal not in signals or set(self.params) - allowed[self.source]:
-            raise ValueError('指标、条件或参数不匹配')
-        if self.source == 'SIXPULSE' and (self.threshold != int(self.threshold) or not 1 <= self.threshold <= 6):
-            raise ValueError('六脉红绿数须为 1–6 的整数')
-        if self.source == 'RSI' and not 0 < self.threshold < 100:
-            raise ValueError('RSI 阈值须在 0–100 之间')
-        if self.source == 'PRICE' and self.threshold <= 0:
-            raise ValueError('价格条件须大于零')
-        if self.source == 'BOLL' and self.line not in ('upper', 'mid', 'lower'):
-            raise ValueError('请选择布林上轨、中轨或下轨')
-        for key, value in self.params.items():
-            if key == 'reset':
-                if value not in ('session', 'day', 'never'):
-                    raise ValueError('VWAP 重置方式无效')
-            elif key == 'periods':
-                if not isinstance(value, list) or not 1 <= len(value) <= 12 or any(type(n) is not int or not 1 <= n <= 2000 for n in value):
-                    raise ValueError('BBI 周期须为 1–2000 的整数')
-            elif type(value) not in (int, float) or not 0 < value <= 2000 or (key != 'stddev' and int(value) != value):
-                raise ValueError('指标周期或倍数无效')
-        if self.source == 'SIXPULSE':
-            from .advanced_indicators import parameters
-            self.params = parameters('SIXPULSE', self.params)
-        if self.source == 'MACD' and self.params.get('fast', 12) >= self.params.get('slow', 26):
-            raise ValueError('MACD 慢线周期须大于快线周期')
-        defaults = {'BOLL': {'period': 20, 'stddev': 2}, 'SMA': {'period': 20}, 'EMA': {'period': 20},
-                    'BBI': {'periods': [3, 6, 12, 24]}, 'VWAP': {'reset': 'session'},
-                    'MACD': {'fast': 12, 'slow': 26, 'signal': 9}, 'RSI': {'period': 14}}
-        self.params = {**defaults.get(self.source, {}), **self.params}
-        return self
+        return ledger_condition(self)
 
 
 class PlanConditions(Input):
@@ -190,9 +146,7 @@ class PlanLevels(Input):
 
     @model_validator(mode='after')
     def ordered_ranges(self):
-        if self.platform_high is not None and self.platform_low is not None and self.platform_high < self.platform_low:
-            raise ValueError('前期平台上沿不能低于下沿')
-        return self
+        return ledger_levels(self)
 
 
 class PlanReference(Input):
@@ -221,14 +175,7 @@ class PlanDetails(Input):
 
     @model_validator(mode='after')
     def unique_condition_ids(self):
-        if self.strategy == 'limit_up' and (self.entry.items or self.exit.items or self.risk.defense_reference):
-            raise ValueError('打板计划使用封板与回封条件')
-        if self.strategy in ('news', 'other') and self.entry.items:
-            raise ValueError('新闻驱动和其他入场方式使用文字触发条件')
-        identifiers = [item.id for item in self.entry.items + self.exit.items]
-        if len(set(identifiers)) != len(identifiers):
-            raise ValueError('每个入场和出场条件须使用独立编号')
-        return self
+        return ledger_condition_ids(self)
 
 
 class Plan(Input):
@@ -260,20 +207,7 @@ class Instrument(Input):
     right: Literal['C', 'P'] | None = None
 
     def check(self, market):
-        validate_symbol(self.symbol, market)
-        if self.kind == 'stock':
-            if self.code != self.symbol or any(v is not None for v in (self.expiry, self.strike, self.right)):
-                fail('正股代码须与标的相同，且不能带期权字段')
-            return
-        if self.expiry is None or self.strike is None or self.right is None or self.code == self.symbol:
-            fail('期权须提供独立合约代码、到期日、行权价和认购/认沽')
-        if market == 'US':
-            parsed = OPTION.fullmatch(self.code)
-            adjusted_root = parsed and re.fullmatch(re.escape(self.symbol) + r'[0-9]*', parsed[1])
-            if not adjusted_root or parsed[2] != self.expiry.strftime('%y%m%d') or parsed[3] != self.right or int(parsed[4])/1000 != self.strike:
-                fail('期权合约代码与标的、到期日、行权价或方向不一致')
-        elif not re.fullmatch(r'(SH|SZ)\.[0-9]{8}', self.code):
-            fail('A 股期权代码格式应为 SH. 或 SZ. 加八位合约代码')
+        return ledger_check_instrument(self, market)
 
 
 class Trade(Instrument):
@@ -284,9 +218,7 @@ class Trade(Instrument):
 
     @model_validator(mode='after')
     def contract_quantity(self):
-        if self.kind == 'option' and not self.qty.is_integer():
-            raise ValueError('期权数量须为整数张')
-        return self
+        return ledger_quantity(self, False)
 
 
 class Fill(Trade):
@@ -313,9 +245,7 @@ class Position(Instrument):
 
     @model_validator(mode='after')
     def contract_quantity(self):
-        if self.kind == 'option' and not self.qty.is_integer():
-            raise ValueError('期权持仓须为整数张')
-        return self
+        return ledger_quantity(self, True)
 
 
 class Snapshot(Input):
@@ -450,10 +380,7 @@ def write_fill(db, fill):
 
 
 def trade_fields(raw):
-    fields = {k: getattr(raw, k) for k in Trade.model_fields}
-    fields['expiry'] = raw.expiry.isoformat() if raw.expiry else None
-    fields['at'] = stamp(raw.at)
-    return fields
+    return ledger_trade_fields(raw, sys.modules[__name__])
 
 
 def new_fill(db, market, account, fields, source, broker_id, plan_id=None, allocate=None):
@@ -466,12 +393,7 @@ def new_fill(db, market, account, fields, source, broker_id, plan_id=None, alloc
 
 
 def manual_fields(market, body):
-    body.check(market)
-    if market == 'US' and not body.manual_confirm:
-        fail('美股成交由券商同步，明确补录时请传 manual_confirm=true')
-    fields = trade_fields(body)
-    payload = {**fields, 'account': body.account, 'broker_id': body.broker_id, 'plan_id': body.plan_id, 'source': body.source}
-    return fields, payload
+    return ledger_manual_fields(market, body, sys.modules[__name__])
 
 
 def save_manual(db, market, body, prepared=None, allocate=None):
@@ -525,15 +447,7 @@ def fill_view(db, fill):
 
 
 def snapshot_rows(market, body, source):
-    as_of = stamp(body.as_of)
-    account = body.account
-    rows = {}
-    for item in body.rows:
-        item.check(market)
-        if item.code in rows:
-            fail('同一份持仓截图中合约代码重复')
-        rows[item.code] = {**item.model_dump(mode='json'), 'account': account, 'as_of': as_of, 'source': source}
-    return as_of, account, rows
+    return ledger_snapshot_rows(market, body, source, sys.modules[__name__])
 
 
 def save_snapshot(db, market, body, source, prepared=None):
@@ -696,23 +610,6 @@ def get_book(db, market, symbol=None, limit=None, offset=0, kind=None):
 def export_book(db, market):
     schema(db)
     return get_book(db, market)
-
-
-def plan_fields(market, body):
-    validate_symbol(body.symbol, market)
-    fields = body.model_dump(exclude={'request_id', 'revision'})
-    if 'details' not in body.model_fields_set:
-        fields.pop('details')
-    if body.details:
-        if body.details.strategy == 'limit_up' and market != 'CN':
-            fail('打板计划仅适用于 A 股')
-        # Preserve request fingerprints produced by earlier clients.
-        for key in ('strategy', 'structure_mode','tracking_period'):
-            if key not in body.details.model_fields_set:
-                fields['details'].pop(key)
-        if 'defense_reference' not in body.details.risk.model_fields_set:
-            fields['details']['risk'].pop('defense_reference')
-    return fields
 
 
 def save_plan(db, market, ident, body, fields=None):

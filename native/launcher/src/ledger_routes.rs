@@ -47,36 +47,7 @@ impl Route {
         })
     }
 }
-pub(super) fn symbol(code: &str, market: &str) -> bool {
-    let Some((venue, suffix)) = code.split_once('.') else {
-        return false;
-    };
-    if market == "CN" {
-        return matches!(venue, "SH" | "SZ" | "BJ")
-            && suffix.len() == 6
-            && suffix.bytes().all(|b| b.is_ascii_digit());
-    }
-    let bytes = suffix.as_bytes();
-    if venue != "US"
-        || !(1..=16).contains(&bytes.len())
-        || !bytes[0].is_ascii_uppercase()
-        || !bytes
-            .iter()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
-    {
-        return false;
-    }
-    // The book filter takes an underlying; option contract identifiers have a six-digit expiry and strike.
-    !bytes
-        .iter()
-        .rposition(|b| matches!(b, b'C' | b'P'))
-        .is_some_and(|i| {
-            i >= 7
-                && (1..=10).contains(&(bytes.len() - i - 1))
-                && bytes[i - 6..i].iter().all(u8::is_ascii_digit)
-                && bytes[i + 1..].iter().all(u8::is_ascii_digit)
-        })
-}
+pub(super) use nas_market_storage::ledger_instrument::symbol;
 impl Route {
     pub fn read(
         &self,
