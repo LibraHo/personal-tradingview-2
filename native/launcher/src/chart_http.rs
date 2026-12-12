@@ -72,6 +72,7 @@ struct Config {
 }
 
 struct Chart {
+    directory: crate::symbol_search::Directory,
     socket: PathBuf,
     config: Config,
     metadata: HeaderName,
@@ -84,6 +85,7 @@ impl Chart {
         let metadata = HeaderName::from_bytes(config.peer_header.as_bytes())
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
         Ok(Self {
+            directory: Default::default(),
             socket,
             config,
             metadata,
@@ -285,6 +287,22 @@ impl Chart {
             }
         }
         if !req.headers().contains_key(UPGRADE) {
+            if path == "/api/symbols/search" && req.method() == Method::GET
+                && matches!(self.access(&req), Some(Access::Allow))
+            {
+                let chart = self.clone();
+                let query = req.uri().query().unwrap_or("").to_owned();
+                if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
+                    chart.directory.read(
+                        &chart.config.database,
+                        &chart.socket,
+                        chart.config.scanner.scanner_feed.as_deref(),
+                        &query,
+                    )
+                }).await {
+                    return Ok(res);
+                }
+            }
             if let Some(route) = crate::scanner_worker::Route::parse(
                 req.method(), path, req.uri().query().unwrap_or(""),
             ) {
@@ -376,7 +394,10 @@ impl Chart {
                         let chart = self.clone();
                         let query = req.uri().query().unwrap_or("").to_owned();
                         if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
-                            crate::cache_status::read(&chart.config.database, &query, retention)
+                            crate::cache_status::read(
+                                &chart.config.database, &query, retention,
+                                chart.config.scanner.scanner_feed.as_deref(),
+                            )
                         })
                         .await
                         {
@@ -647,6 +668,10 @@ mod tests {
     use tokio::net::{TcpStream, UnixListener};
 
     async fn fixture(root: &Path) -> (SendRequest<Full<Bytes>>, watch::Sender<bool>, String) {
+        fixture_with_feed(root, "fixture-feed").await
+    }
+
+    async fn fixture_with_feed(root: &Path, feed: &str) -> (SendRequest<Full<Bytes>>, watch::Sender<bool>, String) {
         let config = Config {
             index: root.join("index.html"),
             database: root.join("market.db"),
@@ -658,12 +683,13 @@ mod tests {
             cache_retention: Some([30, 1825, 3650]),
             scanner: scanner::Sources {
                 archive_provider: Some(crate::archive_status::Provider { source: "opend".into(), enabled: true, interval_seconds: 300 }),
-                scanner_feed: Some("fixture-feed".into()),
+                scanner_feed: Some(feed.into()),
                 scanner_market_menu: Some(r#"{"markets":["CN","US"]}"#.into()),
                 watch_sources: [("US".into(), [Some("disabled".into()), Some("disabled".into())])].into(),
             },
         };
         let state = Chart {
+            directory: Default::default(),
             socket: root.join("chart.sock"),
             metadata: HeaderName::from_static("x-private-fixture"),
             trusted_header: "x-user".into(),
@@ -687,6 +713,54 @@ mod tests {
         tokio::spawn(conn);
         let physical = format!("127.0.0.1 {} 127.0.0.1 {}", peer.port(), local.port());
         (sender, stop, physical)
+    }
+
+    #[tokio::test]
+    async fn local_market_directory_and_scoped_cache_without_worker() {
+        async fn get(client: &mut SendRequest<Full<Bytes>>, path: &str) -> serde_json::Value {
+            let req = Request::get(path).header("x-user","operator").body(Full::new(Bytes::new())).unwrap();
+            let response = client.send_request(req).await.unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice(&response.collect().await.unwrap().to_bytes()).unwrap()
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("market.db");
+        nas_market_history::lifecycle::initialize(&db_file).unwrap();
+        let db = rusqlite::Connection::open(&db_file).unwrap();
+        db.execute_batch("
+            INSERT INTO symbol_names VALUES ('SH.560780','半导体设备ETF',0),('SZ.159516','半导体设备ETF国泰',0);
+            INSERT INTO symbol_kinds VALUES ('SH.560780','etf'),('SZ.159516','inactive');
+            INSERT INTO bars(scope,symbol,period,mode,time) VALUES
+              ('opend/none/stable','US.SPY','5m','all',10),
+              ('opend/none/stable','US.SPY','120m','all',20),
+              ('opend/none/hours2-end-stable','US.SPY','120m','all',30),
+              ('opend/none/hours2-start-stable','US.SPY','120m','all',40),
+              ('opend/qfq/2021-01-01','US.SPY','5m','all',50);
+        ").unwrap();
+        let socket = dir.path().join("chart.sock");
+        nas_market_storage::directory::publish(&socket,&["symbol_directory.SH.ETF".into()]).unwrap();
+        let feed = r#"{"CN":{"search_symbols":"opend"},"US":{"history":"opend","adjustment":"none"}}"#;
+        let (mut client, _stop, _) = fixture_with_feed(dir.path(),feed).await;
+        let path = "/api/symbols/search?market=CN&q=ETF";
+        let req = Request::get(path).body(Full::new(Bytes::new())).unwrap();
+        assert_eq!(client.send_request(req).await.unwrap().status(),401);
+        let found = get(&mut client,path).await;
+        assert_eq!(found["refreshing"],true);
+        assert_eq!(found["results"],serde_json::json!([{"symbol":"SH.560780","name":"半导体设备ETF","kind":"etf"}]));
+        db.execute_batch("UPDATE symbol_names SET name='新名称ETF'; INSERT INTO settings VALUES ('symbol_directory.SH.ETF','1');").unwrap();
+        nas_market_storage::directory::publish(&socket,&[]).unwrap();
+        let found = get(&mut client,path).await;
+        assert_eq!(found["results"][0]["name"],"新名称ETF");
+        assert_eq!(found["refreshing"],false);
+        assert_eq!(found["stale"],true);
+        let stats = get(&mut client,"/api/cache/status?symbol=us.spy").await;
+        assert_eq!(stats["total_bars"],5);
+        let series = stats["series"].as_array().unwrap();
+        assert_eq!(series.len(),2);
+        assert_eq!(series[0]["oldest"],10);
+        let start = std::env::var("OPENING_RANGE_BAR_LABEL").as_deref()==Ok("start");
+        assert_eq!(series[1]["oldest"],if start {40} else {30});
     }
 
     #[tokio::test]

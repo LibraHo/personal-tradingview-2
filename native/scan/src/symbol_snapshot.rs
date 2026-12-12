@@ -1,5 +1,6 @@
 //! OpenD directory membership, refresh receipts and versioned search snapshots.
 use crate::{python_db::with_connection, symbol_search::SymbolDirectory};
+use nas_market_storage::directory;
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
@@ -146,14 +147,8 @@ pub fn directory_pending(
 }
 
 fn snapshot(db: &Bound<'_, PyAny>, market: &str) -> PyResult<SymbolDirectory> {
-    let where_clause = if market == "US" {
-        "n.symbol GLOB 'US.*' AND (k.kind IS NULL OR k.kind IN ('stock','etf'))"
-    } else {
-        "(n.symbol GLOB 'SH.*' OR n.symbol GLOB 'SZ.*') AND (k.kind IN ('stock','index','etf') OR (k.kind IS NULL AND
-         (n.symbol GLOB 'SH.6[0-9][0-9][0-9][0-9][0-9]' OR n.symbol GLOB 'SZ.[03][0-9][0-9][0-9][0-9][0-9]')))"
-    };
     let mut rows = Vec::new();
-    let sql=format!("SELECT n.symbol,n.name,k.kind FROM symbol_names n LEFT JOIN symbol_kinds k USING(symbol) WHERE {where_clause}");
+    let sql = directory::snapshot_sql(market == "US");
     for entry in db.call_method1("execute", (sql,))?.try_iter()? {
         let entry = entry?;
         let code = entry.get_item(0)?;
@@ -175,10 +170,7 @@ fn snapshot(db: &Bound<'_, PyAny>, market: &str) -> PyResult<SymbolDirectory> {
         ));
     }
     if market == "CN" {
-        for (code, name) in [
-            ("SH.560780", "半导体设备ETF广发"),
-            ("SZ.159516", "半导体设备ETF国泰"),
-        ] {
+        for (code, name) in directory::ETFS {
             let kind = db
                 .call_method1(
                     "execute",
@@ -267,16 +259,7 @@ pub fn directory_search<'py>(
     out.set_item("stale", stale)?;
     out.set_item("refreshing", refreshing)?;
     out.set_item("source", "nas_cache")?;
-    out.set_item(
-        "message",
-        if refreshing {
-            "正在更新证券目录，已显示本地匹配结果。"
-        } else if stale {
-            "证券目录暂未完整更新，已搜索本地名称。"
-        } else {
-            ""
-        },
-    )?;
+    out.set_item("message", directory::message(stale, refreshing))?;
     Ok(out)
 }
 
@@ -300,7 +283,17 @@ pub fn directory_cycle<'py>(
             - module.getattr("MAX_AGE")?.extract::<f64>()?;
         directory_pending(db, dirs.downcast()?, markets, since)
     })?;
+    let socket = std::env::var_os("NAS_MARKET_UPSTREAM_SOCKET").map(std::path::PathBuf::from);
+    let notify = |pending: &[String]| {
+        if let Some(socket) = socket.as_deref() {
+            // Missing status tells the listener to ask the live worker.
+            if directory::publish(socket, pending).is_err() {
+                let _ = std::fs::remove_file(socket.with_extension("directory"));
+            }
+        }
+    };
     if keys.is_empty() {
+        notify(&[]);
         return Ok(());
     }
     let dedicated = factory.is_truthy()?;
@@ -314,13 +307,13 @@ pub fn directory_cycle<'py>(
         "refreshing_directories",
         frozen.call1((PyList::new(py, &keys)?,))?,
     )?;
+    notify(&keys);
     let result = (|| -> PyResult<()> {
-        for key in keys {
+        for (index, key) in keys.iter().enumerate() {
             if stop.call_method0("is_set")?.is_truthy()? {
                 break;
             }
-            if let Err(error) = module.call_method1("refresh_directory", (&session, connect, &key))
-            {
+            if let Err(error) = module.call_method1("refresh_directory", (&session, connect, key)) {
                 if !error.is_instance_of::<pyo3::exceptions::PyException>(py) {
                     return Err(error);
                 }
@@ -329,14 +322,16 @@ pub fn directory_cycle<'py>(
                     ("Could not update %s: %s", &key, error.value(py)),
                 )?;
             }
-            let one = PySet::new(py, [&key])?;
+            let one = PySet::new(py, [key])?;
             bridge.setattr(
                 "refreshing_directories",
                 bridge.getattr("refreshing_directories")?.sub(one)?,
             )?;
+            notify(&keys[index + 1..]);
         }
         Ok(())
     })();
+    notify(&[]);
     bridge.setattr("refreshing_directories", frozen.call0()?)?;
     if dedicated {
         let ctx = session.getattr("ctx")?;
