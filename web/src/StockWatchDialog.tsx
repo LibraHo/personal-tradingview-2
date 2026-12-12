@@ -8,6 +8,7 @@ import {EditMonitorTiming,TimingFields,timingText,timingForEditor,timingIssue,us
 import {getMonitorState,getMonitorLastResult,monitorStartNotice,type MonitorExecution} from './monitorTaskStatus';
 import {validityLabel} from './monitorSessions';
 import {formatScanTime} from './ScanJobHistory';
+import {createScanner} from './scanPanelModel';
 import {scannerApi} from './scannerClient';
 import {MonitorPushEditor,PushProfilePicker,pushSummary,usePushProfiles} from './MonitorPushProfiles';
 import {operand,operators,type Rule} from './scanner';
@@ -22,9 +23,7 @@ type Tab='signals'|'ai'|'saved';
 export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose}:Props){
  const dialog=useRef<HTMLDialogElement>(null);
  const aiRequest=useRef<AbortController|null>(null);
- const submission=useRef({key:'',id:''});
- const lock=useRef(false);
- const generation=useRef(0);
+ const [panel]=useState(createScanner);
  const [tab,setTab]=useState<Tab>('signals'),[group,setGroup]=useState('MACD'),[index,setIndex]=useState(0);
  const [period,setPeriod]=useState(initialPeriod),[live,setLive]=useState(false);
  const [eventMode,setEventMode]=useState('on_enter');
@@ -40,23 +39,22 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
  const [editingTime,setEditingTime]=useState('');
  const clocks=useMarketClocks(),invalidTiming=timingIssue(timing,market);
  const signal=signalGroups[group]?.[index];
- const preset:Draft={name:signal?group+' · '+signal.label:'自定义条件',rules:[signal?.rule||custom],periods:[period],live,lookback:1,join:'all'};
- const plan=tab==='ai'?draft:preset;
+ const plan=panel.watchPlan<Draft>({signal,group,custom,period,live,tab,draft});
  useEffect(()=>{
    const el=dialog.current;el?.showModal();return ()=>{aiRequest.current?.abort();el?.close()};
  },[]);
  useEffect(()=>{
    const control=new AbortController();let loading=false;
    async function read(){
-    if(loading||lock.current)return;
-    loading=true;const version=generation.current;
+    if(loading||panel.busy())return;
+    loading=true;const version=panel.next('monitors');
     try{
      const r=await scannerApi('monitors','GET',undefined,control.signal);
-     if(!control.signal.aborted&&version===generation.current){
-       setItems((r.items as Monitor[]).filter(m=>m.plan.scope.kind==='symbols'&&m.plan.scope.symbols?.length===1&&m.plan.scope.symbols[0]===symbol));
+     if(!control.signal.aborted&&panel.current('monitors',version)){
+       setItems(panel.watches<Monitor>(r.items,symbol));
        setReadError('');
      }
-    }catch(e){if(!control.signal.aborted&&version===generation.current)setReadError((e as Error).message)}
+    }catch(e){if(!control.signal.aborted&&panel.current('monitors',version))setReadError((e as Error).message)}
     finally{loading=false;if(!control.signal.aborted)setReading(false)}
    }
    setReading(true);void read();
@@ -64,10 +62,10 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
    return ()=>{control.abort();window.clearInterval(timer)};
  },[symbol,attempt,tab]);
  async function act(kind:string,fn:()=>Promise<void>){
-   if(lock.current)return;
-   lock.current=true;generation.current++;setBusy(kind);setError('');setNotice('');
+   if(!panel.begin())return;
+   panel.next('monitors');setBusy(kind);setError('');setNotice('');
    try{await fn()}catch(e){if((e as Error).name!=='AbortError')setError((e as Error).message)}
-   finally{lock.current=false;setBusy('')}
+   finally{panel.end();setBusy('')}
  }
  function selectTab(next:Tab){setTab(next);setError('');setNotice('');setDeleting('');setEditingTime('');setEditingPush('')}
  function generate(){
@@ -80,26 +78,27 @@ export default function StockWatchDialog({symbol,stockName,initialPeriod,onClose
  function start(){
    if(!plan||invalidTiming)return;
    return act('save',async()=>{
-     const body={symbol,plan,...timing,event_mode:eventMode,push_channel_ids:pushIds};
-     const key=JSON.stringify(body);
-     if(submission.current.key!==key)submission.current={key,id:Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')};
-     const monitor:Monitor=await scannerApi('stock-watches','POST',{...body,request_id:submission.current.id});
-     submission.current={key:'',id:''};
+     const request=panel.watch({symbol,plan,timing,eventMode,pushIds,issue:invalidTiming});
+     if(!request)return;
+     const monitor:Monitor=await scannerApi('stock-watches','POST',request);
+     panel.created();
      setItems(old=>[monitor,...old.filter(m=>m.id!==monitor.id)]);setNotice('已创建并启用「'+monitor.name+'」。'+monitorStartNotice(monitor));setTab('saved');reload(n=>n+1);
    });
  }
  function toggle(m:Monitor){
    return act('toggle',async()=>{
-     const result=await scannerApi('monitors/'+m.id+'/'+(m.enabled?'pause':'start'),'POST');
+     const command=panel.change(m,'toggle',true);
+     const result=await scannerApi(command.path,command.method);
      setItems(old=>old.map(item=>item.id===m.id?{...item,...result}:item));
-     setNotice('已'+(m.enabled?'暂停':'恢复')+'「'+m.name+'」。');reload(n=>n+1);
+     setNotice(command.message);reload(n=>n+1);
    });
  }
  function remove(m:Monitor){
    return act('delete',async()=>{
-     await scannerApi('monitors/'+m.id,'DELETE');
+     const command=panel.change(m,'delete',true);
+     await scannerApi(command.path,command.method);
      setItems(old=>old.filter(item=>item.id!==m.id));setDeleting('');
-     setNotice('已删除「'+m.name+'」。');reload(n=>n+1);
+     setNotice(command.message);reload(n=>n+1);
    });
  }
  const tabs:[Tab,string][]=[['signals','选择信号'],['ai','AI 设置'],['saved','我的提醒']];

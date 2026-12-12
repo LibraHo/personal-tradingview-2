@@ -1,0 +1,439 @@
+//! One instance per mounted scanner. The host provides randomness and HTTP,
+//! while request identity survives retries until the server returns a receipt.
+use crate::scan_history::{status, text, truth};
+use serde_json::{json, Value};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
+
+pub(super) fn items(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+pub(super) fn string(v: &Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+fn belongs(market: &str, symbol: &str) -> bool {
+    if market == "US" {
+        symbol.starts_with("US.")
+    } else {
+        symbol.starts_with("SH.") || symbol.starts_with("SZ.")
+    }
+}
+pub(super) fn market(scope: &Value) -> &str {
+    if let Some(m) = scope["market"].as_str().filter(|m| !m.is_empty()) {
+        return m;
+    }
+    let codes = items(&scope["symbols"]);
+    let groups = items(&scope["groups"]);
+    for (m, prefix) in [("US", "US:"), ("CN", "CN:")] {
+        if (!codes.is_empty() && codes.iter().all(|v| belongs(m, string(v))))
+            || (!groups.is_empty() && groups.iter().all(|v| string(v).starts_with(prefix)))
+        {
+            return m;
+        }
+    }
+    "mixed"
+}
+
+fn preset(d: &Value) -> Value {
+    let kind = string(&d["kind"]);
+    let base = &d["base"];
+    let mut red = base.clone();
+    red["op"] = json!("eq");
+    let mut green = red.clone();
+    green["left"]["line"] = json!("GREENS");
+    green["right"]["value"] = json!(3);
+    let (name, rules) = match kind {
+        "reach" => ("刚变六红", json!([base])),
+        "green3" | "green3plus" => {
+            let exact = kind == "green3";
+            green["name"] = json!(if exact {
+                "刚变三绿"
+            } else {
+                "刚达到至少三绿"
+            });
+            green["op"] = json!(if exact { "enter_eq" } else { "reach" });
+            (
+                if exact {
+                    "刚变三绿（恰好三个）"
+                } else {
+                    "刚达到至少三绿"
+                },
+                json!([green]),
+            )
+        }
+        "state" => ("当前六红（持续满足）", json!([red])),
+        "streak" => {
+            red["temporal"] = json!("streak");
+            red["min_count"] = json!(2);
+            red["max_count"] = json!(3);
+            ("连续六红第 2–3 根", json!([red]))
+        }
+        "return" => {
+            green["op"] = json!("gte");
+            green["offset"] = json!(1);
+            green["temporal"] = json!("streak");
+            green["min_count"] = json!(1);
+            green["max_count"] = json!(1);
+            let mut prior = red.clone();
+            prior["offset"] = json!(2);
+            prior["temporal"] = json!("streak");
+            prior["min_count"] = json!(3);
+            prior["max_count"] = Value::Null;
+            (
+                "六红至少 3 根 → 三绿 1 根 → 六红",
+                json!([red, green, prior]),
+            )
+        }
+        _ => {
+            let line = match kind {
+                "YAOGU_BUY" => "买入",
+                "YAOGU_START" => "启动",
+                "YAOGU_TRACK" => "追踪",
+                "CHIEF_RESONANCE" => "共振",
+                "HAOYUNLAI_WAVE" => "转强确认",
+                _ => return Value::Null,
+            };
+            red["left"] = d["formula"].clone();
+            red["left"]["line"] = json!(line);
+            red["right"]["value"] = json!(1);
+            (
+                if kind == "CHIEF_RESONANCE" {
+                    "主力共振"
+                } else {
+                    string(&d["label"])
+                },
+                json!([red]),
+            )
+        }
+    };
+    json!({"rules":rules,"name":name,"period":d["period"]})
+}
+
+fn selection(d: &Value) -> Value {
+    let mode = string(&d["scope"]);
+    let chosen = items(&d["chosen"]);
+    let grouped = matches!(mode, "groups" | "all" | "favorites");
+    let selected: Vec<_> = items(&d["groups"])
+        .iter()
+        .filter(|group| match mode {
+            "groups" => chosen.contains(&group["id"]),
+            "all" => true,
+            "favorites" => string(&group["id"]).ends_with(":radar-favorites"),
+            _ => false,
+        })
+        .collect();
+    let mut target = match mode {
+        "groups"
+            if selected
+                .iter()
+                .any(|g| string(&g["id"]).starts_with("radar-selection-")) =>
+        {
+            let mut seen = HashSet::new();
+            let codes: Vec<_> = selected
+                .iter()
+                .flat_map(|g| items(&g["symbols"]))
+                .filter(|v| seen.insert(string(v)))
+                .collect();
+            json!({"kind":"symbols","symbols":codes})
+        }
+        "groups" => json!({"kind":"groups","groups":chosen}),
+        "members" | "symbols" | "sectors" => {
+            let codes: Vec<_> = string(&d["explicit"])
+                .split(|c: char| c == ',' || c == '，' || c.is_whitespace() || c == '\u{feff}')
+                .filter(|s| !s.is_empty())
+                .map(str::to_uppercase)
+                .collect();
+            if mode == "sectors" {
+                json!({"kind":"symbols","selection":"sectors","symbols":codes})
+            } else {
+                json!({"kind":mode,"symbols":codes})
+            }
+        }
+        _ => json!({"kind":mode}),
+    };
+    target["market"] = d["market"].clone();
+    let empty = match string(&target["kind"]) {
+        "groups" => items(&target["groups"]).is_empty(),
+        "symbols" | "members" => items(&target["symbols"]).is_empty(),
+        _ => false,
+    };
+    let ready = if grouped {
+        selected.iter().any(|g| !items(&g["symbols"]).is_empty())
+    } else {
+        !empty
+    };
+    json!({"target":target,"grouped":grouped,"ready":ready,"empty":empty})
+}
+
+fn editor(d: &Value) -> Value {
+    let plan = &d["plan"];
+    let scope = &plan["scope"];
+    let m = string(&d["market"]);
+    let prefix = format!("{m}:");
+    let old = !truth(&scope["market"]);
+    let symbols = items(&scope["symbols"])
+        .iter()
+        .map(string)
+        .filter(|s| belongs(m, s))
+        .collect::<Vec<_>>();
+    let groups = items(&scope["groups"])
+        .iter()
+        .filter(|g| string(g).starts_with(&prefix))
+        .collect::<Vec<_>>();
+    let message = if old {
+        format!(
+            "已按{}载入旧方案副本。",
+            if m == "US" { "美股" } else { "沪深 A 股" }
+        )
+    } else {
+        format!(
+            "已载入「{}」 · 版本 {}",
+            text(&plan["name"]),
+            text(&plan["version"])
+        )
+    };
+    json!({"id": if old {""}else{string(&plan["id"])}, "message":message,
+           "scope": if scope["selection"]=="sectors" {"sectors"}else{string(&scope["kind"])},
+           "chosen":groups,"explicit":symbols.join(","),"live":plan["live"].as_bool().unwrap_or(true)})
+}
+
+fn library(d: &Value) -> Value {
+    let m = string(&d["market"]);
+    let mut visible = vec![];
+    let mut eligible = vec![];
+    let mut active = None;
+    let mut selected = None;
+    let plans = items(&d["plans"]);
+    for (i, p) in plans.iter().enumerate() {
+        let scope = &p["scope"];
+        if scope["selection"] == "watch" || (truth(&scope["market"]) && scope["market"] != m) {
+            continue;
+        }
+        visible.push(i);
+        if p["id"] == d["id"] {
+            active = Some(i);
+        }
+        if market(scope) == m {
+            eligible.push(i);
+            if selected.is_none() || p["id"] == d["monitorPlanId"] {
+                selected = Some(i);
+            }
+        }
+    }
+    let same = active.is_some_and(|i| {
+        let saved = &plans[i];
+        d["draft"].as_object().is_some_and(|fields| {
+            fields.iter().all(|(key, value)| {
+                if key == "scope" {
+                    value.as_object().is_some_and(|scope| {
+                        scope.iter().all(|(k, v)| saved["scope"].get(k) == Some(v))
+                    })
+                } else {
+                    saved.get(key) == Some(value)
+                }
+            })
+        })
+    });
+    json!({"visible":visible,"eligible":eligible,"active":active,"selected":selected,"matchesSaved":same})
+}
+
+fn job(d: &Value) -> Value {
+    let code = string(&d["status"]);
+    let running = matches!(code, "queued" | "running" | "pausing" | "cancelling");
+    let pending = items(&d["signals"]).iter().any(|s| {
+        items(&s["deliveries"])
+            .iter()
+            .any(|delivery| matches!(string(&delivery["status"]), "pending" | "sending" | "retry"))
+    });
+    let message = match code {
+        "pausing" => "正在暂停，当前数据请求结束后停止。",
+        "cancelling" => "正在取消，当前数据请求结束后停止。",
+        other => status(other),
+    };
+    let empty = match code {
+        _ if running => "任务尚未完成，命中结果会陆续显示。",
+        "paused" => "任务已暂停，点击“继续任务”完成剩余标的。",
+        "cancelled" => "扫描已取消，已完成部分没有命中。",
+        "failed" | "interrupted" => "本次扫描未正常完成，请查看下方原因。",
+        _ if truth(&d["failures"]) => "已完成部分暂无命中；另有标的数据异常。",
+        _ => "本次没有找到符合条件的标的。",
+    };
+    let rows: Vec<_> = items(&d["results"])
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            (r[0] == "matched"
+                && truth(&r[1])
+                && r[2] != false
+                && belongs(string(&d["market"]), string(&r[3])))
+            .then_some(i)
+        })
+        .collect();
+    json!({"pollMs":if running||pending {2500}else{0},"retry":matches!(code,"partial"|"failed"),
+        "message":message,"empty":empty,"rows":rows})
+}
+
+#[derive(Default)]
+struct Panel {
+    input: Vec<u8>,
+    output: Vec<u8>,
+    busy: bool,
+    epochs: HashMap<String, u64>,
+    run: Option<(Value, String)>,
+    monitor: Option<(Value, String)>,
+}
+fn reserve(pending: &mut Option<(Value, String)>, key: Value, candidate: &Value) -> String {
+    if let Some((previous, id)) = pending {
+        if *previous == key {
+            return id.clone();
+        }
+    }
+    let id = text(candidate);
+    *pending = Some((key, id.clone()));
+    id
+}
+
+impl Panel {
+    fn apply(&mut self, mut d: Value) -> Value {
+        match string(&d["event"]) {
+            "groups" => {
+                let m = text(&d["market"]);
+                for group in d["groups"].as_array_mut().into_iter().flatten() {
+                    if let Some(codes) = group["symbols"].as_array_mut() {
+                        codes.retain(|s| belongs(&m, string(s)));
+                    }
+                }
+                d["groups"].take()
+            }
+            "list" => crate::monitor_list::view(&d),
+            "page" => crate::monitor_list::page(&d),
+            "change" => crate::monitor_list::change(&d),
+            "preset" => preset(&d),
+            "busy" => json!(self.busy),
+            "watches" => json!(items(&d["scopes"])
+                .iter()
+                .enumerate()
+                .filter_map(|(i, scope)| {
+                    let symbols = items(&scope["symbols"]);
+                    (scope["kind"] == "symbols" && symbols.len() == 1 && symbols[0] == d["symbol"])
+                        .then_some(i)
+                })
+                .collect::<Vec<_>>()),
+            "watchPlan" => {
+                if d["tab"] == "ai" {
+                    return d["draft"].take();
+                }
+                let signal = &d["signal"];
+                let (name, rule) = if signal.is_null() {
+                    ("自定义条件".into(), &d["custom"])
+                } else {
+                    (
+                        format!("{} · {}", text(&d["group"]), text(&signal["label"])),
+                        &signal["rule"],
+                    )
+                };
+                json!({"name":name,"rules":[rule],"periods":[d["period"]],"live":d["live"],"lookback":1,"join":"all"})
+            }
+            "watch" => {
+                if d["plan"].is_null() || truth(&d["issue"]) {
+                    return Value::Null;
+                }
+                let mut config = d["timing"].clone();
+                config["symbol"] = d["symbol"].clone();
+                config["plan"] = d["plan"].clone();
+                config["event_mode"] = d["eventMode"].clone();
+                config["push_channel_ids"] = d["pushIds"].clone();
+                let id = reserve(&mut self.monitor, config.clone(), &d["candidate"]);
+                config["request_id"] = json!(id);
+                config
+            }
+            "market" => json!(market(&d["scope"])),
+            "selection" => selection(&d),
+            "library" => library(&d),
+            "editor" => editor(&d),
+            "job" => job(&d),
+            "tasks" => json!(items(&d["scopes"])
+                .iter()
+                .enumerate()
+                .filter_map(|(i, scope)| {
+                    let m = market(scope);
+                    (m == "mixed" || d["market"] == m).then_some(i)
+                })
+                .collect::<Vec<_>>()),
+            "begin" => json!(!std::mem::replace(&mut self.busy, true)),
+            "end" => {
+                self.busy = false;
+                Value::Null
+            }
+            "next" => {
+                let epoch = self.epochs.entry(text(&d["channel"])).or_default();
+                *epoch += 1;
+                json!(*epoch)
+            }
+            "current" => {
+                json!(self.epochs.get(string(&d["channel"])).copied() == d["ticket"].as_u64())
+            }
+            "run" => {
+                let key = json!([d["id"], d["version"], d["force"], d["groups"]]);
+                let id = reserve(&mut self.run, key, &d["candidate"]);
+                json!({"path":format!("plans/{}/run",text(&d["id"])),"body":{"request_id":id,"force":d["force"]}})
+            }
+            "submitted" => {
+                self.run = None;
+                json!(if !truth(&d["reused"]) {
+                    "后台任务已创建，可查看进度、暂停或取消。"
+                } else if d["reason"] == "fresh_result" {
+                    "已复用已有结果；需要更新行情时点击“重新扫描”。"
+                } else {
+                    "已找到相同任务，继续跟踪原任务。"
+                })
+            }
+            "monitor" => {
+                let name = string(&d["name"]).trim();
+                if name.is_empty() || !truth(&d["id"]) || truth(&d["issue"]) {
+                    return Value::Null;
+                }
+                let mut config = d["timing"].clone();
+                config["plan_id"] = d["id"].clone();
+                config["name"] = json!(name);
+                config["follow_watchlists"] = d["follow"].clone();
+                config["backfill"] = d["backfill"].clone();
+                config["event_mode"] = d["eventMode"].clone();
+                config["push_channel_ids"] = d["pushIds"].clone();
+                let id = reserve(&mut self.monitor, config.clone(), &d["candidate"]);
+                config["request_id"] = json!(id);
+                config
+            }
+            "created" => {
+                self.monitor = None;
+                Value::Null
+            }
+            _ => Value::Null,
+        }
+    }
+}
+
+thread_local! {static PANEL:RefCell<Panel>=RefCell::default();}
+#[no_mangle]
+pub extern "C" fn scan_panel_input(len: usize) -> *mut u8 {
+    PANEL.with_borrow_mut(|p| {
+        p.input.resize(len, 0);
+        p.input.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn scan_panel_apply() -> *const u8 {
+    PANEL.with_borrow_mut(|p| {
+        let d = serde_json::from_slice(&p.input).unwrap_or(Value::Null);
+        let result = p.apply(d);
+        p.output.clear();
+        serde_json::to_writer(&mut p.output, &result).unwrap();
+        p.output.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn scan_panel_size() -> usize {
+    PANEL.with_borrow(|p| p.output.len())
+}

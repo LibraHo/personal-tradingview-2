@@ -39,7 +39,7 @@ fn items(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-fn status(code: &str) -> &str {
+pub(super) fn status(code: &str) -> &str {
     match code {
         "queued" => "排队中",
         "running" => "扫描中",
