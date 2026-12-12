@@ -34,3 +34,46 @@ for(const [side,sign] of [['top',1],['bottom',-1]]){
  }
 }
 console.log('Main chart signals passed: modes, palettes, crossings, structures, divergences, six-vote transitions, confirmation and candle priority.');
+
+const reference = process.env.NAS_MARKET_V1_REFERENCE || process.env.NAS_MARKET_V1_TRADE_REFERENCE;
+if (reference) {
+ const {loadFrozenTS} = await import('./test-load-ts.mjs');
+ const old = await loadFrozenTS(reference, 'mainMarks');
+ const priorKdj = await loadFrozenTS(reference, 'kdjCandleSignals');
+ const currentKdj = await loadTS('kdjCandleSignals');
+ const keys = ['MACD','KDJ','RSI','LWR','BBI','MTM'];
+ let cases = 0;
+ for (const n of [0,1,2,8,36,91]) for (let seed = 0; seed < 8; seed++) {
+  const wave = [20,20,18,23,25,26,81,80,79,74,76,null,NaN,Infinity,-Infinity,45,50,1,0];
+  const values = (offset, stride) => Array.from({length:n}, (_,i)=>wave[(i*stride+seed+offset)%wave.length]);
+  const k = values(0,1), d = values(1,1);
+  const bars = Array.from({length:n},(_,i)=>({time:i,close:i%13,low:i%5,high:10+i%9}));
+  assert.deepEqual(currentKdj.kdjCandleSignals(k,d), priorKdj.kdjCandleSignals(k,d));
+  cases++;
+  for (let i=0;i<n;i++) {
+   assert.deepEqual(currentKdj.kdjCrossHeight(k,d,i), priorKdj.kdjCrossHeight(k,d,i));
+   cases++;
+  }
+  const series = {k,d, macd:values(1,3),hist:values(2,5), ENTRY:values(0,2),EXIT:values(2,3),
+                  BUY_SIGNAL:values(5,1),SELL_SIGNAL:values(4,3)};
+  for (let row=0;row<keys.length;row++) series[keys[row]]=Array.from({length:n},(_,i)=>{
+   if ((i+row)%17===0) return null;
+   if ((i+row)%23===0) return NaN;
+   return ((i+seed)%5===0 ? row : i+seed)%2;
+  });
+  for (const name of ['KDJ','KDJ_CANDLE','MACD','MSIGM8','SIXPULSE','SIXPULSE_SIGNAL']) {
+   const ind={name,colors:{}};
+   for(const mode of ['arrow','candle','off','mixed']) for(const confirm of ['live','closed']){
+    const mainMarkModes=Object.fromEntries(old.markDefinitions(name).map(({key},i)=>[key,mode==='mixed'?['off','candle','arrow'][i%3]:mode]));
+    const params={confirm,mainMarkModes,limitGolden:seed%2===0,limitDead:seed%2===1,goldenBelow:seed*5,deadAbove:75};
+    const outcome = run => {
+     try { return run(ind,bars,series,params); }
+     catch (error) { return [error.name, error.message]; }
+    };
+    assert.deepEqual(outcome(mainMarks),outcome(old.mainMarks),name+' seed '+seed);
+    cases++;
+   }
+  }
+ }
+ console.log(cases+' frozen V1 indicator main-chart mark comparisons');
+}

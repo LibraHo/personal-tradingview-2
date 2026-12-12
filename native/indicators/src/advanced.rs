@@ -247,8 +247,7 @@ fn kdj(bars: &[Bar], p: Params, candles: bool) -> Vec<Line> {
         false,
     );
     let (mut k, mut d) = (50., 50.);
-    let (mut low_run, mut high_run) = (0, 0);
-    let mut prior = None;
+    let mut signals = crate::main_marks::Kdj::default();
     let mut lines = if candles {
         ["低位金叉", "高位死叉", "连续极值"]
     } else {
@@ -265,19 +264,7 @@ fn kdj(bars: &[Bar], p: Params, candles: bool) -> Vec<Line> {
             k += (raw - k) / p.k as f64;
             d += (k - d) / p.d as f64;
             if candles {
-                low_run = if js_max(k, d) <= 25. { low_run + 1 } else { 0 };
-                high_run = if js_min(k, d) >= 75. { high_run + 1 } else { 0 };
-                let (mut golden, mut dead) = (false, false);
-                if let Some((before, pd)) = prior {
-                    let after = k - d;
-                    if before <= 0. && after > 0. || before >= 0. && after < 0. {
-                        let height = pd + (before / (before - after)) * (d - pd);
-                        golden = after > 0. && height <= 25.;
-                        dead = after < 0. && height >= 75.;
-                    }
-                }
-                prior = Some((k - d, d));
-                [golden, dead, !golden && !dead && low_run.max(high_run) >= 3].map(|v| {
+                signals.candle(k, d).map(|v| {
                     if v {
                         Point::Integer(1)
                     } else {

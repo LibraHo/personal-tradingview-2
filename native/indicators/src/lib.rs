@@ -11,6 +11,7 @@ pub mod formula;
 mod formula_browser;
 #[cfg(target_arch = "wasm32")]
 mod kdj_adhesion;
+mod main_marks;
 pub mod macd_events;
 pub mod msigm8;
 #[cfg(target_arch = "wasm32")]

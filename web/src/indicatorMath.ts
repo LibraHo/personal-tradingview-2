@@ -4,6 +4,9 @@ import wasm from './wasm/indicators.wasm?url&inline';
 type Series = (number | null)[];
 interface Engine {
   memory: WebAssembly.Memory;
+  kdj_cross(previousK: number, previousD: number, k: number, d: number): number;
+  mark_rows(count: number, width: number): number;
+  mark_scan(kind: number, below: number, above: number, limits: number): number;
   kdj_adhesion_input(count:number):number;
   kdj_adhesion_scan(spread:number,length:number):number;
   kdj_adhesion_spans():number;

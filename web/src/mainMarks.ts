@@ -1,8 +1,8 @@
 import type {Bar,Indicator} from './indicators';
 import {selectedColor} from './histogramColors';
-import {macdCross,macdDivergences,macdStructure} from './macdStructure';
+import {macdDivergences,macdStructure} from './macdStructure';
 import {sixPulseRows} from './sixpulse';
-import {kdjCrossHeight} from './kdjCandleSignals';
+import {buySellFlags, kdjFlags, macdCrossFlags, pulseFlags} from './indicatorMarkRows';
 
 export type MarkMode='off'|'arrow'|'candle';
 type Definition={key:string;label:string;up:boolean;color:string;mode:MarkMode};
@@ -44,50 +44,28 @@ type Hit={index:number;key:string};
 function mainMarkHits(name:string,bars:Bar[],v:Values,p:Params,enabled:(key:string)=>boolean):Hit[]{
  const hits:Hit[]=[];
  const add=(index:number,key:string)=>hits.push({index,key});
+ function collect(flags:Uint8Array, keys:readonly string[]){
+  flags.forEach((mask,index)=>{
+   if(mask)keys.forEach((key,bit)=>{if(mask & (1 << bit))add(index,key)});
+  });
+ }
  if(name==='MSIGM8'){
-  for(let i=0;i<bars.length;i++){
-   if(v.BUY_SIGNAL[i]===1)add(i,'buyArrow');
-   if(v.SELL_SIGNAL[i]===1)add(i,'sellArrow');
-  }
+  collect(buySellFlags(bars.length,v), ['buyArrow','sellArrow']);
  }else if(name==='SIXPULSE'||name==='SIXPULSE_SIGNAL'){
-  let previous:number|null=null;
-  for(let i=0;i<bars.length;i++){
-   if(name==='SIXPULSE_SIGNAL'&&p.confirm!=='live'&&i===bars.length-1)break;
-   // Count the original six rows, independently of the optional entry/exit votes.
-   const reds=sixPulseRows.reduce<number|null>((n,key)=>n===null||v[key][i]==null?null:n+v[key][i]!,0);
-   if(reds!==null){
-    if(reds===6&&previous!==6)add(i,'sixRed');
-    if(reds===0&&previous!==0)add(i,'sixGreen');
-    if(reds===3&&previous!==null&&previous!==3)add(i,previous>3?'downThree':'upThree');
-   }
-   if(v.ENTRY?.[i]===1)add(i,'entry');
-   if(v.EXIT?.[i]===1)add(i,'exit');
-   previous=reds;
-  }
+  const closed=name==='SIXPULSE_SIGNAL'&&p.confirm!=='live';
+  const count=Math.max(0,bars.length-Number(closed));
+  collect(pulseFlags(count,v,sixPulseRows), ['sixRed','sixGreen','downThree','upThree','entry','exit']);
  }else if(name==='MACD'){
-  for(let i=1;i<bars.length;i++){
-   const cross=macdCross(v.hist,i);
-   if(cross)add(i,cross==='金叉'?'golden':'dead');
-  }
+  collect(macdCrossFlags(bars.length,v.hist), ['golden','dead']);
   if(['topDull','bottomDull','topFormed','bottomFormed'].some(enabled)){
    for(const e of macdStructure(bars,v.macd,v.hist))if(e.state!=='cleared')add(e.index,e.side+(e.state==='formed'?'Formed':'Dull'));
   }
   if(['topDivergence','bottomDivergence'].some(enabled))for(const e of macdDivergences(bars,v.macd))add(e.index,e.side+'Divergence');
  }else if(name==='KDJ'||name==='KDJ_CANDLE'){
-  let low=0,high=0,armed:''|'bottom'|'top'='';
   const below=kdjThreshold(p,'goldenBelow'),above=kdjThreshold(p,'deadAbove');
-  for(let i=0;i<bars.length;i++){
-   const k=v.k[i],d=v.d[i];
-   if(k==null||d==null){low=high=0;armed='';continue}
-   low=Math.max(k,d)<=25?low+1:0;high=Math.min(k,d)>=75?high+1:0;
-   if(low>=3){add(i,'bottomDull');if(low===3)armed='bottom'}
-   if(high>=3){add(i,'topDull');if(high===3)armed='top'}
-   const cross=kdjCrossHeight(v.k,v.d,i);
-   if(!cross)continue;
-   if(armed===(cross.up?'bottom':'top')){add(i,armed+'Formed');armed=''}
-   if(cross.up&&(p.limitGolden===false||cross.height<below))add(i,'低位金叉');
-   if(!cross.up&&(p.limitDead===false||cross.height>above))add(i,'高位死叉');
-  }
+  const limits=Number(p.limitGolden!==false)+2*Number(p.limitDead!==false);
+  collect(kdjFlags(bars.length,v.k,v.d,false,below,above,limits),
+          ['bottomDull','topDull','bottomFormed','topFormed','低位金叉','高位死叉']);
   if(['bottomDivergence','topDivergence'].some(enabled)){
    for(const e of macdDivergences(bars,v.k))add(e.index,e.side+'Divergence');
   }
