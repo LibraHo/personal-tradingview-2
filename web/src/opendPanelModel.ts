@@ -9,14 +9,16 @@ type Effects={ticket?:number;clear?:boolean;stop?:boolean;accept?:boolean;ready?
 
 export function openDPanelModel(){
   const engine=browserInstance() as unknown as {
-    memory:WebAssembly.Memory;opend_panel_input(n:number):number;opend_panel_event():number;opend_panel_output():number;
+    opend_panel_shell():number;opend_panel_shell_len():number;memory:WebAssembly.Memory;opend_panel_input(n:number):number;opend_panel_event():number;opend_panel_output():number;
   };
   const encoder=new TextEncoder(),decoder=new TextDecoder();
-  return (name:string,details:Record<string,unknown>={}):{view:OpenDView;effects:Effects}=>{
+  const dispatch=(name:string,details:Record<string,unknown>={}):{view:OpenDView;effects:Effects}=>{
     const bytes=encoder.encode(JSON.stringify({name,...details}));
     const input=engine.opend_panel_input(bytes.length);
     new Uint8Array(engine.memory.buffer,input,bytes.length).set(bytes);
     const len=engine.opend_panel_event();
     return JSON.parse(decoder.decode(new Uint8Array(engine.memory.buffer,engine.opend_panel_output(),len)));
   };
+  const shell=decoder.decode(new Uint8Array(engine.memory.buffer,engine.opend_panel_shell(),engine.opend_panel_shell_len()));
+  return Object.assign(dispatch,{shell});
 }

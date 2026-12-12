@@ -204,3 +204,9 @@ pub extern "C" fn opend_panel_event() -> usize {
 pub extern "C" fn opend_panel_output() -> *const u8 {
     PANEL.with_borrow(|p| p.output.as_ptr())
 }
+
+const SHELL: &str = include_str!("opend_panel.html");
+#[no_mangle]
+pub extern "C" fn opend_panel_shell() -> *const u8 { SHELL.as_ptr() }
+#[no_mangle]
+pub extern "C" fn opend_panel_shell_len() -> usize { SHELL.len() }
