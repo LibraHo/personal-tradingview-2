@@ -11,7 +11,7 @@ use pyo3::{
 };
 type Obj<'py> = Bound<'py, PyAny>;
 
-fn optional<'py>(obj: &Obj<'py>, name: &str) -> PyResult<Obj<'py>> {
+pub(super) fn optional<'py>(obj: &Obj<'py>, name: &str) -> PyResult<Obj<'py>> {
     match obj.getattr(name) {
         Ok(value) => Ok(value),
         Err(err) if err.is_instance_of::<pyo3::exceptions::PyAttributeError>(obj.py()) => {

@@ -321,3 +321,147 @@ impl ScanExecution {
         Ok((targets, batch))
     }
 }
+
+use crate::scan_io::{Io, ScanRequest};
+use work::ScanWork;
+
+#[pyfunction]
+pub fn scan_execute(
+    service: Py<PyAny>,
+    app: Py<PyAny>,
+    job: &Obj<'_>,
+    monitor: &Obj<'_>,
+    targets: &Obj<'_>,
+) -> PyResult<ScanRequest> {
+    let py = job.py();
+    let run = ScanExecution::new(job, monitor, targets, &app.bind(py).getattr("ZONES")?)?;
+    Ok(ScanRequest::new(move |io| run.execute(io, service, app)))
+}
+
+impl ScanExecution {
+    async fn execute(mut self, io: Io, service: Py<PyAny>, app: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let markets = Python::with_gil(|py| PySet::empty(py).map(Bound::unbind))?;
+        let available = Python::with_gil(|py| -> PyResult<_> {
+            if !self.monitor.bind(py).is_truthy()? {
+                return Ok(py.None());
+            }
+            Ok(py
+                .import("functools")?
+                .call_method1(
+                    "partial",
+                    (
+                        service.bind(py).getattr("execution_session")?,
+                        self.job.bind(py),
+                    ),
+                )?
+                .unbind())
+        })?;
+        if !Python::with_gil(|py| available.is_none(py)) {
+            let candidates = Python::with_gil(|py| {
+                self.candidates
+                    .bind(py)
+                    .try_iter()?
+                    .map(|v| v.map(Bound::unbind))
+                    .collect::<PyResult<Vec<_>>>()
+            })?;
+            for market in candidates {
+                let pending = Python::with_gil(|py| {
+                    available
+                        .bind(py)
+                        .call1((market.bind(py),))
+                        .map(Bound::unbind)
+                })?;
+                let session = io.wait(pending).await?;
+                Python::with_gil(|py| -> PyResult<()> {
+                    if session.bind(py).is_truthy()? {
+                        markets.bind(py).add(market)?;
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        let eligible = Python::with_gil(|py| {
+            self.eligible(
+                service.bind(py),
+                markets.bind(py),
+                &app.bind(py).getattr("time")?.getattr("time")?,
+                &app.bind(py).getattr("validity_status")?,
+            )
+        })?;
+        if !eligible {
+            return Ok(Python::with_gil(|py| py.None()));
+        }
+        let pending = Python::with_gil(|py| {
+            self.resolution(service.bind(py), available.bind(py))
+                .map(|v| v.map(Bound::unbind))
+        })?;
+        let resolved = match pending {
+            Some(pending) => io.wait(pending).await?,
+            None => Python::with_gil(|py| py.None()),
+        };
+        let work = Python::with_gil(|py| -> PyResult<_> {
+            let service = service.bind(py);
+            let (targets, batch) =
+                self.ready(service, resolved.bind(py), markets.bind(py), app.bind(py))?;
+            let job = self.job.bind(py);
+            if service
+                .call_method1("halt_requested", (job,))?
+                .is_truthy()?
+            {
+                return Ok(None);
+            }
+            service.call_method1("put", ("jobs", job))?;
+            let work = ScanWork::new(
+                py,
+                targets.downcast_into::<PyList>()?.unbind(),
+                batch.unbind(),
+            );
+            Ok(Some(Py::new(py, work)?))
+        })?;
+        let Some(work) = work else {
+            return Ok(Python::with_gil(|py| py.None()));
+        };
+        let run = Python::with_gil(|py| Py::new(py, self))?;
+        let mut outcome: PyResult<Py<PyAny>> = Ok(Python::with_gil(|py| py.None()));
+        loop {
+            let pending = Python::with_gil(|py| -> PyResult<_> {
+                let module = app.bind(py);
+                let none = py.None().into_bound(py);
+                let (value, error) = match &outcome {
+                    Ok(value) => (value.bind(py), &none),
+                    Err(error) => (&none, error.value(py).as_any()),
+                };
+                let state = run.borrow(py);
+                let next = work.borrow_mut(py).advance(
+                    &state,
+                    service.bind(py),
+                    &module.getattr("time")?.getattr("time")?,
+                    &module.getattr("validity_status")?,
+                    value,
+                    error,
+                )?;
+                let Some((phase, symbol, period)) = next else {
+                    return Ok(None);
+                };
+                // Leave context-manager entry and cancellation cleanup on the awaiting task.
+                let request = module.call_method1(
+                    "_scan_step",
+                    (
+                        service.bind(py),
+                        state.job.bind(py),
+                        run.bind(py),
+                        work.bind(py),
+                        phase,
+                        symbol,
+                        period,
+                    ),
+                )?;
+                Ok(Some(request.unbind()))
+            })?;
+            let Some(pending) = pending else {
+                return Ok(Python::with_gil(|py| py.None()));
+            };
+            outcome = io.wait(pending).await;
+        }
+    }
+}

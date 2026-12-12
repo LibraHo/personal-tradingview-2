@@ -16,7 +16,7 @@ from nasmarket_scan_native import (
     scan_execution_window, scan_execution_deadline, scan_job_summary_row, scan_hydrate_job, scan_push_audit,
     scan_monitor_markets, scan_visible_job, scan_runner, scan_control, scan_halt, scan_read_job, scan_get_record,
     scan_list_records, scan_monitor_deleted, scan_store_summary, scan_put_record, scan_progress, scan_write_progress,
-    ScanExecution, ScanWork, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
+    scan_execute, scan_resolve, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
     scan_market_sources, scan_load, scan_evaluate_history, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
@@ -52,6 +52,12 @@ def schedule_slot(schedule, now, upcoming=False):
         if slot is not None:
             return slot[0]
     return monitor_os_slot(schedule, now, upcoming)
+
+
+async def _scan_step(service, job, run, work, phase, symbol, period):
+    with service.scan_phase(job, phase, symbol, period) if phase else nullcontext():
+        with service.main.chart_prices(symbol, 'none') if phase and run.raw_prices else nullcontext():
+            return await work.request(run, service)
 
 
 class ScanService:
@@ -189,28 +195,8 @@ class ScanService:
 
     async def resolve(self, scope, cached_names_only=False, snapshot=None, market_available=None, frozen_boards=None):
         targets = self.watchlists(scope.get('market'), request=(scope, snapshot, SYMBOL))
-        for board in targets.boards:
-            if targets.restore(board, frozen_boards):
-                continue
-            if market_available and not await market_available(market_of(board)):
-                continue
-            members = await asyncio.to_thread(self.radar.members, board)
-            targets.received(board, members, frozen_boards)
-        targets.check(bool(market_available))
-        if cached_names_only:
-            return targets.rows()
-        feed = getattr(self.main, 'market_data', None)
-        for market, batches in targets.missing():
-            reader = select_feed(feed, market, 'names')
-            provider = reader.provider if reader else getattr(self.main, 'bridge', None)
-            names_reader = getattr(provider, 'names', None)
-            if names_reader:
-                for batch in batches:
-                    received = await asyncio.to_thread(names_reader, batch)
-                    names = targets.labels(batch, received)
-                    if reader and provider.source_id != 'opend':
-                        await asyncio.to_thread(save_labels, self.db, provider.source_id, 'names', names)
-        return targets.rows()
+        return await drive(scan_resolve(targets, self, sys.modules[__name__],
+                                        cached_names_only, market_available, frozen_boards))
 
     def launch(self,coro):
         t=asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard)
@@ -313,33 +299,7 @@ class ScanService:
                 if self.halt_requested(j):
                     return
                 j = scan_job_start(self, j['id'], time.time)
-                run = ScanExecution(j, monitor, targets, ZONES)
-                async def available(market):
-                    return await self.execution_session(j,market)
-                eligible_markets = set()
-                if monitor:
-                    for market in run.candidates:
-                        if await available(market):
-                            eligible_markets.add(market)
-                if not run.eligible(self, eligible_markets, time.time, validity_status):
-                    return
-                pending = run.resolution(self, available)
-                resolved = await pending if pending is not None else None
-                targets, batch = run.ready(self, resolved, eligible_markets, sys.modules[__name__])
-                if self.halt_requested(j):
-                    return
-                self.put('jobs', j)
-                work = ScanWork(targets, batch)
-                value = failure = None
-                while step := work.advance(run, self, time.time, validity_status, value, failure):
-                    phase, symbol, period = step
-                    value = failure = None
-                    try:
-                        with self.scan_phase(j, phase, symbol, period) if phase else nullcontext():
-                            with self.main.chart_prices(symbol, 'none') if phase and run.raw_prices else nullcontext():
-                                value = await work.request(run, self)
-                    except Exception as error:
-                        failure = error
+                await drive(scan_execute(self, sys.modules[__name__], j, monitor, targets))
         except asyncio.CancelledError:
             scan_job_abort(self, j, True, None, time.time)
             raise

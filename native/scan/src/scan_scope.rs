@@ -453,3 +453,147 @@ impl ScanScope {
         self.result.bind(py).values()
     }
 }
+
+use crate::scan_io::{Io, ScanRequest};
+use crate::scan_load::optional;
+
+#[pyfunction]
+pub fn scan_resolve(
+    targets: Py<ScanScope>,
+    service: Py<PyAny>,
+    app: Py<PyAny>,
+    cached_names_only: bool,
+    available: Py<PyAny>,
+    frozen: Py<PyAny>,
+) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        let (thread, boards, gated) = Python::with_gil(|py| -> PyResult<_> {
+            let boards = targets
+                .borrow(py)
+                .boards
+                .bind(py)
+                .try_iter()?
+                .map(|v| v.map(Bound::unbind))
+                .collect::<PyResult<Vec<_>>>()?;
+            Ok((
+                app.bind(py)
+                    .getattr("asyncio")?
+                    .getattr("to_thread")?
+                    .unbind(),
+                boards,
+                available.bind(py).is_truthy()?,
+            ))
+        })?;
+        for board in boards {
+            if Python::with_gil(|py| targets.borrow(py).restore(board.bind(py), frozen.bind(py)))? {
+                continue;
+            }
+            if gated {
+                let check = Python::with_gil(|py| {
+                    let market = app.bind(py).call_method1("market_of", (board.bind(py),))?;
+                    available.bind(py).call1((market,)).map(Bound::unbind)
+                })?;
+                let session = io.wait(check).await?;
+                if !Python::with_gil(|py| session.bind(py).is_truthy())? {
+                    continue;
+                }
+            }
+            let lookup = Python::with_gil(|py| {
+                thread
+                    .bind(py)
+                    .call1((
+                        service.bind(py).getattr("radar")?.getattr("members")?,
+                        board.bind(py),
+                    ))
+                    .map(Bound::unbind)
+            })?;
+            let members = io.wait(lookup).await?;
+            Python::with_gil(|py| {
+                targets
+                    .borrow(py)
+                    .received(board.bind(py), members.bind(py), frozen.bind(py))
+            })?;
+        }
+        Python::with_gil(|py| targets.borrow(py).check(py, gated))?;
+        if !cached_names_only {
+            resolve_names(&io, &targets, &service, &app, &thread).await?;
+        }
+        Ok(Python::with_gil(|py| {
+            targets.borrow(py).rows(py).into_any().unbind()
+        }))
+    })
+}
+
+async fn resolve_names(
+    io: &Io,
+    targets: &Py<ScanScope>,
+    service: &Py<PyAny>,
+    app: &Py<PyAny>,
+    thread: &Py<PyAny>,
+) -> PyResult<()> {
+    type Batches = Vec<(String, Vec<Py<PyAny>>)>;
+    let (feed, missing) = Python::with_gil(|py| -> PyResult<_> {
+        let feed = optional(&service.bind(py).getattr("main")?, "market_data")?;
+        Ok((
+            feed.unbind(),
+            targets.borrow(py).missing(py)?.extract::<Batches>()?,
+        ))
+    })?;
+    for (market, batches) in missing {
+        let route = Python::with_gil(|py| -> PyResult<_> {
+            let reader = app
+                .bind(py)
+                .call_method1("select_feed", (feed.bind(py), market, "names"))?;
+            let routed = reader.is_truthy()?;
+            let provider = if routed {
+                reader.getattr("provider")?
+            } else {
+                optional(&service.bind(py).getattr("main")?, "bridge")?
+            };
+            let names = optional(&provider, "names")?;
+            Ok(names
+                .is_truthy()?
+                .then(|| (names.unbind(), provider.unbind(), routed)))
+        })?;
+        let Some((names, provider, routed)) = route else {
+            continue;
+        };
+        for batch in batches {
+            let request = Python::with_gil(|py| {
+                thread
+                    .bind(py)
+                    .call1((names.bind(py), batch.bind(py)))
+                    .map(Bound::unbind)
+            })?;
+            let received = io.wait(request).await?;
+            let write = Python::with_gil(|py| -> PyResult<_> {
+                let labels = targets
+                    .borrow(py)
+                    .labels(batch.bind(py), received.bind(py))?;
+                if !routed {
+                    return Ok(None);
+                }
+                let source = provider.bind(py).getattr("source_id")?;
+                if source.eq("opend")? {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    thread
+                        .bind(py)
+                        .call1((
+                            app.bind(py).getattr("save_labels")?,
+                            service.bind(py).getattr("db")?,
+                            source,
+                            "names",
+                            labels,
+                        ))?
+                        .unbind(),
+                ))
+            })?;
+            if let Some(write) = write {
+                io.wait(write).await?;
+            }
+        }
+    }
+    Ok(())
+}

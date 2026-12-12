@@ -669,6 +669,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chart_stream::stream_bars, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::stream_publish, module)?)?;
     module.add_function(wrap_pyfunction!(chart_stream::stream_notify, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_scope::scan_resolve, module)?)?;
     module.add_class::<scan_scope::ScanScope>()?;
     module.add_function(wrap_pyfunction!(scan_scope::scan_watchlists, module)?)?;
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_evaluate, module)?)?;
@@ -891,6 +892,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         scan_execution_scope::scan_freeze_targets,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(scan_execution::scan_execute, module)?)?;
     module.add_class::<scan_execution::ScanExecution>()?;
     module.add_class::<scan_execution::work::ScanWork>()?;
     module.add_function(wrap_pyfunction!(scan_execution::needs_raw_prices, module)?)?;

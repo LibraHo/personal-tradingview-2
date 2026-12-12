@@ -138,7 +138,7 @@ impl ScanWork {
 #[pymethods]
 impl ScanWork {
     #[new]
-    fn new(py: Python<'_>, targets: Py<PyList>, batch: Py<PyAny>) -> Self {
+    pub(super) fn new(py: Python<'_>, targets: Py<PyList>, batch: Py<PyAny>) -> Self {
         Self {
             batch,
             targets,
@@ -192,7 +192,7 @@ impl ScanWork {
         }
     }
 
-    fn advance<'py>(
+    pub(super) fn advance<'py>(
         &mut self,
         run: &ScanExecution,
         service: &Obj<'py>,
