@@ -16,6 +16,7 @@ import httpx
 from fastapi.testclient import TestClient
 from check_combined_launch import certificate
 from broker_command_fixtures import replay as replay_commands
+from agent_gateway_fixtures import replay as replay_agent
 from archive_http_fixtures import OWNER, seed_reports, archive_requests
 
 
@@ -431,6 +432,12 @@ def check(reference):
                     actual=replay(client,root/'v2',root/'v2.sqlite')
                     with TestClient(trade_api.app,base_url='https://127.0.0.1:8443') as old:
                         drawing_expected = replay_drawing_gateway(old,root/'v2.sqlite')
+                        inventory = repo/'docs/ROUTES.md'
+                        agent_expected = replay_agent(old,root/'v2.sqlite',inventory)
+                    agent_actual = replay_agent(client,root/'v2.sqlite',inventory)
+                    for a,b in zip(agent_actual,agent_expected,strict=True):
+                        assert a==b,(a,b)
+                    print(f'{len(agent_actual)} scoped agent gateway responses matched V1')
                     drawing_actual = replay_drawing_gateway(client,root/'v2.sqlite')
                     for a,b in zip(drawing_actual,drawing_expected,strict=True):
                         assert a==b, (a,b)

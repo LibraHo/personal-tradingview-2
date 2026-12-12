@@ -34,13 +34,16 @@ impl Route {
             let path = raw.strip_prefix("/api/v1/")?;
             // These handlers are also registered at their canonical path on the local listener.
             // Retain the schema router for arbitrary agent paths, including its slash redirects.
-            crate::scanner::Route::parse(method, raw)?;
+            if !agent_route(method, raw, path) {
+                return None;
+            }
             ("agent", path)
         };
         if !matches!(
             *method,
             Method::GET | Method::PUT | Method::POST | Method::DELETE
-        ) {
+        ) && !(group == "agent" && method == Method::PATCH)
+        {
             return None;
         }
         let policy = chart_proxy::route(group, method.as_str(), path)?;
@@ -93,6 +96,44 @@ impl Route {
         super::trade_http::secure_headers(&mut res);
         res
     }
+}
+
+// The TLS wildcard and the public API share canonical paths. Leave redirect
+// handling to the compatibility router when the path is outside this inventory.
+fn agent_route(method: &Method, raw: &str, path: &str) -> bool {
+    if method == Method::PATCH {
+        return path
+            .strip_prefix("review/days/")
+            .is_some_and(chart_proxy::review_day);
+    }
+    if crate::scanner::Route::parse(method, raw).is_some() {
+        return true;
+    }
+    let parts: Vec<_> = path.split('/').collect();
+    if parts.contains(&"") {
+        return false;
+    }
+    matches!(
+        (method, parts.as_slice()),
+        (
+            &Method::GET,
+            ["sectors" | "emotion" | "limit-up" | "bars" | "quotes" | "health" | "monitors"]
+        ) | (
+            &Method::GET,
+            ["sectors", "heatmap" | "members"] | ["emotion", "analytics"] | ["monitors", _]
+        ) | (&Method::POST, ["stock-watches" | "monitors"])
+            | (&Method::PUT | &Method::DELETE, ["monitors", _])
+            | (
+                &Method::POST,
+                ["monitors", _, _]
+                    | ["plans", _, "run"]
+                    | ["jobs", _, "retry" | "cancel" | "pause" | "resume"]
+            )
+            | (
+                &Method::POST,
+                ["review", "ledger", "autofill"] | ["review", "ledger", "broker" | "opend", "sync"]
+            )
+    )
 }
 
 use hyper::body::Body as HttpBody;
@@ -193,6 +234,38 @@ mod tests {
     use hyper::service::service_fn;
     use std::convert::Infallible;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn canonical_agent_gateway_matches_the_frozen_service_inventory() {
+        let inventory = include_str!("../../../docs/ROUTES.md");
+        let mut total = 0;
+        for row in inventory.lines().filter(|row| row.starts_with("| 看盘 |")) {
+            let fields: Vec<_> = row.split('|').map(str::trim).collect();
+            let path = fields[3].trim_matches('`');
+            if !path.starts_with("/api/v1/") {
+                continue;
+            }
+            let sample = path
+                .split('/')
+                .map(|s| match s {
+                    "{day}" => "2026-10-12",
+                    "{action}" => "start",
+                    x if x.starts_with('{') => "0123456789abcdef0123456789abcdef",
+                    x => x,
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            let method = Method::from_bytes(fields[2].as_bytes()).unwrap();
+            assert!(
+                Route::parse(&method, &sample).is_some(),
+                "{method} {sample}"
+            );
+            total += 1;
+        }
+        assert!(total > 60);
+        assert!(Route::parse(&Method::PATCH, "/api/v1/review/days/invalid").is_none());
+        assert!(Route::parse(&Method::PATCH, "/api/market/scanner/plans").is_none());
+    }
 
     #[tokio::test]
     async fn browser_and_scoped_routes_send_only_their_contract_headers() {
