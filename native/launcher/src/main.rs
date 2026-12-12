@@ -10,6 +10,7 @@ mod broker_command;
 mod broker_read;
 mod cache_status;
 mod chart_cache;
+mod chart_cache_opening;
 mod chart_command;
 mod chart_http;
 mod chart_indicators;

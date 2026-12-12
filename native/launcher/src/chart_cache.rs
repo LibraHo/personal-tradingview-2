@@ -25,6 +25,8 @@ pub struct Config {
     lookback: i64,
     series: HashMap<String, Spec>,
     #[serde(default)]
+    opening: HashMap<String, crate::chart_cache_opening::Spec>,
+    #[serde(default)]
     indicators: crate::chart_indicators::Settings,
 }
 
@@ -45,6 +47,9 @@ impl Config {
         args: &str,
         now: f64,
     ) -> Option<Response<Body>> {
+        if endpoint == "/api/opening-range" {
+            return crate::chart_cache_opening::read(&self.opening, self.lookback, path, args, now);
+        }
         let params: HashMap<_, _> = form_urlencoded::parse(args.as_bytes()).collect();
         let get = |name: &str| params.get(name).map(|s| s.as_ref());
         let recent = endpoint == "/api/bars";

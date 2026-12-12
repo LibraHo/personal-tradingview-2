@@ -1,6 +1,5 @@
 //! First completed regular-session five-minute bar for a chart day.
-use crate::{calendar::market_zone, plan_calendar::day};
-use chrono::{NaiveDate, TimeZone};
+use crate::plan_calendar::day;
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
@@ -9,21 +8,7 @@ use pyo3::{
 
 #[pyfunction]
 pub fn opening_times(us: bool, date: &str) -> Option<(i64, i64, i64, i64)> {
-    let date = day(date)?;
-    let timestamp = |d: NaiveDate, h, m| {
-        Some(
-            market_zone(us)
-                .from_local_datetime(&d.and_hms_opt(h, m, 0)?)
-                .earliest()?
-                .timestamp(),
-        )
-    };
-    Some((
-        timestamp(date, 9, 30)?,
-        timestamp(date, 9, 35)?,
-        timestamp(date, if us { 16 } else { 15 }, 0)?,
-        timestamp(date.succ_opt()?, 0, 0)? - 1,
-    ))
+    nas_market_storage::opening::times(us, day(date)?)
 }
 
 #[pyfunction]

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from granian.constants import HTTPModes, Interfaces, SSLProtocols
 from granian.server.embed import Server
+from nasmarket_scan_native import chart_cache_config, scanner_feed_identity, watchlist_sources
 
 
 def chart_proxy(app, trusted_hosts):
@@ -47,56 +48,6 @@ def socket_peer(app, header, secure=False):
                 scope['scheme'] = 'wss' if scope['type'] == 'websocket' else 'https'
         return await app(scope, receive, send)
     return restored
-
-
-BUILTIN_FEED_MODULES = {'app.opend_market', 'app.market_data', 'app.tencent_archive',
-                        'app.alpaca_data', 'app.market_analytics'}
-
-
-def scanner_feed_identity(routes):
-    if all(type(feed.provider).__module__ in BUILTIN_FEED_MODULES
-           for feeds in routes.routes.values() for feed in feeds.values()):
-        return routes.identity
-    return None
-
-
-def chart_cache_config(main):
-    """Snapshot built-in provider attributes once, without opening a data connection."""
-    import sys
-    from .advanced_indicators import DEFAULTS as advanced
-    from .extra_indicators import DEFAULTS as extra
-
-    series = {}
-    for market, symbol in (('US', 'US.AAPL'), ('CN', 'SH.600000')):
-        history = main.market_data.for_market(symbol)
-        if getattr(history.provider, 'history_status', None):
-            continue
-        for basis in dict.fromkeys((history.adjustment, 'none')):
-            if basis not in history.provider.adjustments:
-                continue
-            with history.using_adjustment(basis):
-                for period in main.PERIODS:
-                    series[f'{market}:{period}:{basis}'] = dict(
-                        default_days=main.default_history_days(period, symbol),
-                        retention_days=main.retention_days(period, symbol),
-                        label=history.time_label(symbol, period),
-                        metadata=main.market_data.metadata(symbol, period),
-                    )
-    return dict(series=series, refresh=main.REFRESH, lookback=main.HISTORY_LOOKBACK_DAYS,
-                indicators=dict(compensated=sys.version_info[:2] == (3, 12), advanced=advanced, extra=extra))
-
-
-def watchlist_sources(routes):
-    # These built-in adapters fix their source ID at construction. Extension
-    # providers can expose a runtime-dependent ID and resolve it per request.
-    result = {}
-    for market in ('CN', 'US'):
-        sources = []
-        for capability in ('catalog', 'names'):
-            provider = routes.for_market(market, capability).provider
-            sources.append(provider.source_id if type(provider).__module__ in BUILTIN_FEED_MODULES else None)
-        result[market] = sources
-    return result
 
 
 async def login_reset_socket(path, prepare, finish_logout):

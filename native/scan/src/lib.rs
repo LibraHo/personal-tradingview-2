@@ -65,6 +65,7 @@ mod market_breadth;
 mod market_data;
 mod market_feed;
 mod market_flow;
+mod market_manifest;
 mod market_routes;
 mod monitor_clock;
 mod monitor_create;
@@ -1411,6 +1412,18 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(broker_options::option_size, module)?)?;
     module.add_function(wrap_pyfunction!(
         market_routes::market_batch_quotes,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        market_manifest::scanner_feed_identity,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        market_manifest::chart_cache_config,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        market_manifest::watchlist_sources,
         module
     )?)?;
     module.add_class::<market_feed::MarketFeed>()?;

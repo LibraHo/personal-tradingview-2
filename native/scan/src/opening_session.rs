@@ -1,5 +1,6 @@
 //! Opening range request, source-specific cache and confirmation window for both equity markets.
 use crate::settings::http_error;
+use nas_market_storage::opening;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
 
 type Obj<'py> = Bound<'py, PyAny>;
@@ -93,24 +94,18 @@ impl OpeningSession {
     }
     fn forming<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
         let times = self.times.bind(py);
-        if !now(self.app.bind(py))?.lt(times.get_item("confirmed_at")?.add(2)?)? {
+        if !now(self.app.bind(py))?.lt(times
+            .get_item("confirmed_at")?
+            .add(opening::SETTLE_SECONDS)?)?
+        {
             return Ok(None);
         }
-        Ok(Some(self.status(
-            py,
-            "forming",
-            "等待常规开盘后5分钟收线",
-        )?))
+        Ok(Some(self.status(py, "forming", opening::FORMING)?))
     }
     fn lock<'py>(&mut self, py: Python<'py>) -> PyResult<Obj<'py>> {
         let app = self.app.bind(py);
         let scope = app.call_method1("scope_for", (&self.symbol,))?;
-        self.cache_key = format!(
-            "opening-range.{}.{}.{}",
-            scope.str()?,
-            self.symbol,
-            self.day
-        );
+        self.cache_key = opening::key(&scope.str()?.to_string(), &self.symbol, &self.day);
         let lock = app.getattr("asyncio")?.call_method0("Lock")?;
         app.getattr("fetch_locks")?.call_method1(
             "setdefault",
@@ -177,12 +172,10 @@ impl OpeningSession {
         if !record.is_truthy()? {
             return Ok(None);
         }
-        let ttl =
-            if record.call_method1("get", ("status",))?.eq("missing")? && self.today == self.day {
-                30
-            } else {
-                900
-            };
+        let ttl = opening::ttl(
+            self.today == self.day,
+            record.call_method1("get", ("status",))?.eq("missing")?,
+        );
         if record
             .call_method1("get", ("label",))?
             .eq(self.label.bind(py))?

@@ -8,6 +8,7 @@ pub mod directory;
 pub mod jobs;
 pub mod scan_checkpoint;
 pub mod monitor_clock;
+pub mod opening;
 pub mod monitor_notice;
 pub mod monitor_schedule;
 pub mod scan_submit;
