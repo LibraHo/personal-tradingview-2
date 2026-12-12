@@ -32,7 +32,7 @@ import{createPortal}from'react-dom';
 import{trendExtension,drawingTimeCoordinate}from'./TrendExtensions';
 import{drawingTimeAtX,moveTrendEndpoint,hitTestTrendEndpoint,type TimeSample}from'./trendGeometry';
 import type{PointerEvent as ReactPointerEvent}from'react';
-import {createChartFeed,mergeBars,sessionBars} from './chartFeed';
+import {createChartFeed,mergeBars,sessionBars,chartPlan,openingUpdate,formulaRequests,alignFormula} from './chartFeed';
 import{backfillHistory,marketDateWindow}from'./historyTools';
 import{type SeriesMarker,CrosshairMode,TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
 import './analysis-tool.css';
@@ -258,8 +258,9 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const [capitalHosts,setCapitalHosts]=useState<CapitalPaneHost[]>([]);
  const capitalControllers=useRef(new Map<string,CapitalPaneController>());
  const latestCapitalResults=useRef(capitalResults);latestCapitalResults.current=capitalResults;
- const isUS=tile.symbol.startsWith('US.');
- const openingEnabled=!fillHistory?.contract&&activeIndicators.some(ind=>ind.name==='ORB5')&&!isLongPeriod(tile.period)&&(isUS||tile.period!=='240m');
+ const plan=useMemo(()=>chartPlan(tile.symbol,tile.period,mode,raw,fillHistory?.contract),[tile.symbol,tile.period,mode,raw,fillHistory?.contract]);
+ const {isUS,step:drawingStep}=plan;
+ const openingEnabled=plan.opening&&activeIndicators.some(ind=>ind.name==='ORB5');
  const [openingStyleError,setOpeningStyleError]=useState('');
  const [opening,setOpening]=useState<{key:string;data:OpeningRangeData|null;error:string}>({key:'',data:null,error:''});
  useEffect(()=>{
@@ -267,8 +268,8 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   let stopped=false,busy=false,timer:number|undefined;const controller=new AbortController();
   const load=async()=>{if(busy)return;if(document.visibilityState==='hidden'){timer=window.setTimeout(()=>void load(),30000);return}busy=true;let delay=30000;try{
    const response=await fetch('/api/opening-range?symbol='+encodeURIComponent(tile.symbol),{signal:controller.signal});const data=await response.json();if(!response.ok)throw Error(data.detail||'开盘高低线读取失败');
-   if(data.status==='forming')delay=Math.min(30000,Math.max(1000,data.confirmed_at*1000+2200-Date.now()));
-   if(!stopped)setOpening({key,data,error:data.stale?('开盘高低线使用缓存：'+(data.error||'')):''});
+   const update=openingUpdate(data);delay=update.delay;
+   if(!stopped)setOpening({key,data,error:update.issue});
   }catch(e){if(!stopped)setOpening(old=>({key,data:old.key===key?old.data:null,error:String(e)}))}finally{busy=false;if(!stopped)timer=window.setTimeout(()=>void load(),delay)}};
   void load();
   return()=>{stopped=true;controller.abort();clearTimeout(timer)};
@@ -289,7 +290,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(fillHistory){
    setHasMore(false);setBars([]);setStale(false);setError('');
    setFeed({description:'成交日历史行情',basis:'不复权',notice:fillHistory.day+' · 历史行情'});
-   readFillDay(tile.symbol,fillHistory.day,tile.period,isLongPeriod(tile.period)?'regular':mode,controller.signal)
+   readFillDay(tile.symbol,fillHistory.day,tile.period,plan.mode,controller.signal)
     .then(rows=>{if(!controller.signal.aborted){setBars(rows);setLoadedKey(key);if(!rows.length)setError('该交易日没有可用 K 线')}})
     .catch(error=>{if(!controller.signal.aborted){setError(String(error));setLoadedKey(key)}});
    return ()=>{controller.abort();historyGeneration.current++};
@@ -297,7 +298,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   let pushedDuringLoad:Map<number,Bar>|null=null;
   const stopped=()=>stop||currentKey.current!==key;
   const load=async(force=false,preferCache=false)=>{
-   const request=feedModel.begin(force);
+   const request=feedModel.begin(force);let failure:string|undefined;
    const pushes=new Map<number,Bar>();
    pushedDuringLoad=pushes;
    const read=async(cache:boolean)=>{
@@ -325,10 +326,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     const revalidate=await read(preferCache);
     if(preferCache&&!stopped()&&!ws)open();
     if(revalidate&&!stopped()&&pushedDuringLoad===pushes)await read(false);
-   }catch(e){
-    if(!stopped()&&pushedDuringLoad===pushes&&feedModel.finish(request.id))setError(String(e));
-   }finally{
-    if(pushedDuringLoad===pushes){pushedDuringLoad=null;if(!stopped())feedModel.finish(request.id)}
+   }catch(e){failure=String(e)}
+   finally{
+    if(pushedDuringLoad===pushes){
+     pushedDuringLoad=null;
+     if(!stopped()&&feedModel.finish(request.id)&&failure)setError(failure);
+    }
    }
   };
   const open=()=>{
@@ -412,16 +415,15 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const resonanceBar=filtered[resonanceIndex];
  const resonanceUnavailable=indicators.some(ind=>isChiefResonance(ind.name)&&appliesTo(ind,index,tile.period)&&!tdxAvailable(ind.name,tile.symbol));
  updateViewport.current=()=>{};
- useEffect(()=>{const candle=candleRef.current;if(!candle||!isUS||isLongPeriod(tile.period)||mode==='regular')return;const primitive=sessionBackground(filtered);candle.attachPrimitive(primitive);return()=>{if(candleRef.current===candle)candle.detachPrimitive(primitive)}},[filtered,key,isUS,mode,tile.period,sessionBackground]);
+ useEffect(()=>{const candle=candleRef.current;if(!candle||!plan.sessions)return;const primitive=sessionBackground(filtered);candle.attachPrimitive(primitive);return()=>{if(candleRef.current===candle)candle.detachPrimitive(primitive)}},[filtered,key,isUS,mode,tile.period,sessionBackground]);
  useEffect(()=>{const candle=candleRef.current;if(!candle||!showExtremes)return;const primitive=visibleExtremeLabels(filtered,geometry);candle.attachPrimitive(primitive);return()=>{if(candleRef.current===candle)candle.detachPrimitive(primitive)}},[showExtremes,filtered,key,geometry]);
  const barTimes=useMemo(()=>filtered.map(b=>b.time),[filtered]);
- const forecast=useChartTimeGrid(tile.symbol,tile.period,mode,loadedKey===key&&!fillHistory?filtered.at(-1):undefined,version);
+ const forecast=useChartTimeGrid(tile.symbol,tile.period,plan.mode,loadedKey===key&&!fillHistory?filtered.at(-1):undefined,version);
  const gridTimes=useMemo(()=>[...barTimes,...forecast.times],[barTimes,forecast.times]);
  const formatGridTime=(time:number)=>{
   const text=displayTime.full.format(time*1000);
-  return isLongPeriod(tile.period)||(!isUS&&tile.period==='240m')?text.slice(0,10):text;
+  return plan.daily?text.slice(0,10):text;
  };
- const drawingStep=tile.symbol.startsWith('US.')||tile.period!=='240m'?({'1m':60,'5m':300,'15m':900,'30m':1800,'60m':3600,'120m':7200,'240m':14400,'1d':86400,'1w':604800,'1mo':2592000} as Record<Period,number>)[tile.period]:86400;
  const timeToDrawingX=(time:number)=>chartRef.current?drawingTimeCoordinate(geometry,chartRef.current,time,gridTimes,drawingStep):null;
  const pythonIndicators=useMemo(()=>activeIndicators.filter(ind=>ind.name==='PYTHON'),[activeIndicators]);
  const latestPythonBar=filtered.at(-1);
@@ -432,13 +434,13 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(lastPythonRun.current.key!==runKey)lastPythonRun.current={key:runKey,time:0};
   if(!pythonIndicators.length||!filtered.length||loadedKey!==key){setPythonResults({});setPythonError('');return}
   let stopped=false;const controller=new AbortController();
-  const delay=Math.max(350,10000-(Date.now()-lastPythonRun.current.time));
+  const {delay,jobs}=formulaRequests(plan.indicator,pythonIndicators,lastPythonRun.current.time);
   const timer=window.setTimeout(async()=>{
    lastPythonRun.current.time=Date.now();
-   const results=await Promise.all(pythonIndicators.map(async ind=>{
+   const results=await Promise.all(jobs.map(async ind=>{
+    if('error' in ind)return ind;
     try{
-     const settings=JSON.parse(ind.params),code=String(settings.code||''),inputs=settings.inputs||{};
-     const response=await fetch('/api/python-indicator',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol:tile.symbol,period:tile.period,mode:isLongPeriod(tile.period)?'regular':mode,adjustment:raw?'none':undefined,code,inputs}),signal:controller.signal});
+     const response=await fetch('/api/python-indicator',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(ind.body),signal:controller.signal});
      const data=await response.json();if(!response.ok)throw Error(data.detail||'Python 指标计算失败');
      return {id:ind.id,data};
     }catch(e){return {id:ind.id,error:String(e)}}
@@ -492,7 +494,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   });
  },[theme,index,snapCrosshairTime]);
  useEffect(()=>{
-  const detailed=!isUS&&tile.period.endsWith('m')&&tile.period!=='240m';
+  const {detailed}=plan;
   chartRef.current?.applyOptions({timeScale:{tickMarkMaxCharacterLength:detailed?11:8,
    tickMarkFormatter:(time:Time,kind:TickMarkType)=>{
     if(typeof time!=='number')return null;
@@ -537,8 +539,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    if(issue)throw Error(issue);
    if(ind.name==='PYTHON'){
     const result=pythonResults[ind.id];if(!result)continue;
-    const times=new Map(result.time.map((time,i)=>[time,i]));
-    values=Object.fromEntries(Object.entries(result.values).map(([name,row])=>[name,filtered.map(bar=>{const i=times.get(bar.time);return i===undefined?null:row[i]??null})]));
+    values=alignFormula(filtered,result);
    }else values=ind.name===resonanceName&&resonanceValues?resonanceValues:compute(filtered,ind.name==='KDJ_CANDLE'?'KDJ':ind.name,ind.params);
   }catch(e){indicatorIssue+=[indicatorIssue?'；':'',ind.title||ind.name,'：',e instanceof Error?e.message:String(e)].join('');continue}const overlay=indicatorPane(ind)==='main';const target=overlay?0:pane++;
    const plotted=ind.name==='MACD'?{...values,hist:values.hist.map(v=>v===null?null:v*2)}:values;
@@ -598,7 +599,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
      ...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),
     },target);
     if(plot.volume)volumeSeries.current.push({series:s,colors:ind.colors});
-    if(target>0&&idx===0&&isUS&&mode!=='regular'&&!isLongPeriod(tile.period)){
+    if(target>0&&idx===0&&plan.sessions){
      const primitive=sessionBackground(filtered);
      s.attachPrimitive(primitive);
      sessionPrimitives.push({series:s,primitive});

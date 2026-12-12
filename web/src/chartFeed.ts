@@ -9,6 +9,7 @@ type Engine = {
   chart_feed_numbers(size:number):number;
   chart_feed_select(mode:number):number;
   chart_feed_indices():number;
+  chart_feed_align(source:number):number;
   chart_feed_page(cursor:number,next:number,more:number,target:number):number;
 };
 type Snapshot = {error:string} | {
@@ -19,15 +20,16 @@ type StreamAction = {append?:boolean; reload?:boolean; live?:boolean; error?:str
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 const engine = () => browserInstance() as unknown as Engine;
 
-export function createChartFeed(){
-  const wasm=engine();
-  function event<T>(action:string, fields?:object):T {
+function dispatch<T>(wasm:Engine,action:string,fields?:object):T {
     const bytes=encoder.encode(JSON.stringify({action,...fields}));
     const ptr=wasm.chart_feed_input(bytes.length);
     new Uint8Array(wasm.memory.buffer,ptr,bytes.length).set(bytes);
     const size=wasm.chart_feed_event();
     return JSON.parse(decoder.decode(new Uint8Array(wasm.memory.buffer,wasm.chart_feed_output(),size)));
-  }
+}
+export function createChartFeed(){
+  const wasm=engine();
+  const event=<T>(action:string,fields?:object)=>dispatch<T>(wasm,action,fields);
   return {
     reset:(symbol:string,period:string,mode:string,raw:boolean,secure:boolean)=>
       event<void>('reset',{symbol:encodeURIComponent(symbol),period:encodeURIComponent(period),mode:encodeURIComponent(mode),raw,secure}),
@@ -64,4 +66,42 @@ export const sessionBars=(rows:Bar[],mode:string)=>mode==='all'?rows:selectBars(
 export function pageProgress(cursor:number,next:number,more:boolean,target?:number){
   scratch??=engine();
   return scratch.chart_feed_page(cursor,next,Number(more),target??NaN);
+}
+
+type ChartPlan={
+  mode:string;isUS:boolean;daily:boolean;long:boolean;step:number;
+  detailed:boolean;sessions:boolean;opening:boolean;indicator:object;
+};
+export function chartPlan(symbol:string,period:string,mode:string,raw:boolean,contract?:boolean){
+  return dispatch<ChartPlan>(scratch??=engine(),'plan',{symbol,period,mode,raw,contract});
+}
+export function openingUpdate(data:{status:string;confirmed_at:number;stale:boolean;error:string}){
+  return dispatch<{delay:number;issue:string}>(scratch??=engine(),'opening',{
+    status:data.status,confirmed:data.confirmed_at,stale:data.stale,error:data.error,now:Date.now()
+  });
+}
+export function gridAfter(times:unknown,last:number){
+  return dispatch<number[]|null>(scratch??=engine(),'grid',{times,last});
+}
+export function fillWindow(symbol:string,period:string,mode:string,range:{from:number;to:number}){
+  return dispatch<string>(scratch??=engine(),'fill',{
+    symbol:encodeURIComponent(symbol),period:encodeURIComponent(period),mode:encodeURIComponent(mode),
+    ...range,now:Math.floor(Date.now()/1000)
+  });
+}
+type FormulaJob={id:string;body:object}|{id:string;error:string};
+export function formulaRequests(base:object,indicators:object[],previous:number){
+  return dispatch<{delay:number;jobs:FormulaJob[]}>(scratch??=engine(),'formulas',{base,indicators,previous,now:Date.now()});
+}
+type Lines=Record<string,(number|null)[]>;
+export function alignFormula(bars:Bar[],result:{time:number[];values:Lines}):Lines{
+  scratch??=engine();
+  const count=result.time.length+bars.length;
+  const input=scratch.chart_feed_numbers(count);
+  const times=new Float64Array(scratch.memory.buffer,input,count);
+  times.set(result.time);
+  for(let i=0;i<bars.length;i++)times[result.time.length+i]=bars[i].time;
+  const output=scratch.chart_feed_align(result.time.length);
+  const indices=new Uint32Array(scratch.memory.buffer,output,bars.length);
+  return Object.fromEntries(Object.entries(result.values).map(([key,row])=>[key,Array.from(indices,i=>row[i]??null)]));
 }

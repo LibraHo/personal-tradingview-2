@@ -27,11 +27,67 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
+fn long_period(period: &str) -> bool {
+    matches!(period, "1d" | "1w" | "1mo")
+}
+
+fn plan(e: &Value) -> Value {
+    let symbol = text(&e["symbol"]);
+    let us = symbol.starts_with("US.");
+    let period = text(&e["period"]);
+    let long = long_period(period);
+    let mode = if long { "regular" } else { text(&e["mode"]) };
+    let daily = long || (!us && period == "240m");
+    let step = match period {
+        "1mo" => 30 * 86400,
+        "1w" => 7 * 86400,
+        _ if daily => 86400,
+        _ => period
+            .strip_suffix('m')
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(1)
+            .saturating_mul(60),
+    };
+    let mut body = json!({"symbol":symbol,"period":period,"mode":mode});
+    if e["raw"] == true {
+        body["adjustment"] = json!("none");
+    }
+    json!({"mode":mode,"isUS":us,"daily":daily,"long":long,"step":step,
+        "detailed":!us&&!daily,"sessions":us&&!long&&mode!="regular",
+        "opening":!daily&&e["contract"]!=true,"indicator":body})
+}
+
+fn formula_requests(e: &Value) -> Value {
+    let now = e["now"].as_i64().unwrap_or_default();
+    let previous = e["previous"].as_i64().unwrap_or_default();
+    let delay = (10_000 - (now - previous)).max(350);
+    let mut jobs = Vec::new();
+    for row in e["indicators"].as_array().into_iter().flatten() {
+        if row["name"] != "PYTHON" {
+            continue;
+        }
+        let id = &row["id"];
+        let Ok(params) = serde_json::from_str::<Value>(text(&row["params"])) else {
+            jobs.push(json!({"id":id,"error":"Python 指标参数 JSON 无效"}));
+            continue;
+        };
+        let mut body = e["base"].clone();
+        body["code"] = json!(text(&params["code"]));
+        body["inputs"] = if params["inputs"].is_null() {
+            json!({})
+        } else {
+            params["inputs"].clone()
+        };
+        jobs.push(json!({"id":id,"body":body}));
+    }
+    json!({"delay":delay,"jobs":jobs})
+}
+
 impl Feed {
     fn reset(&mut self, config: &Value) {
         let symbol = text(&config["symbol"]);
         let period = text(&config["period"]);
-        let long = matches!(period, "1d" | "1w" | "1mo");
+        let long = long_period(period);
         let mode = if long {
             "regular"
         } else {
@@ -134,6 +190,50 @@ impl Feed {
         let q = &self.query;
         let basis = if self.raw { "&adjustment=none" } else { "" };
         match text(&e["action"]) {
+            "plan" => plan(e),
+            "formulas" => formula_requests(e),
+            "opening" => {
+                let mut delay = 30_000;
+                if e["status"] == "forming" {
+                    if let (Some(at), Some(now)) = (e["confirmed"].as_f64(), e["now"].as_f64()) {
+                        delay = (at * 1000. + 2200. - now).clamp(1000., 30_000.) as i64;
+                    }
+                }
+                let issue = if e["stale"] == true {
+                    format!("开盘高低线使用缓存：{}", text(&e["error"]))
+                } else {
+                    String::new()
+                };
+                json!({"delay":delay,"issue":issue})
+            }
+            "grid" => {
+                let mut times = Vec::new();
+                let Some(input) = e["times"].as_array() else {
+                    return Value::Null;
+                };
+                for time in input {
+                    let Some(t) = time.as_f64() else {
+                        return Value::Null;
+                    };
+                    if t.fract() != 0.
+                        || t > 9007199254740991.
+                        || t <= times.last().copied().unwrap_or(0.)
+                    {
+                        return Value::Null;
+                    }
+                    times.push(t);
+                }
+                let last = e["last"].as_f64().unwrap_or_default();
+                json!(&times[times.partition_point(|&t| t <= last)..])
+            }
+            "fill" => {
+                let end = e["to"]
+                    .as_i64()
+                    .unwrap_or_default()
+                    .min(e["now"].as_i64().unwrap_or_default());
+                json!(format!("/api/bars/window?symbol={}&period={}&mode={}&adjustment=none&start={}&end={end}",
+                    text(&e["symbol"]),text(&e["period"]),text(&e["mode"]),e["from"]))
+            }
             "reset" => {
                 self.reset(e);
                 Value::Null
@@ -282,4 +382,26 @@ pub extern "C" fn chart_feed_page(cursor: f64, next: f64, more: bool, target: f6
     } else {
         2
     }
+}
+
+// Formula results can use a different time axis (e.g. more history or extended
+// hours). An absent sample remains a gap and later corrections take precedence.
+#[no_mangle]
+pub extern "C" fn chart_feed_align(source: usize) -> *const u32 {
+    NUMBERS.with_borrow(|times| {
+        ORDER.with_borrow_mut(|out| {
+            let (samples, bars) = times.split_at(source.min(times.len()));
+            let lookup: std::collections::BTreeMap<_, _> = samples
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (t.to_bits(), i as u32))
+                .collect();
+            out.clear();
+            out.extend(
+                bars.iter()
+                    .map(|t| lookup.get(&t.to_bits()).copied().unwrap_or(u32::MAX)),
+            );
+            out.as_ptr()
+        })
+    })
 }

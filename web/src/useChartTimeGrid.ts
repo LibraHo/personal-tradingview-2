@@ -1,3 +1,4 @@
+import {gridAfter} from './chartFeed';
 import {useEffect,useMemo,useState} from 'react';
 import type {Bar} from './indicators';
 
@@ -13,8 +14,8 @@ export function useChartTimeGrid(symbol:string,period:string,mode:string,last:Ba
    try{
     const response=await fetch('/api/chart/time-grid?'+query,{signal:controller.signal});
     if(!response.ok)throw new Error('交易日历暂不可用');
-    const {times}=await response.json();
-    if(!Array.isArray(times)||!times.every((t,i)=>Number.isSafeInteger(t)&&t>0&&(!i||times[i-1]<t)))throw new Error('交易日历时间无效');
+    const times=gridAfter((await response.json()).times,0);
+    if(!times)throw new Error('交易日历时间无效');
     if(!controller.signal.aborted)setGrid({query,times,issue:''});
    }catch(error){
     if(!controller.signal.aborted)setGrid({query,times:empty,issue:error instanceof Error?error.message:'交易日历暂不可用'});
@@ -23,7 +24,7 @@ export function useChartTimeGrid(symbol:string,period:string,mode:string,last:Ba
   void load();
   return ()=>controller.abort();
  },[query,refresh]);
- const times=useMemo(()=>grid?.query===query&&last?grid.times.filter(t=>t>last.time):empty,[grid,query,last?.time]);
+ const times=useMemo(()=>grid?.query===query&&last?gridAfter(grid.times,last.time)??empty:empty,[grid,query,last?.time]);
  const issue=grid?.query===query?grid.issue||'超出当前交易日历范围':'交易日历加载中';
  return {times,issue};
 }
