@@ -1,3 +1,4 @@
+import {planAnchors,planDraftModel} from './planDraftModel';
 import { compute, type Bar, type Indicator } from './indicators';
 import { indicatorEngine } from './indicatorMath';
 import { advancedParams } from './advancedCatalog';
@@ -20,10 +21,7 @@ export const planSources = {
 export type PlanSource = keyof typeof planSources;
 type TrendAnchors = {time1:number; price1:number; time2:number; price2:number};
 export function validTrendAnchors(p: Record<string, unknown>): p is TrendAnchors {
-  return Object.keys(p).length === 4 && ['time1','time2','price1','price2'].every(k =>
-    typeof p[k] === 'number' && Number.isFinite(p[k]) && Number(p[k]) > 0) &&
-    Number.isSafeInteger(p.time1) && Number.isSafeInteger(p.time2) &&
-    Number(p.time1) < Number(p.time2) && Number(p.time2) <= 8640000000000;
+  return planAnchors(p);
 }
 export type PlanCondition = {
   id: string;
@@ -97,47 +95,16 @@ export function newPlanCondition(
   }
   if (!original || typeof original !== 'object' || Array.isArray(original)) original = {};
   const params: Record<string, unknown> = {};
-  if (source === 'SIXPULSE') {
-    try {
-      Object.assign(params, advancedParams('SIXPULSE', original));
-    } catch {
-      Object.assign(params, advancedParams('SIXPULSE', {}));
-    }
+  const defaults=planDraftModel<{six:boolean;average:boolean;signal:PlanCondition['signal'];threshold:number;
+    line:PlanCondition['line'];fields:[string,unknown][]}>('defaults',{source,exit});
+  if(defaults.six){
+    try{Object.assign(params,advancedParams('SIXPULSE',original))}
+    catch{Object.assign(params,advancedParams('SIXPULSE',{}))}
   }
-  if (['SMA', 'EMA'].includes(source))
-    params.period = original.period ?? (original.periods?.includes(20) ? 20 : original.periods?.[0]) ?? 20;
-  if (source === 'BOLL')
-    Object.assign(params, { period: original.period ?? 20, stddev: original.stddev ?? 2 });
-  if (source === 'BBI') params.periods = original.periods ?? [3, 6, 12, 24];
-  if (source === 'VWAP') params.reset = original.reset ?? 'session';
-  if (source === 'RSI') params.period = original.period ?? 14;
-  if (source === 'MACD')
-    Object.assign(params, {
-      fast: original.fast ?? 12,
-      slow: original.slow ?? 26,
-      signal: original.signal ?? 9,
-    });
-  return {
-    id: requestId(),
-    source,
-    period,
-    signal:
-      source === 'SIXPULSE'
-        ? exit
-          ? 'greens'
-          : 'reds'
-        : source === 'MACD'
-          ? exit
-            ? 'bearish'
-            : 'bullish'
-          : exit
-            ? 'below'
-            : 'above',
-    threshold: source === 'SIXPULSE' ? (exit ? 3 : 6) : source === 'RSI' ? 50 : 0,
-    line: source === 'BOLL' ? 'mid' : 'main',
-    params,
-    confirmation: 'close',
-  };
+  for(const [key,fallback] of defaults.fields){
+    params[key]=original[key]??(defaults.average?(original.periods?.includes(20)?20:original.periods?.[0]):undefined)??fallback;
+  }
+  return {id:requestId(),source,period,signal:defaults.signal,threshold:defaults.threshold,line:defaults.line,params,confirmation:'close'};
 }
 
 export function newPlanDetails(
@@ -145,56 +112,23 @@ export function newPlanDetails(
   mode: PlanDetails['mode'] = 'regular',
   indicators: Indicator[] = [],
 ): PlanDetails {
-  return {
-    version: 1,
-    strategy: 'indicator',
-    structure_mode: 'auto',
-    title: '',
-    entry: { join: 'all', items: [newPlanCondition('SIXPULSE', period, false, indicators)] },
-    exit: { join: 'any', items: [newPlanCondition('SIXPULSE', period, true, indicators)] },
-    entry_note: '',
-    exit_note: '',
-    notes: '',
-    mode,
-    references: [],
-    levels: {...emptyPlanLevels},
-    author: 'manual',
-    risk: {
-      entry_price: null,
-      qty: null,
-      budget: null,
-      max_position_percent: null,
-      defense_source: '手动填写',
-      note: '',
-    },
-  };
+  const draft=planDraftModel<PlanDetails>('details');
+  draft.entry.items.push(newPlanCondition('SIXPULSE',period,false,indicators));
+  draft.exit.items.push(newPlanCondition('SIXPULSE',period,true,indicators));
+  draft.mode=mode;
+  draft.levels={...emptyPlanLevels};
+  return draft;
 }
 
 export function conditionLabel(condition: PlanCondition): string {
-  const prefix = periodNames[condition.period] + ' · ';
-  if (condition.source === 'TREND')
-    return prefix + (condition.signal === 'above' ? '突破趋势线' : '跌破趋势线') +
-      (validTrendAnchors(condition.params) ? `（${condition.params.price1} → ${condition.params.price2}）` : '');
-  if (condition.source === 'SIXPULSE')
-    return prefix + `六脉至少 ${condition.threshold} ${condition.signal === 'reds' ? '红' : '绿'}`;
-  if (condition.source === 'MACD')
-    return prefix + `MACD ${condition.signal === 'bullish' ? 'DIF ≥ DEA' : 'DIF ≤ DEA'}`;
-  if (condition.source === 'RSI')
-    return (
-      prefix +
-      `RSI${condition.params.period || 14} ${condition.signal === 'above' ? '≥' : '≤'} ${condition.threshold}`
-    );
-  if (condition.source === 'PRICE')
-    return prefix + `价格 ${condition.signal === 'above' ? '≥' : '≤'} ${condition.threshold}`;
-  const band =
-    condition.source === 'BOLL'
-      ? { upper: '上轨', mid: '中轨', lower: '下轨', main: '' }[condition.line]
-      : '';
-  const period = ['SMA', 'EMA'].includes(condition.source) ? String(condition.params.period || 20) : '';
-  return (
-    prefix +
-    `${condition.signal === 'above' ? '站上' : '跌破'} ${planSources[condition.source]}${period}${band}`
-  );
+  const {source,params,signal,line}=condition;
+  const anchors=source==='TREND'&&validTrendAnchors(params);
+  return planDraftModel<string>('label',{source,signal,line,period:String(periodNames[condition.period]),
+    label:String(planSources[source]),threshold:String(condition.threshold),anchors,
+    price1:anchors?String(params.price1):undefined,price2:anchors?String(params.price2):undefined,
+    rsi:source==='RSI'?String(params.period||14):undefined,
+    average:source==='SMA'||source==='EMA'?String(params.period||20):undefined});
+
 }
 
 function latestValue(values: Record<string, (number | null)[]>, line: string): number | null {

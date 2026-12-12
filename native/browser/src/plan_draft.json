@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "strategy": "indicator",
+  "structure_mode": "auto",
+  "title": "",
+  "entry": {"join":"all","items":[]},
+  "exit": {"join":"any","items":[]},
+  "entry_note": "",
+  "exit_note": "",
+  "notes": "",
+  "mode": "regular",
+  "references": [],
+  "levels": {},
+  "author": "manual",
+  "risk": {"entry_price":null,"qty":null,"budget":null,"max_position_percent":null,"defense_source":"手动填写","note":""}
+}

@@ -145,6 +145,7 @@ mod guide_text;
 mod js_text;
 mod monitor_status;
 mod monitor_timing;
+mod plan_draft;
 mod operator_login;
 mod scan_history;
 mod security_search;

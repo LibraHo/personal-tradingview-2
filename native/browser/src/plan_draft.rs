@@ -1,0 +1,79 @@
+//! Defaults for an indicator-based trading plan and labels shared by its condition editors.
+use serde_json::{json,Value};
+use std::cell::RefCell;
+
+fn defaults(source:&str,exit:bool)->Value {
+    let (signal,threshold)=match source{
+        "SIXPULSE"=>if exit {("greens",3)} else {("reds",6)},
+        "MACD"=>if exit {("bearish",0)}else{("bullish",0)},
+        "RSI"=>(if exit{"below"}else{"above"},50),
+        _=>(if exit{"below"}else{"above"},0),
+    };
+    // Keep the V1 field order for serialized drafts and externally supplied numeric values.
+    let params=match source {
+        "SMA"|"EMA"=>json!([["period",20]]),
+        "BOLL"=>json!([["period",20],["stddev",2]]),
+        "BBI"=>json!([["periods",[3,6,12,24]]]),
+        "VWAP"=>json!([["reset","session"]]),
+        "RSI"=>json!([["period",14]]),
+        "MACD"=>json!([["fast",12],["slow",26],["signal",9]]),
+        _=>json!([]),
+    };
+    json!({"signal":signal,"threshold":threshold,"line":if source=="BOLL"{"mid"}else{"main"},
+           "fields":params,"six":source=="SIXPULSE","average":matches!(source,"SMA"|"EMA")})
+}
+
+fn label(args:&Value)->String{
+    let s=|key:&str| args[key].as_str().unwrap_or("undefined");
+    let above=s("signal")=="above";
+    let direction=if above{"≥"}else{"≤"};
+    let name=s("source");
+    let text=match name{
+        "TREND"=>{
+            let mut t=if above{"突破趋势线"}else{"跌破趋势线"}.to_owned();
+            if args["anchors"]==true{t.push_str(&format!("（{} → {}）",s("price1"),s("price2")));}
+            t
+        }
+        "SIXPULSE"=>format!("六脉至少 {} {}",s("threshold"),if s("signal")=="reds"{"红"}else{"绿"}),
+        "MACD"=>format!("MACD {}",if s("signal")=="bullish"{"DIF ≥ DEA"}else{"DIF ≤ DEA"}),
+        "RSI"=>format!("RSI{} {direction} {}",s("rsi"),s("threshold")),
+        "PRICE"=>format!("价格 {direction} {}",s("threshold")),
+        _=>{
+            let band=if name=="BOLL"{match s("line"){"upper"=>"上轨","mid"=>"中轨","lower"=>"下轨","main"=>"",_=>"undefined"}}else{""};
+            let average=if matches!(name,"SMA"|"EMA"){s("average")}else{""};
+            format!("{} {}{average}{band}",if above{"站上"}else{"跌破"},s("label"))
+        }
+    };
+    format!("{} · {text}",s("period"))
+}
+
+#[no_mangle]
+pub extern "C" fn plan_anchors(size:usize,t1:f64,p1:f64,t2:f64,p2:f64)->bool{
+    size==4 && [t1,p1,t2,p2].into_iter().all(|v|v.is_finite()&&v>0.0)
+       && t1.fract()==0.0 && t2.fract()==0.0 && t1<t2 && t2<=8_640_000_000_000.0
+}
+
+thread_local!{static BUFFER:RefCell<(Vec<u8>,Vec<u8>)>=RefCell::default();}
+#[no_mangle]
+pub extern "C" fn plan_draft_input(len:usize)->*mut u8{
+    BUFFER.with_borrow_mut(|(input,_)|{input.resize(len,0);input.as_mut_ptr()})
+}
+#[no_mangle]
+pub extern "C" fn plan_draft_output()->*const u8{
+    BUFFER.with_borrow_mut(|(input,output)|{
+        let data:Value=serde_json::from_slice(input).unwrap_or_default();
+        if data[0]=="details" {
+            output.clear();
+            output.extend_from_slice(include_str!("plan_draft.json").trim().as_bytes());
+            return output.as_ptr();
+        }
+        let value=match data[0].as_str(){
+            Some("defaults")=>defaults(data[1]["source"].as_str().unwrap_or(""),data[1]["exit"]==true),
+            Some("label")=>Value::String(label(&data[1])),
+            _=>Value::Null,
+        };
+        *output=serde_json::to_vec(&value).unwrap_or_default();output.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn plan_draft_len()->usize{BUFFER.with_borrow(|(_,out)|out.len())}
