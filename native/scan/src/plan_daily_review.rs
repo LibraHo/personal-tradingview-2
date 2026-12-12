@@ -25,7 +25,6 @@ impl DailyReview {
         market: &str,
         days: &Bound<'py, PyDict>,
         versions: &Bound<'py, PyList>,
-        stamps: Vec<f64>,
         complete: &Bound<'py, PySet>,
         earliest: &Bound<'py, PyAny>,
         today: &Bound<'py, PyAny>,
@@ -34,6 +33,7 @@ impl DailyReview {
         session: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
         let py = days.py();
+        let stamps = crate::plan_schedule::stamps(versions)?;
         let ordered = PyList::empty(py);
         for (day, kind) in days.iter() {
             if kind.eq("WHOLE")? || kind.eq("MORNING")? || kind.eq("AFTERNOON")? {

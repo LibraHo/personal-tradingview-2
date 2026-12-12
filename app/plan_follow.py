@@ -3,7 +3,7 @@ import math
 import sys
 from functools import lru_cache
 
-from nasmarket_scan_native import sixpulse_boundary
+from nasmarket_scan_native import plan_defense, sixpulse_boundary
 
 from .indicators import calculate
 from .sixpulse import DEFAULTS, smooth, calculate_sixpulse as compute_six
@@ -90,24 +90,4 @@ def six_boundary(bars, condition):
 
 
 def defense_value(plan, bars):
-    risk = (plan.get('details') or {}).get('risk') or {}
-    rule = risk.get('defense_reference')
-    if not rule:
-        return plan.get('stop')
-    if not bars:
-        return None
-    c = rule.get('condition')
-    if c and c['source'] == 'SIXPULSE':
-        value = six_boundary(bars,c)
-    elif c and c['source'] in ('SMA','EMA','BOLL','VWAP','BBI'):
-        values = calculate(bars,c['source'],c['params'],reset=c['params'].get('reset','session'))
-        value = values.get(c['line'],[None])[-1]
-    elif rule['label'] == '前 20 根低点' and len(bars)>=21:
-        value = min(b['low'] for b in bars[-21:-1])
-    elif rule['label'] == '入场参考 − 2×ATR14' and len(bars)>=14:
-        atr = calculate(bars,'ATR',{'period':14})['main'][-1]
-        value = (risk.get('entry_price') or bars[-1]['close'])-2*atr
-    else:
-        return None
-    return round(value,8) if value is not None and math.isfinite(value) and value>0 else None
-
+    return plan_defense(plan, bars, calculate, six_boundary)

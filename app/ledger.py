@@ -6,25 +6,24 @@ import sqlite3
 import sys
 import uuid
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException, Query
 from nasmarket_scan_native import (
+    ledger_resolve_fill as resolve_fill_id, ledger_reference_ids as reference_ids,
+    ledger_plan_record as plan_record, ledger_snapshot_plan as snapshot_plan,
+    ledger_fill_data as fill_data, ledger_write_fill, ledger_fill_view,
+    ledger_broker_source as broker_source, ledger_candidate_pair as candidate_pair,
     ledger_condition, ledger_condition_ids, ledger_levels, ledger_quantity,
     ledger_schema, ledger_validate_symbol as validate_symbol, ledger_check_instrument,
     ledger_manual_fields, ledger_trade_fields, ledger_plan_fields as plan_fields, ledger_snapshot_rows,
+    ledger_book as _native_book, ledger_detail as _native_detail,
+    ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan,
+    ledger_manual_fill as _native_manual_fill, ledger_link_fill as _native_link_fill,
+    ledger_group_review as _native_group_review, ledger_reconcile as _native_reconcile, ledger_archive as _native_archive,
 )
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
-
-
-try:
-    from nasmarket_scan_native import (ledger_book as _native_book, ledger_detail as _native_detail,
-        ledger_save_plan as _native_save_plan, ledger_delete_plan as _native_delete_plan,
-        ledger_manual_fill as _native_manual_fill, ledger_link_fill as _native_link_fill,
-        ledger_group_review as _native_group_review, ledger_reconcile as _native_reconcile, ledger_archive as _native_archive)
-except ImportError:
-    _native_book = _native_detail = _native_save_plan = _native_delete_plan = _native_manual_fill = _native_link_fill = _native_group_review = _native_reconcile = _native_archive = None
 
 
 def storage_path(db, path):
@@ -37,15 +36,13 @@ def storage_path(db, path):
 
 
 def native_book(path, market, **query):
-    if _native_book is None:
-        return None
     from .native_cache import database_error
     result = _native_book(path, market, database_error, **query)
     return json.loads(result) if result is not None else None
 
 
 def native_record(path, market, ident, kind, **query):
-    if path is not None and _native_detail is not None and query.get('before_bar', 0) <= 2**63-1:
+    if path is not None and query.get('before_bar', 0) <= 2**63-1:
         from .native_cache import database_error
         raw = _native_detail(path, market, ident, kind, database_error, **query)
         if raw is not None:
@@ -303,53 +300,8 @@ def transaction(connect_db, write=False):
         yield db
 
 
-def resolve_fill_id(db, market, ident):
-    row = db.execute('SELECT COALESCE(alias_of,id) FROM ledger_fills WHERE market=? AND id=?', (market, ident)).fetchone()
-    return row[0] if row else None
-
-
-def reference_ids(db, market, kind, ident):
-    if kind == 'plan':
-        found = db.execute('SELECT 1 FROM ledger_plans WHERE market=? AND id=? LIMIT 1', (market, ident)).fetchone()
-        return [ident] if found else []
-    if kind != 'fill':
-        return []
-    canonical = resolve_fill_id(db, market, ident)
-    if canonical is None:
-        return []
-    aliases = db.execute('SELECT id FROM ledger_fills WHERE market=? AND alias_of=? ORDER BY id', (market, canonical))
-    return [canonical, *(row[0] for row in aliases)]
-
-
 def reference_exists(db, market, kind, ident):
     return bool(reference_ids(db, market, kind, ident))
-
-
-def plan_record(db, market, ident):
-    rows = db.execute('SELECT value FROM ledger_plans WHERE market=? AND id=? ORDER BY revision', (market, ident))
-    versions = [json.loads(row[0]) for row in rows]
-    if not versions:
-        fail('计划不存在', 404)
-    return {**versions[-1], 'history': versions}
-
-
-def snapshot_plan(db, market, ident, symbol, at, side, *, review_link=False):
-    if not ident:
-        return None
-    plan = plan_record(db, market, ident)
-    if plan['symbol'] != symbol:
-        fail('计划与成交的标的不一致')
-    if plan['side'] != ('SELL' if side.startswith('SELL') else 'BUY'):
-        fail('计划与成交的方向不符')
-    eligible = [v for v in plan['history'] if v['updated_at'] <= at]
-    if review_link and (not eligible or eligible[-1]['status'] != 'active'):
-        return None
-    if not eligible:
-        fail('这笔成交发生时计划尚未建立，请按计划外交易复盘')
-    active = eligible[-1]
-    if active['status'] != 'active':
-        fail('成交时该计划未生效或方向不符')
-    return active
 
 
 def request_record(db, market, kind, key, value):
@@ -365,18 +317,8 @@ def remember(db, market, kind, key, value, ident):
     db.execute('INSERT INTO ledger_requests VALUES(?,?,?,?,?)', (market, kind, key, digest(value), ident))
 
 
-def fill_data(db, market, ident):
-    canonical = resolve_fill_id(db, market, ident)
-    if canonical is None:
-        fail('成交不存在', 404)
-    return json.loads(db.execute('SELECT value FROM ledger_fills WHERE id=?', (canonical,)).fetchone()[0])
-
-
 def write_fill(db, fill):
-    db.execute('''INSERT INTO ledger_fills(id,market,account,symbol,code,at,broker_id,value) VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET account=excluded.account,symbol=excluded.symbol,code=excluded.code,
-        at=excluded.at,broker_id=excluded.broker_id,value=excluded.value''',
-        (fill['id'], fill['market'], fill['account'], fill['symbol'], fill['code'], fill['at'], fill.get('broker_id'), dump(fill)))
+    ledger_write_fill(db, fill, dump)
 
 
 def trade_fields(raw):
@@ -416,34 +358,8 @@ def save_manual(db, market, body, prepared=None, allocate=None):
     return result
 
 
-def broker_source(source):
-    return source == 'opend' or source.startswith('broker:')
-
-
-def candidate_pair(manual, imported):
-    if broker_source(manual['source']) or not broker_source(imported['source']) or manual.get('broker_id') or imported['broker_status'] == 'CANCELLED':
-        return False
-    keys = ('market', 'account', 'code', 'symbol', 'side', 'qty', 'price', 'expiry', 'strike', 'right')
-    if any(manual[k] != imported[k] for k in keys):
-        return False
-    delta = datetime.fromisoformat(manual['at']) - datetime.fromisoformat(imported['at'])
-    return abs(delta.total_seconds()) < 60
-
-
 def fill_view(db, fill):
-    # The range is indexed and keeps densely traded accounts from scanning all prior deals.
-    at = datetime.fromisoformat(fill['at'])
-    hits = db.execute('''SELECT value FROM ledger_fills WHERE market=? AND account=? AND code=?
-        AND at BETWEEN ? AND ? AND id<>? AND alias_of IS NULL''', (fill['market'], fill['account'], fill['code'],
-        stamp(at-timedelta(minutes=1)), stamp(at+timedelta(minutes=1)), fill['id']))
-    candidates = []
-    if fill['market'] == 'US':
-        for row in hits:
-            item = json.loads(row[0])
-            if candidate_pair(fill, item) or candidate_pair(item, fill):
-                candidates.append(item['id'])
-    aliases = reference_ids(db, fill['market'], 'fill', fill['id'])[1:]
-    return {**fill, 'candidate_ids': candidates, 'aliases': aliases}
+    return ledger_fill_view(db, fill, stamp)
 
 
 def snapshot_rows(market, body, source):
@@ -523,7 +439,7 @@ def ingest_broker(connect_db, account, as_of, rows, fills, *, provider, database
         path = storage_path(db, database_path()) if database_path else None
         prepared = None
         allocate = uuid.uuid4
-        if path is not None and _native_archive is not None and type(fills) is list and account == snapshot.account:
+        if path is not None and type(fills) is list and account == snapshot.account:
             prepared = snapshot_rows('US', snapshot, source)
             identifiers = []
 
@@ -794,7 +710,7 @@ def install(app, agent, connect_db, read_path=None):
             path = read_path(db) if read_path else None
             fields = plan_fields(market, body) if body is not None else None
             revision = getattr(body, 'revision', 0)
-            if path is not None and _native_save_plan is not None and revision < 2**63-1:
+            if path is not None and revision < 2**63-1:
                 if body is None:
                     status, result = _native_delete_plan(path, market, ident, database_error)
                 else:
@@ -927,7 +843,7 @@ def install(app, agent, connect_db, read_path=None):
             schema(db)
             path = read_path(db) if read_path else None
             prepared = None
-            if path is not None and _native_archive is not None:
+            if path is not None:
                 prepared = snapshot_rows(market, body, body.source)
                 result = archive_snapshot(path, db, market, body, body.source, prepared, [], uuid.uuid4)
                 if result is not None:

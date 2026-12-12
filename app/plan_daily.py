@@ -1,12 +1,13 @@
 """Post-close observations for journal plans. Never places or modifies an order."""
 import asyncio
 import logging
-import json
+import sys
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from nasmarket_scan_native import (
-    DailyReview, plan_reference_sessions, plan_merge_daily,
+    DailyReview, plan_observe_day, plan_reference_sessions, plan_reference_request,
+    plan_complete_days, plan_prior_day, plan_store_day, plan_report,
     plan_session as _native_session, plan_slots as _native_slots,
     plan_reference as _native_reference, plan_series as _native_series,
     plan_outcome as _native_outcome, plan_summary as _native_summary,
@@ -65,60 +66,17 @@ def reference_slice(rows, period, market, days, day):
 
 
 def observation(plan, market, day, days, daily, refs, previous, prior_record=None):
-    opening,closing = session(market,day,days[day])
-    effective = datetime.fromisoformat(plan['updated_at']).timestamp()
-    details = plan.get('details') or {}
-    rule = (details.get('risk') or {}).get('defense_reference')
-    target = (details.get('levels') or {}).get('take_profit')
-    stop = close_stop = plan.get('stop')
-    if rule:
-        period = rule['period']
-        close_stop = defense_value(plan,reference_slice(refs,period,market,days,day))
-        if previous and effective <= session(market,previous,days[previous])[1]:
-            if prior_record and prior_record['revision']==plan['revision'] and prior_record['close_stop'] is not None:
-                stop = prior_record['close_stop']
-            else:
-                stop = defense_value(plan,reference_slice(refs,period,market,days,previous))
-    full_session = effective <= opening
-    if not full_session:
-        stop = None
-    outcome = (_native_outcome(daily,plan['side'],full_session,stop,close_stop,target,bool(rule),False)
-               if _native_outcome is not None and type(plan.get('side')) is str else None)
-    if outcome is None:
-        low,high = daily['low'],daily['high']
-        buy = plan['side']=='BUY'
-        stop_hit = (low<=stop if buy else high>=stop) if full_session and stop is not None else None
-        target_hit = (high>=target if buy else low<=target) if full_session and target is not None else None
-        close = daily['close']
-        change = round(close_stop-stop,8) if close_stop is not None and stop is not None else None
-    else:
-        (low,high,close),change,stop_hit,target_hit,_ = outcome
-    return dict(day=day,revision=plan['revision'],symbol=plan['symbol'],side=plan['side'],
-                session='regular',close_time=int(closing),open_stop=stop,close_stop=close_stop,
-                take_profit=target,low=low,high=high,close=close,stop_hit=stop_hit,
-                profit_hit=target_hit,full_session=full_session,dynamic=bool(rule),
-                change=change,
-                reference=rule,updated_at=ledger.now())
+    return plan_observe_day(plan, market, day, days, daily, refs, previous, prior_record, sys.modules[__name__])
 
 
 def store_day(connect,market,ident,record,expected_revision):
     with ledger.transaction(connect,True) as db:
-        if not db.execute('SELECT 1 FROM ledger_plans WHERE market=? AND id=? AND revision=?',
-                          (market,ident,expected_revision)).fetchone():
-            return
-        prior = db.execute('SELECT value FROM ledger_plan_daily WHERE market=? AND id=? AND day=?',
-                           (market,ident,record['day'])).fetchone()
-        if prior:
-            plan_merge_daily(record, json.loads(prior[0]))
-        db.execute('INSERT OR REPLACE INTO ledger_plan_daily VALUES(?,?,?,?)',
-                   (market,ident,record['day'],ledger.dump(record)))
+        plan_store_day(db, market, ident, record, expected_revision, ledger.dump)
 
 
 def report(connect,market,ident,expected,error):
     with ledger.transaction(connect,True) as db:
-        if db.execute('SELECT 1 FROM ledger_plans WHERE market=? AND id=?',(market,ident)).fetchone():
-            db.execute('INSERT OR REPLACE INTO ledger_plan_daily_status VALUES(?,?,?,?,?)',
-                       (market,ident,expected,ledger.now(),error))
+        plan_report(db, market, ident, expected, error, ledger.now)
 
 
 async def sweep(connect, calendar, load_bars, clock=None, *, long_only=False):
@@ -145,12 +103,9 @@ async def sweep(connect, calendar, load_bars, clock=None, *, long_only=False):
                 calendars[market] = await asyncio.to_thread(calendar.days,symbol)
             days = calendars[market]
             today = now.astimezone(ZONES[market]).date()
-            stamps = [datetime.fromisoformat(v['updated_at']).timestamp() for v in versions]
             with ledger.transaction(connect) as db:
-                complete = {r[0] for r in db.execute("""SELECT day FROM ledger_plan_daily WHERE market=? AND id=?
-                    AND (json_extract(value,'$.dynamic')=0 OR
-                    (json_extract(value,'$.close_stop') IS NOT NULL AND (json_extract(value,'$.open_stop') IS NOT NULL OR json_extract(value,'$.full_session')=0)))""",(market,ident))}
-            missing = review.schedule(market, days, versions, stamps, complete, today-timedelta(days=LOOKBACK),
+                complete = plan_complete_days(db, market, ident)
+            missing = review.schedule(market, days, versions, complete, today-timedelta(days=LOOKBACK),
                                       today, now.timestamp(), long_only, session)
             if not missing:
                 continue
@@ -160,24 +115,20 @@ async def sweep(connect, calendar, load_bars, clock=None, *, long_only=False):
                 if day not in daily:
                     issues.append(day+' 缺少日线')
                     continue
-                details = version.get('details') or {}
-                rule = (details.get('risk') or {}).get('defense_reference')
+                request = plan_reference_request(version, market, True)
                 refs = []
-                if rule:
-                    period = rule['period']
-                    mode = 'regular' if market=='CN' or period in ('1d','1w','1mo') else details.get('mode','regular')
+                if request:
+                    period, mode = request
                     try:
                         refs = await history(symbol,period,mode)
                     except Exception:
                         refs = []
                     refs = plan_reference_sessions(refs, mode)
                 with ledger.transaction(connect) as db:
-                    prior = db.execute('SELECT value FROM ledger_plan_daily WHERE market=? AND id=? AND day=?',
-                                       (market,ident,previous)).fetchone()
-                row = await asyncio.to_thread(observation,version,market,day,days,daily[day],refs,previous,
-                                              json.loads(prior[0]) if prior else None)
+                    prior = plan_prior_day(db, market, ident, previous)
+                row = await asyncio.to_thread(observation, version, market, day, days, daily[day], refs, previous, prior)
                 await asyncio.to_thread(store_day,connect,market,ident,row,plan['revision'])
-                if rule and (row['close_stop'] is None or (row['full_session'] and row['open_stop'] is None)):
+                if request and (row['close_stop'] is None or (row['full_session'] and row['open_stop'] is None)):
                     issues.append(day+' 跟随点位待确认')
             report(connect,market,ident,review.expected,'、'.join(issues) or None)
         except Exception as exc:

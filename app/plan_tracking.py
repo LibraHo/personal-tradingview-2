@@ -2,15 +2,17 @@
 import asyncio
 import json
 import logging
-import math
 from functools import partial
 from bisect import bisect_right
 from datetime import date, datetime, timedelta, timezone
 
-from nasmarket_scan_native import plan_retry, plan_schedule, plan_persist
+from nasmarket_scan_native import (
+    plan_enabled, plan_pending, plan_record_attempt, plan_reference_request,
+    plan_persist, plan_persist_db, plan_series_level, plan_observe_bar,
+)
 
 from . import ledger
-from .plan_daily import LOOKBACK, ZONES, session, _native_slots, _native_series, _native_outcome, _native_summary
+from .plan_daily import LOOKBACK, ZONES, session, report, _native_slots, _native_series, _native_outcome, _native_summary
 from .plan_follow import defense_value
 from .indicators import calculate
 
@@ -87,81 +89,15 @@ class Series:
             self.bars.append(r)
 
     def level(self, version, stamp):
-        count = bisect_right(self.ends,stamp)
-        expected = bisect_right(self.grid_ends,stamp)
-        if not count or not expected or self.grid_ends[expected-1] not in self.by_end:
-            return None
-        rule = version['details']['risk']['defense_reference']
-        c = rule.get('condition')
-        if c and c['source'] in ('SMA','EMA','BOLL','VWAP','BBI'):
-            key = (c['source'],ledger.dump(c['params']),c['line'])
-            if key not in self.indicators:
-                self.indicators[key] = calculate(self.bars,c['source'],c['params'],
-                                                 reset=c['params'].get('reset','session')).get(c['line'],[])
-            values = self.indicators[key]
-            value = values[count-1] if count<=len(values) else None
-            return round(value,8) if value is not None and value>0 and math.isfinite(value) else None
-        key = version['id'],version['revision'],count
-        if key not in self.cache:
-            self.cache[key] = defense_value(version,self.bars[:count])
-        return self.cache[key]
+        return plan_series_level(self, version, stamp, ledger.dump, calculate, defense_value)
 
 
 def observe(market, version, slot, period, series, reference, previous):
-    start,end,day = slot
-    details = version['details']
-    rule = (details.get('risk') or {}).get('defense_reference')
-    target = (details.get('levels') or {}).get('take_profit')
-    effective = datetime.fromisoformat(version['updated_at']).timestamp()
-    full = effective <= start
-    stop = version.get('stop') if full else None
-    final_stop = version.get('stop')
-    candle = series.by_end.get(end) if series else None
-    if rule:
-        final_stop = reference.level(version,end) if reference else None
-        if full and previous and previous>=effective:
-            stop = reference.level(version,start) if reference else None
-    outcome = (_native_outcome(candle,version['side'],full,stop,final_stop,target,bool(rule),True)
-               if _native_outcome is not None and type(version.get('side')) is str else None)
-    if outcome is None:
-        valid = candle and all(isinstance(candle.get(k),(int,float)) and math.isfinite(candle[k]) and candle[k]>0
-                               for k in ('high','low','close')) and candle['low']<=candle['close']<=candle['high']
-        high,low,close = (candle[k] for k in ('high','low','close')) if valid else (None,None,None)
-        buy = version['side']=='BUY'
-        error = None
-        if not valid:
-            error = '缺少已收盘的有效行情'
-        elif rule and (final_stop is None or (full and stop is None)):
-            error = '跟随点位数据不足'
-        change = round(final_stop-stop,8) if final_stop is not None and stop is not None else None
-        stop_hit = (low<=stop if buy else high>=stop) if valid and full and stop is not None else None
-        profit_hit = (high>=target if buy else low<=target) if valid and full and target is not None else None
-    else:
-        (low,high,close),change,stop_hit,profit_hit,error = outcome
-    return dict(day=day,period=period,revision=version['revision'],symbol=version['symbol'],side=version['side'],
-                open_time=start,close_time=end,session='regular',full_session=full,dynamic=bool(rule),reference=rule,
-                low=low,high=high,close=close,open_stop=stop,close_stop=final_stop,take_profit=target,
-                change=change,stop_hit=stop_hit,profit_hit=profit_hit,
-                error=error,updated_at=ledger.now())
+    return plan_observe_bar(version, slot, period, series, reference, previous, ledger.now)
 
 
 def summarize(rows):
-    if _native_summary is not None and type(rows) is list:
-        summary = _native_summary(rows)
-        if summary is not None:
-            return summary
-    rows.sort(key=lambda r:r['close_time'])
-    first,last = rows[0],rows[-1]
-    valid = [r for r in rows if r['close'] is not None]
-    def hits(field):
-        values = [r[field] for r in rows]
-        return True if True in values else None if None in values else False
-    start,finish = first['open_stop'],last['close_stop']
-    return {**last,'bar_count':len(rows),'incomplete_count':sum(bool(r['error']) for r in rows),
-            'full_session':all(r['full_session'] for r in rows),
-            'stop_hit':hits('stop_hit'),'profit_hit':hits('profit_hit'),
-            'open_stop':start,'change':round(finish-start,8) if start is not None and finish is not None else None,
-            'high':max((r['high'] for r in valid),default=None),'low':min((r['low'] for r in valid),default=None)}
+    return _native_summary(rows)
 
 
 def persist(connect, market, plan, rows, calendar, now, *, database_path=None):
@@ -176,30 +112,12 @@ def persist(connect, market, plan, rows, calendar, now, *, database_path=None):
             if plan_persist(path, market, ident, plan['revision'], rows, now, calendar, session,
                             ledger.dump, json.loads, summarize, database_error):
                 return
-        db.execute('BEGIN IMMEDIATE')
-        current = db.execute('SELECT max(revision) FROM ledger_plans WHERE market=? AND id=?',(market,ident)).fetchone()[0]
-        if current!=plan['revision']:
-            return
-        for row in rows:
-            db.execute('INSERT OR REPLACE INTO ledger_plan_bars VALUES(?,?,?,?,?,?)',
-                       (market,ident,row['close_time'],row['day'],row['next_retry'] or 0,ledger.dump(row)))
-        for day in sorted({r['day'] for r in rows}):
-            if now<session(market,day,calendar[day])[1]:
-                continue
-            history = [json.loads(r[0]) for r in db.execute('SELECT value FROM ledger_plan_bars WHERE market=? AND id=? AND day=?',
-                                                            (market,ident,day))]
-            if all(r['period'] in ('1w','1mo') for r in history):
-                continue
-            daily = summarize(history)
-            db.execute('INSERT OR REPLACE INTO ledger_plan_daily VALUES(?,?,?,?)',(market,ident,day,ledger.dump(daily)))
+        plan_persist_db(db, market, ident, plan['revision'], rows, now, calendar, session, ledger.dump)
 
 
 def enabled_plans(connect):
     with ledger.transaction(connect) as db:
-        rows = db.execute("""SELECT market,id FROM ledger_plans p WHERE
-            revision=(SELECT max(revision) FROM ledger_plans WHERE id=p.id AND market=p.market)
-            AND json_extract(value,'$.status')='active' AND json_extract(value,'$.details.tracking_period') IS NOT NULL""")
-        return [(m,ledger.plan_record(db,m,i)) for m,i in rows]
+        return plan_enabled(db, ledger.plan_record)
 
 
 class Tracker:
@@ -237,9 +155,7 @@ class Tracker:
                     self.calendar_retry[key] = now.timestamp()+1800
                     for m,p in plans:
                         if m==market:
-                            with ledger.transaction(self.connect,True) as db:
-                                db.execute('INSERT OR REPLACE INTO ledger_plan_daily_status VALUES(?,?,?,?,?)',
-                                           (m,p['id'],None,ledger.now(),'交易日历不可用，30 分钟后重试'))
+                            report(self.connect, m, p['id'], None, '交易日历不可用，30 分钟后重试')
                     continue
             days = self.calendars[key]
             def grid(period):
@@ -272,15 +188,8 @@ class Tracker:
                 LOG.exception('Failed to track plan %s',plan['id'])
 
     async def check(self,plan,market,today,now,days,grid,feed):
-        versions = plan['history']
-        stamps = [datetime.fromisoformat(v['updated_at']).timestamp() for v in versions]
-        periods = {(v.get('details') or {}).get('tracking_period') for v in versions if v['status']=='active'}-{None}
         cutoff = str(today-timedelta(days=LOOKBACK))
-        with ledger.transaction(self.connect) as db:
-            states = {r[0]:(r[1],r[2]) for r in db.execute("""SELECT end,retry_at,json_extract(value,'$.attempts')
-                FROM ledger_plan_bars WHERE market=? AND id=? AND day>=?""",(market,plan['id'],cutoff))}
-        grids = {period: grid(period) for period in periods}
-        pending, upcoming = plan_schedule(versions, stamps, grids, states, cutoff, now)
+        pending, upcoming = plan_pending(ledger.transaction(self.connect), plan, market, cutoff, now, grid)
         plan_key = plan['id'],plan['revision']
         if not pending:
             self.next_check[plan_key] = min(upcoming, default=now+86400)
@@ -288,25 +197,12 @@ class Tracker:
         rows = []
         for slot,period,version,previous,state in pending:
             series = await feed(period,'regular',retry=bool(state))
-            details = version['details']
-            rule = (details.get('risk') or {}).get('defense_reference')
-            ref = None
-            if rule:
-                ref_period = rule['period']
-                mode = 'regular' if market=='CN' or not ref_period.endswith('m') else details.get('mode','regular')
-                ref = await feed(ref_period,mode,retry=bool(state))
+            request = plan_reference_request(version, market, False)
+            ref = await feed(*request, retry=bool(state)) if request else None
             row = await asyncio.to_thread(observe,market,version,slot,period,series,ref,previous)
-            attempts = 1+(state[1] if state else 0)
-            row.update(attempts=attempts,next_retry=None)
-            if row['error']:
-                row['next_retry'] = plan_retry(market, period, str(today), now, attempts, days, session)
-                upcoming.append(row['next_retry'])
+            plan_record_attempt(row, state, upcoming, market, period, str(today), now, days, session)
             rows.append(row)
         writer = partial(persist, database_path=self.database_path) if self.database_path else persist
         await asyncio.to_thread(writer,self.connect,market,plan,rows,days,now)
         self.next_check[plan_key] = min(upcoming, default=now+86400)
-        with ledger.transaction(self.connect,True) as db:
-            if db.execute('SELECT 1 FROM ledger_plans WHERE market=? AND id=?',(market,plan['id'])).fetchone():
-                db.execute('INSERT OR REPLACE INTO ledger_plan_daily_status VALUES(?,?,?,?,?)',
-                           (market,plan['id'],max(r['day'] for r in rows),ledger.now(),None))
-
+        report(self.connect, market, plan['id'], max(r['day'] for r in rows), None)

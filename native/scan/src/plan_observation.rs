@@ -1,15 +1,10 @@
 //! Intraday and daily trading-plan observations. Quotes retain their original scalar
 //! types, including integer prices. No order placement or account access is involved.
+use crate::{order_preview::get, plan_defense::section};
 use pyo3::{
     prelude::*,
-    types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString},
+    types::{PyDict, PyFloat, PyInt, PyList},
 };
-
-fn number(v: &Bound<'_, PyAny>) -> bool {
-    v.is_exact_instance_of::<PyFloat>()
-        || v.is_exact_instance_of::<PyInt>()
-        || v.is_exact_instance_of::<PyBool>()
-}
 
 fn change<'py>(
     start: &Bound<'py, PyAny>,
@@ -25,21 +20,25 @@ fn change<'py>(
 type Prices<'py> = [Bound<'py, PyAny>; 3];
 
 fn prices<'py>(candle: &Bound<'py, PyAny>, intraday: bool) -> PyResult<Option<Prices<'py>>> {
-    if intraday && !candle.is_truthy()? {
-        return Ok(None);
+    if intraday {
+        if !candle.is_truthy()? {
+            return Ok(None);
+        }
+        for key in ["high", "low", "close"] {
+            let v = get(candle, key)?;
+            if !(v.is_instance_of::<PyFloat>() || v.is_instance_of::<PyInt>())
+                || !v.extract::<f64>()?.is_finite()
+                || !v.gt(0)?
+            {
+                return Ok(None);
+            }
+        }
     }
     let low = candle.get_item("low")?;
     let high = candle.get_item("high")?;
     let close = candle.get_item("close")?;
-    if intraday {
-        for v in [&high, &low, &close] {
-            if !number(v) || !v.extract::<f64>()?.is_finite() || !v.gt(0)? {
-                return Ok(None);
-            }
-        }
-        if !low.le(&close)? || !close.le(&high)? {
-            return Ok(None);
-        }
+    if intraday && (!low.le(&close)? || !close.le(&high)?) {
+        return Ok(None);
     }
     Ok(Some([low, high, close]))
 }
@@ -64,27 +63,7 @@ pub fn plan_outcome<'py>(
     target: &Bound<'py, PyAny>,
     dynamic: bool,
     intraday: bool,
-) -> PyResult<Option<Outcome<'py>>> {
-    if [stop, finish, target]
-        .iter()
-        .any(|v| !v.is_none() && !number(v))
-    {
-        return Ok(None);
-    }
-    if !candle.is_none() {
-        let Ok(dict) = candle.downcast_exact::<PyDict>() else {
-            return Ok(None);
-        };
-        // For malformed records leave V1's per-field error order intact.
-        for key in ["high", "low", "close"] {
-            match dict.get_item(key)? {
-                Some(v) if number(&v) || v.is_none() => (),
-                _ => return Ok(None),
-            }
-        }
-    } else if !intraday {
-        return Ok(None);
-    }
+) -> PyResult<Outcome<'py>> {
     let found = prices(candle, intraday)?;
     let mut stop_hit = None;
     let mut profit_hit = None;
@@ -113,13 +92,7 @@ pub fn plan_outcome<'py>(
     }
     let py = candle.py();
     let result = found.unwrap_or_else(|| std::array::from_fn(|_| py.None().into_bound(py)));
-    Ok(Some((
-        result,
-        change(stop, finish)?,
-        stop_hit,
-        profit_hit,
-        error,
-    )))
+    Ok((result, change(stop, finish)?, stop_hit, profit_hit, error))
 }
 
 #[derive(Default)]
@@ -146,57 +119,25 @@ impl Hits {
 }
 
 #[pyfunction]
-pub fn plan_summary<'py>(rows: &Bound<'py, PyList>) -> PyResult<Option<Bound<'py, PyDict>>> {
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let mut sorted = Vec::with_capacity(rows.len());
-    for r in rows.iter() {
-        let Ok(row) = r.downcast_into_exact::<PyDict>() else {
-            return Ok(None);
-        };
-        let Some(stamp) = row
-            .get_item("close_time")?
-            .and_then(|v| v.downcast_exact::<PyInt>().ok()?.extract::<i64>().ok())
-        else {
-            return Ok(None);
-        };
-        // The reference sorts even when a later field is missing. Return before
-        // sorting here so it can also reproduce errors in legacy or partial records.
-        for key in [
-            "open_stop",
-            "close_stop",
-            "close",
-            "high",
-            "low",
-            "stop_hit",
-            "profit_hit",
-            "full_session",
-            "error",
-        ] {
-            let Some(v) = row.get_item(key)? else {
-                return Ok(None);
-            };
-            if !v.is_none() && !number(&v) && !v.is_exact_instance_of::<PyString>() {
-                return Ok(None);
-            }
-        }
-        sorted.push((stamp, row));
-    }
-    sorted.sort_by_key(|r| r.0);
-    for (i, (_, row)) in sorted.iter().enumerate() {
-        rows.set_item(i, row)?;
-    }
-    let first = &sorted[0].1;
-    let last = &sorted[sorted.len() - 1].1;
-    let output = last.copy()?;
+pub fn plan_summary<'py>(rows: &Bound<'py, PyList>) -> PyResult<Bound<'py, PyDict>> {
+    let py = rows.py();
+    let options = PyDict::new(py);
+    options.set_item(
+        "key",
+        py.import("operator")?
+            .call_method1("itemgetter", ("close_time",))?,
+    )?;
+    rows.call_method("sort", (), Some(&options))?;
+    let first = rows.get_item(0)?;
+    let last = rows.as_any().get_item(-1)?;
+    let output = PyDict::new(py);
+    output.call_method1("update", (&last,))?;
     let mut stop = Hits::default();
     let mut profit = Hits::default();
     let (mut high, mut low): (Option<Bound<PyAny>>, Option<Bound<PyAny>>) = (None, None);
     let mut incomplete = 0;
     let mut full = true;
-    for (_, row) in &sorted {
-        let row = row.as_any();
+    for row in rows.iter() {
         incomplete += usize::from(row.get_item("error")?.is_truthy()?);
         full &= row.get_item("full_session")?.is_truthy()?;
         stop.add(&row.get_item("stop_hit")?)?;
@@ -219,7 +160,7 @@ pub fn plan_summary<'py>(rows: &Bound<'py, PyList>) -> PyResult<Option<Bound<'py
         }
     }
     let start = first.as_any().get_item("open_stop")?;
-    output.set_item("bar_count", sorted.len())?;
+    output.set_item("bar_count", rows.len())?;
     output.set_item("incomplete_count", incomplete)?;
     output.set_item("full_session", full)?;
     output.set_item("stop_hit", stop.value())?;
@@ -231,5 +172,196 @@ pub fn plan_summary<'py>(rows: &Bound<'py, PyList>) -> PyResult<Option<Bound<'py
     )?;
     output.set_item("high", high)?;
     output.set_item("low", low)?;
-    Ok(Some(output))
+    Ok(output)
+}
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+struct Observation<'py> {
+    revision: Obj<'py>,
+    symbol: Obj<'py>,
+    side: Obj<'py>,
+    effective: Obj<'py>,
+    rule: Obj<'py>,
+    target: Obj<'py>,
+    initial: Obj<'py>,
+    final_stop: Obj<'py>,
+}
+
+impl<'py> Observation<'py> {
+    fn new(version: &Obj<'py>) -> PyResult<Self> {
+        let details = section(version, "details")?;
+        let initial = get(version, "stop")?;
+        Ok(Self {
+            revision: version.get_item("revision")?,
+            symbol: version.get_item("symbol")?,
+            side: version.get_item("side")?,
+            effective: version
+                .py()
+                .import("datetime")?
+                .getattr("datetime")?
+                .call_method1("fromisoformat", (version.get_item("updated_at")?,))?
+                .call_method0("timestamp")?,
+            rule: get(&section(&details, "risk")?, "defense_reference")?,
+            target: get(&section(&details, "levels")?, "take_profit")?,
+            final_stop: initial.clone(),
+            initial,
+        })
+    }
+
+    fn record(
+        self,
+        day: &Obj<'py>,
+        start: &Obj<'py>,
+        end: &Obj<'py>,
+        period: Option<&Obj<'py>>,
+        candle: &Obj<'py>,
+        now: &Obj<'py>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let py = day.py();
+        let dynamic = self.rule.is_truthy()?;
+        let full = self.effective.le(start)?;
+        let stop = if full {
+            self.initial
+        } else {
+            py.None().into_bound(py)
+        };
+        let ([low, high, close], delta, stop_hit, profit_hit, error) = plan_outcome(
+            candle,
+            &self.side.extract::<String>()?,
+            full,
+            &stop,
+            &self.final_stop,
+            &self.target,
+            dynamic,
+            period.is_some(),
+        )?;
+        // Intraday and daily records retain their respective field order for existing exports.
+        let row = PyDict::new(py);
+        row.set_item("day", day)?;
+        if let Some(period) = period {
+            row.set_item("period", period)?;
+        }
+        row.set_item("revision", self.revision)?;
+        row.set_item("symbol", self.symbol)?;
+        row.set_item("side", self.side)?;
+        if period.is_some() {
+            row.set_item("open_time", start)?;
+            row.set_item("close_time", end)?;
+            row.set_item("session", "regular")?;
+            row.set_item("full_session", full)?;
+            row.set_item("dynamic", dynamic)?;
+            row.set_item("reference", self.rule)?;
+            row.set_item("low", low)?;
+            row.set_item("high", high)?;
+            row.set_item("close", close)?;
+            row.set_item("open_stop", stop)?;
+            row.set_item("close_stop", self.final_stop)?;
+            row.set_item("take_profit", self.target)?;
+            row.set_item("change", delta)?;
+            row.set_item("stop_hit", stop_hit)?;
+            row.set_item("profit_hit", profit_hit)?;
+            row.set_item("error", error)?;
+        } else {
+            row.set_item("session", "regular")?;
+            row.set_item("close_time", py.get_type::<PyInt>().call1((end,))?)?;
+            row.set_item("open_stop", stop)?;
+            row.set_item("close_stop", self.final_stop)?;
+            row.set_item("take_profit", self.target)?;
+            row.set_item("low", low)?;
+            row.set_item("high", high)?;
+            row.set_item("close", close)?;
+            row.set_item("stop_hit", stop_hit)?;
+            row.set_item("profit_hit", profit_hit)?;
+            row.set_item("full_session", full)?;
+            row.set_item("dynamic", dynamic)?;
+            row.set_item("change", delta)?;
+            row.set_item("reference", self.rule)?;
+        }
+        row.set_item("updated_at", now.call0()?)?;
+        Ok(row)
+    }
+}
+
+#[pyfunction]
+pub fn plan_observe_bar<'py>(
+    version: &Obj<'py>,
+    slot: &Obj<'py>,
+    period: &Obj<'py>,
+    series: &Obj<'py>,
+    reference: &Obj<'py>,
+    previous: &Obj<'py>,
+    now: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = version.py();
+    let start = slot.get_item(0)?;
+    let end = slot.get_item(1)?;
+    let mut observation = Observation::new(version)?;
+    let candle = if series.is_truthy()? {
+        series.getattr("by_end")?.call_method1("get", (&end,))?
+    } else {
+        py.None().into_bound(py)
+    };
+    if observation.rule.is_truthy()? {
+        let level = |stamp: &Obj<'py>| {
+            if reference.is_truthy()? {
+                reference.call_method1("level", (version, stamp))
+            } else {
+                Ok(py.None().into_bound(py))
+            }
+        };
+        observation.final_stop = level(&end)?;
+        if observation.effective.le(&start)?
+            && previous.is_truthy()?
+            && previous.ge(&observation.effective)?
+        {
+            observation.initial = level(&start)?;
+        }
+    }
+    observation.record(&slot.get_item(2)?, &start, &end, Some(period), &candle, now)
+}
+
+#[pyfunction]
+pub fn plan_observe_day<'py>(
+    plan: &Obj<'py>,
+    market: &Obj<'py>,
+    day: &Obj<'py>,
+    days: &Obj<'py>,
+    candle: &Obj<'py>,
+    refs: &Obj<'py>,
+    previous: &Obj<'py>,
+    prior: &Obj<'py>,
+    module: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let session =
+        |date: &Obj<'py>| module.call_method1("session", (market, date, days.get_item(date)?));
+    let hours = session(day)?;
+    let mut observation = Observation::new(plan)?;
+    if observation.rule.is_truthy()? {
+        let period = observation.rule.get_item("period")?;
+        let level = |date: &Obj<'py>| {
+            let bars =
+                module.call_method1("reference_slice", (refs, &period, market, days, date))?;
+            module.call_method1("defense_value", (plan, bars))
+        };
+        observation.final_stop = level(day)?;
+        if previous.is_truthy()? && observation.effective.le(session(previous)?.get_item(1)?)? {
+            observation.initial = if prior.is_truthy()?
+                && prior.get_item("revision")?.eq(&observation.revision)?
+                && !prior.get_item("close_stop")?.is_none()
+            {
+                prior.get_item("close_stop")?
+            } else {
+                level(previous)?
+            };
+        }
+    }
+    observation.record(
+        day,
+        &hours.get_item(0)?,
+        &hours.get_item(1)?,
+        None,
+        candle,
+        &module.getattr("ledger")?.getattr("now")?,
+    )
 }

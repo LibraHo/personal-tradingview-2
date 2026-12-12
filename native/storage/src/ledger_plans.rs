@@ -186,6 +186,13 @@ pub fn save<E>(
     Ok(Ok(result))
 }
 
+pub const OBSERVATION_REVISION: &str =
+    "SELECT max(revision) FROM ledger_plans WHERE market=? AND id=?";
+pub const WRITE_BAR: &str = "INSERT OR REPLACE INTO ledger_plan_bars VALUES(?,?,?,?,?,?)";
+pub const READ_DAY_BARS: &str =
+    "SELECT value FROM ledger_plan_bars WHERE market=? AND id=? AND day=?";
+pub const WRITE_DAY: &str = "INSERT OR REPLACE INTO ledger_plan_daily VALUES(?,?,?,?)";
+
 /// Take the revision lock before asking the caller for any observation data. An
 /// obsolete worker must not overwrite bars or try to decode a stale input.
 pub fn store_observations<E>(
@@ -199,19 +206,14 @@ pub fn store_observations<E>(
 ) -> Result<std::result::Result<bool, E>> {
     let mut db = crate::open_existing_writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let current: Option<i64> = tx.query_row(
-        "SELECT max(revision) FROM ledger_plans WHERE market=? AND id=?",
-        [market, id],
-        |r| r.get(0),
-    )?;
+    let current: Option<i64> = tx.query_row(OBSERVATION_REVISION, [market, id], |r| r.get(0))?;
     if current != Some(revision) {
         return Ok(Ok(true));
     }
 
     let mut days = std::collections::BTreeSet::new();
     {
-        let mut write =
-            tx.prepare("INSERT OR REPLACE INTO ledger_plan_bars VALUES(?,?,?,?,?,?)")?;
+        let mut write = tx.prepare(WRITE_BAR)?;
         for bar in rows {
             let bar = match bar {
                 Ok(bar) => bar,
@@ -227,8 +229,7 @@ pub fn store_observations<E>(
             Ok(true) => (),
             Err(e) => return Ok(Err(e)),
         }
-        let mut read =
-            tx.prepare("SELECT value FROM ledger_plan_bars WHERE market=? AND id=? AND day=?")?;
+        let mut read = tx.prepare(READ_DAY_BARS)?;
         let mut cursor = read.query([market, id, &day])?;
         let mut raw = Vec::new();
         while let Some(row) = cursor.next()? {
@@ -243,10 +244,7 @@ pub fn store_observations<E>(
         }
         match summarize(raw) {
             Ok(Some(value)) => {
-                tx.execute(
-                    "INSERT OR REPLACE INTO ledger_plan_daily VALUES(?,?,?,?)",
-                    params![market, id, day, value],
-                )?;
+                tx.execute(WRITE_DAY, params![market, id, day, value])?;
             }
             Ok(None) => (),
             Err(e) => return Ok(Err(e)),

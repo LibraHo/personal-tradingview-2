@@ -54,7 +54,7 @@ pub struct Window<'a> {
     pub month_end: &'a str,
 }
 
-pub(super) fn symbol(code: &str, market: &str) -> bool {
+pub fn symbol(code: &str, market: &str) -> bool {
     let Some((exchange, id)) = code.split_once('.') else {
         return false;
     };
@@ -148,38 +148,60 @@ pub fn annotate(mut entry: Value) -> Option<Value> {
     Some(entry)
 }
 
-struct Rule {
-    title: String,
+struct Rule<T> {
+    title: T,
     count: usize,
     previous: usize,
 }
+
 #[derive(Default)]
-struct Totals {
-    days: usize,
-    traded: usize,
-    clean: usize,
-    previous: usize,
+pub struct Totals {
+    pub days: usize,
+    pub traded: usize,
+    pub clean: usize,
+    pub previous: usize,
 }
 
-fn summarize(
-    day: &Value,
-    current: bool,
-    totals: &mut Totals,
-    rules: &mut HashMap<String, Rule>,
-) -> Option<()> {
-    let violations = day["violations"].as_array()?;
-    if current {
-        totals.days += 1;
-        totals.traded += usize::from(day["traded"].as_bool()?);
-        totals.clean += usize::from(violations.is_empty());
-    } else {
-        totals.previous += 1;
+// Titles may be native strings or borrowed journal values containing legacy Unicode.
+pub struct WeekStats<T> {
+    pub totals: Totals,
+    rules: HashMap<String, Rule<T>>,
+}
+
+impl<T> Default for WeekStats<T> {
+    fn default() -> Self {
+        Self {
+            totals: Totals::default(),
+            rules: HashMap::new(),
+        }
     }
-    for violation in violations {
-        let id = violation["id"].as_str()?;
-        let title = violation["title"].as_str()?;
-        let rule = rules.entry(id.to_owned()).or_insert_with(|| Rule {
-            title: title.to_owned(),
+}
+
+impl<T> WeekStats<T> {
+    pub fn seed(&mut self, id: String, title: T) {
+        self.rules.insert(
+            id,
+            Rule {
+                title,
+                count: 0,
+                previous: 0,
+            },
+        );
+    }
+
+    pub fn record_day(&mut self, current: bool, traded: bool, clean: bool) {
+        if current {
+            self.totals.days += 1;
+            self.totals.traded += usize::from(traded);
+            self.totals.clean += usize::from(clean);
+        } else {
+            self.totals.previous += 1;
+        }
+    }
+
+    pub fn violation(&mut self, id: String, title: T, current: bool) {
+        let rule = self.rules.entry(id).or_insert(Rule {
+            title,
             count: 0,
             previous: 0,
         });
@@ -188,6 +210,33 @@ fn summarize(
         } else {
             rule.previous += 1;
         }
+    }
+
+    pub fn finish(self) -> (Totals, Vec<(String, T, usize, usize)>) {
+        let mut rows = self
+            .rules
+            .into_iter()
+            .filter(|(_, r)| r.count + r.previous > 0)
+            .map(|(id, r)| (id, r.title, r.count, r.previous))
+            .collect::<Vec<_>>();
+        rows.sort_by(|a, b| b.2.cmp(&a.2).then(b.3.cmp(&a.3)).then(a.0.cmp(&b.0)));
+        (self.totals, rows)
+    }
+}
+
+fn summarize(day: &Value, current: bool, stats: &mut WeekStats<String>) -> Option<()> {
+    let violations = day["violations"].as_array()?;
+    stats.record_day(
+        current,
+        current && day["traded"].as_bool()?,
+        violations.is_empty(),
+    );
+    for violation in violations {
+        stats.violation(
+            violation["id"].as_str()?.to_owned(),
+            violation["title"].as_str()?.to_owned(),
+            current,
+        );
     }
     Some(())
 }
@@ -267,6 +316,20 @@ pub enum RuleResult {
     Legacy,
 }
 
+pub const INSERT_RULE: &str = "INSERT INTO review_rules VALUES(?,?,?,1,1,?)";
+pub const UPDATE_RULE: &str =
+    "UPDATE review_rules SET title=?,active=?,revision=revision+1 WHERE id=?";
+pub const RULES: &str = "SELECT * FROM review_rules WHERE market=? ORDER BY created,id";
+
+pub fn rule_conflict(adding: bool, duplicate: bool, count: usize) -> Option<(u16, &'static str)> {
+    match (adding, duplicate) {
+        (true, true) => Some((409, "已有同名纪律，可在管理中重新启用")),
+        (false, true) => Some((409, "已有同名纪律")),
+        (true, false) if count >= 100 => Some((422, "每个市场最多保存 100 条纪律")),
+        _ => None,
+    }
+}
+
 pub fn save_rule(
     path: &Path,
     market: &str,
@@ -279,37 +342,28 @@ pub fn save_rule(
     let Some(rules) = rule_rows(&tx, market)? else {
         return Ok(RuleResult::Legacy);
     };
+    let adding = matches!(change, SaveRule::Add { .. });
+    if let SaveRule::Update { revision, .. } = &change {
+        let Some(old) = rules.iter().find(|r| r["id"] == id) else {
+            return Ok(RuleResult::Invalid(404, "纪律不存在"));
+        };
+        if old["revision"] != *revision {
+            return Ok(RuleResult::Invalid(409, crate::review_write::REVISION));
+        }
+    }
+    let duplicate = rules
+        .iter()
+        .any(|r| r["title"] == title && (adding || r["id"] != id));
+    if let Some((code, message)) = rule_conflict(adding, duplicate, rules.len()) {
+        return Ok(RuleResult::Invalid(code, message));
+    }
     let saved = match change {
         SaveRule::Add { created } => {
-            if rules.iter().any(|r| r["title"] == title) {
-                return Ok(RuleResult::Invalid(409, "已有同名纪律，可在管理中重新启用"));
-            }
-            if rules.len() >= 100 {
-                return Ok(RuleResult::Invalid(422, "每个市场最多保存 100 条纪律"));
-            }
-            tx.execute(
-                "INSERT INTO review_rules VALUES(?,?,?,1,1,?)",
-                rusqlite::params![id, market, title, created],
-            )?;
+            tx.execute(INSERT_RULE, rusqlite::params![id, market, title, created])?;
             json!({"id":id,"market":market,"title":title,"active":true,"revision":1,"created":created})
         }
-        SaveRule::Update { active, revision } => {
-            let Some(old) = rules.iter().find(|r| r["id"] == id) else {
-                return Ok(RuleResult::Invalid(404, "纪律不存在"));
-            };
-            if old["revision"] != revision {
-                return Ok(RuleResult::Invalid(
-                    409,
-                    "这条记录已在其他页面更新。当前草稿已保留，请重新读取后核对。",
-                ));
-            }
-            if rules.iter().any(|r| r["title"] == title && r["id"] != id) {
-                return Ok(RuleResult::Invalid(409, "已有同名纪律"));
-            }
-            tx.execute(
-                "UPDATE review_rules SET title=?,active=?,revision=revision+1 WHERE id=?",
-                rusqlite::params![title, active, id],
-            )?;
+        SaveRule::Update { active, .. } => {
+            tx.execute(UPDATE_RULE, rusqlite::params![title, active, id])?;
             let saved =
                 rule_rows(&tx, market)?.and_then(|rows| rows.into_iter().find(|r| r["id"] == id));
             let Some(saved) = saved else {
@@ -359,19 +413,12 @@ pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Valu
     let Some(rules) = rule_rows(&tx, market)? else {
         return Ok(None);
     };
-    let mut ranking = HashMap::new();
+    let mut stats = WeekStats::default();
     for rule in &rules {
         let (Some(id), Some(title)) = (rule["id"].as_str(), rule["title"].as_str()) else {
             return Ok(None);
         };
-        ranking.insert(
-            id.to_owned(),
-            Rule {
-                title: title.to_owned(),
-                count: 0,
-                previous: 0,
-            },
-        );
+        stats.seed(id.to_owned(), title.to_owned());
     }
     let mut previous_weekly = Value::Null;
     let mut weekly = json!({"market":market,"week":w.start,"revision":0,"focus_rule_id":"","focus_title":"","action":"","summary":""});
@@ -394,7 +441,6 @@ pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Valu
     }
     let mut entry = Value::Null;
     let mut history = Vec::new();
-    let mut totals = Totals::default();
     {
         let mut stmt=tx.prepare("SELECT day,value FROM review_days WHERE market=? AND (day BETWEEN ? AND ? OR day BETWEEN ? AND ?) ORDER BY day")?;
         let mut rows = stmt.query([market, w.previous, w.end, w.month_start, w.month_end])?;
@@ -405,7 +451,7 @@ pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Valu
             };
             if day >= w.previous
                 && day <= w.end
-                && summarize(&record, day >= w.start, &mut totals, &mut ranking).is_none()
+                && summarize(&record, day >= w.start, &mut stats).is_none()
             {
                 return Ok(None);
             }
@@ -421,19 +467,9 @@ pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Valu
         }
     }
     history.reverse();
-    let mut ranked = ranking
-        .into_iter()
-        .filter(|(_, r)| r.count + r.previous > 0)
-        .collect::<Vec<_>>();
-    ranked.sort_by(|(a, x), (b, y)| {
-        y.count
-            .cmp(&x.count)
-            .then(y.previous.cmp(&x.previous))
-            .then(a.cmp(b))
-    });
-    let ranked: Vec<_> = ranked
-        .into_iter()
-        .map(|(id, r)| json!({"id":id,"title":r.title,"count":r.count,"previous_count":r.previous}))
+    let (totals, ranked) = stats.finish();
+    let ranked: Vec<_> = ranked.into_iter()
+        .map(|(id, title, count, previous)| json!({"id":id,"title":title,"count":count,"previous_count":previous}))
         .collect();
     Ok(Some(
         json!({"market":market,"day":w.day,"rules":rules,"entry":entry,"week_start":w.start,"week_end":w.end,

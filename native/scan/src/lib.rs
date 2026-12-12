@@ -48,6 +48,7 @@ mod indicator_worker;
 mod job_store;
 mod ledger_conditions;
 mod ledger_input;
+mod ledger_records;
 mod limit_feedback;
 mod limit_ladder;
 mod limit_pool;
@@ -103,7 +104,9 @@ mod order_numbers;
 mod order_preview;
 mod plan_calendar;
 mod plan_daily_review;
+mod plan_defense;
 mod plan_fill;
+mod plan_journal;
 mod plan_observation;
 mod plan_persist;
 mod plan_schedule;
@@ -114,6 +117,7 @@ mod quote_status;
 mod quote_streams;
 mod radar;
 mod review;
+mod review_db;
 mod rule_timeline;
 mod scan_audit;
 mod scan_backfill;
@@ -694,6 +698,16 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(plan_calendar::plan_slots, module)?)?;
     module.add_function(wrap_pyfunction!(plan_calendar::plan_series, module)?)?;
     module.add_function(wrap_pyfunction!(plan_calendar::plan_reference, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_defense::plan_defense, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_defense::plan_series_level, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        plan_observation::plan_observe_bar,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        plan_observation::plan_observe_day,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(plan_observation::plan_outcome, module)?)?;
     module.add_function(wrap_pyfunction!(plan_schedule::plan_schedule, module)?)?;
     module.add_class::<plan_daily_review::DailyReview>()?;
@@ -703,6 +717,21 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         plan_daily_review::plan_merge_daily,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(plan_journal::plan_enabled, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_journal::plan_complete_days, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_journal::plan_prior_day, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_journal::plan_store_day, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_journal::plan_report, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_journal::plan_persist_db, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_schedule::plan_pending, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        plan_schedule::plan_reference_request,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        plan_schedule::plan_record_attempt,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(plan_persist::plan_persist, module)?)?;
@@ -1031,10 +1060,47 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(ledger_input::ledger_plan_fields, module)?)?;
     module.add_function(wrap_pyfunction!(review::ledger_schema, module)?)?;
+    module.add_function(wrap_pyfunction!(review_db::review_rule_db, module)?)?;
+    module.add_function(wrap_pyfunction!(review_db::review_rules_db, module)?)?;
+    module.add_function(wrap_pyfunction!(review_db::review_merge_day, module)?)?;
+    module.add_function(wrap_pyfunction!(review_db::review_entry_db, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_schema, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_rules, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_save_rule, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_days, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_records::ledger_resolve_fill,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_records::ledger_reference_ids,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(ledger_records::review_backlinks, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_records::review_update_references,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_records::ledger_plan_record,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_records::ledger_snapshot_plan,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(ledger_records::ledger_fill_data, module)?)?;
+    module.add_function(wrap_pyfunction!(ledger_records::ledger_write_fill, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_records::ledger_broker_source,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_records::ledger_candidate_pair,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(ledger_records::ledger_fill_view, module)?)?;
+    module.add_function(wrap_pyfunction!(review::review_dashboard_data, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_dashboard, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_mentions, module)?)?;
     module.add_class::<trade_log::TradeLog>()?;

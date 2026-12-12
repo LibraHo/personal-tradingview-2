@@ -7,9 +7,20 @@ use std::{
     path::Path,
 };
 
-const REVISION: &str = "这条记录已在其他页面更新。当前草稿已保留，请重新读取后核对。";
+pub const CLEAR_REFERENCES: &str =
+    "DELETE FROM review_ledger_refs WHERE market=? AND journal_kind=? AND day=?";
+pub const ADD_REFERENCE: &str = "INSERT INTO review_ledger_refs VALUES(?,?,?,?,?)";
 
-fn references(texts: impl Iterator<Item = String>) -> Vec<(String, String, String)> {
+pub const DAY_TEXT: [&str; 4] = ["context", "reason", "lesson", "plan"];
+pub const WEEK_TEXT: [&str; 2] = ["action", "summary"];
+pub const BAD_RULE: &str = "勾选的纪律已停用或不属于当前市场，请核对";
+pub const BAD_SYMBOL: &str = "标的代码不属于当前市场或格式不正确";
+pub const DUPLICATE: &str = "关联标的不能重复";
+pub const BAD_FOCUS: &str = "重点纪律不属于当前市场";
+pub const FOCUS_TITLE: &str = "SELECT title FROM review_rules WHERE market=? AND id=?";
+pub const REVISION: &str = "这条记录已在其他页面更新。当前草稿已保留，请重新读取后核对。";
+
+pub fn references(texts: impl Iterator<Item = String>) -> Vec<(String, String, String)> {
     let mut items: Vec<(String, String, String)> = Vec::new();
     let mut seen: HashMap<(String, String), usize> = HashMap::new();
     for field in texts {
@@ -54,6 +65,14 @@ fn references(texts: impl Iterator<Item = String>) -> Vec<(String, String, Strin
     items
 }
 
+pub fn journal(weekly: bool) -> (&'static str, &'static str) {
+    if weekly {
+        ("review_weeks", "week")
+    } else {
+        ("review_days", "day")
+    }
+}
+
 fn day(db: &Connection, market: &str, mut body: Value, old: &Value) -> Result<RuleResult> {
     let Some(catalog) = rule_rows(db, market)? else {
         return Ok(RuleResult::Legacy);
@@ -90,10 +109,7 @@ fn day(db: &Connection, market: &str, mut body: Value, old: &Value) -> Result<Ru
             .get(id)
             .filter(|r| r["active"] == true || snapshots.contains_key(id))
         else {
-            return Ok(RuleResult::Invalid(
-                422,
-                "勾选的纪律已停用或不属于当前市场，请核对",
-            ));
+            return Ok(RuleResult::Invalid(422, BAD_RULE));
         };
         violations.push(
             snapshots
@@ -118,13 +134,10 @@ fn day(db: &Connection, market: &str, mut body: Value, old: &Value) -> Result<Ru
         }
         let code = raw.to_ascii_uppercase();
         if !symbol(&code, market) {
-            return Ok(RuleResult::Invalid(
-                422,
-                "标的代码不属于当前市场或格式不正确",
-            ));
+            return Ok(RuleResult::Invalid(422, BAD_SYMBOL));
         }
         if !seen.insert(code.clone()) {
-            return Ok(RuleResult::Invalid(422, "关联标的不能重复"));
+            return Ok(RuleResult::Invalid(422, DUPLICATE));
         }
         let name = name.trim_matches(trim).to_owned();
         item["symbol"] = Value::String(code);
@@ -141,14 +154,10 @@ fn week(db: &Connection, market: &str, mut body: Value, old: &Value) -> Result<R
         Value::String(String::new())
     } else {
         let title: Option<String> = db
-            .query_row(
-                "SELECT title FROM review_rules WHERE market=? AND id=?",
-                params![market, focus],
-                |r| r.get(0),
-            )
+            .query_row(FOCUS_TITLE, params![market, focus], |r| r.get(0))
             .optional()?;
         let Some(title) = title else {
-            return Ok(RuleResult::Invalid(422, "重点纪律不属于当前市场"));
+            return Ok(RuleResult::Invalid(422, BAD_FOCUS));
         };
         if old.get("focus_rule_id").is_some_and(|id| id == focus) {
             let Some(saved) = old.get("focus_title") else {
@@ -186,11 +195,7 @@ pub fn write_entry<E>(
         revision,
         body,
     } = entry;
-    let (table, key) = if weekly {
-        ("review_weeks", "week")
-    } else {
-        ("review_days", "day")
-    };
+    let (table, key) = journal(weekly);
     let mut db = crate::open_existing_writer(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let sql = format!("SELECT value FROM {table} WHERE market=? AND {key}=?");
@@ -233,11 +238,7 @@ pub fn write_entry<E>(
     let RuleResult::Saved(mut record) = outcome else {
         return Ok(Ok(outcome));
     };
-    let fields: &[&str] = if weekly {
-        &["action", "summary"]
-    } else {
-        &["context", "reason", "lesson", "plan"]
-    };
+    let fields: &[&str] = if weekly { &WEEK_TEXT } else { &DAY_TEXT };
     let Some(texts) = fields
         .iter()
         .map(|k| record[*k].as_str().map(str::to_owned))
@@ -250,10 +251,7 @@ pub fn write_entry<E>(
         Err(e) => return Ok(Err(e)),
     };
     let mut links = Vec::new();
-    tx.execute(
-        "DELETE FROM review_ledger_refs WHERE market=? AND journal_kind=? AND day=?",
-        params![market, key, date],
-    )?;
+    tx.execute(CLEAR_REFERENCES, params![market, key, date])?;
     for (kind, id, label) in references(texts.into_iter()) {
         let sql = if kind == "plan" {
             "SELECT EXISTS(SELECT 1 FROM ledger_plans WHERE market=? AND id=?)"
@@ -266,10 +264,7 @@ pub fn write_entry<E>(
                 "引用的计划或成交不在当前市场，请重新选择",
             )));
         }
-        tx.execute(
-            "INSERT INTO review_ledger_refs VALUES(?,?,?,?,?)",
-            params![market, key, date, kind, id],
-        )?;
+        tx.execute(ADD_REFERENCE, params![market, key, date, kind, id])?;
         links.push(json!({"kind":kind,"id":id,"label":label}));
     }
     record["market"] = Value::from(market);

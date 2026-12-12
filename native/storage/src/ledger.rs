@@ -7,6 +7,28 @@ use rusqlite::{
 };
 use serde_json::{json, Value};
 
+pub const PLAN_VERSIONS: &str =
+    "SELECT value FROM ledger_plans WHERE market=? AND id=? ORDER BY revision";
+pub const CANDIDATES: &str = "SELECT value FROM ledger_fills WHERE market=? AND account=? AND code=? AND at BETWEEN ? AND ? AND id<>? AND alias_of IS NULL";
+pub const ALIASES: &str = "SELECT id FROM ledger_fills WHERE market=?1 AND alias_of=(SELECT COALESCE(alias_of,id) FROM ledger_fills WHERE market=?1 AND id=?2) ORDER BY id";
+pub const CANDIDATE_FIELDS: [&str; 10] = [
+    "market", "account", "code", "symbol", "side", "qty", "price", "expiry", "strike", "right",
+];
+
+pub fn broker_source(source: &str) -> bool {
+    source == "opend" || source.starts_with("broker:")
+}
+
+pub fn reference_queries(is_fill: bool) -> (&'static str, &'static str, &'static str) {
+    if is_fill {
+        ("fill","SELECT COALESCE(alias_of,id) FROM ledger_fills WHERE market=? AND id=?",
+                 "SELECT DISTINCT journal_kind,day FROM review_ledger_refs WHERE market=?1 AND kind=?2 AND (record_id=?3 OR record_id IN (SELECT id FROM ledger_fills WHERE market=?1 AND alias_of=?3)) ORDER BY day DESC,journal_kind")
+    } else {
+        ("plan","SELECT id FROM ledger_plans WHERE market=? AND id=? LIMIT 1",
+                 "SELECT DISTINCT journal_kind,day FROM review_ledger_refs WHERE market=?1 AND kind=?2 AND record_id=?3 ORDER BY day DESC,journal_kind")
+    }
+}
+
 pub struct Page<'a> {
     pub market: &'a str,
     pub symbol: Option<&'a str>,
@@ -50,8 +72,9 @@ pub(super) fn same_field(a: &Value, b: &Value) -> Option<bool> {
 }
 
 pub(super) fn candidate(manual: &Value, imported: &Value) -> Option<bool> {
-    let broker = |s: &str| s == "opend" || s.starts_with("broker:");
-    if broker(manual.get("source")?.as_str()?) || !broker(imported.get("source")?.as_str()?) {
+    if broker_source(manual.get("source")?.as_str()?)
+        || !broker_source(imported.get("source")?.as_str()?)
+    {
         return Some(false);
     }
     match manual.get("broker_id") {
@@ -63,9 +86,7 @@ pub(super) fn candidate(manual: &Value, imported: &Value) -> Option<bool> {
     if imported.get("broker_status")? == "CANCELLED" {
         return Some(false);
     }
-    for key in [
-        "market", "account", "code", "symbol", "side", "qty", "price", "expiry", "strike", "right",
-    ] {
+    for key in CANDIDATE_FIELDS {
         if !same_field(manual.get(key)?, imported.get(key)?)? {
             return Some(false);
         }
@@ -86,7 +107,7 @@ pub(super) fn fill_view(db: &Connection, mut fill: Value) -> Result<Option<Value
     };
     let mut candidates = Vec::new();
     if market == "US" {
-        let mut stmt=db.prepare_cached("SELECT value FROM ledger_fills WHERE market=? AND account=? AND code=? AND at BETWEEN ? AND ? AND id<>? AND alias_of IS NULL")?;
+        let mut stmt = db.prepare_cached(CANDIDATES)?;
         let (Some(low), Some(high)) = (
             at.checked_sub_signed(Duration::minutes(1)),
             at.checked_add_signed(Duration::minutes(1)),
@@ -122,7 +143,7 @@ pub(super) fn fill_view(db: &Connection, mut fill: Value) -> Result<Option<Value
             }
         }
     }
-    let mut stmt=db.prepare_cached("SELECT id FROM ledger_fills WHERE market=?1 AND alias_of=(SELECT COALESCE(alias_of,id) FROM ledger_fills WHERE market=?1 AND id=?2) ORDER BY id")?;
+    let mut stmt = db.prepare_cached(ALIASES)?;
     let rows = stmt.query_map(params![market, id], |r| r.get::<_, String>(0))?;
     fill["aliases"] = Value::from(rows.collect::<Result<Vec<_>>>()?);
     fill["candidate_ids"] = Value::from(candidates);
@@ -253,7 +274,7 @@ pub fn snapshot(
 pub(super) fn plan(db: &Connection, market: &str, id: &str) -> Result<Option<Value>> {
     let Some(versions) = values(
         db,
-        "SELECT value FROM ledger_plans WHERE market=? AND id=? ORDER BY revision",
+        PLAN_VERSIONS,
         &[market.to_owned().into(), id.to_owned().into()],
     )?
     else {
@@ -336,13 +357,7 @@ pub fn detail(
             }
         }
         Detail::References(is_fill) => {
-            let (key, exists, lookup) = if is_fill {
-                ("fill","SELECT COALESCE(alias_of,id) FROM ledger_fills WHERE market=? AND id=?",
-                 "SELECT DISTINCT journal_kind,day FROM review_ledger_refs WHERE market=?1 AND kind=?2 AND (record_id=?3 OR record_id IN (SELECT id FROM ledger_fills WHERE market=?1 AND alias_of=?3)) ORDER BY day DESC,journal_kind")
-            } else {
-                ("plan","SELECT id FROM ledger_plans WHERE market=? AND id=? LIMIT 1",
-                 "SELECT DISTINCT journal_kind,day FROM review_ledger_refs WHERE market=?1 AND kind=?2 AND record_id=?3 ORDER BY day DESC,journal_kind")
-            };
+            let (key, exists, lookup) = reference_queries(is_fill);
             let canonical: Option<String> = tx
                 .query_row(exists, params![market, id], |r| r.get(0))
                 .optional()?;

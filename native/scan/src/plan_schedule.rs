@@ -142,3 +142,121 @@ pub fn plan_retry<'py>(
         candidate
     })
 }
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+pub(super) fn stamps(versions: &Bound<'_, PyList>) -> PyResult<Vec<f64>> {
+    let parse = versions
+        .py()
+        .import("datetime")?
+        .getattr("datetime")?
+        .getattr("fromisoformat")?;
+    versions
+        .iter()
+        .map(|v| {
+            parse
+                .call1((v.get_item("updated_at")?,))?
+                .call_method0("timestamp")?
+                .extract()
+        })
+        .collect()
+}
+
+#[pyfunction]
+pub fn plan_pending<'py>(
+    transaction: &Obj<'py>,
+    plan: &Obj<'py>,
+    market: &str,
+    cutoff: &str,
+    now: f64,
+    grid: &Obj<'py>,
+) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyList>)> {
+    let py = plan.py();
+    let versions = plan.get_item("history")?.downcast_into::<PyList>()?;
+    let stamps = stamps(&versions)?;
+    let periods = pyo3::types::PySet::empty(py)?;
+    for v in versions.iter() {
+        if v.get_item("status")?.eq("active")? {
+            let period = crate::plan_defense::section(&v, "details")?
+                .call_method1("get", ("tracking_period",))?;
+            if !period.is_none() {
+                periods.add(period)?;
+            }
+        }
+    }
+    let states = crate::python_db::with_manager(transaction, |db| {
+        let rows = db.call_method1(
+            "execute",
+            (
+                "SELECT end,retry_at,json_extract(value,'$.attempts')
+            FROM ledger_plan_bars WHERE market=? AND id=? AND day>=?",
+                (market, plan.get_item("id")?, cutoff),
+            ),
+        )?;
+        let states = PyDict::new(py);
+        for row in rows.try_iter()? {
+            let row = row?;
+            states.set_item(row.get_item(0)?, (row.get_item(1)?, row.get_item(2)?))?;
+        }
+        Ok(states)
+    })?;
+    let grids = PyDict::new(py);
+    for period in periods.iter() {
+        grids.set_item(&period, grid.call1((&period,))?)?;
+    }
+    plan_schedule(&versions, stamps, &grids, &states, cutoff, now)
+}
+
+#[pyfunction]
+pub fn plan_reference_request<'py>(
+    version: &Obj<'py>,
+    market: &str,
+    daily: bool,
+) -> PyResult<Option<(Obj<'py>, Obj<'py>)>> {
+    use crate::{order_preview::get, plan_defense::section};
+    let details = section(version, "details")?;
+    let rule = get(&section(&details, "risk")?, "defense_reference")?;
+    if !rule.is_truthy()? {
+        return Ok(None);
+    }
+    let period = rule.get_item("period")?;
+    let regular = market == "CN"
+        || if daily {
+            period.eq("1d")? || period.eq("1w")? || period.eq("1mo")?
+        } else {
+            !period.call_method1("endswith", ("m",))?.is_truthy()?
+        };
+    let mode = if regular {
+        "regular".into_pyobject(version.py())?.into_any()
+    } else {
+        details.call_method1("get", ("mode", "regular"))?
+    };
+    Ok(Some((period, mode)))
+}
+
+#[pyfunction]
+pub fn plan_record_attempt<'py>(
+    row: &Obj<'py>,
+    state: &Obj<'py>,
+    upcoming: &Bound<'py, PyList>,
+    market: &str,
+    period: &str,
+    today: &str,
+    now: f64,
+    days: &Bound<'py, PyDict>,
+    session: &Obj<'py>,
+) -> PyResult<()> {
+    let py = row.py();
+    let mut attempts = 1_i32.into_pyobject(py)?.into_any();
+    if state.is_truthy()? {
+        attempts = attempts.add(state.get_item(1)?)?;
+    }
+    row.set_item("attempts", &attempts)?;
+    row.set_item("next_retry", py.None())?;
+    if row.get_item("error")?.is_truthy()? {
+        let retry = plan_retry(market, period, today, now, &attempts, days, session)?;
+        row.set_item("next_retry", &retry)?;
+        upcoming.append(retry)?;
+    }
+    Ok(())
+}

@@ -67,19 +67,53 @@ fn plan_record<E>(db: &Connection, market: &str, id: &str) -> Outcome<Value, E> 
     Ok(record)
 }
 
+pub const WRITE_FILL: &str = "INSERT INTO ledger_fills(id,market,account,symbol,code,at,broker_id,value) VALUES(?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET account=excluded.account,symbol=excluded.symbol,code=excluded.code,
+        at=excluded.at,broker_id=excluded.broker_id,value=excluded.value";
+
+pub fn check_link(
+    plan_symbol: &str,
+    fill_symbol: &str,
+    plan_side: &str,
+    side: &str,
+) -> Result<(), &'static str> {
+    if plan_symbol != fill_symbol {
+        return Err("计划与成交的标的不一致");
+    }
+    if plan_side
+        != if side.starts_with("SELL") {
+            "SELL"
+        } else {
+            "BUY"
+        }
+    {
+        return Err("计划与成交的方向不符");
+    }
+    Ok(())
+}
+
+pub fn include_revision(active: Option<bool>, review: bool) -> Result<bool, &'static str> {
+    match active {
+        Some(true) => Ok(true),
+        _ if review => Ok(false),
+        None => Err("这笔成交发生时计划尚未建立，请按计划外交易复盘"),
+        Some(false) => Err("成交时该计划未生效或方向不符"),
+    }
+}
+
 fn snapshot<E>(plan: &Value, fill: &Value, review: bool) -> Outcome<Value, E> {
     let field = |v: Option<&Value>| {
         v.and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or(Failure::Legacy)
     };
-    if field(plan.get("symbol"))? != field(fill.get("symbol"))? {
-        return Err(Failure::Rule(422, "计划与成交的标的不一致"));
-    }
-    let sell = field(fill.get("side"))?.starts_with("SELL");
-    if field(plan.get("side"))? != if sell { "SELL" } else { "BUY" } {
-        return Err(Failure::Rule(422, "计划与成交的方向不符"));
-    }
+    check_link(
+        &field(plan.get("symbol"))?,
+        &field(fill.get("symbol"))?,
+        &field(plan.get("side"))?,
+        &field(fill.get("side"))?,
+    )
+    .map_err(|message| Failure::Rule(422, message))?;
     let at = fill["at"].as_str().ok_or(Failure::Legacy)?;
     let mut eligible = None;
     for version in plan["history"].as_array().ok_or(Failure::Legacy)? {
@@ -87,14 +121,14 @@ fn snapshot<E>(plan: &Value, fill: &Value, review: bool) -> Outcome<Value, E> {
             eligible = Some(version)
         }
     }
-    match eligible {
-        Some(v) if v.get("status").ok_or(Failure::Legacy)? == "active" => Ok(v.clone()),
-        _ if review => Ok(Value::Null),
-        None => Err(Failure::Rule(
-            422,
-            "这笔成交发生时计划尚未建立，请按计划外交易复盘",
-        )),
-        _ => Err(Failure::Rule(422, "成交时该计划未生效或方向不符")),
+    let active = match eligible {
+        Some(v) => Some(v.get("status").ok_or(Failure::Legacy)? == "active"),
+        None => None,
+    };
+    if include_revision(active, review).map_err(|message| Failure::Rule(422, message))? {
+        Ok(eligible.cloned().ok_or(Failure::Legacy)?)
+    } else {
+        Ok(Value::Null)
     }
 }
 
@@ -112,10 +146,12 @@ pub(super) fn write<E>(
         Some(v) => Some(v.as_str().ok_or(Failure::Legacy)?),
     };
     let raw = encode(fill).map_err(Failure::Codec)?;
-    db.execute("INSERT INTO ledger_fills(id,market,account,symbol,code,at,broker_id,value) VALUES(?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET account=excluded.account,symbol=excluded.symbol,code=excluded.code,
-        at=excluded.at,broker_id=excluded.broker_id,value=excluded.value",
-        params![columns[0],columns[1],columns[2],columns[3],columns[4],columns[5],broker,raw])?;
+    db.execute(
+        WRITE_FILL,
+        params![
+            columns[0], columns[1], columns[2], columns[3], columns[4], columns[5], broker, raw
+        ],
+    )?;
     Ok(())
 }
 

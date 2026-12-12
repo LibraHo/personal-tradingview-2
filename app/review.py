@@ -10,17 +10,16 @@ from typing import Literal
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
-from nasmarket_scan_native import review_schema, scoped_require
+from nasmarket_scan_native import (
+    review_schema, scoped_require, review_backlinks, review_entry_db, review_merge_day,
+    review_rule_db, review_rules_db as rules,
+    review_dashboard_data, review_dashboard as _native_dashboard, review_mentions as _native_mentions,
+    review_rules as _native_rules, review_save_rule as _native_save_rule,
+    review_days as _native_days, review_save_entry as _native_save_entry,
+)
 from .scan_api import bearer, token_scopes
 from . import ledger, ledger_broker
 from .native_cache import database_error
-
-try:
-    from nasmarket_scan_native import (review_dashboard as _native_dashboard, review_mentions as _native_mentions,
-                                       review_rules as _native_rules, review_save_rule as _native_save_rule,
-                                       review_days as _native_days, review_save_entry as _native_save_entry)
-except ImportError:
-    _native_dashboard = _native_mentions = _native_rules = _native_save_rule = _native_days = _native_save_entry = None
 
 
 Market = Literal['CN', 'US']
@@ -28,23 +27,6 @@ REVIEW_SCHEMA, DEFAULT_RULES = review_schema()
 SYMBOL_PATTERNS = {'CN': r'(?:SH|SZ)\.[0-9]{6}', 'US': r'US\.[A-Z0-9.]{1,12}'}
 MENTION_PATTERNS = {market: re.compile(r'\[\[(' + pattern + r')(?:\|([^\[\]|\r\n]{1,80}))?\]\]', re.I | re.ASCII)
                     for market, pattern in SYMBOL_PATTERNS.items()}
-
-LEDGER_MENTION = re.compile(r'\[\[(plan|fill):([a-f0-9]{32})(?:\|([^\[\]|\r\n]{1,160}))?\]\]')
-
-
-def update_references(db, market, journal_kind, day, texts):
-    references = {}
-    for text in texts:
-        for match in LEDGER_MENTION.finditer(text):
-            references[(match[1], match[2])] = match[3] or ''
-    db.execute('DELETE FROM review_ledger_refs WHERE market=? AND journal_kind=? AND day=?',
-               (market, journal_kind, day))
-    for kind, ident in references:
-        if not ledger.reference_exists(db, market, kind, ident):
-            raise HTTPException(422, '引用的计划或成交不在当前市场，请重新选择')
-        db.execute('INSERT INTO review_ledger_refs VALUES(?,?,?,?,?)', (market, journal_kind, day, kind, ident))
-    return [{'kind': kind, 'id': ident, 'label': label} for (kind, ident), label in references.items()]
-
 
 class Input(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -138,10 +120,6 @@ def day_with_mentions(entry):
     return {**entry, 'mentioned_symbols': [{'symbol': code, 'name': name} for code, name in names.items()]}
 
 
-def rule_dict(row):
-    return {**dict(row), 'active': bool(row['active'])}
-
-
 def init_schema(db):
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='review_ledger_target'").fetchone():
         # The default rules for both markets are seeded in one transaction.
@@ -155,18 +133,13 @@ def init_schema(db):
     db.commit()
 
 
-def revision_check(old, revision):
-    if (old['revision'] if old else 0) != revision:
-        raise HTTPException(409, '这条记录已在其他页面更新。当前草稿已保留，请重新读取后核对。')
-
-
 def install(app: FastAPI, connect_db, database_path=None):
     def authorize(request: Request, credential: HTTPAuthorizationCredentials | None = Depends(bearer)):
         scoped_require(token_scopes(connect_db, credential), request.method, request.url.path, True)
 
     agent = APIRouter(prefix='/api/v1/review', tags=['每日复盘 API'], dependencies=[Depends(authorize)])
     def review_path(db):
-        path = database_path() if _native_dashboard is not None and database_path else None
+        path = database_path() if database_path else None
         return ledger.storage_path(db, path)
 
     ledger.install(app, agent, connect_db, read_path=review_path)
@@ -181,20 +154,14 @@ def install(app: FastAPI, connect_db, database_path=None):
             result = ledger.native_record(review_path(db), market, id, kind+'_refs')
             if result is not None:
                 return result
-            if not ledger.reference_exists(db, market, kind, id):
-                raise HTTPException(404, '未找到交易档案')
-            ids = ledger.reference_ids(db, market, kind, id)
-            placeholders = ','.join('?' for _ in ids)
-            rows = db.execute(f'''SELECT DISTINCT journal_kind AS kind, day FROM review_ledger_refs
-                WHERE market=? AND kind=? AND record_id IN ({placeholders}) ORDER BY day DESC,kind''',
-                (market, kind, *ids))
-            return {'items': [dict(row) for row in rows]}
+            return review_backlinks(db, market, kind, id)
+
     def prepare_write(db):
         init_schema(db)
         ledger.schema(db)
         return review_path(db)
 
-    def begin_rule(db, market, rule_id, title, created, active, revision):
+    def save_rule(db, market, rule_id, title, created, active, revision):
         path = prepare_write(db)
         if path is not None and revision <= 2**63-1:
             status, result = _native_save_rule(path, market, rule_id, title, created, active, revision, database_error)
@@ -203,11 +170,7 @@ def install(app: FastAPI, connect_db, database_path=None):
             if status:
                 raise HTTPException(status, result)
         db.execute('BEGIN IMMEDIATE')
-        return None
-
-    def rules(db, market):
-        return [rule_dict(r) for r in db.execute(
-            'SELECT * FROM review_rules WHERE market=? ORDER BY created,id', (market,))]
+        return review_rule_db(db, market, rule_id, title, created, active, revision)
 
     def values(db, table, market, start, end):
         key = 'day' if table == 'review_days' else 'week'
@@ -239,27 +202,12 @@ def install(app: FastAPI, connect_db, database_path=None):
             current = values(db, 'review_days', market, start.isoformat(), end.isoformat())
             previous = values(db, 'review_days', market, (start-timedelta(days=7)).isoformat(), (start-timedelta(days=1)).isoformat())
             history = values(db, 'review_days', market, selected.replace(day=1).isoformat(), selected.replace(day=calendar.monthrange(selected.year, selected.month)[1]).isoformat())
-        counts, previous_counts, labels = {}, {}, {r['id']: r['title'] for r in all_rules}
-        for records, result in ((previous, previous_counts), (current, counts)):
-            for record in records:
-                for violation in record['violations']:
-                    rid = violation['id']
-                    result[rid] = result.get(rid, 0) + 1
-                    labels.setdefault(rid, violation['title'])
-        ranking = [{'id': rid, 'title': labels[rid], 'count': counts.get(rid, 0),
-                    'previous_count': previous_counts.get(rid, 0)} for rid in counts.keys() | previous_counts.keys()]
-        ranking.sort(key=lambda r: (-r['count'], -r['previous_count'], r['id']))
+        stats, history = review_dashboard_data(all_rules, previous, current, history)
         return {'market': market, 'day': day, 'rules': all_rules, 'entry': entry,
                 'week_start': start.isoformat(), 'week_end': end.isoformat(), 'previous_weekly': previous_weekly,
                 'weekly': weekly or {'market': market, 'week': start.isoformat(), 'revision': 0,
                     'focus_rule_id': '', 'focus_title': '', 'action': '', 'summary': ''},
-                'stats': {'reviewed_days': len(current), 'trading_days': sum(r['traded'] for r in current),
-                    'clean_days': sum(not r['violations'] for r in current),
-                    'violation_days': sum(bool(r['violations']) for r in current),
-                    'previous_reviewed_days': len(previous), 'ranking': ranking},
-                'history': [{'day': r['day'], 'traded': r['traded'], 'violation_count': len(r['violations']),
-                             'symbol_count': len({s['symbol'] for s in r['symbols'] + r['mentioned_symbols']}),
-                             'lesson': r['lesson']} for r in reversed(history)]}
+                'stats': stats, 'history': history}
 
     @agent.get('/rules', summary='列出交易纪律及其版本、启停状态')
     def list_rules(market: Market, active: bool | None = None):
@@ -270,8 +218,7 @@ def install(app: FastAPI, connect_db, database_path=None):
                 rows = _native_rules(path, market, database_error, active)
                 if rows is not None:
                     return {'items': json.loads(rows)}
-            items = rules(db, market)
-        return {'items': [r for r in items if active is None or r['active'] == active]}
+            return {'items': rules(db, market, active)}
 
     @agent.post('/rules', summary='新增交易纪律')
     @app.post('/api/review/rules')
@@ -280,19 +227,7 @@ def install(app: FastAPI, connect_db, database_path=None):
         if not title:
             raise HTTPException(422, '请输入交易纪律')
         with connect_db() as db:
-            rule_id, created = uuid.uuid4().hex, time.time()
-            saved = begin_rule(db, market, rule_id, title, created, True, 0)
-            if saved is not None:
-                return saved
-            existing = rules(db, market)
-            if any(r['title'] == title for r in existing):
-                raise HTTPException(409, '已有同名纪律，可在管理中重新启用')
-            if len(existing) >= 100:
-                raise HTTPException(422, '每个市场最多保存 100 条纪律')
-            result = {'id': rule_id, 'market': market, 'title': title,
-                      'active': True, 'revision': 1, 'created': created}
-            db.execute('INSERT INTO review_rules VALUES(:id,:market,:title,:active,:revision,:created)', result)
-        return result
+            return save_rule(db, market, uuid.uuid4().hex, title, time.time(), True, 0)
 
     @agent.put('/rules/{rule_id}', summary='修改纪律名称、停用或重新启用')
     @app.put('/api/review/rules/{rule_id}')
@@ -301,25 +236,12 @@ def install(app: FastAPI, connect_db, database_path=None):
         if not title:
             raise HTTPException(422, '请输入交易纪律')
         with connect_db() as db:
-            saved = begin_rule(db, market, rule_id, title, 0, body.active, body.revision)
-            if saved is not None:
-                return saved
-            old = db.execute('SELECT * FROM review_rules WHERE id=? AND market=?', (rule_id, market)).fetchone()
-            if not old:
-                raise HTTPException(404, '纪律不存在')
-            revision_check(old, body.revision)
-            if any(r['title'] == title and r['id'] != rule_id for r in rules(db, market)):
-                raise HTTPException(409, '已有同名纪律')
-            db.execute('UPDATE review_rules SET title=?,active=?,revision=revision+1 WHERE id=?', (title, body.active, rule_id))
-            return rule_dict(db.execute('SELECT * FROM review_rules WHERE id=?', (rule_id,)).fetchone())
+            return save_rule(db, market, rule_id, title, 0, body.active, body.revision)
 
     def merge_day(old, body):
-        previous = {key: old[key] for key in DailyInput.model_fields if key != 'violations'} if old else {'traded': True}
-        if old:
-            previous['violations'] = [v['id'] for v in old['violations']]
-        return DailyInput.model_validate({**previous, **body.model_dump(exclude_unset=True)})
+        return DailyInput.model_validate(review_merge_day(old, body.model_dump(exclude_unset=True)))
 
-    def begin_entry(db, market, day, body, *, weekly=False, partial=False):
+    def save_entry(db, market, day, body, *, weekly=False, partial=False):
         path = prepare_write(db)
         if path is not None and body.revision < 2**63-1:
             def merge(raw):
@@ -332,41 +254,12 @@ def install(app: FastAPI, connect_db, database_path=None):
             if status:
                 raise HTTPException(status, result)
         db.execute('BEGIN IMMEDIATE')
-        return None
+        return review_entry_db(db, market, day, weekly, body, merge_day if partial else None, time.time)
 
     def write_day(day: str, market: Market, body: DailyInput, partial=False):
         parse_day(day)
         with connect_db() as db:
-            saved = begin_entry(db, market, day, body, partial=partial)
-            if saved is not None:
-                return day_with_mentions(saved)
-            old = decode(db.execute('SELECT value FROM review_days WHERE market=? AND day=?', (market, day)).fetchone())
-            revision_check(old, body.revision)
-            if partial:
-                body = merge_day(old, body)
-            catalog = {r['id']: r for r in rules(db, market)}
-            snapshots = {v['id']: v for v in old['violations']} if old else {}
-            violations = []
-            for rid in dict.fromkeys(body.violations):
-                rule = catalog.get(rid)
-                if not rule or (not rule['active'] and rid not in snapshots):
-                    raise HTTPException(422, '勾选的纪律已停用或不属于当前市场，请核对')
-                violations.append(snapshots.get(rid) or {'id': rid, 'title': rule['title']})
-            symbols, seen = [], set()
-            for item in body.symbols:
-                code = item.symbol.strip().upper()
-                if not re.fullmatch(SYMBOL_PATTERNS[market], code):
-                    raise HTTPException(422, '标的代码不属于当前市场或格式不正确')
-                if code in seen:
-                    raise HTTPException(422, '关联标的不能重复')
-                seen.add(code)
-                symbols.append({**item.model_dump(), 'symbol': code, 'name': item.name.strip()})
-            result = {**body.model_dump(), 'market': market, 'day': day, 'violations': violations,
-                      'symbols': symbols, 'revision': body.revision+1, 'updated': time.time()}
-            result['references'] = update_references(db, market, 'day', day,
-                (result[key] for key in ('context', 'reason', 'lesson', 'plan')))
-            db.execute('INSERT INTO review_days VALUES(?,?,?) ON CONFLICT(market,day) DO UPDATE SET value=excluded.value',
-                       (market, day, json.dumps(result, ensure_ascii=False)))
+            result = save_entry(db, market, day, body, partial=partial)
         return day_with_mentions(result)
 
     @app.put('/api/review/days/{day}')
@@ -427,23 +320,7 @@ def install(app: FastAPI, connect_db, database_path=None):
     def save_week(day: str, market: Market, body: WeeklyInput):
         start = week_start(parse_day(day)).isoformat()
         with connect_db() as db:
-            saved = begin_entry(db, market, start, body, weekly=True)
-            if saved is not None:
-                return saved
-            old = decode(db.execute('SELECT value FROM review_weeks WHERE market=? AND week=?', (market, start)).fetchone())
-            revision_check(old, body.revision)
-            title = ''
-            if body.focus_rule_id:
-                rule = db.execute('SELECT * FROM review_rules WHERE market=? AND id=?', (market, body.focus_rule_id)).fetchone()
-                if not rule:
-                    raise HTTPException(422, '重点纪律不属于当前市场')
-                title = old['focus_title'] if old and old['focus_rule_id'] == body.focus_rule_id else rule['title']
-            result = {**body.model_dump(), 'market': market, 'week': start, 'focus_title': title,
-                      'revision': body.revision+1, 'updated': time.time()}
-            result['references'] = update_references(db, market, 'week', start, (body.action, body.summary))
-            db.execute('INSERT INTO review_weeks VALUES(?,?,?) ON CONFLICT(market,week) DO UPDATE SET value=excluded.value',
-                       (market, start, json.dumps(result, ensure_ascii=False)))
-        return result
+            return save_entry(db, market, start, body, weekly=True)
 
     @agent.get('/weeks/{day}', summary='读取该日期所属周的总结及违规统计')
     def get_week(day: str, market: Market):

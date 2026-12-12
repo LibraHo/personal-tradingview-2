@@ -1,6 +1,7 @@
 use crate::{history::bind_sqlite, history_write::sqlite_error};
 use nas_market_storage::review::{self, Window};
 use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList, PySet};
 use std::path::PathBuf;
 
 #[pyfunction]
@@ -467,4 +468,70 @@ pub fn review_schema() -> (&'static str, Vec<&'static str>) {
 #[pyfunction]
 pub fn ledger_schema() -> Vec<&'static str> {
     nas_market_storage::ledger::schema_statements().collect()
+}
+
+#[pyfunction]
+pub fn review_dashboard_data<'py>(
+    rules: &Bound<'py, PyList>,
+    previous: &Bound<'py, PyList>,
+    current: &Bound<'py, PyList>,
+    history: &Bound<'py, PyList>,
+) -> PyResult<(Bound<'py, PyDict>, Bound<'py, PyList>)> {
+    let py = rules.py();
+    let mut stats = review::WeekStats::default();
+    for rule in rules.iter() {
+        stats.seed(rule.get_item("id")?.extract()?, rule.get_item("title")?);
+    }
+    for (days, this_week) in [(previous, false), (current, true)] {
+        for day in days.iter() {
+            let violations = day.get_item("violations")?;
+            stats.record_day(
+                this_week,
+                this_week && day.get_item("traded")?.is_truthy()?,
+                violations.len()? == 0,
+            );
+            for item in violations.try_iter()? {
+                let item = item?;
+                stats.violation(
+                    item.get_item("id")?.extract()?,
+                    item.get_item("title")?,
+                    this_week,
+                );
+            }
+        }
+    }
+    let (totals, rows) = stats.finish();
+    let ranking = PyList::empty(py);
+    for (id, title, count, previous) in rows {
+        let rule = PyDict::new(py);
+        rule.set_item("id", id)?;
+        rule.set_item("title", title)?;
+        rule.set_item("count", count)?;
+        rule.set_item("previous_count", previous)?;
+        ranking.append(rule)?;
+    }
+    let report = PyDict::new(py);
+    report.set_item("reviewed_days", totals.days)?;
+    report.set_item("trading_days", totals.traded)?;
+    report.set_item("clean_days", totals.clean)?;
+    report.set_item("violation_days", totals.days - totals.clean)?;
+    report.set_item("previous_reviewed_days", totals.previous)?;
+    report.set_item("ranking", ranking)?;
+    let index = PyList::empty(py);
+    for day in history.iter().rev() {
+        let symbols = PySet::empty(py)?;
+        for group in ["symbols", "mentioned_symbols"] {
+            for symbol in day.get_item(group)?.try_iter()? {
+                symbols.add(symbol?.get_item("symbol")?)?;
+            }
+        }
+        let entry = PyDict::new(py);
+        for field in ["day", "traded", "lesson"] {
+            entry.set_item(field, day.get_item(field)?)?;
+        }
+        entry.set_item("violation_count", day.get_item("violations")?.len()?)?;
+        entry.set_item("symbol_count", symbols.len())?;
+        index.append(entry)?;
+    }
+    Ok((report, index))
 }

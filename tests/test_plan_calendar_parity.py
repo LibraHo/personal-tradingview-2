@@ -137,11 +137,15 @@ class PlanCalendarParity(unittest.TestCase):
         for low,close,high in [(2**53+1,2**53+2,2**53+3),(0,1,2), (float('nan'),1,2),
                                (None,1,2),(3,2,1),(1,float('inf'),2)]:
             obj = SimpleNamespace(by_end={end:dict(low=low,close=close,high=high)})
-            old_call = lambda:track.observe('US',cfg,slot,'1d',obj,None,None)
             with patch('app.ledger.now',return_value='stamp'):
-                with patch.object(track,'_native_outcome',None):
-                    old = old_call()
-                self.assertEqual(old_call(),old)
+                row = track.observe('US',cfg,slot,'1d',obj,None,None)
+            if low == 2**53+1:
+                self.assertEqual((row['low'],row['close'],row['high']),(low,close,high))
+                self.assertEqual((row['stop_hit'],row['profit_hit'],row['error']),(True,True,None))
+            else:
+                self.assertEqual((row['low'],row['close'],row['high']),(None,None,None))
+                self.assertEqual((row['stop_hit'],row['profit_hit'],row['error']),
+                                 (None,None,'缺少已收盘的有效行情'))
 
     def test_original_rows_and_legacy_date_and_period_forms(self):
         from app import plan_daily as daily, plan_tracking as track
