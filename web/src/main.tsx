@@ -1,3 +1,6 @@
+import {chartFocus,gridLayout,patchChart,symbolMarket,chartTarget,tradingEntry,type Tile} from './workspaceTiles';
+import {catalog,periodLabel,isLongPeriod,pinnedPeriods,toggleChartSlot,togglePeriodScope,routeIndicators,
+ languageExample,newPythonInput,prepareCustom,type Period} from './indicatorControls';
 import {lookupNames,subscribeQuotes,quoteSymbols,quoteRequests,searchStockNames} from './workspaceQuotes';
 import {workspaceView as projectWorkspace,workspaceEntry,createWorkspaceSync,marketDisplay,analysisMode,drawingSelection} from './workspaceModel';
 import WatchQuotes from './WatchQuotes';
@@ -18,12 +21,12 @@ import {patternNames,isPattern,multi,anchorHint,patternSegments,type Pattern} fr
 import {macdDivergences,macdNearCross,macdStructure} from './macdStructure';
 import './indicator-library.css';
 import {drawTdx,resonanceColors} from './tdxChart';
-import {tdxCatalog,tdxAvailable,isChiefResonance} from './tdxIndicators';
+import {tdxCatalog,tdxAvailable} from './tdxIndicators';
 import ApiManagement from './ApiManagement';
 import ScannerPanel from './ScannerPanel';
 import MarketRadar, {type RadarItem} from './MarketRadar';
 import IndicatorPicker from './IndicatorPicker';
-import {appendIndicator,distinctIndicators,hasIndicator} from './indicatorCollection';
+import {appendIndicator,distinctIndicators} from './indicatorCollection';
 import {msigm8Overlay} from './msigm8Overlay';
 import {advancedCatalog} from './advancedCatalog';
 import QuickIndicators from './QuickIndicators';
@@ -42,7 +45,7 @@ const CrosshairMode={Normal:0} as const;
 const dayTick:TickMarkType=2;
 import{Activity,BookOpen,Sparkles,Plus,Settings2,Trash2,Save,LayoutGrid,Wifi,WifiOff,RotateCw}from'lucide-react';
 import {inputIssue} from './indicatorInputs';
-import{type Bar,type Indicator,compute,indicatorPane}from'./indicators';
+import{type Bar,type Indicator,compute,indicatorPane,indicatorPolicy}from'./indicators';
 import{formula}from'./formula';
 import './style.css';
 import './workspace-navigation.css';
@@ -91,29 +94,25 @@ const StrategyPanel=lazy(()=>import('./StrategyPanel'));
 const DailyReview=lazy(()=>import('./DailyReview'));
 const StockWatchDialog=lazy(()=>import('./StockWatchDialog'));
 const ChartPlanDialog=lazy(()=>import('./ChartPlanDialog'));
-type Mode='all'|'extended'|'regular';type Period='1m'|'5m'|'15m'|'30m'|'60m'|'120m'|'240m'|'1d'|'1w'|'1mo';
-type Tile={symbol:string;period:Period;adjustment?:'none';fillHistory?:FillChartTarget};
+type Mode='all'|'extended'|'regular';
 const fillHistoryFor=(tile:Tile)=>tile.fillHistory?.symbol===tile.symbol?tile.fillHistory:undefined;
 const percent=(value:number|null)=>value===null?'—':`${value>0?'+':''}${value.toFixed(2)}%`;
 const priceText=(value:number|null,market:'US'|'CN')=>value===null?'—':`${market==='US'?'$':'¥'}${value.toFixed(2)}`;
 
 
 type TrendPoint={time:number;price:number};
-const defaultPinnedPeriods:Period[]=['5m','15m','60m','1d','1w'];
-const periods:Period[]=['1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'];
-const isLongPeriod=(p:string)=>['1d','1w','1mo'].includes(p);
-const periodLabel=(p:string)=>({ '120m':'2小时','240m':'4小时','1d':'日线','1w':'周线','1mo':'月线'} as Record<string,string>)[p]||p;
+const {periods,slots:chartSlots}=catalog;
 
 function PeriodSwitcher({current,onSelect}:{current:Period;onSelect:(period:Period)=>void}){
  const [pinned,setPinned]=useState<Period[]>(()=>{
   try{
    const saved=JSON.parse(localStorage.getItem('chart-pinned-periods')??'null');
-   if(Array.isArray(saved))return periods.filter(p=>saved.includes(p));
+   return pinnedPeriods(saved);
   }catch{}
-  return defaultPinnedPeriods;
+  return pinnedPeriods(null);
  });
  const togglePin=(period:Period)=>{
-  const next=periods.filter(p=>p===period?!pinned.includes(p):pinned.includes(p));
+  const next=pinnedPeriods(pinned,period);
   setPinned(next);
   try{localStorage.setItem('chart-pinned-periods',JSON.stringify(next))}catch{}
  };
@@ -129,27 +128,16 @@ function PeriodSwitcher({current,onSelect}:{current:Period;onSelect:(period:Peri
  </div>;
 }
 
-const names=['VORTEX','CAPITAL_FLOW','CLASSIFIED_VWAP','ORB5','EMA','SMA','VWAP','BBI','BOLL','ATR','MACD','DMI','RSI','VOLUME','WMA','VWMA','DC','STOCH','CCI','WR','ROC','MOM','OBV','CMF',...Object.keys(advancedCatalog)];
-const indicatorBounds:Record<string,{minValue:number;maxValue:number}>={
- RSI:{minValue:0,maxValue:100},STOCH:{minValue:0,maxValue:100},DMI:{minValue:0,maxValue:100},
- WR:{minValue:-100,maxValue:0},CMF:{minValue:-1,maxValue:1},
-};
-const chartSlots=[0,1,2,3];
-const pythonExample='fast = EMA(C, PARAMS["fast"])\nslow = EMA(C, PARAMS["slow"])\nmacd = fast - slow\nsignal = EMA(macd, PARAMS["signal"])\nresult = {"MACD": macd, "Signal": signal, "Histogram": macd - signal}';
-const appliesTo=(indicator:Indicator,index:number,period:Period)=>indicator.visible&&
-  (!Array.isArray(indicator.charts)||indicator.charts.includes(index))&&
-  (tdxCatalog[indicator.name]?.period===undefined
-    ?(!Array.isArray(indicator.periods)||indicator.periods.includes(period))
-    :tdxCatalog[indicator.name].period===period);
+const names=[...catalog.names,...Object.keys(advancedCatalog)];
 
 function IndicatorScope({indicator,onChange}:{indicator:Indicator;onChange:(patch:Partial<Indicator>)=>void}){
   const charts=Array.isArray(indicator.charts)?indicator.charts:chartSlots;
   const selectedPeriods=Array.isArray(indicator.periods)?indicator.periods:periods;
   const fixedPeriod=tdxCatalog[indicator.name]?.period;
-  const toggleChart=(index:number)=>onChange({charts:charts.includes(index)?charts.filter(x=>x!==index):chartSlots.filter(x=>x===index||charts.includes(x))});
-  const togglePeriod=(period:Period)=>onChange({periods:selectedPeriods.includes(period)?selectedPeriods.filter(x=>x!==period):periods.filter(x=>x===period||selectedPeriods.includes(x))});
+  const toggleChart=(index:number)=>onChange({charts:toggleChartSlot(charts,index)});
+  const togglePeriod=(period:Period)=>onChange({periods:togglePeriodScope(selectedPeriods,period)});
   return <div className="indicator-scope">
-    <div className="scope-line"><span>适用图</span><div className="scope-chips"><button type="button" className={charts.length===4?'chosen':''} onClick={()=>onChange({charts:[...chartSlots]})}>全部</button>{chartSlots.map(i=><button type="button" key={i} aria-label={`${indicator.title||indicator.name} 图 ${i+1}`} aria-pressed={charts.includes(i)} className={charts.includes(i)?'chosen':''} onClick={()=>toggleChart(i)}>图 {i+1}</button>)}</div></div>
+    <div className="scope-line"><span>适用图</span><div className="scope-chips"><button type="button" className={charts.length===chartSlots.length?'chosen':''} onClick={()=>onChange({charts:[...chartSlots]})}>全部</button>{chartSlots.map(i=><button type="button" key={i} aria-label={`${indicator.title||indicator.name} 图 ${i+1}`} aria-pressed={charts.includes(i)} className={charts.includes(i)?'chosen':''} onClick={()=>toggleChart(i)}>图 {i+1}</button>)}</div></div>
     <div className="scope-line"><span>周期</span>{fixedPeriod?<strong>{periodLabel(fixedPeriod)}</strong>:<div className="scope-chips"><button type="button" className={selectedPeriods.length===periods.length?'chosen':''} onClick={()=>onChange({periods:[...periods]})}>全部</button>{periods.map(period=><button type="button" key={period} aria-label={`${indicator.title||indicator.name} ${period}`} aria-pressed={selectedPeriods.includes(period)} className={selectedPeriods.includes(period)?'chosen':''} onClick={()=>togglePeriod(period)}>{periodLabel(period)}</button>)}</div>}</div>
   </div>;
 }
@@ -169,14 +157,18 @@ function IndicatorSettings({indicator,onPatch,onDelete}:{indicator:Indicator;onP
     },500);
     return()=>{cancelled=true;clearTimeout(timer)};
   },[indicator.name,indicator.params]);
-  const addInput=()=>{const name=newInputName.trim();if(!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name)||name in pythonInputs){setValidationError('参数名须以字母开头，且不能重复');return}patchPython({inputs:{...pythonInputs,[name]:1}});setNewInputName('')};
+  const addInput=()=>{
+    const input=newPythonInput(newInputName,pythonInputs);
+    if('error' in input){setValidationError(input.error);return}
+    patchPython({inputs:{...pythonInputs,[input.name]:input.value}});setNewInputName('');
+  };
   return <div className="indicator-card">
     <div className="indicator-row"><label><input type="checkbox" checked={indicator.visible} onChange={e=>onPatch({visible:e.target.checked})}/><strong>{displayName}</strong></label>{indicator.name==='PYTHON'?<span className="indicator-language">Python</span>:<span className="indicator-language">{indicatorPane(indicator)==='main'?'主图':'副图'}</span>}<button type="button" className="indicator-configure" aria-label={`设置 ${displayName}`} aria-expanded={expanded} aria-controls={`indicator-settings-${indicator.id}`} onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'设置'}</button><button className="icon-button" title={`删除 ${displayName}`} onClick={onDelete}><Trash2 size={15}/></button></div>
     {expanded&&<div className="indicator-card-options" id={`indicator-settings-${indicator.id}`}>
     {indicator.name==='PYTHON'&&<><textarea className="python-code" aria-label={`${displayName} Python 代码`} value={pythonCode} spellCheck={false} onChange={e=>patchPython({code:e.target.value})}/><div className="python-inputs"><strong>可调参数</strong>{Object.entries(pythonInputs).map(([name,value])=><label key={`${name}:${value}`}>{name}<input aria-label={`${displayName} ${name}`} type="number" step="any" defaultValue={value} onBlur={e=>{const next=Number(e.target.value);if(!e.target.value||!Number.isFinite(next)){e.target.value=String(value);setValidationError(`${name} 须为数字`);return}patchPython({inputs:{...pythonInputs,[name]:next}})}}/><button title={`删除参数 ${name}`} onClick={()=>{const inputs={...pythonInputs};delete inputs[name];patchPython({inputs})}}>×</button></label>)}<div className="python-add-input"><input aria-label="新增参数名" placeholder="新增参数名" value={newInputName} onChange={e=>setNewInputName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addInput()}/><button onClick={addInput}>添加参数</button></div><small>代码中用 PARAMS["fast"] 读取参数；修改数值后离开输入框即生效。</small></div>{validationError&&<div className="side-error">{validationError}</div>}</>}
     <MainMarkSettings indicator={indicator} onChange={onPatch}/>
     {indicator.name!=='PYTHON'&&<IndicatorParameters indicator={indicator} onChange={params=>onPatch({params})}/>}
-    <label className="indicator-pane-control">绘制位置<select aria-label={`${displayName} 绘制位置`} value={indicatorPane(indicator)} disabled={indicatorPane({name:indicator.name,pane:'main'})===indicatorPane({name:indicator.name,pane:'separate'})} onChange={e=>onPatch({pane:e.target.value as 'main'|'separate'})}><option value="main">主图叠加</option><option value="separate">独立副图</option></select><span className="indicator-pane-badge">{indicatorPane(indicator)==='main'?'主图指标':'副图指标'}</span></label>
+    <label className="indicator-pane-control">绘制位置<select aria-label={`${displayName} 绘制位置`} value={indicatorPane(indicator)} disabled={indicatorPolicy(indicator).locked} onChange={e=>onPatch({pane:e.target.value as 'main'|'separate'})}><option value="main">主图叠加</option><option value="separate">独立副图</option></select><span className="indicator-pane-badge">{indicatorPane(indicator)==='main'?'主图指标':'副图指标'}</span></label>
     <IndicatorAppearance indicator={indicator} onChange={onPatch}/>
     <details className="indicator-scope-details"><summary>适用图与周期</summary><IndicatorScope indicator={indicator} onChange={onPatch}/></details>
     </div>}
@@ -248,15 +240,17 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const volumeSeries=useRef<{series:ISeriesApi<any>;colors?:Record<string,string>}[]>([]);
  const [historyCursor,setHistoryCursor]=useState<number|null>(null),[hasMore,setHasMore]=useState(true),[loadingOlder,setLoadingOlder]=useState(false),[historyError,setHistoryError]=useState('');
  const historyInteraction=useRef(false),pendingHistoryJump=useRef<{from:number;to:number}|null>(null);
- const activeIndicators=useMemo(()=>indicators.filter(ind=>tdxAvailable(ind.name,tile.symbol)&&appliesTo(ind,index,tile.period)),[indicators,index,tile.period,tile.symbol]);
- const needsRaw=activeIndicators.some(ind=>isChiefResonance(ind.name));
  const fillHistory=fillHistoryFor(tile);
- const raw=!!fillHistory||needsRaw||tile.adjustment==='none';
+ const history=!!fillHistory;
+ const route=useMemo(()=>routeIndicators(indicators,index,tile.period,history,tile.adjustment,ind=>({
+   fixed:tdxCatalog[ind.name]?.period,pane:indicatorPane(ind),available:tdxAvailable(ind.name,tile.symbol),
+ })),[indicators,index,tile.period,tile.symbol,history,tile.adjustment]);
+ const {active:activeIndicators,capital:capitalIndicators,python:pythonIndicators,opening:openingIndicators,
+   needsRaw,raw,resonanceName,resonanceUnavailable,separateCount}=route;
  const basisQuery=raw?'&adjustment=none':'';
  const key=`${tile.symbol}:${tile.period}:${mode}${basisQuery}${fillHistory?'@'+fillHistory.day:''}`;
  const currentKey=useRef(key);currentKey.current=key;
- const capitalResults=useCapitalIndicators(tile.symbol,tile.period,activeIndicators);
- const capitalIndicators=activeIndicators.filter(ind=>isCapitalIndicator(ind.name));
+ const capitalResults=useCapitalIndicators(tile.symbol,tile.period,capitalIndicators);
  const [paneReadouts,setPaneReadouts]=useState<PaneReadout[]>([]);
  const paneHosts=useRef(new Map<string,{target:number;element:HTMLDivElement;release:()=>void}>());
  const [capitalHosts,setCapitalHosts]=useState<CapitalPaneHost[]>([]);
@@ -264,7 +258,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const latestCapitalResults=useRef(capitalResults);latestCapitalResults.current=capitalResults;
  const plan=useMemo(()=>chartPlan(tile.symbol,tile.period,mode,raw,fillHistory?.contract),[tile.symbol,tile.period,mode,raw,fillHistory?.contract]);
  const {isUS,step:drawingStep}=plan;
- const openingEnabled=plan.opening&&activeIndicators.some(ind=>ind.name==='ORB5');
+ const openingEnabled=plan.opening&&openingIndicators.length>0;
  const [openingStyleError,setOpeningStyleError]=useState('');
  const [opening,setOpening]=useState<{key:string;data:OpeningRangeData|null;error:string}>({key:'',data:null,error:''});
  useEffect(()=>{
@@ -414,11 +408,11 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   return()=>{clearTimeout(timer);chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange)};
  },[key,historyCursor,hasMore,loadingOlder,loadedKey,historyError]);
  const filtered=useMemo(()=>sessionBars(bars,mode),[bars,mode]);
- const resonanceName=activeIndicators.find(ind=>isChiefResonance(ind.name))?.name;
+
  const resonanceValues=useMemo(()=>resonanceName&&loadedKey===key&&!inputIssue(filtered,resonanceName,'{}')?compute(filtered,resonanceName,'{}'):null,[resonanceName,loadedKey,key,filtered]);
  const resonanceIndex=resonanceValues?.['共振'].lastIndexOf(1)??-1;
  const resonanceBar=filtered[resonanceIndex];
- const resonanceUnavailable=indicators.some(ind=>isChiefResonance(ind.name)&&appliesTo(ind,index,tile.period)&&!tdxAvailable(ind.name,tile.symbol));
+
  updateViewport.current=()=>{};
  useEffect(()=>{const candle=candleRef.current;if(!candle||!plan.sessions)return;const primitive=sessionBackground(filtered);candle.attachPrimitive(primitive);return()=>{if(candleRef.current===candle)candle.detachPrimitive(primitive)}},[filtered,key,isUS,mode,tile.period,sessionBackground]);
  useEffect(()=>{const candle=candleRef.current;if(!candle||!showExtremes)return;const primitive=visibleExtremeLabels(filtered,geometry);candle.attachPrimitive(primitive);return()=>{if(candleRef.current===candle)candle.detachPrimitive(primitive)}},[showExtremes,filtered,key,geometry]);
@@ -430,7 +424,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   return plan.daily?text.slice(0,10):text;
  };
  const timeToDrawingX=(time:number)=>chartRef.current?drawingTimeCoordinate(geometry,chartRef.current,time,gridTimes,drawingStep):null;
- const pythonIndicators=useMemo(()=>activeIndicators.filter(ind=>ind.name==='PYTHON'),[activeIndicators]);
+
  const latestPythonBar=filtered.at(-1);
  const pythonFingerprint=latestPythonBar?`${filtered.length}:${latestPythonBar.time}:${latestPythonBar.high}:${latestPythonBar.low}:${latestPythonBar.close}:${latestPythonBar.volume}`:'';
  const pythonCodeKey=pythonIndicators.map(ind=>`${ind.id}:${ind.params}`).join('|');
@@ -523,7 +517,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const readoutHosts:CapitalPaneHost[]=[];
   const paneReadoutPlans:{target:number;readout:PaneReadout}[]=[];
   let capitalIssueChanged=false;
-  const capitalIds=new Set(activeIndicators.filter(ind=>isCapitalIndicator(ind.name)).map(ind=>ind.id));
+  const capitalIds=new Set(capitalIndicators.map(ind=>ind.id));
   for(const [id,controller] of capitalControllers.current)if(!capitalIds.has(id)){controller.destroy();capitalControllers.current.delete(id)}
   if(!drawingsHidden){
    for(const item of drawings){const style=drawingStyle(item,'horizontal');if(!style.visible)continue;const selected=selectedDrawing?.kind==='horizontal'&&selectedDrawing.id===item.id;lines.push(candle.createPriceLine({price:item.price,color:style.color,lineWidth:(selected?Math.min(4,style.lineWidth+2):style.lineWidth) as 1|2|3|4,lineStyle:style.lineStyle,axisLabelVisible:true,title:`${selected?'✓ ':''}水平线 ${drawings.indexOf(item)+1}`}))}
@@ -593,7 +587,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    }
    const macdParams=ind.name==='MACD'?JSON.parse(ind.params||'{}'):null;
    const showStructure=macdParams!=null&&macdParams.structureHints!==false;
-   const boundedRange=target>0?indicatorBounds[ind.name]:undefined;
+   const boundedRange=target>0?indicatorPolicy(ind).bounds??undefined:undefined;
    const plots=Object.entries(plotted).map(([label,arr],idx)=>({label,arr,idx}));
    if(macdParams)plots.sort((a,b)=>Number(b.label==='hist')-Number(a.label==='hist'));
    plots.forEach(({label,arr,idx})=>{
@@ -675,22 +669,22 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  useEffect(()=>{
   if(loadedKey!==key)return;
   let issueChanged=false;
-  for(const ind of activeIndicators)if(isCapitalIndicator(ind.name)){
+  for(const ind of capitalIndicators){
    const controller=capitalControllers.current.get(ind.id);
    if(controller?.update(filtered,ind,capitalResults[ind.id],tile.symbol,tile.period,priceBasis))issueChanged=true;
   }
   if(issueChanged)setCapitalHosts(old=>[...old]);
- },[capitalResults,filtered,activeIndicators,loadedKey,key,priceBasis]);
+ },[capitalResults,filtered,capitalIndicators,loadedKey,key,priceBasis]);
  useEffect(()=>{
   const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle||loadedKey!==key||!openingEnabled)return;
   const primitives:ReturnType<typeof openingRangeLines>[]=[];let issue='';
-  if(opening.key===key&&opening.data?.status==='ready')for(const ind of activeIndicators.filter(ind=>ind.name==='ORB5'))try{
+  if(opening.key===key&&opening.data?.status==='ready')for(const ind of openingIndicators)try{
    const primitive=openingRangeLines(opening.data,ind.params,ind.colors,time=>drawingTimeCoordinate(geometry,chart,time,barTimes,drawingStep),geometry);
    candle.attachPrimitive(primitive);primitives.push(primitive);
   }catch(e){issue=String(e)}
   setOpeningStyleError(issue);
   return()=>{if(chartRef.current===chart)for(const primitive of primitives)candle.detachPrimitive(primitive)};
- },[filtered,activeIndicators,opening,key,loadedKey,openingEnabled]);
+ },[filtered,openingIndicators,opening,key,loadedKey,openingEnabled]);
  useEffect(()=>{
   const chart=chartRef.current,candle=candleRef.current;
   if(!chart||!candle||loadedKey!==key||drawingsHidden)return;
@@ -809,7 +803,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const hoverIndex=typeof hoverTime==='number'?barTimes.indexOf(hoverTime):-1;
  const projected=hoverTime==='outside-grid'||(typeof hoverTime==='number'&&hoverTime>(barTimes.at(-1)??Infinity));
  const quoteIndex=projected?-1:hoverIndex>=0?hoverIndex:filtered.length-1;
- const separateCount=activeIndicators.filter(ind=>indicatorPane(ind)==='separate').length;
+
  const quoteBar=loadedKey===key?filtered[quoteIndex]:undefined;
  const priorClose=filtered[quoteIndex-1]?.close;
  const quoteChange=quoteBar && priorClose>0 ? (quoteBar.close-priorClose)/priorClose*100 : null;
@@ -834,8 +828,8 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  };
  const resonanceInfo=resonanceUnavailable?<div className="chart-resonance-info">主力共振仅用于个股价量分析，此标的暂不显示。</div>:resonanceName?<div className="chart-resonance-info" aria-label="主力共振图例">
   <strong>主力共振 · 不复权</strong>
-  {activeIndicators.some(ind=>ind.name==='CHIEF_RESONANCE')&&<span><i style={{background:resonanceColors.strong}}/>金线＝动能 · 金点＝放量突破</span>}
-  {activeIndicators.some(ind=>ind.name==='CHIEF_RESONANCE_PANE')&&<>
+  {route.mainSignal&&<span><i style={{background:resonanceColors.strong}}/>金线＝动能 · 金点＝放量突破</span>}
+  {route.paneSignal&&<>
    <span><i style={{background:resonanceColors.below}}/>低于 0%</span><span><i style={{background:resonanceColors.neutral}}/>0–5%</span><span><i style={{background:resonanceColors.strong}}/>超过 5%</span>
   </>}
   <span><i style={{background:resonanceColors.buy}}/>共振买点</span>
@@ -1009,7 +1003,17 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const [mobileWatchOpen,setMobileWatchOpen]=useState(false);
   const [stockNames,setStockNames]=useState<Record<string,string>>({});
   const tradingUrl=new URL('/trade',tradingOrigin).href;
-  const openTrading=(symbol:string,action='overview')=>{if(secureChart){if(action==='strategy')setShowStrategies(v=>!v);else{setDockSymbol(symbol);setDockRequest({product:action==='options'?'options':'stocks'});setTradeDock(true)}return}const url=new URL(tradingUrl);url.pathname='/chart';url.searchParams.set('symbol',symbol);url.searchParams.set('intent',action);if(action==='strategy')url.searchParams.set('strategy','1');location.assign(url.toString())};
+  const openTrading=(symbol:string,action='overview')=>{
+    const entry=tradingEntry(symbol,action,secureChart);
+    if(entry.kind==='strategy'){setShowStrategies(v=>!v);return}
+    if(entry.kind==='dock'){
+      setDockSymbol(symbol);setDockRequest({product:entry.product});setTradeDock(true);
+      return;
+    }
+    const url=new URL(entry.path,tradingUrl);
+    for(const [key,value] of entry.query)url.searchParams.set(key,value);
+    location.assign(url.toString());
+  };
   const [state,setState]=useState<WorkspaceV2>(initialV2),[ready,setReady]=useState(false),[active,setActive]=useState(0);
   const [loadError,setLoadError]=useState('');
   const [loadAttempt,setLoadAttempt]=useState(0);
@@ -1062,15 +1066,19 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       const url=new URL(location.href);url.searchParams.delete('analysis');history.replaceState(null,'',url);
     }
   },[ready,entry]);
-  function openRadar(item:RadarItem,period:Period='1d',mode:Mode='regular',fillHistory?:FillChartTarget){
-    const target:Market=item.symbol.startsWith('US.')?'US':'CN';
+  function openRadar(item:RadarItem,period?:Period,mode?:Mode,fillHistory?:FillChartTarget,review=false){
+    const target=chartTarget(item.symbol,period,mode,fillHistory,review);
     setPreviewSymbol(item.symbol);
     setStockNames(names=>({...names,[item.symbol]:item.name}));
-    setState(previous=>({...previous,activeMarket:target,markets:{...previous.markets,[target]:{...previous.markets[target],mode,tiles:previous.markets[target].tiles.map((tile,index)=>index===0?{...tile,symbol:item.symbol,period,fillHistory}:tile)}}}));
+    setState(previous=>{
+      const ws=previous.markets[target.market];
+      const tiles=patchChart(ws.tiles,0,{symbol:item.symbol,period:target.period,fillHistory});
+      return {...previous,activeMarket:target.market,markets:{...previous.markets,[target.market]:{...ws,mode:target.mode,tiles}}};
+    });
     setActive(0);setWorkspaceView('chart');
   }
   function favoriteRadar(item:RadarItem){
-    const target:Market=item.symbol.startsWith('US.')?'US':'CN';
+    const target=symbolMarket(item.symbol);
     setStockNames(names=>({...names,[item.symbol]:item.name}));
     setState(previous=>{
       const workspace=previous.markets[target];
@@ -1098,14 +1106,13 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const [editingGroup,setEditingGroup]=useState(''),[groupDraft,setGroupDraft]=useState('');
   const [newIndicator,setNewIndicator]=useState('EMA'),[newIndicatorPane,setNewIndicatorPane]=useState<'main'|'separate'>('main'),[refresh,setRefresh]=useState(0),[status,setStatus]=useState<any>({});
   const [templates,setTemplates]=useState<Record<string,Indicator[]>>({}),[templateName,setTemplateName]=useState('');
-  const [customName,setCustomName]=useState(''),[customFormula,setCustomFormula]=useState('EMA(C,12)-EMA(C,26)'),[customInputs,setCustomInputs]=useState('{"fast":12,"slow":26,"signal":9}'),[customLanguage,setCustomLanguage]=useState<'formula'|'python'>('formula'),[customPane,setCustomPane]=useState<'main'|'separate'>('separate'),[customError,setCustomError]=useState('');
+  const [customName,setCustomName]=useState(''),[customFormula,setCustomFormula]=useState(catalog.formula),[customInputs,setCustomInputs]=useState(catalog.inputs),[customLanguage,setCustomLanguage]=useState<'formula'|'python'>('formula'),[customPane,setCustomPane]=useState<'main'|'separate'>('separate'),[customError,setCustomError]=useState('');
   const [quotes,setQuotes]=useState<Record<string,StockQuote>>({}),[quotesStale,setQuotesStale]=useState(false),[quoteError,setQuoteError]=useState('');
   const market=state.activeMarket,ws=state.markets[market];
 
-  const selectedGroup=ws.groups.find(g=>g.id===ws.selectedGroupId)||ws.groups[0];
-  const featured=ws.groups.find(g=>g.id==='featured')!;
-  const current=ws.tiles[active]||ws.tiles[0];
-  const contractChart=!!fillHistoryFor(current)?.contract;
+  const focus=useMemo(()=>chartFocus(market,ws,active,secureChart),[market,ws.groups,ws.selectedGroupId,ws.tiles,ws.mode,active]);
+  const selectedGroup=ws.groups[focus.selected],featured=ws.groups[focus.featured];
+  const current=ws.tiles[focus.current];
   const drawingViews=useMemo(()=>ws.tiles.map(tile=>({horizontal:drawingsForPeriod(ws.drawings,tile.symbol,tile.period),trends:drawingsForPeriod(ws.trends,tile.symbol,tile.period),fibos:drawingsForPeriod(ws.fibos,tile.symbol,tile.period),measures:drawingsForPeriod(ws.measures,tile.symbol,tile.period)})),[ws.drawings,ws.trends,ws.fibos,ws.measures,ws.tiles]);
   const searchNames=useMemo(()=>searchStockNames(ws.groups,quotes,stockNames),[ws.groups,quotes,stockNames]);
   const requestedSymbols=useMemo(()=>quoteSymbols(
@@ -1283,29 +1290,39 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     updateMarket(w=>watchlistAction(w,{kind:'deleteGroup',target:id}));
     setActive(0);
   };
-  const setTile=(patch:Partial<Tile>)=>updateMarket(w=>({...w,tiles:w.tiles.map((t,i)=>i===active?{...t,...(patch.symbol?{fillHistory:undefined}:{}),...patch}:t)}));
+  const setTile=(patch:Partial<Tile>,index=active)=>updateMarket(w=>({...w,tiles:patchChart(w.tiles,index,patch)}));
+  const changeLayout=(size:number)=>{
+    const {active:next,layout,tiles}=gridLayout(ws.tiles,size,active);
+    setActive(next);
+    updateMarket(w=>({...w,layout,tiles:w.tiles===ws.tiles?tiles:gridLayout(w.tiles,size,active).tiles}));
+  };
   const addCustom=async()=>{try{
-    if(!customName.trim())throw Error('请填写指标名称');
-    if(hasIndicator(ws.indicators,customLanguage==='python'?'PYTHON':'CUSTOM',customName))throw Error('该名称的自定义指标已添加');
+    const spec=prepareCustom(ws.indicators,customLanguage,customName,customFormula,customInputs);
     let inputs:Record<string,number>={};
-    if(customLanguage==='python'){
-      try{inputs=JSON.parse(customInputs)}catch{throw Error('参数应为 JSON 对象，例如 {"fast":12,"slow":26,"signal":9}')}
+    if(spec.name==='PYTHON'){
+      inputs=JSON.parse(customInputs);
       const response=await fetch('/api/python-indicator/validate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:customFormula,inputs})});
       if(!response.ok)throw Error((await response.json()).detail||'Python 代码不受支持');
     }else formula(customFormula);
-    updateMarket(w=>({...w,indicators:appendIndicator(w.indicators,{id:`i-${Date.now()}-${Math.random().toString(36).slice(2)}`,name:customLanguage==='python'?'PYTHON':'CUSTOM',title:customName.trim(),pane:customPane,params:JSON.stringify(customLanguage==='python'?{code:customFormula.trim(),inputs}:{formula:customFormula.trim()}),visible:true})}));
+    const item:Indicator={id:`i-${Date.now()}-${Math.random().toString(36).slice(2)}`,name:spec.name,
+      title:spec.title,pane:customPane,visible:true,
+      params:JSON.stringify(spec.name==='PYTHON'?{code:spec.code,inputs}:{formula:spec.code})};
+    // Validation can finish after switching markets. Keep the original destination.
+    setState(old=>{
+      const target=old.markets[market];
+      return {...old,markets:{...old.markets,[market]:{...target,indicators:appendIndicator(target.indicators,item)}}};
+    });
     setCustomError('');setCustomName('');
   }catch(e){setCustomError(String(e))}};
   const saveTemplate=()=>{if(!templatesReady||!templateName.trim())return;const next={...templates,[templateName.trim()]:ws.indicators};setTemplates(next);fetch('/api/settings/templates',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:next})});setTemplateName('')};
   const patchIndicator=(id:string,patch:Partial<Indicator>)=>updateMarket(w=>({...w,indicators:w.indicators.map(ind=>ind.id===id?{...ind,...patch}:ind)}));
   const selectCustomLanguage=(next:'formula'|'python')=>{
     if(next===customLanguage)return;
-    if(next==='python'&&customFormula==='EMA(C,12)-EMA(C,26)')setCustomFormula(pythonExample);
-    if(next==='formula'&&customFormula===pythonExample)setCustomFormula('EMA(C,12)-EMA(C,26)');
+    setCustomFormula(languageExample(next,customFormula));
     setCustomLanguage(next);setCustomError('');
   };
 
-  const hasDepthIndicator=!contractChart&&Boolean(current?.symbol.startsWith('US.'));
+  const hasDepthIndicator=focus.depth;
   const indicatorSettings=<div className="indicator-panel"><div className="settings-section-heading"><div className="settings-indicator-title"><h3>主图与副图指标</h3><a className="guide-library-link" href="?view=indicator-guide" target="_blank" rel="noopener" aria-label="指标说明" title="指标说明"><BookOpen size={15} aria-hidden="true"/><span>指标说明</span></a></div><p>搜索并添加指标；下方可开关显示，点击“设置”调整参数。</p></div><IndicatorPicker installed={ws.indicators.map(ind=>ind.name)} onConfigureDepth={hasDepthIndicator?()=>{
     const options=depthHost?.querySelector('details');
     if(options){options.open=true;options.querySelector('summary')?.focus()}
@@ -1335,7 +1352,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
         <button aria-pressed={showReview} onClick={()=>setWorkspaceView('review')}>每日复盘</button>
         <button aria-pressed={showApi} onClick={()=>setWorkspaceView('api')}>API 管理</button>
       </nav>
-      <div className="workspace-actions"><button className="secondary" aria-label="设置" disabled={!ready} onClick={()=>setSettingsTab('indicators')}><Settings2 size={16}/> 设置</button><div className="layout-picker"><LayoutGrid size={15}/>{[1,2,4].map(n=><button key={n} className={ws.layout===n?'chosen':''} onClick={()=>{setActive(i=>Math.min(i,n-1));updateMarket(w=>({...w,layout:n,tiles:Array.from({length:Math.max(n,w.tiles.length)},(_,i)=>w.tiles[i]||{symbol:w.tiles[0]?.symbol||'US.SNDK',period:(["5m","15m","60m","1d"] as Period[])[i]})}))}}>{n}</button>)}</div></div><div className="header-right"><button className="watch-toggle" aria-label="切换自选侧栏" aria-expanded={!watchCollapsed} onClick={toggleWatch}>自选</button><button className="connection" aria-label="OpenD 连接与登录" aria-describedby="active-chart-stream" title="OpenD 连接与当前图行情订阅" onClick={()=>setSettingsTab('connection')}>{status.opend_connected?<><span className="dot green"/> OpenD 已连接</>:status.last_error?<><span className="dot red"/> OpenD 连接异常</>:<><span className="dot idle"/> OpenD 按需连接</>}<span className="header-stream-host" ref={setStreamHost}/></button><ThemeToggle/><button className="icon-button" aria-label="刷新行情" title="刷新行情" onClick={()=>setRefresh(x=>x+1)}><RotateCw size={17}/></button></div>
+      <div className="workspace-actions"><button className="secondary" aria-label="设置" disabled={!ready} onClick={()=>setSettingsTab('indicators')}><Settings2 size={16}/> 设置</button><div className="layout-picker"><LayoutGrid size={15}/>{[1,2,4].map(n=><button key={n} className={ws.layout===n?'chosen':''} onClick={()=>changeLayout(n)}>{n}</button>)}</div></div><div className="header-right"><button className="watch-toggle" aria-label="切换自选侧栏" aria-expanded={!watchCollapsed} onClick={toggleWatch}>自选</button><button className="connection" aria-label="OpenD 连接与登录" aria-describedby="active-chart-stream" title="OpenD 连接与当前图行情订阅" onClick={()=>setSettingsTab('connection')}>{status.opend_connected?<><span className="dot green"/> OpenD 已连接</>:status.last_error?<><span className="dot red"/> OpenD 连接异常</>:<><span className="dot idle"/> OpenD 按需连接</>}<span className="header-stream-host" ref={setStreamHost}/></button><ThemeToggle/><button className="icon-button" aria-label="刷新行情" title="刷新行情" onClick={()=>setRefresh(x=>x+1)}><RotateCw size={17}/></button></div>
     </header>
     <div className="app-body"><aside className={mobileWatchOpen?'mobile-open':''}>
       <div className="side-title"><span>自选行情</span><span className="side-title-caption">WATCHLIST</span></div>
@@ -1369,8 +1386,8 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
 
       {workspaceView==='flow'&&market==='US'&&<MarketFlowPanel symbol={current.symbol} onBack={()=>setWorkspaceView('chart')}/>}
       {showApi&&<ApiManagement/>}
-      {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,target&&!target.contract&&symbol.startsWith('US.')?'all':'regular',target)}/></Suspense>}
-      {showRadar&&<MarketRadar key={market} market={market} view={workspaceView==='emotion'?'emotion':'radar'} emotionBoard={emotionBoard&&(emotionBoard.symbol.startsWith('US.')?'US':'CN')===market?emotionBoard:null} onShowEmotion={item=>{setEmotionBoard(item);setWorkspaceView('emotion')}} favorites={ws.groups.filter(g=>g.id==='radar-favorites').flatMap(g=>g.symbols)} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
+      {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,undefined,target,true)}/></Suspense>}
+      {showRadar&&<MarketRadar key={market} market={market} view={workspaceView==='emotion'?'emotion':'radar'} emotionBoard={emotionBoard&&symbolMarket(emotionBoard.symbol)===market?emotionBoard:null} onShowEmotion={item=>{setEmotionBoard(item);setWorkspaceView('emotion')}} favorites={ws.groups.filter(g=>g.id==='radar-favorites').flatMap(g=>g.symbols)} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
       {showScanner&&<ScannerPanel key={market+":"+(scanSelection?.id||'watchlists')} market={market} groups={[...ws.groups.map(g=>({...g,id:market+":"+g.id})),...(scanSelection?[scanSelection]:[])]} savedGroups={savedScanGroups[market]} initialScope={scanSelection?.id} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>setWorkspaceView('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
       <div className="chart-view" hidden={workspaceView!=='chart'}>
 
@@ -1380,16 +1397,16 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       <div className="toolbar chart-command-bar">
        <PeriodSwitcher current={current.period} onSelect={period=>setTile({period})}/>
        <div className="chart-date-host" ref={setDateHost}/>
-       <div className="toolbar-section market-session">{market==='US'?<select aria-label="图表交易时段" title="美东时间" disabled={contractChart||isLongPeriod(current.period)} value={contractChart||isLongPeriod(current.period)?'regular':ws.mode} onChange={e=>updateMarket(w=>({...w,mode:e.target.value as Mode}))}>
+       <div className="toolbar-section market-session">{market==='US'?<select aria-label="图表交易时段" title="美东时间" disabled={focus.sessionLocked} value={focus.session} onChange={e=>updateMarket(w=>({...w,mode:e.target.value as Mode}))}>
         <option value="all">24H 全时段</option><option value="extended">盘前盘后</option><option value="regular">常规时段</option>
        </select>:<small title="沪深常规交易时段">北京时间</small>}</div>
       </div>
-      {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{sync.retry();setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(ws.tiles.some(t=>Boolean(t.symbol))?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment})} onFillHistory={fillHistory=>setTile({fillHistory})} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} active={active===i} onActivate={()=>setActive(i)} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>({...w,drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>({...w,trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>({...w,fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>({...w,measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
+      {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{sync.retry();setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(focus.hasCharts?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment},i)} onFillHistory={fillHistory=>setTile({fillHistory},i)} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} active={active===i} onActivate={()=>setActive(i)} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>({...w,drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>({...w,trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>({...w,fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>({...w,measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
         <div className="empty-watchlist"><strong>{selectedGroup.name}还是空的</strong><p>在左侧输入股票代码，就能开始看盘。</p><small>{market==='US'?'示例：AAPL、US.SNDK':'示例：SH.600519、SZ.000001'}</small></div>)}
-      {market==='US'&&!contractChart&&!/^US\.(BK|LIST)\d+$/.test(current?.symbol||'')&&<div className="market-trade-strip"><div><strong>{current?.symbol||'US.SNDK'}</strong><span>当前图表 · 快捷交易</span></div><div className="market-trade-buttons"><button className="buy" onClick={()=>openTrading(current?.symbol||'US.SNDK','buy')}>买入</button><button className="close" onClick={()=>openTrading(current?.symbol||'US.SNDK','close')}>平仓</button><button className="stop" onClick={()=>openTrading(current?.symbol||'US.SNDK','stop')}>设置止损</button><button onClick={()=>openTrading(current?.symbol||'US.SNDK','options')}>期权</button><button className="strategy-entry" onClick={()=>openTrading(current?.symbol||'US.SNDK','strategy')}>自定义策略</button><button aria-label="订单流与期权成交量" title="订单流与期权成交量" onClick={()=>setWorkspaceView('flow')}>订单流<span className="flow-entry-detail">与期权成交量</span></button></div><small>图内交易面板 · 自定义快捷方案 · 实盘需解锁</small></div>}
-      {market==='US'&&!contractChart&&secureChart&&showStrategies&&<Suspense fallback={<p>正在打开策略编辑器…</p>}><StrategyPanel symbol={current?.symbol||'US.SNDK'} period={current?.period||'5m'} mode={ws.mode} indicators={ws.indicators} onClose={()=>setShowStrategies(false)} onOpenTrading={()=>openTrading(current?.symbol||'US.SNDK','overview')}/></Suspense>}
+      {focus.quick&&<div className="market-trade-strip"><div><strong>{current?.symbol||'US.SNDK'}</strong><span>当前图表 · 快捷交易</span></div><div className="market-trade-buttons"><button className="buy" onClick={()=>openTrading(current?.symbol||'US.SNDK','buy')}>买入</button><button className="close" onClick={()=>openTrading(current?.symbol||'US.SNDK','close')}>平仓</button><button className="stop" onClick={()=>openTrading(current?.symbol||'US.SNDK','stop')}>设置止损</button><button onClick={()=>openTrading(current?.symbol||'US.SNDK','options')}>期权</button><button className="strategy-entry" onClick={()=>openTrading(current?.symbol||'US.SNDK','strategy')}>自定义策略</button><button aria-label="订单流与期权成交量" title="订单流与期权成交量" onClick={()=>setWorkspaceView('flow')}>订单流<span className="flow-entry-detail">与期权成交量</span></button></div><small>图内交易面板 · 自定义快捷方案 · 实盘需解锁</small></div>}
+      {focus.dock&&showStrategies&&<Suspense fallback={<p>正在打开策略编辑器…</p>}><StrategyPanel symbol={current?.symbol||'US.SNDK'} period={current?.period||'5m'} mode={ws.mode} indicators={ws.indicators} onClose={()=>setShowStrategies(false)} onOpenTrading={()=>openTrading(current?.symbol||'US.SNDK','overview')}/></Suspense>}
       {market==='CN'&&<div className="market-trade-strip market-trade-readonly"><strong>A 股 · 看盘模式</strong><small>当前平台未开放 A 股交易</small></div>}
-    {market==='US'&&!contractChart&&secureChart&&tradeDock&&<section ref={tradeDockRef} className="chart-trade-dock" aria-label="图内交易面板"><div className="chart-trade-dock-head"><strong>快捷交易</strong><button onClick={()=>setDockSymbol(current?.symbol||dockSymbol)} disabled={market!=='US'}>带入当前图表</button><button onClick={()=>setTradeDock(false)} aria-label="关闭图内交易">×</button></div><TradeTerminal embedded productRequest={dockRequest} chartSymbol={dockSymbol} onSessionEnd={onSessionEnd}/></section>}
+    {focus.dock&&tradeDock&&<section ref={tradeDockRef} className="chart-trade-dock" aria-label="图内交易面板"><div className="chart-trade-dock-head"><strong>快捷交易</strong><button onClick={()=>setDockSymbol(current?.symbol||dockSymbol)} disabled={market!=='US'}>带入当前图表</button><button onClick={()=>setTradeDock(false)} aria-label="关闭图内交易">×</button></div><TradeTerminal embedded productRequest={dockRequest} chartSymbol={dockSymbol} onSessionEnd={onSessionEnd}/></section>}
 
       </div>
     </main></div>

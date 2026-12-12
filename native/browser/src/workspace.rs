@@ -181,7 +181,7 @@ fn entry(d: &Value) -> Value {
         "symbol":if symbol.is_empty(){"US.SNDK"}else{symbol}})
 }
 
-fn duplicate(d: &Value) -> bool {
+pub(super) fn duplicate(d: &Value) -> bool {
     let title = |v: &Value| v.as_str().map(|s| s.trim().to_lowercase());
     items(&d["rows"]).iter().any(|r| {
         r["name"] == d["name"]
@@ -242,10 +242,13 @@ pub extern "C" fn workspace_view() -> *const u8 {
             "quote_requests"=>crate::workspace_quotes::requests(&d),
             "quote_snapshots"=>crate::workspace_quotes::snapshots(&d),
             "quote_names"=>crate::workspace_quotes::names(&d),
+            "tiles"=>crate::workspace_tiles::view(&d),
+            "capital_control"=>crate::capital_controls::view(&d),
+            "indicator_control"=>crate::indicator_controls::view(&d),
             "duplicate"=>json!(duplicate(&d)),
             "indicators"=>indicators(&d),
             "append"=>append(&d),
-            "market"=>json!({"layout":match d["layout"].as_u64(){Some(n@ (1|2|4))=>n,_=>1},
+            "market"=>json!({"layout":crate::workspace_tiles::layout_size(&d["layout"]),
                 "mode":if d["market"]=="CN"{"regular"}else{match string(&d["mode"]){m@("regular"|"extended")=>m,_=>"all"}}}),
             "mode"=>json!(mode(string(&d["symbol"]),string(&d["period"]),string(&d["mode"]))),
             _=>Value::Null

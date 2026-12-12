@@ -39,13 +39,17 @@ pub(crate) fn long_period(period: &str) -> bool {
     matches!(period, "1d" | "1w" | "1mo")
 }
 
+pub(super) fn daily_period(us: bool, period: &str) -> bool {
+    long_period(period) || (!us && period == "240m")
+}
+
 fn plan(e: &Value) -> Value {
     let symbol = text(&e["symbol"]);
     let us = symbol.starts_with("US.");
     let period = text(&e["period"]);
     let long = long_period(period);
     let mode = if long { "regular" } else { text(&e["mode"]) };
-    let daily = long || (!us && period == "240m");
+    let daily = daily_period(us, period);
     let step = match period {
         "1mo" => 30 * 86400,
         "1w" => 7 * 86400,

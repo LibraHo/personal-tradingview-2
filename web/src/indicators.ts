@@ -1,3 +1,4 @@
+import {panePolicy} from './indicatorControls';
 import {bbi, vwap, bollinger, directional, ema, macd, rsi, sma} from './indicatorMath';
 import {capitalLines,isCapitalIndicator} from './capitalFlow';
 import {computeAdvanced} from './advancedIndicators';
@@ -7,7 +8,10 @@ import {formula} from './formula';
 import {computeTdx,tdxCatalog} from './tdxIndicators';
 export type Bar = {time:number;open:number;high:number;low:number;close:number;volume:number|null;fields?:Record<string,number|null>;provider?:string;adjustment?:string;bar_label?:string;turnover?:number|null;session:string;trade_date:string;session_date:string};
 export type Indicator = {id:string;name:string;params:string;visible:boolean;title?:string;pane?:'main'|'separate';charts?:number[];periods?:string[];colors?:Record<string,string>};
-export function indicatorPane(indicator:Pick<Indicator,'name'|'pane'>):'main'|'separate'{return indicator.name==='CAPITAL_FLOW'?'separate':tdxCatalog[indicator.name]?.pane||(['SIXPULSE_SIGNAL','MSIGM8','NINE','KDJ_CANDLE'].includes(indicator.name)?'main':indicator.name==='SIXPULSE'?'separate':indicator.name==='ORB5'?'main':indicator.pane||advancedCatalog[indicator.name]?.pane||(['EMA','SMA','BBI','BOLL','VWAP','WMA','VWMA','DC'].includes(indicator.name)?'main':'separate'))}
+export function indicatorPolicy({name,pane}:Pick<Indicator,'name'|'pane'>){
+ return panePolicy(name,pane,tdxCatalog[name]?.pane,advancedCatalog[name]?.pane);
+}
+export const indicatorPane=(indicator:Pick<Indicator,'name'|'pane'>)=>indicatorPolicy(indicator).pane;
 export function compute(b:Bar[],name:string,params:string):Record<string,(number|null)[]>{
   let p:Record<string,any>={};try{p=JSON.parse(params);if(!p||typeof p!=='object'||Array.isArray(p))throw Error()}catch{throw Error('指标参数 JSON 无效')}
   if(isCapitalIndicator(name))return Object.fromEntries(capitalLines(name).map(line=>[line,[]]));

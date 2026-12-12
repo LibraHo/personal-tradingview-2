@@ -83,9 +83,7 @@ fn origin<'a>(id: &'a Id, market_prefix: &[u16]) -> Option<(&'a [u16], &'a [u16]
             continue;
         }
         let period = &source[colon + 1..];
-        if [
-            "1m", "5m", "15m", "30m", "60m", "120m", "240m", "1d", "1w", "1mo",
-        ]
+        if crate::indicator_controls::PERIODS
         .iter()
         .any(|p| period.iter().copied().eq(p.encode_utf16()))
         {

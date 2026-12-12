@@ -94,7 +94,7 @@ pub extern "C" fn cache_summary() {
 pub extern "C" fn cache_row() {
     PANEL.with_borrow_mut(|p| {
         let [period,mode,count,oldest,newest,_]=&p.fields;
-        let label=match period.as_str() {"120m"=>"2小时","240m"=>"4小时","1d"=>"日线","1w"=>"周线","1mo"=>"月线",other=>other};
+        let label=crate::indicator_controls::period_label(period.as_str());
         let session=match mode.as_str() {"all"=>"全时段","extended"=>"盘前盘后及盘中","regular"=>"常规",other=>other};
         write!(p.html,"<tr><td>{label}</td><td>{session}</td><td>{count}</td><td>{oldest}</td><td>{newest}</td></tr>").unwrap();
     });
