@@ -1,9 +1,10 @@
+import {candleSettings} from './candleSettingsModel';
 import type {CandlestickSeriesOptions} from 'lightweight-charts';
 export type CandleAppearance={style:'solid'|'hollow-up'|'hollow';upColor:string;downColor:string;wickUpColor:string;wickDownColor:string;borderUpColor:string;borderDownColor:string;showWicks:boolean;showBorders:boolean};
-const green='#45caa6',red='#ed6b7d';
+const palettes:Partial<Record<'US'|'CN',CandleAppearance>>={};
 export function defaultCandleAppearance(market:'US'|'CN'):CandleAppearance{
- const upColor=market==='CN'?red:green,downColor=market==='CN'?green:red;
- return {style:'solid',upColor,downColor,wickUpColor:upColor,wickDownColor:downColor,borderUpColor:upColor,borderDownColor:downColor,showWicks:true,showBorders:false};
+ const defaults=palettes[market]??=candleSettings<CandleAppearance>('default',market);
+ return {...defaults};
 }
 export function normalizeCandleAppearance(raw:unknown,market:'US'|'CN'):CandleAppearance{
  const value=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:{},result=defaultCandleAppearance(market);
