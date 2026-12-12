@@ -81,3 +81,43 @@ pub extern "C" fn series_style_direction(kind: u8, open: f64, close: f64, baseli
         _ => true,
     }
 }
+
+// Public option fields follow Lightweight Charts 5.2.1 (TradingView, Apache-2.0).
+// The chart crate owns the defaults used by both market and study plots.
+const PRESETS: &[u8] = include_bytes!("series_presets.json");
+
+#[no_mangle]
+pub extern "C" fn series_presets() -> *const u8 {
+    PRESETS.as_ptr()
+}
+#[no_mangle]
+pub extern "C" fn series_presets_size() -> usize {
+    PRESETS.len()
+}
+
+#[no_mangle]
+pub extern "C" fn series_marker_radius(visible: bool, explicit: f64, width: f64) -> f64 {
+    if !visible {
+        0.
+    } else if explicit.is_nan() || explicit == 0. {
+        width * 0.5 + 2.
+    } else {
+        explicit
+    }
+}
+
+thread_local! {static DASH:std::cell::Cell<[f64;2]>=const {std::cell::Cell::new([0.;2])};}
+#[no_mangle]
+pub extern "C" fn series_line_dash(style: u32, width: f64) -> *const f64 {
+    let pattern = match style {
+        1 => [width, width],
+        2 => [width * 2., width * 2.],
+        3 => [width * 6., width * 6.],
+        4 => [width, width * 4.],
+        _ => return std::ptr::null(),
+    };
+    DASH.with(|dash| {
+        dash.set(pattern);
+        dash.as_ptr().cast()
+    })
+}

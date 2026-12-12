@@ -1,7 +1,8 @@
-import {marketView} from './seriesPane';
+import {addMarketSeries} from './seriesPane';
+import {seriesPreset} from './seriesPresets';
 import {registerMagnetSource} from './crosshairMagnet';
 import {
-  CandlestickSeries, customSeriesDefaultOptions, type CandlestickData, type CandlestickStyleOptions,
+  type CandlestickData, type CandlestickStyleOptions,
   type CustomSeriesOptions, type IChartApi, type ICustomSeriesPaneView, type ICustomSeriesPaneRenderer,
   type PaneRendererCustomData, type Time, type WhitespaceData,
 } from 'lightweight-charts';
@@ -116,12 +117,12 @@ export function addMainCandles(chart:IChartApi, module:WebAssembly.Module, appea
     },
   };
   const view:ICustomSeriesPaneView<Time,Input,Options> = {
-    defaultOptions:()=>({...customSeriesDefaultOptions,...CandlestickSeries.defaultOptions,color:''}),
+    defaultOptions:()=>seriesPreset(module,'candle'),
     priceValueBuilder:bar=>[bar.high,bar.low,bar.close],
     isWhitespace:(bar):bar is WhitespaceData<Time>=>!('open' in bar),
     update(next,style){ data=next;options=style },
     renderer:()=>renderer,
   };
-  const series=chart.addCustomSeries(marketView(view,'candle'),appearance,pane);
+  const series=addMarketSeries(chart,'candle',view,appearance,pane);
   return registerMagnetSource(series,'candles');
 }

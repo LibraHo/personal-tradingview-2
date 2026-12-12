@@ -1,0 +1,22 @@
+{
+  "common": {
+    "title": "", "visible": true, "hitTestTolerance": 3, "lastValueVisible": true,
+    "priceLineVisible": true, "priceLineSource": 0, "priceLineWidth": 1,
+    "priceLineColor": "", "priceLineStyle": 2, "baseLineVisible": true,
+    "baseLineWidth": 1, "baseLineColor": "#B2B5BE", "baseLineStyle": 0,
+    "priceFormat": {"type":"price", "precision":2, "minMove":0.01}
+  },
+  "candle": {
+    "color": "", "upColor": "#26a69a", "downColor": "#ef5350",
+    "wickVisible": true, "borderVisible": true,
+    "borderColor": "#378658", "borderUpColor": "#26a69a", "borderDownColor": "#ef5350",
+    "wickColor": "#737375", "wickUpColor": "#26a69a", "wickDownColor": "#ef5350"
+  },
+  "histogram": {"color":"#26a69a", "base":0},
+  "line": {
+    "color": "#2196f3", "lineStyle": 0, "lineWidth": 3, "lineType": 0,
+    "lineVisible": true, "crosshairMarkerVisible": true, "crosshairMarkerRadius": 4,
+    "crosshairMarkerBorderColor": "", "crosshairMarkerBorderWidth": 2,
+    "crosshairMarkerBackgroundColor": "", "lastPriceAnimation": 0, "pointMarkersVisible": false
+  }
+}

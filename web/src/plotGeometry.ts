@@ -151,6 +151,10 @@ type Engine=FormatKernel & {
  chart_date_size():number;
  tick_weights(hasPrevious:boolean,previous:number):number;
  emphasized_weight(max:number):number;
+ series_presets():number;
+ series_presets_size():number;
+ series_marker_radius(visible:boolean,explicit:number,width:number):number;
+ series_line_dash(style:number,width:number):number;
  line_points(count:number):number;
  line_path(spacing:number,rx:number,ry:number,lineType:number,dash:number,from:number,to:number,radius:number):number;
  line_command_count():number;

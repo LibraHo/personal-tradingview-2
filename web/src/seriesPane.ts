@@ -1,3 +1,4 @@
+import type {CustomData,CustomSeriesOptions,IChartApi,ICustomSeriesPaneView,ISeriesApi,SeriesDefinition,SeriesPartialOptions,Time,WhitespaceData} from 'lightweight-charts';
 import {linePainter,type LineFrame} from './indicatorLine';
 
 type Host=Record<string,any>;
@@ -17,16 +18,19 @@ export type PaneKernel={
  pane_range_distance(id:number,x:number,y:number,spacing:number,tolerance:number):number;
 };
 export const candleSources=new WeakSet<object>();
-const views=new WeakMap<object,Kind>();
-export function marketView<T extends object>(view:T,kind:'candle'|'histogram'):T {
- views.set(view,kind);
- return view;
+const views=new WeakMap<object,{view:Host;kind:Kind}>();
+export function addMarketSeries<Data extends CustomData<Time>,Options extends CustomSeriesOptions>(
+ chart:IChartApi,kind:'candle'|'histogram',view:ICustomSeriesPaneView<Time,Data,Options>,options:SeriesPartialOptions<Options>,pane:number
+){
+ const definition:SeriesDefinition<'Custom'>={type:'Custom',isBuiltIn:false,defaultOptions:view.defaultOptions()};
+ views.set(definition,{kind,view});
+ return chart.addSeries(definition,options,pane) as unknown as ISeriesApi<'Custom',Time,Data|WhitespaceData<Time>,Options>;
 }
 
 // The remaining chart host supplies source handles, scale transforms and Canvas.
 // Own the pane view from creation, without constructing a stock renderer.
 const development={
- factory:'_internal_createPaneView',custom:'_internal_customPaneView',update:'_internal_update',
+ factory:'_internal_createPaneView',update:'_internal_update',
  renderer:'_internal_renderer',draw:'_internal_draw',hit:'_internal_hitTest',priority:'_internal_priority',
  distance:'_internal_distance',kind:'_internal_itemType',visible:'_internal_visible',options:'_internal_options',
  time:'_internal_timeScale',scale:'_internal_priceScale',empty:'_internal_isEmpty',range:'_internal_visibleStrictRange',
@@ -39,7 +43,7 @@ const development={
  values:'_internal_priceValueBuilder',space:'_internal_isWhitespace',reducer:'_internal_conflationReducer',
 };
 const production:typeof development={
- factory:'mb',custom:'wb',update:'Pt',renderer:'Tt',draw:'st',hit:'Qs',priority:'se',distance:'ne',kind:'ee',
+ factory:'mb',update:'Pt',renderer:'Tt',draw:'st',hit:'Qs',priority:'se',distance:'ne',kind:'ee',
  visible:'It',options:'N',time:'Et',scale:'Ft',empty:'Zi',range:'Ee',left:'Na',right:'bi',first:'Lt',priceToY:'Nt',
  factor:'sd',spacing:'ml',rows:'Bh',bars:'Ua',value:'Wt',index:'$n',merged:'Gr',data:'ue',colorer:'Sa',style:'Sh',
  color:'sh',line:'vt',projectX:'Ic',projectY:'Jo',slot:'wt',price:'Mt',x:'_t',y:'ut',values:'Ha',space:'dl',reducer:'ga',
@@ -49,8 +53,9 @@ export function paneDefinition(module:WebAssembly.Module,kernel:PaneKernel,dev:b
  const f=dev?development:production;
  const painter=linePainter(module);
  return (definition:Host)=>{
-  const view=definition[f.custom];
-  const kind=definition.type==='Line'?'line':views.get(view);
+  const market=views.get(definition);
+  const view=market?.view;
+  const kind=definition.type==='Line'?'line':market?.kind;
   if(!kind)return definition;
   return {...definition,[f.factory]:(source:Host,model:Host)=>{
    if(kind==='candle')candleSources.add(source);
@@ -101,7 +106,7 @@ export function paneDefinition(module:WebAssembly.Module,kernel:PaneKernel,dev:b
      frame={range,style:options,spacing,items:points.map(p=>({x:p[f.x],y:p[f.y],color:p.color}))};
     }else{
      slots=points.map(p=>({time:p[f.slot],x:p[f.x],barColor:p.color,originalData:p.originalData}));
-     view.update({bars:slots,barSpacing:spacing,visibleRange:range,conflationFactor:factor},options);
+     view!.update({bars:slots,barSpacing:spacing,visibleRange:range,conflationFactor:factor},options);
     }
     seriesId=state.id;
     slotPtr=kernel.pane_hit_slots(seriesId,to-from);
@@ -144,14 +149,14 @@ export function paneDefinition(module:WebAssembly.Module,kernel:PaneKernel,dev:b
       const [distance,priority]=new Float64Array(kernel.memory.buffer,ptr,2);
       return {[f.priority]:priority,[f.distance]:distance,[f.kind]:priority===2?'series-point':'series-line'};
      }
-     const distance=barDistance(kernel,seriesId,slotPtr,slots,range,x,y,spacing,source[f.options]().hitTestTolerance,view,priceToY);
+     const distance=barDistance(kernel,seriesId,slotPtr,slots,range,x,y,spacing,source[f.options]().hitTestTolerance,view!,priceToY);
      return Number.isFinite(distance)?{[f.priority]:0,[f.distance]:distance,[f.kind]:'custom'}:null;
     },
    };
    if(!line){
-    instance[f.values]=(row:Host)=>view.priceValueBuilder(row);
-    instance[f.space]=(row:Host)=>view.isWhitespace(row);
-    instance[f.reducer]=view.conflationReducer;
+    instance[f.values]=(row:Host)=>view!.priceValueBuilder(row);
+    instance[f.space]=(row:Host)=>view!.isWhitespace(row);
+    instance[f.reducer]=view!.conflationReducer;
    }
    return instance;
   }};

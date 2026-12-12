@@ -1,7 +1,8 @@
-import {marketView} from './seriesPane';
+import {addMarketSeries} from './seriesPane';
+import {seriesPreset} from './seriesPresets';
 import {registerMagnetSource} from './crosshairMagnet';
 import {
- HistogramSeries,customSeriesDefaultOptions,type IChartApi,type ISeriesApi,type ICustomSeriesPaneView,
+ type IChartApi,type ISeriesApi,type ICustomSeriesPaneView,
  type CustomSeriesOptions,type HistogramStyleOptions,type HistogramData,type WhitespaceData,type Time,
  type HistogramSeriesPartialOptions,type LineSeriesPartialOptions,type PaneRendererCustomData,
 } from 'lightweight-charts';
@@ -28,7 +29,7 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
   }
  }}).exports as unknown as Engine;
  const view:ICustomSeriesPaneView<Time,Input,Options>={
-  defaultOptions:()=>({...customSeriesDefaultOptions,...HistogramSeries.defaultOptions}),
+  defaultOptions:()=>seriesPreset(module,'histogram'),
   priceValueBuilder:bar=>[options.base??0,bar.value],
   isWhitespace:(bar):bar is WhitespaceData<Time>=>!('value' in bar)||bar.value===undefined,
   update(next,appearance){data=next;style=appearance},
@@ -55,5 +56,5 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
    });
   }}),
  };
- return registerMagnetSource(chart.addCustomSeries(marketView(view,'histogram'),options,pane),'histogram');
+ return registerMagnetSource(addMarketSeries(chart,'histogram',view,options,pane),'histogram');
 }

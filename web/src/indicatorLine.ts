@@ -1,4 +1,5 @@
-import {LineSeries,type IChartApi,type LineSeriesPartialOptions,type LineSeriesOptions} from 'lightweight-charts';
+import {seriesPreset} from './seriesPresets';
+import {type IChartApi,type LineSeriesPartialOptions,type LineSeriesOptions} from 'lightweight-charts';
 import {plotGeometry} from './plotGeometry';
 
 type Scope={context:CanvasRenderingContext2D;horizontalPixelRatio:number;verticalPixelRatio:number};
@@ -8,8 +9,8 @@ export type LineFrame={
  spacing:number;
  style:LineSeriesOptions;
 };
-export function addIndicatorLine(chart:IChartApi,_module:WebAssembly.Module,options:LineSeriesPartialOptions,pane:number){
- return chart.addSeries(LineSeries,options,pane);
+export function addIndicatorLine(chart:IChartApi,module:WebAssembly.Module,options:LineSeriesPartialOptions,pane:number){
+ return chart.addSeries({type:'Line',isBuiltIn:true,defaultOptions:seriesPreset(module,'line')},options,pane);
 }
 
 export function linePainter(module:WebAssembly.Module){
@@ -30,8 +31,8 @@ export function linePainter(module:WebAssembly.Module){
    const off=(i-start)*3;input[off]=point.x;input[off+1]=point.y;input[off+2]=id;
   }
   const w=style.lineWidth*ry;
-  const patterns=[[],[w,w],[2*w,2*w],[6*w,6*w],[w,4*w]];
-  const dashes=patterns[style.lineStyle];
+  const dash=kernel.series_line_dash(style.lineStyle,w);
+  const dashes=dash?Array.from(new Float64Array(kernel.memory.buffer,dash,2)):[];
   const path=kernel.line_path(frame.spacing,rx,ry,lineType??-1,dashes.reduce((a,b)=>a+b,0),range.from-start,range.to-start,radius);
   const commands=new Float64Array(kernel.memory.buffer,path,kernel.line_command_count()*3);
   ctx.lineCap='butt';ctx.lineJoin='round';ctx.lineWidth=w;ctx.setLineDash(dashes);
@@ -51,7 +52,7 @@ export function linePainter(module:WebAssembly.Module){
   ctx.lineDashOffset=0;
  }
  function markerSize(style:LineSeriesOptions){
-  return style.pointMarkersVisible?(style.pointMarkersRadius||style.lineWidth/2+2):0;
+  return kernel.series_marker_radius(style.pointMarkersVisible,style.pointMarkersRadius??0,style.lineWidth);
  }
  return {paint,markerSize};
 }
