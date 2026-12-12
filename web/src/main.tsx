@@ -1,3 +1,4 @@
+import {workspaceEntry,createWorkspaceSync,marketDisplay,analysisMode,drawingSelection} from './workspaceModel';
 import WatchQuotes from './WatchQuotes';
 import type {StockQuote} from './watchQuoteRows';
 import {watchlistAction,watchSymbol,watchGroupName,restoreWatchlist} from './watchlistModel';
@@ -963,9 +964,8 @@ function restoreMarket(raw:any,market:Market):MarketWorkspace {
   const watchlist=restoreWatchlist(raw,market,base,periods);
   return {
     ...base,chartAppearance:normalizeCandleAppearance(raw?.chartAppearance,market),...watchlist,
-    layout:[1,2,4].includes(raw?.layout)?raw.layout:1,
-    mode:market==='CN'?'regular':(['all','extended','regular'].includes(raw?.mode)?raw.mode:base.mode),
-    indicators:Array.isArray(raw?.indicators)?distinctIndicators(raw.indicators.filter((ind:Indicator)=>tdxAvailable(ind.name,market)).map((ind:Indicator)=>Array.isArray(ind.periods)&&((ind.periods.length===6&&['1m','5m','15m','30m','60m','1d'].every(p=>ind.periods!.includes(p)))||(ind.periods.length===8&&['1m','5m','15m','30m','60m','1d','1w','1mo'].every(p=>ind.periods!.includes(p))))?{...ind,periods:[...periods]}:ind)):base.indicators,
+    ...marketDisplay(market,raw),
+    indicators:Array.isArray(raw?.indicators)?distinctIndicators(raw.indicators.filter((ind:Indicator)=>tdxAvailable(ind.name,market)),periods):base.indicators,
     drawings:normalizeDrawingRecords(raw?.drawings,'horizontal'),
     trends:normalizeDrawingRecords(raw?.trends,'trend'),
     fibos:normalizeDrawingRecords(raw?.fibos,'fib'),
@@ -987,25 +987,22 @@ function mergeRemoteDrawings(current:WorkspaceV2,raw:any):WorkspaceV2{
  return {...current,markets};
 }
 function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
-  const [workspaceView,setWorkspaceView]=useState<'chart'|'radar'|'emotion'|'scanner'|'api'|'review'|'flow'>(()=>{const view=new URLSearchParams(location.search).get('view');return view==='review'?'review':view==='api'?'api':view==='scanner'?'scanner':'chart'});
+  const [entry]=useState(()=>workspaceEntry(location.search,secureChart,periods));
+  const [workspaceView,setWorkspaceView]=useState<'chart'|'radar'|'emotion'|'scanner'|'api'|'review'|'flow'>(entry.view);
   const showReview=workspaceView==='review',showApi=workspaceView==='api',showScanner=workspaceView==='scanner',showRadar=workspaceView==='radar'||workspaceView==='emotion';
   const [emotionBoard,setEmotionBoard]=useState<RadarItem|null>(null);
   const [watchTile,setWatchTile]=useState<Tile|null>(null);
   const [scanSelection,setScanSelection]=useState<{id:string;name:string;symbols:string[]}|null>(null);
-  const [showStrategies,setShowStrategies]=useState(new URLSearchParams(location.search).get('strategy')==='1');
+  const [showStrategies,setShowStrategies]=useState(entry.strategies);
   const [manageGroups,setManageGroups]=useState(false);
   const groupRail=useRef<HTMLDivElement>(null);
-  const [tradeDock,setTradeDock]=useState(secureChart&&new URLSearchParams(location.search).has('symbol')&&new URLSearchParams(location.search).has('intent'));
-  const [dockRequest,setDockRequest]=useState<{product:'stocks'|'options'}>(()=>({product:new URLSearchParams(location.search).get('intent')==='options'?'options':'stocks'}));
-  const [dockSymbol,setDockSymbol]=useState(new URLSearchParams(location.search).get('symbol')||'US.SNDK');
+  const [tradeDock,setTradeDock]=useState(entry.dock);
+  const [dockRequest,setDockRequest]=useState<{product:'stocks'|'options'}>(()=>({product:entry.product}));
+  const [dockSymbol,setDockSymbol]=useState(entry.symbol);
   const tradeDockRef=useRef<HTMLElement>(null);
   useEffect(()=>{if(tradeDock)tradeDockRef.current?.scrollIntoView({block:'start'})},[tradeDock,dockRequest]);
   const [appearanceMarket,setAppearanceMarket]=useState<Market>('US');
-  const [settingsTab,setSettingsTab]=useState<SettingsTab|null>(()=>{
-    const tab=new URLSearchParams(location.search).get('settings');
-    if (tab==='agents'||tab==='plans') return 'agents';
-    return tab==='notifications'||tab==='connection'||tab==='cache'||tab==='indicators'||tab==='appearance'?tab:null;
-  }),[depthHost,setDepthHost]=useState<HTMLDivElement|null>(null);
+  const [settingsTab,setSettingsTab]=useState<SettingsTab|null>(entry.settings),[depthHost,setDepthHost]=useState<HTMLDivElement|null>(null);
  const [drawingClipboard,setDrawingClipboard]=useState<DrawingClipboard>(null);
  const [streamHost,setStreamHost]=useState<HTMLSpanElement|null>(null);
  const [dateHost,setDateHost]=useState<HTMLDivElement|null>(null);
@@ -1037,7 +1034,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   }
   const backgroundReport=useBackgroundReport(showReport);
   function openAnalysis(tile:Tile,mode:Mode){
-    const chart:AnalysisChart={...tile,mode:tile.symbol.startsWith('US.')&&!isLongPeriod(tile.period)?mode:'regular'};
+    const chart:AnalysisChart={...tile,mode:analysisMode(tile.symbol,tile.period,mode)};
     setOpenedReport(null);setAnalysisChart(chart);
   }
   function applyAnalysisDrawings(batch:AnalysisDrawingBatch) {
@@ -1048,15 +1045,12 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     let full=false;
     flushSync(()=>setState(previous=>{
       const workspace=previous.markets[market];
-      const append=<T extends {id?:string}>(existing:T[], suggestions:T[])=>{
-        const ids=new Set(existing.map(line=>line.id));
-        return [...existing,...suggestions.filter(line=>!ids.has(line.id))];
-      };
-      const horizontal=append(workspace.drawings[key]||[],batch.horizontal);
-      const trends=append(workspace.trends[key]||[],batch.trends);
-      const fibos=append(workspace.fibos[key]||[],batch.fibos);
-      full=horizontal.length>100 || trends.length>100 || fibos.length>100;
-      if(full) return previous;
+      const current={horizontal:workspace.drawings[key]||[],trends:workspace.trends[key]||[],fibos:workspace.fibos[key]||[]};
+      const selected=drawingSelection(current,batch);
+      if(!selected){full=true;return previous}
+      const horizontal=[...current.horizontal,...selected.horizontal.map(i=>batch.horizontal[i])];
+      const trends=[...current.trends,...selected.trends.map(i=>batch.trends[i])];
+      const fibos=[...current.fibos,...selected.fibos.map(i=>batch.fibos[i])];
       return {...previous,markets:{...previous.markets,[market]:{...workspace,
         drawings:{...workspace.drawings,[key]:horizontal},trends:{...workspace.trends,[key]:trends},
         fibos:{...workspace.fibos,[key]:fibos},
@@ -1069,18 +1063,14 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   useEffect(()=>{
     if(!ready||chartLinkApplied.current)return;
     chartLinkApplied.current=true;
-    const query=new URLSearchParams(location.search),symbol=query.get('symbol')||'',period=query.get('period')||'1d';
-    if(/^(US\.[A-Z0-9.]{1,12}|(?:SH|SZ)\.(?:\d{6}|(?:BK|LIST)\d{1,10}))$/.test(symbol)&&['1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'].includes(period)){
-      const analysis=query.get('analysis')==='1';
-      const session=query.get('mode');
-      const mode=symbol.startsWith('US.')&&!isLongPeriod(period)&&(session==='all'||session==='extended')?session:'regular';
-      openRadar({symbol,name:symbol},period as Period,mode);
-      if(analysis){
-        setAnalysisChart({symbol,period:period as Period,mode});
-        const url=new URL(location.href);url.searchParams.delete('analysis');history.replaceState(null,'',url);
-      }
+    if(!entry.link)return;
+    const {symbol,period,mode,analysis}=entry.link;
+    openRadar({symbol,name:symbol},period,mode);
+    if(analysis){
+      setAnalysisChart({symbol,period,mode});
+      const url=new URL(location.href);url.searchParams.delete('analysis');history.replaceState(null,'',url);
     }
-  },[ready]);
+  },[ready,entry]);
   function openRadar(item:RadarItem,period:Period='1d',mode:Mode='regular',fillHistory?:FillChartTarget){
     const target:Market=item.symbol.startsWith('US.')?'US':'CN';
     setPreviewSymbol(item.symbol);
@@ -1102,11 +1092,16 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     setScanSelection({id:'radar-selection-'+Date.now(),name,symbols:items.map(item=>item.symbol)});
     setWorkspaceView('scanner');
   }
-  const drawingRevision=useRef(0),currentWorkspace=useRef(state),lastSavedWorkspace=useRef(''),workspaceSaving=useRef(false),saveQueue=useRef(Promise.resolve()),syncMounted=useRef(true);
- currentWorkspace.current=state;
- const [drawingSyncNotice,setDrawingSyncNotice]=useState(''),[workspaceRetry,setWorkspaceRetry]=useState(0);const saveRetryCount=useRef(0),saveRetryTimer=useRef<number|undefined>(undefined);
- useEffect(()=>()=>{syncMounted.current=false;clearTimeout(saveRetryTimer.current)},[]);
- const [newSymbol,setNewSymbol]=useState(''),[symbolError,setSymbolError]=useState(''),[previewSymbol,setPreviewSymbol]=useState<string|null>(null);
+  const [sync]=useState(createWorkspaceSync);
+  const currentWorkspace=useRef(state),saveQueue=useRef(Promise.resolve()),syncMounted=useRef(true);
+  currentWorkspace.current=state;
+  const [drawingSyncNotice,setDrawingSyncNotice]=useState(''),[workspaceRetry,setWorkspaceRetry]=useState(0);
+  const saveRetryTimer=useRef<number|undefined>(undefined);
+  useEffect(()=>{
+    syncMounted.current=true;
+    return()=>{syncMounted.current=false;clearTimeout(saveRetryTimer.current)};
+  },[]);
+  const [newSymbol,setNewSymbol]=useState(''),[symbolError,setSymbolError]=useState(''),[previewSymbol,setPreviewSymbol]=useState<string|null>(null);
   const [newGroupName,setNewGroupName]=useState(''),[groupError,setGroupError]=useState('');
   const [importingGroups,setImportingGroups]=useState(false),[importMessage,setImportMessage]=useState('');
   const [editingGroup,setEditingGroup]=useState(''),[groupDraft,setGroupDraft]=useState('');
@@ -1179,13 +1174,11 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       if(!data.value||typeof data.value!=='object'||Array.isArray(data.value))throw Error('工作区数据无效');
       if(controller.signal.aborted)return;
       const restored=restoreWorkspace(data.value);
-      drawingRevision.current=Number(data.drawing_revision)||0;
       const groups={US:JSON.stringify(restored.markets.US.groups),CN:JSON.stringify(restored.markets.CN.groups)};
       const groupsOnDisk=data.value.markets;
-      if(JSON.stringify(groupsOnDisk?.US?.groups)===groups.US&&JSON.stringify(groupsOnDisk?.CN?.groups)===groups.CN){
-        lastSavedWorkspace.current=JSON.stringify(restored);
-        setSavedScanGroups(groups);
-      }
+      const same=JSON.stringify(groupsOnDisk?.US?.groups)===groups.US&&JSON.stringify(groupsOnDisk?.CN?.groups)===groups.CN;
+      sync.loaded(JSON.stringify(restored),Number(data.drawing_revision)||0,same);
+      if(same)setSavedScanGroups(groups);
       setState(restored);setReady(true);
     }).catch(()=>{if(!controller.signal.aborted)setLoadError('工作区读取失败，请重试。')});
     return ()=>controller.abort();
@@ -1209,31 +1202,65 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     return()=>{stopped=true;clearInterval(t)};
   },[market]);
   useEffect(()=>{
-    clearTimeout(saveRetryTimer.current);if(!ready||JSON.stringify(state)===lastSavedWorkspace.current)return;
-    const snapshot=state,payload=JSON.stringify(state);
-    const timer=setTimeout(()=>{saveQueue.current=saveQueue.current.catch(()=>{}).then(async()=>{
-      if(!syncMounted.current||currentWorkspace.current!==snapshot)return;
-      workspaceSaving.current=true;
-      try{
-        const response=await fetch('/api/settings/workspace',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:snapshot,drawing_revision:drawingRevision.current})});
-        const data=await response.json();if(!response.ok)throw Error(data.detail||'工作区保存失败');if(!syncMounted.current)return;
-        saveRetryCount.current=0;if(Number.isInteger(data.drawing_revision))drawingRevision.current=data.drawing_revision;
-        if(data.drawings_conflict&&data.value){const next=mergeRemoteDrawings(currentWorkspace.current,data.value);lastSavedWorkspace.current=JSON.stringify(mergeRemoteDrawings(snapshot,data.value));setState(next);setDrawingSyncNotice('画线已被外部更新，已保留远端版本；本次修改请重新操作。')}
-        else{lastSavedWorkspace.current=payload;setDrawingSyncNotice('')}
-        const US=JSON.stringify(snapshot.markets.US.groups),CN=JSON.stringify(snapshot.markets.CN.groups);
-        setSavedScanGroups(old=>old.US===US&&old.CN===CN?old:{US,CN});
-      }catch(e){if(syncMounted.current){setDrawingSyncNotice(String(e));saveRetryCount.current++;if(saveRetryCount.current<=5)saveRetryTimer.current=window.setTimeout(()=>setWorkspaceRetry(v=>v+1),Math.min(30000,1000*2**saveRetryCount.current))}}finally{workspaceSaving.current=false}
-    })},700);
+    clearTimeout(saveRetryTimer.current);
+    if(!ready)return;
+    const snapshot=state,payload=JSON.stringify(snapshot);
+    const delay=sync.delay(payload);
+    if(!delay)return;
+    const timer=window.setTimeout(()=>{
+      saveQueue.current=saveQueue.current.catch(()=>{}).then(async()=>{
+        if(!syncMounted.current||currentWorkspace.current!==snapshot)return;
+        const revision=sync.begin(payload);
+        if(revision<0)return;
+        try{
+          const response=await fetch('/api/settings/workspace',{method:'PUT',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({value:snapshot,drawing_revision:revision})});
+          const data=await response.json();
+          if(!response.ok)throw Error(data.detail||'工作区保存失败');
+          if(!syncMounted.current)return;
+          if(data.drawings_conflict&&data.value){
+            const next=mergeRemoteDrawings(currentWorkspace.current,data.value);
+            sync.commit(data.drawing_revision,JSON.stringify(mergeRemoteDrawings(snapshot,data.value)));
+            setState(next);setDrawingSyncNotice('画线已被外部更新，已保留远端版本；本次修改请重新操作。');
+          }else{
+            sync.commit(data.drawing_revision);setDrawingSyncNotice('');
+          }
+          const US=JSON.stringify(snapshot.markets.US.groups),CN=JSON.stringify(snapshot.markets.CN.groups);
+          setSavedScanGroups(old=>old.US===US&&old.CN===CN?old:{US,CN});
+        }catch(e){
+          const retry=sync.failed();
+          if(!syncMounted.current)return;
+          setDrawingSyncNotice(String(e));
+          clearTimeout(saveRetryTimer.current);
+          if(retry)saveRetryTimer.current=window.setTimeout(()=>setWorkspaceRetry(v=>v+1),retry);
+        }
+      });
+    },delay);
     return()=>clearTimeout(timer);
-  },[state,ready,workspaceRetry]);
+  },[state,ready,workspaceRetry,sync]);
   useEffect(()=>{
-    if(!ready)return;let stopped=false,busy=false;
-    const idle=()=>!workspaceSaving.current&&JSON.stringify(currentWorkspace.current)===lastSavedWorkspace.current&&!document.querySelector('.trend-dragging');
-    const poll=async()=>{if(stopped||busy||document.hidden||!idle())return;busy=true;const snapshot=currentWorkspace.current;
-      try{const r=await fetch('/api/settings/workspace?drawings_only=true&since='+drawingRevision.current);if(!r.ok)return;const data=await r.json();if(!stopped&&idle()&&currentWorkspace.current===snapshot&&data.changed&&Number.isInteger(data.drawing_revision)&&data.drawing_revision>drawingRevision.current){const next=mergeRemoteDrawings(snapshot,data.value);drawingRevision.current=data.drawing_revision;lastSavedWorkspace.current=JSON.stringify(next);setState(next)}}catch{}finally{busy=false}
+    if(!ready)return;
+    let stopped=false,busy=false;
+    const revision=()=>sync.poll(JSON.stringify(currentWorkspace.current),document.hidden,!!document.querySelector('.trend-dragging'));
+    const poll=async()=>{
+      if(stopped||busy)return;
+      const since=revision();
+      if(since<0)return;
+      busy=true;
+      const snapshot=currentWorkspace.current;
+      try{
+        const response=await fetch('/api/settings/workspace?drawings_only=true&since='+since);
+        if(!response.ok)return;
+        const data=await response.json();
+        if(stopped||!data.changed||currentWorkspace.current!==snapshot||revision()!==since)return;
+        const next=mergeRemoteDrawings(snapshot,data.value);
+        if(sync.receive(JSON.stringify(next),data.drawing_revision))setState(next);
+      }catch{}finally{busy=false}
     };
-    const timer=setInterval(poll,3000);document.addEventListener('visibilitychange',poll);return()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',poll)};
-  },[ready]);
+    const timer=setInterval(poll,3000);
+    document.addEventListener('visibilitychange',poll);
+    return()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',poll)};
+  },[ready,sync]);
   const updateMarket=(fn:(w:MarketWorkspace)=>MarketWorkspace)=>setState(old=>({...old,markets:{...old.markets,[old.activeMarket]:fn(old.markets[old.activeMarket])}}));
   const importGroups=async()=>{
     setImportingGroups(true);setImportMessage('');
@@ -1397,7 +1424,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
         <option value="all">24H 全时段</option><option value="extended">盘前盘后</option><option value="regular">常规时段</option>
        </select>:<small title="沪深常规交易时段">北京时间</small>}</div>
       </div>
-      {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{saveRetryCount.current=0;lastSavedWorkspace.current='';setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(ws.tiles.some(t=>Boolean(t.symbol))?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment})} onFillHistory={fillHistory=>setTile({fillHistory})} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} active={active===i} onActivate={()=>setActive(i)} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>({...w,drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>({...w,trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>({...w,fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>({...w,measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
+      {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{sync.retry();setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(ws.tiles.some(t=>Boolean(t.symbol))?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment})} onFillHistory={fillHistory=>setTile({fillHistory})} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} active={active===i} onActivate={()=>setActive(i)} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>({...w,drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>({...w,trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>({...w,fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>({...w,measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
         <div className="empty-watchlist"><strong>{selectedGroup.name}还是空的</strong><p>在左侧输入股票代码，就能开始看盘。</p><small>{market==='US'?'示例：AAPL、US.SNDK':'示例：SH.600519、SZ.000001'}</small></div>)}
       {market==='US'&&!contractChart&&!/^US\.(BK|LIST)\d+$/.test(current?.symbol||'')&&<div className="market-trade-strip"><div><strong>{current?.symbol||'US.SNDK'}</strong><span>当前图表 · 快捷交易</span></div><div className="market-trade-buttons"><button className="buy" onClick={()=>openTrading(current?.symbol||'US.SNDK','buy')}>买入</button><button className="close" onClick={()=>openTrading(current?.symbol||'US.SNDK','close')}>平仓</button><button className="stop" onClick={()=>openTrading(current?.symbol||'US.SNDK','stop')}>设置止损</button><button onClick={()=>openTrading(current?.symbol||'US.SNDK','options')}>期权</button><button className="strategy-entry" onClick={()=>openTrading(current?.symbol||'US.SNDK','strategy')}>自定义策略</button><button aria-label="订单流与期权成交量" title="订单流与期权成交量" onClick={()=>setWorkspaceView('flow')}>订单流<span className="flow-entry-detail">与期权成交量</span></button></div><small>图内交易面板 · 自定义快捷方案 · 实盘需解锁</small></div>}
       {market==='US'&&!contractChart&&secureChart&&showStrategies&&<Suspense fallback={<p>正在打开策略编辑器…</p>}><StrategyPanel symbol={current?.symbol||'US.SNDK'} period={current?.period||'5m'} mode={ws.mode} indicators={ws.indicators} onClose={()=>setShowStrategies(false)} onOpenTrading={()=>openTrading(current?.symbol||'US.SNDK','overview')}/></Suspense>}

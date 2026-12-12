@@ -163,6 +163,7 @@ mod scan_panel;
 mod security_search;
 mod watch_quote;
 mod watchlist;
+mod workspace;
 
 #[cfg(target_arch = "wasm32")]
 mod agent_panel;
