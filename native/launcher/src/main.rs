@@ -35,6 +35,7 @@ mod scanner_results;
 mod scanner_tokens;
 mod static_files;
 mod trade_http;
+mod symbol_names;
 mod watchlists;
 use std::process::{Child, Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};

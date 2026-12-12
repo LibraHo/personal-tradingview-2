@@ -14,7 +14,7 @@
 | 看盘 | GET | `/api/classified-vwap` | `app.main.classified_vwap` |
 | 看盘 | GET | `/api/option-profile` | `app.main.option_volume_profile` |
 | 看盘 | GET | `/api/symbols/search` | `app.main.search_symbols` |
-| 看盘 | GET | `/api/symbols/names` | `app.main.symbol_names` |
+| 看盘 | GET | `/api/symbols/names` | Rust HTTP 读取 OpenD 名称缓存及停用源；实时刷新经 `app.main.symbol_names` 调用 Rust 适配器，扩展源由其原处理器读取 |
 | 看盘 | GET | `/api/chips/summary` | `app.main.chip_summary` |
 | 看盘 | GET | `/api/quotes` | `app.main.quotes` |
 | 看盘 | GET | `/api/bars` | `app.main.bars_response` |

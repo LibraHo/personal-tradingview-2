@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from nasmarket_scan_native import OpenDQuoteSession, opend_frame_bars, opend_fetch_bars, opend_watchlists
+from nasmarket_scan_native import OpenDQuoteSession, opend_frame_bars, opend_fetch_bars, opend_watchlists, opend_cached_names, opend_names
 
 from .depth import DepthFeed
 from .hour_bars import aggregate_hours, hour_bucket, is_us_hour
@@ -260,39 +260,10 @@ class OpenDMarket(OpenDQuoteSession):
         return search_directory(self, self.connect_db, query, limit, market)
 
     def cached_names(self, symbols):
-        with self.connect_db() as db:
-            rows = db.execute('SELECT * FROM symbol_names WHERE symbol IN ('+','.join('?' for _ in symbols)+')', symbols)
-            cached = {row['symbol']: row for row in rows}
-        cutoff = time.time() - 86400
-        missing = [s for s in symbols if s not in cached or cached[s]['updated'] < cutoff]
-        return {s: row['name'] for s, row in cached.items()}, missing
+        return opend_cached_names(self, symbols, time)
 
     def names(self, symbols):
-        result, missing = self.cached_names(symbols)
-        if not missing:
-            return result
-        from moomoo import RET_OK
-        with self.lock:
-            # Another request may have populated these names while this one waited.
-            found, missing = self.cached_names(missing)
-            result.update(found)
-            for market in ('SH', 'SZ', 'US'):
-                codes = [code for code in missing if code.startswith(market+'.')]
-                if not codes:
-                    continue
-                try:
-                    self.rate_limit()
-                    ret, frame = self.ensure().get_stock_basicinfo(market=market, code_list=codes)
-                    if ret != RET_OK:
-                        continue
-                    rows = [(str(r['code']), str(r.get('name') or ''), time.time()) for r in frame.to_dict('records') if r.get('name')]
-                    with self.connect_db() as db:
-                        db.executemany('INSERT OR REPLACE INTO symbol_names VALUES(?,?,?)', rows)
-                    result.update({code:name for code,name,_ in rows})
-                    self.last_activity = time.monotonic()
-                except Exception:
-                    continue
-            return result
+        return opend_names(self, symbols, time)
 
     def watchlists(self):
         from moomoo import UserSecurityGroupType

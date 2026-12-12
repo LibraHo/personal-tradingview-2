@@ -31,7 +31,8 @@ def check(reference):
         root = Path(directory)
         db_path = root / 'market.sqlite3'
         os.environ.update(DB_PATH=str(db_path), TRADING_DATA_DIR=str(root/'trade'),
-                          MARKET_DATA_PROVIDER='disabled', BROKER_PROVIDER='disabled', MARKET_DATA_ROUTES='{}',
+                          MARKET_DATA_PROVIDER='disabled', BROKER_PROVIDER='disabled', MARKET_DATA_ROUTES='{"CN":{"names":"opend"}}',
+                          OPEND_HOST='127.0.0.1', OPEND_PORT='1',
                           DRAWING_API_TOKEN='offline-drawing-token-fixture-for-cloud',
                           TRUSTED_USER_HEADER='X-Cloud-Operator', DEFAULT_SYMBOLS='US.SPY,,SH.600000',
                           TRADING_URL='https://[::1]:9443/path', PUBLIC_TRADING_URL='https://ExAmple.test:443/')
@@ -78,6 +79,24 @@ def check(reference):
                               '/api/cache/status?symbol=US.ß', '/api/cache/status?other=value'):
                     for identity in ({}, trusted):
                         compare(route, identity)
+
+                now = time.time()
+                with sqlite3.connect(db_path) as db:
+                    db.executemany('INSERT OR REPLACE INTO symbol_names VALUES(?,?,?)', [
+                        ('SH.600000', '浦发银行', now), ('SZ.000001', '旧名称', now - 90000),
+                        ('SH.BK100', None, now), ('SZ.LIST12', '自选', now + 60),
+                        ('US.SPY', 'other provider', now)])
+                for query in ('', 'symbols=', 'symbols=invalid', 'prefer_cache=bad',
+                              'symbols=US.SPY&prefer_cache=2', 'symbols=sh.600000',
+                              'symbols=SH.BK100,sh.600000,SZ.LIST12', 'symbols=US.ß',
+                              'symbols=us.spy,sz.000001,SH.600000,US.Q,SZ.999999&prefer_cache=YES',
+                              'symbols=sz.000001,US.Q,SZ.999999,US.Z,sh.600000&prefer_cache=1',
+                              'symbols=US.Q,US.Q&prefer_cache=false', 'symbols=%1cUS.Q%0b,%09US.Q%09',
+                              'symbols=BAD&symbols=SZ.LIST12&prefer_cache=no&prefer_cache=T',
+                              'symbols='+','.join('US.'+str(i) for i in range(100)),
+                              'symbols='+','.join('US.'+str(i) for i in range(101))):
+                    for identity in ({}, trusted):
+                        compare('/api/symbols/names?'+query, identity)
 
                 for symbol in ('US.SPY','SH.600000','SZ.BK200','invalid','US.ß'):
                     for period in ('1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'):

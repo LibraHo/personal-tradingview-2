@@ -76,6 +76,7 @@ mod opend_handlers;
 mod opend_handshake;
 mod opend_history;
 mod opend_lifecycle;
+mod opend_names;
 mod opend_options;
 mod opend_order_flow;
 mod opend_orders;
@@ -607,6 +608,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         opend_session::opend_connect_quote,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(opend_names::opend_cached_names, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_names::opend_names, module)?)?;
     module.add_function(wrap_pyfunction!(opend_session::opend_watchlists, module)?)?;
     module.add_class::<broker_rpc::BrokerRpc>()?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;

@@ -294,6 +294,7 @@ impl Chart {
             && self.config.schema.is_some();
         let entry = matches!(path, "/" | "/chart" | "/trade");
         let analysis = crate::analysis_read::Read::parse(&req, "/api/market-analysis");
+        let symbol_names = path == "/api/symbols/names" && req.method() == Method::GET;
         let cache_status = path == "/api/cache/status" && req.method() == Method::GET;
         let trading_config = path == "/api/trading-config" && req.method() == Method::GET;
         let scanner = scanner::Route::parse(req.method(), path)
@@ -301,6 +302,7 @@ impl Chart {
         if !req.headers().contains_key(UPGRADE)
             && (schema
                 || analysis.is_some()
+                || symbol_names
                 || cache_status
                 || trading_config
                 || scanner.is_some()
@@ -329,6 +331,15 @@ impl Chart {
                     })
                     .await
                     {
+                        return Ok(res);
+                    }
+                }
+                (Some(Access::Allow), None) if symbol_names => {
+                    let chart = self.clone();
+                    let query = req.uri().query().unwrap_or("").to_owned();
+                    if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
+                        crate::symbol_names::read(&chart.config.database, &chart.config.scanner.watch_sources, &query)
+                    }).await {
                         return Ok(res);
                     }
                 }
@@ -688,6 +699,9 @@ mod tests {
         for (path, user, status, cache, content) in [
             ("/api/cache/status", "", 401, "", r#"{"detail":"登录后访问"}"#),
             ("/api/cache/status?symbol=bad", "operator", 400, "", r#"{"detail":"股票代码无效"}"#),
+            ("/api/symbols/names?symbols=US.SPY", "", 401, "", r#"{"detail":"登录后访问"}"#),
+            ("/api/symbols/names?symbols=us.spy,US.SPY", "operator", 200, "", r#"{"names":{},"missing":["US.SPY"]}"#),
+            ("/api/symbols/names?symbols=BAD", "operator", 400, "", r#"{"detail":"股票代码无效，单次最多一百只"}"#),
             ("/openapi.json", "", 401, "", r#"{"detail":"登录后访问"}"#),
             ("/openapi.json", "operator", 200, "", r#"{"info":"fixture"}"#),
             ("/assets/fixture.js", "", 401, "", r#"{"detail":"登录后访问"}"#),
