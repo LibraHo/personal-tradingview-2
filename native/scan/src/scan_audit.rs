@@ -551,3 +551,138 @@ pub fn scan_job_view<'py>(
     value.set_item("queue_position", py.None())?;
     Ok(value)
 }
+
+#[pyfunction]
+pub fn scan_job_summary_row<'py>(
+    job: &Bound<'py, PyDict>,
+    clock: &Bound<'py, PyAny>,
+    dump: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let summary = scan_job_summary(job)?;
+    let job = job.as_any();
+    let updated = job.call_method1("get", ("updated", clock.call0()?))?;
+    let created = job.call_method1("get", ("created", updated))?;
+    let queued = job.call_method1("get", ("queued_at", &created))?;
+    PyTuple::new(
+        job.py(),
+        [
+            job.get_item("id")?,
+            created,
+            queued,
+            job.get_item("status")?,
+            summary.as_any().get_item("market")?,
+            get(&dict(job, "plan")?, "id")?,
+            dump.call1((summary,))?,
+        ],
+    )
+}
+
+#[pyfunction]
+pub fn scan_hydrate_job<'py>(
+    checkpoint: &Bound<'py, PyAny>,
+    summary: &Bound<'py, PyAny>,
+    pending: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let loads = checkpoint.py().import("json")?.getattr("loads")?;
+    let job = loads.call1((checkpoint,))?;
+    let progress = PyDict::new(job.py());
+    if summary.is_truthy()? {
+        let stored = loads.call1((summary,))?;
+        for key in nas_market_storage::jobs::PROGRESS_FIELDS {
+            if stored.contains(key)? {
+                progress.set_item(key, stored.get_item(key)?)?;
+            }
+        }
+    }
+    job.call_method1("update", (progress,))?;
+    for payload in pending.try_iter()? {
+        let result = loads.call1((payload?,))?;
+        job.get_item("results")?
+            .call_method1("append", (&result,))?;
+        if result.get_item("status")?.eq("failed")? {
+            job.get_item("failures")?
+                .call_method1("append", (result,))?;
+        }
+    }
+    Ok(job)
+}
+
+fn receipt_fields<'py>(row: &Bound<'py, PyAny>, fields: &[&str]) -> PyResult<Bound<'py, PyDict>> {
+    let record = PyDict::new(row.py());
+    for (index, key) in fields.iter().enumerate() {
+        record.set_item(*key, row.get_item(index)?)?;
+    }
+    Ok(record)
+}
+
+#[pyfunction]
+pub fn scan_push_audit<'py>(
+    job: &Bound<'py, PyAny>,
+    database: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use nas_market_storage::jobs::{DELIVERIES_BY_JOB, SIGNALS_BY_JOB};
+    let py = job.py();
+    let audit = PyDict::new(py);
+    let known = get(job, "push_audit_version")?.is_truthy()?;
+    audit.set_item("known", known)?;
+    if known {
+        let signals = crate::python_db::with_connection(database, |db| {
+            db.call_method1("execute", ("BEGIN",))?;
+            let has_outbox = db
+                .call_method1(
+                    "execute",
+                    ("SELECT 1 FROM sqlite_master WHERE name='notification_outbox'",),
+                )?
+                .call_method0("fetchone")?
+                .is_truthy()?;
+            let params = PyTuple::new(py, [job.get_item("id")?])?;
+            let records = PyDict::new(py);
+            for row in db
+                .call_method1("execute", (SIGNALS_BY_JOB, &params))?
+                .try_iter()?
+            {
+                let row = row?;
+                let signal = receipt_fields(
+                    &row,
+                    &[
+                        "event_id",
+                        "symbol",
+                        "period",
+                        "confirmation",
+                        "detected_at",
+                        "reason",
+                    ],
+                )?;
+                signal.set_item("deliveries", PyList::empty(py))?;
+                records.set_item(row.get_item(0)?, signal)?;
+            }
+            if !records.is_empty() && has_outbox {
+                for row in db
+                    .call_method1("execute", (DELIVERIES_BY_JOB, &params))?
+                    .try_iter()?
+                {
+                    let row = row?;
+                    let delivery = receipt_fields(
+                        &row,
+                        &[
+                            "channel_id",
+                            "channel",
+                            "status",
+                            "attempts",
+                            "error",
+                            "updated",
+                        ],
+                    )?;
+                    records
+                        .as_any()
+                        .get_item(row.get_item(6)?)?
+                        .get_item("deliveries")?
+                        .call_method1("append", (delivery,))?;
+                }
+            }
+            Ok(records.values())
+        })?;
+        audit.set_item("signals", signals)?;
+    }
+    Ok(audit)
+}

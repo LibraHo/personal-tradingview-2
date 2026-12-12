@@ -15,16 +15,6 @@ use std::{
 
 type Object = IndexMap<String, Box<RawValue>>;
 type Output = rusqlite::Result<Option<Reply>>;
-const PROGRESS: [&str; 7] = [
-    "phase",
-    "phase_started_at",
-    "current_symbol",
-    "current_period",
-    "done",
-    "matched_count",
-    "updated",
-];
-
 fn missing() -> Reply {
     Reply::detail(404, "记录不存在")
 }
@@ -64,7 +54,7 @@ fn hydrate(data: Checkpoint) -> Option<Object> {
     let mut job: Object = parse_cell(data.job)?;
     if data.progress != Value::Null {
         let mut progress: Object = parse_cell(data.progress)?;
-        for key in PROGRESS {
+        for key in jobs::PROGRESS_FIELDS {
             if let Some(value) = progress.shift_remove(key) {
                 job.insert(key.into(), value);
             }
@@ -229,9 +219,7 @@ fn raw_row(row: &rusqlite::Row<'_>, fields: &[&str]) -> rusqlite::Result<Option<
 
 fn audit(db: &Connection, id: &str) -> rusqlite::Result<Option<Box<RawValue>>> {
     let mut signals: IndexMap<String, (Object, Vec<Object>)> = IndexMap::new();
-    let mut stmt=db.prepare("SELECT s.event_id,e.symbol,json_extract(e.payload,'$.period'),json_extract(e.payload,'$.confirmation'),
-         json_extract(e.payload,'$.detected_at'),s.reason FROM scan_run_signals s JOIN scan_events e USING(event_id)
-         WHERE s.job_id=? ORDER BY e.cursor")?;
+    let mut stmt = db.prepare(jobs::SIGNALS_BY_JOB)?;
     let mut rows = stmt.query([id])?;
     while let Some(row) = rows.next()? {
         let Some(signal) = raw_row(
@@ -251,9 +239,7 @@ fn audit(db: &Connection, id: &str) -> rusqlite::Result<Option<Box<RawValue>>> {
         signals.insert(row.get(0)?, (signal, Vec::new()));
     }
     if !signals.is_empty() && has_outbox(db)? {
-        let mut delivery=db.prepare("SELECT o.channel_id,coalesce(json_extract(c.payload,'$.name'),o.channel_id),o.status,o.attempts,
-          o.error,o.updated,s.event_id FROM scan_run_signals s JOIN notification_outbox o USING(event_id)
-          LEFT JOIN notification_channels c ON c.id=o.channel_id WHERE s.job_id=? ORDER BY o.created")?;
+        let mut delivery = db.prepare(jobs::DELIVERIES_BY_JOB)?;
         let mut rows = delivery.query([id])?;
         while let Some(row) = rows.next()? {
             let Some(item) = raw_row(

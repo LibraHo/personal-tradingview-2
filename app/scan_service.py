@@ -14,7 +14,8 @@ from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
-    scan_execution_window, scan_execution_deadline,
+    scan_execution_window, scan_execution_deadline, scan_job_summary_row, scan_hydrate_job, scan_push_audit,
+    SCAN_PROGRESS_FIELDS as PROGRESS_FIELDS,
     ScanExecution, needs_raw_prices,
     scan_market_sources, ScanLoadPlan, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
@@ -27,7 +28,7 @@ from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows
 from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
 from .ledger import storage_path
-from .scan_audit import execution_plan, scope_snapshot, job_summary
+from .scan_audit import execution_plan, scope_snapshot
 
 
 from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
@@ -38,7 +39,6 @@ def uid(): return uuid.uuid4().hex
 
 
 TERMINAL_STATUSES = ('completed', 'partial', 'cancelled', 'failed', 'interrupted')
-PROGRESS_FIELDS = ('phase', 'phase_started_at', 'current_symbol', 'current_period', 'done', 'matched_count', 'updated')
 
 
 class JobConflict(ValueError):
@@ -70,10 +70,7 @@ class ScanService:
 
     @staticmethod
     def job_summary_row(job):
-        value = job_summary(job)
-        created = job.get('created', job.get('updated', time.time()))
-        return (job['id'], created, job.get('queued_at', created), job['status'], value['market'],
-                job.get('plan', {}).get('id'), dump(value))
+        return scan_job_summary_row(job, time.time, dump)
 
     @staticmethod
     def store_job_summary(db, job):
@@ -96,17 +93,7 @@ class ScanService:
         pending = db.execute('SELECT payload FROM scan_job_pending_results WHERE job_id=? ORDER BY position', (ident,))
         return ScanService.hydrate_job(row[0], row[1], (r[0] for r in pending))
 
-    @staticmethod
-    def hydrate_job(checkpoint, summary, pending):
-        job = json.loads(checkpoint)
-        progress = json.loads(summary) if summary else {}
-        job.update({key: progress[key] for key in PROGRESS_FIELDS if key in progress})
-        for payload in pending:
-            result = json.loads(payload)
-            job['results'].append(result)
-            if result['status'] == 'failed':
-                job['failures'].append(result)
-        return job
+    hydrate_job = staticmethod(scan_hydrate_job)
 
     @property
     def native_database(self):
@@ -301,26 +288,7 @@ class ScanService:
         return value
 
     def push_audit(self, job):
-        if not job.get('push_audit_version'):
-            return {'known': False}
-        with self.db() as db:
-            # The notification worker creates its tables independently on first startup.
-            db.execute('BEGIN')
-            has_outbox = db.execute("SELECT 1 FROM sqlite_master WHERE name='notification_outbox'").fetchone()
-            signals = {eid: {'event_id': eid, 'symbol': symbol, 'period': period, 'confirmation': confirmation,
-                             'detected_at': stamp, 'reason': reason, 'deliveries': []}
-                       for eid, symbol, period, confirmation, stamp, reason in db.execute(
-                           """SELECT s.event_id,e.symbol,json_extract(e.payload,'$.period'),json_extract(e.payload,'$.confirmation'),
-                                     json_extract(e.payload,'$.detected_at'),s.reason FROM scan_run_signals s
-                              JOIN scan_events e USING(event_id) WHERE s.job_id=? ORDER BY e.cursor""", (job['id'],))}
-            if signals and has_outbox:
-                for eid, channel_id, name, status, attempts, error, updated in db.execute(
-                        """SELECT s.event_id,o.channel_id,coalesce(json_extract(c.payload,'$.name'),o.channel_id),
-                                  o.status,o.attempts,o.error,o.updated FROM scan_run_signals s
-                           JOIN notification_outbox o USING(event_id) LEFT JOIN notification_channels c ON c.id=o.channel_id
-                           WHERE s.job_id=? ORDER BY o.created""", (job['id'],)):
-                    signals[eid]['deliveries'].append(dict(channel_id=channel_id,channel=name,status=status,attempts=attempts,error=error,updated=updated))
-        return {'known': True, 'signals': list(signals.values())}
+        return scan_push_audit(job, self.db)
 
     def job_summaries(self, market='', plan_id='', status='', limit=100, cursor=None, include_mixed=False, monitor_id=''):
         clauses, parameters = [], []

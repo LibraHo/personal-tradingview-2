@@ -796,6 +796,13 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_audit::scan_execution_plan, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_scope_snapshot, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_scope_summary, module)?)?;
+    module.add(
+        "SCAN_PROGRESS_FIELDS",
+        pyo3::types::PyTuple::new(module.py(), nas_market_storage::jobs::PROGRESS_FIELDS)?,
+    )?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_job_summary_row, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_hydrate_job, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_audit::scan_push_audit, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_job_summary, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_queued_job, module)?)?;
     module.add_function(wrap_pyfunction!(scan_audit::scan_job_view, module)?)?;

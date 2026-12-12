@@ -9,6 +9,23 @@ use rusqlite::{
 pub const SCHEMA: &str = include_str!("scan_schema.sql");
 pub const QUEUE_SCHEMA: &str = include_str!("scan_queue_schema.sql");
 
+pub const PROGRESS_FIELDS: [&str; 7] = [
+    "phase",
+    "phase_started_at",
+    "current_symbol",
+    "current_period",
+    "done",
+    "matched_count",
+    "updated",
+];
+
+pub const SIGNALS_BY_JOB: &str = "SELECT s.event_id,e.symbol,json_extract(e.payload,'$.period'),json_extract(e.payload,'$.confirmation'),
+         json_extract(e.payload,'$.detected_at'),s.reason FROM scan_run_signals s JOIN scan_events e USING(event_id)
+         WHERE s.job_id=? ORDER BY e.cursor";
+pub const DELIVERIES_BY_JOB: &str = "SELECT o.channel_id,coalesce(json_extract(c.payload,'$.name'),o.channel_id),o.status,o.attempts,
+          o.error,o.updated,s.event_id FROM scan_run_signals s JOIN notification_outbox o USING(event_id)
+          LEFT JOIN notification_channels c ON c.id=o.channel_id WHERE s.job_id=? ORDER BY o.created";
+
 pub struct Checkpoint {
     pub job: Value,
     pub progress: Value,
