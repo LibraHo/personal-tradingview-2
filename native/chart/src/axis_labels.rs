@@ -201,3 +201,15 @@ pub extern "C" fn horizontal_price_input(kind: u32, enabled: bool, mode: u32, gl
         _ => 0,
     }
 }
+
+/// The tick labels and the cursor date badge share the same font, with
+/// separate vertical, horizontal and baseline clearances.
+#[no_mangle]
+pub extern "C" fn time_axis_padding(font: f64, side: u32) -> f64 {
+    let units = match side {
+        0 => 3.,
+        1 => 9.,
+        _ => 4.,
+    };
+    units * font / 12.
+}

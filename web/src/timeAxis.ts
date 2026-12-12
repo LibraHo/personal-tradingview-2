@@ -1,3 +1,5 @@
+import {chartColors} from './chartColors';
+import {installTimeWidget} from './timeWidget';
 import {installChartModel} from './chartModel';
 import {initialSurface,installChartContainer} from './chartContainer';
 import {chartCalendar} from './chartCalendar';
@@ -39,11 +41,13 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
   localization:{dateFormat:"dd MMM 'yy",...options.localization}});
  const dev='_private__timeScale' in initial.timeScale();
  const chart=chartApi(initial,axis,kernel,dev);
+ const model=(chart.timeScale() as unknown as Record<string,any>)[dev?'_private__model':'sn'];
+ model[dev?'_private__colorParser':'Io']=chartColors(kernel,dev,model[dev?'_private__options':'yn'].layout.colorParsers);
  installTimeline(chart,module,axis,(time:Parameters<typeof axis.key>[0])=>Number(axis.key(time)),dev);
  installChartSeries(chart,module,dev);
  installTickSelection(chart,module,axis);
  installMagnet(chart,module);
- installChartModel((chart.timeScale() as unknown as Record<string,any>)[dev?'_private__model':'sn'],kernel,dev);
+ installChartModel(model,kernel,dev);
  installTimeScaleApi(chart,axis,dev);
  installChartContainer(chart,element,kernel,dev,options);
  return chart;
@@ -63,6 +67,7 @@ function installTickSelection(chart:IChartApi,module:WebAssembly.Module,axis:IHo
  const scale=host[fields.scale], previous=scale?.[fields.ticks] as Record<string,unknown>|undefined;
  if(version()!=='5.2.1'||typeof previous?.[fields.build]!=='function')throw Error('Unsupported time tick host '+version());
  const kernel=plotGeometry(module);
+ installTimeWidget(chart,axis,kernel,dev);
  installPaneLayout(chart,kernel,dev);
  installTimeAxisPainter(chart,kernel,dev);
  installPriceLabelLayout(chart,kernel,dev);

@@ -295,6 +295,7 @@ mod time_label_cache;
 mod time_ticks;
 
 mod axis_labels;
+mod colors;
 
 mod frame;
 mod container;

@@ -50,6 +50,11 @@ type Engine=FormatKernel & {
  axis_input(event:number,dragging:boolean,enabled:boolean,empty:boolean,relative:boolean,reset:boolean):number;
  axis_widget(visible:boolean,present:boolean,hasSeries:boolean):number;
  price_axis_padding(font:number,side:number):number;
+ chart_hex_color(value:number,digits:number):number;
+ chart_css_alpha(value:number):number;
+ chart_gray(r:number,g:number,b:number):number;
+ chart_dark_text(r:number,g:number,b:number):boolean;
+ chart_mix(a:number,b:number,step:number,alpha:boolean):number;
  chart_price_action(action:number,automatic:boolean):number;
  chart_frame_request(action:number):number;
  chart_hover_change(same:boolean,detailsEqual:boolean,old:boolean,next:boolean):number;
@@ -125,6 +130,7 @@ type Engine=FormatKernel & {
  axis_cursor_width(mode:number,line:boolean,label:boolean):boolean;
  axis_width_buffer(count:number):number;
  price_axis_width(border:number,tick:number,inner:number,outer:number):number;
+ time_axis_padding(font:number,side:number):number;
  time_axis_height(border:number,tick:number,font:number,top:number,bottom:number,offset:number):number;
  series_value_labels(show:boolean,dual:boolean,percent:boolean):number;
  series_label_height(font:number,top:number,bottom:number,visible:boolean):number;

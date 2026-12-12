@@ -109,7 +109,7 @@ try{
  chart.subscribeCrosshairMove(move);
  const hostModel=widget[dev?'_private__model':'sn'];
  const right=child[dev?'_internal_rightPriceAxisWidget':'Pw']();
- for(const obj of [hostModel,widget,child,right,chart.timeScale()[dev?'_private__timeScale':'ia']]){
+ for(const obj of [hostModel,widget,child,right,widget[dev?'_private__timeAxisWidget':'vM'],chart.timeScale()[dev?'_private__timeScale':'ia']]){
   check(Object.getPrototypeOf(obj)===Object.prototype,'unexpected host prototype');
  }
  check(panel.getHTMLElement().querySelector('#tv-attr-logo'),'credit on bottom pane');

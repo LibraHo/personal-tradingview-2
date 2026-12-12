@@ -37,7 +37,6 @@ export function installTimeAxisPainter(chart:IChartApi,kernel:Kernel,dev:boolean
  const api=chart.timeScale(),host=api as unknown as Host;
  const widget=host[f.widget] as Host,scale=host[f.scale] as Host;
  const behavior=widget[f.behavior] as {maxTickMarkWeight(marks:Mark[]):number};
- if(typeof widget[f.draw]!=='function'||typeof scale[f.marks]!=='function')throw Error('Unsupported time axis painter');
  bindTextMeasurements(widget,widget[f.cache] as Host,kernel,dev);
  const rendererOptions=widget[f.options] as ()=>Host;
  widget[f.options]=()=>{
