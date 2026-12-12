@@ -308,6 +308,8 @@ mod screenshot;
 mod hover;
 mod pane_model;
 mod pane_sources;
+mod pane_state;
+mod axis_state;
 mod series;
 mod series_styles;
 mod time_window;

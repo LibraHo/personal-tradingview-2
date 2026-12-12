@@ -31,7 +31,7 @@ const production:typeof development={
 const enum Pass {Bottom,Normal,Top,SplitNormal,SplitTop,Labels}
 const enum View {Baseline=1,Data,LastPrice,Levels,Overlay,NormalData,RaisedData,PriceLabel,LevelLabels,Animation}
 
-export function seriesLayers(kernel:LayerKernel,dev:boolean){
+export function primitiveViews(kernel:Pick<PriceLineKernel,'memory'|'price_line_stroke'>,dev:boolean){
  const f=dev?development:production;
  const drawing={
   setLineStyle(ctx:CanvasRenderingContext2D,style:number){
@@ -60,7 +60,7 @@ export function seriesLayers(kernel:LayerKernel,dev:boolean){
    },
   };
  }
- function wrap(primitive:Host,labels:ReturnType<typeof seriesAxis>){
+ return (primitive:Host,labels?:ReturnType<typeof seriesAxis>)=>{
   function views(method:string,adapt:(view:Host)=>Host=wrapView){
    let input:Host[]|undefined,output:Host[]=[];
    return ()=>{
@@ -76,10 +76,18 @@ export function seriesLayers(kernel:LayerKernel,dev:boolean){
    [f.primitive]:()=>primitive,[f.update]:()=>primitive.updateAllViews?.(),
    [f.hit]:(x:number,y:number)=>primitive.hitTest?.(x,y)??null,
    [f.info]:(left:number,right:number)=>primitive.autoscaleInfo?.(left,right)??null,
-   [f.normal]:views('paneViews'),[f.pricePane]:views('priceAxisPaneViews'),[f.timePane]:views('timeAxisPaneViews'),
+   [f.normal]:views('paneViews'),
+   ...(!labels?{[f.labels]:()=>[]}:{
+   [f.pricePane]:views('priceAxisPaneViews'),[f.timePane]:views('timeAxisPaneViews'),
    [f.priceLabels]:views('priceAxisViews',labels.price),[f.timeLabels]:views('timeAxisViews',labels.time),
+   }),
   };
  }
+}
+
+export function seriesLayers(kernel:LayerKernel,dev:boolean){
+ const f=dev?development:production;
+ const wrap=primitiveViews(kernel,dev);
  return (source:Host)=>{
   const labels=seriesAxis(source,kernel,dev);
   source[f.attach]=(primitive:Host)=>{source[f.overlays].push(wrap(primitive,labels))};

@@ -73,6 +73,10 @@ function delegate(kernel:Kernel,f:typeof development){
   return handle;
 }
 
+export function chartDelegate(kernel:Kernel,dev:boolean){
+  return delegate(kernel,dev?development:production);
+}
+
 export function installSeriesListeners(series:Host,kernel:Kernel,dev:boolean){
   const f=dev?development:production;
   const key=dev?'_private__dataChangedDelegate':'Kg';

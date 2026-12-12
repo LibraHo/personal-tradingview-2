@@ -18,7 +18,6 @@ const development={
  options:'_internal_options',first:'_internal_firstValue',font:'_internal_fontSize',visibleEdges:'_internal_hasVisibleEdgeMarks',
  padding:'_internal_getEdgeMarksPadding',range:'_internal_priceRange',min:'_internal_minValue',max:'_internal_maxValue',
  rebuild:'_internal_rebuildTickMarks',getMarks:'_internal_marks',formatBatch:'_internal_formatLogicalTickmarks',
- left:'_private__leftPriceScale',right:'_private__rightPriceScale',create:'_private__createPriceScale',
  builder:'_private__markBuilder',span:'_internal_tickSpan',update:'_private__updateMarks',
  marks:'_private__marks',base:'_private__base',height:'_internal_height',markHeight:'_private__tickMarkHeight',
  atY:'_private__coordinateToLogicalFunc',edges:'_private__applyEdgeMarks',project:'_private__logicalToCoordinateFunc',format:'_internal_formatLogical',log:'_internal_isLog',
@@ -27,15 +26,14 @@ const development={
 const production:typeof development={
  refresh:'vl',cache:'Co',source:'So',sources:'bo',order:'ln',sourceBase:'Kh',sourceFormat:'sl',axisFormat:'el',
  options:'N',first:'Lt',font:'P',visibleEdges:'Xl',padding:'Ql',range:'ar',min:'Je',max:'Qe',rebuild:'Kl',getMarks:'zl',formatBatch:'so',
- left:'B_',right:'A_',create:'E_',builder:'Vo',span:'Ul',update:'Zl',marks:'$l',base:'Fl',height:'$t',
+ builder:'Vo',span:'Ul',update:'Zl',marks:'$l',base:'Fl',height:'$t',
  markHeight:'Yl',atY:'jl',edges:'io',project:'ql',format:'ro',log:'ho',y:'Vl',label:'eo',value:'no'
 };
 
 // Every scale has its own builder and marks, including overlay scales created
 // after startup. Canvas, locale callbacks and log conversion stay in the host.
-export function installPriceTicks(pane:object,kernel:Kernel,dev:boolean) {
+export function priceTicks(kernel:Kernel,dev:boolean) {
  const f=dev?development:production;
- const host=pane as Host;
  let formats=sharedFormats.get(kernel);
  if(!formats){
   formats={absolute:axisFormatter(false,kernel),percentage:axisFormatter(true,kernel)};
@@ -134,8 +132,8 @@ export function installPriceTicks(pane:object,kernel:Kernel,dev:boolean) {
    };
    return builder;
   }
-  const initial=scale[f.builder] as Host;
-  scale[f.builder]=createBuilder(Number(initial[f.base]),initial[f.marks] as Tick[]);
+  scale[f.builder]=createBuilder(100);
+  scale[f.axisFormat]=absolute;
   scale[f.refresh]=()=>{
    scale[f.cache]=null;
    const sources=scale[f.sources] as Record<string,()=>number>[];
@@ -155,8 +153,5 @@ export function installPriceTicks(pane:object,kernel:Kernel,dev:boolean) {
   };
   return scale;
  }
- attach(host[f.left] as Host);
- attach(host[f.right] as Host);
- const create=host[f.create] as (id:string,options:object)=>Host;
- host[f.create]=(id:string,options:object)=>attach(create.call(host,id,options));
+ return attach;
 }

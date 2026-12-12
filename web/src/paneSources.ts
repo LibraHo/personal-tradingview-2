@@ -16,9 +16,25 @@ const production:typeof development = {
   visible:'Zs', hovered:'cu', owner:'uu', clearAxis:'a_', formatter:'vl', redraw:'mr',
 };
 
+export function orderedSources(sources:Host[],kernel:ReturnType<typeof plotGeometry>,dev:boolean):Host[]{
+  const f=dev?development:production;
+  const snapshot=sources.slice();
+  if(snapshot.length<2)return snapshot;
+  const ranks=snapshot.map(source=>{
+    const rank=source[f.rank]();
+    if(rank===null)throw Error('Value is null');
+    return rank;
+  });
+  const ptr=kernel.pane_source_ranks(ranks.length);
+  new Float64Array(kernel.memory.buffer,ptr,ranks.length).set(ranks);
+  const offset=kernel.pane_source_order();
+  const indices=new Uint32Array(kernel.memory.buffer,offset,ranks.length);
+  return Array.from(indices,i=>snapshot[i]);
+}
+
 export function bindPaneSources(model:Host,kernel:ReturnType<typeof plotGeometry>,dev:boolean) {
   const f=dev?development:production;
-  return (pane:Host)=>{
+  return (pane:Host,id:number)=>{
     const sources:Host[]=pane[f.sources];
     const isSeries=(source:Host)=>typeof source[dev?'_internal_seriesType':'bh']==='function';
     pane[dev?'_internal_series':'Y_']=()=>sources.filter(isSeries);
@@ -28,19 +44,7 @@ export function bindPaneSources(model:Host,kernel:ReturnType<typeof plotGeometry
     pane[f.invalidate]=()=>{ordered=undefined;render=undefined};
     pane[f.ordered]=()=>{
       if(ordered)return ordered;
-      const snapshot=sources.slice();
-      if(snapshot.length>1){
-        const ranks=snapshot.map(source=>{
-          const rank=source[f.rank]();
-          if(rank===null)throw Error('Value is null');
-          return rank;
-        });
-        const ptr=kernel.pane_source_ranks(ranks.length);
-        new Float64Array(kernel.memory.buffer,ptr,ranks.length).set(ranks);
-        const offset=kernel.pane_source_order();
-        const indices=new Uint32Array(kernel.memory.buffer,offset,ranks.length);
-        ordered=Array.from(indices,i=>snapshot[i]);
-      }else ordered=snapshot;
+      ordered=orderedSources(sources,kernel,dev);
       return ordered;
     };
     pane[f.render]=()=>{
@@ -59,7 +63,7 @@ export function bindPaneSources(model:Host,kernel:ReturnType<typeof plotGeometry
     pane[f.setOrder]=(source:Host,order:number)=>{
       const index=sources.indexOf(source);
       if(index===-1)throw Error('Assertion failed: setSeriesOrder: invalid data source');
-      const destination=kernel.pane_source_destination(order,sources.length);
+      const destination=kernel.pane_axis_reorder(id,index,order);
       sources.splice(index,1);
       sources.splice(destination,0,source);
       sources.forEach((row,i)=>row[f.setRank](i));

@@ -88,6 +88,36 @@ try{
  volume.update({time:data[2].time,value:25});
  chart.takeScreenshot();
  check(volume.options().priceFormat.precision===3&&volume.lastValueData(true).price===25,'histogram precision and replacement');
+ const panel=volume.getPane();
+ panel.setStretchFactor(1.75);
+ panel.setPreserveEmptyPane(true);
+ let paneDraws=0,paneRemoved=false;
+ const tool={paneViews:()=>[{renderer:()=>({draw(){paneDraws++}})}],detached(){paneRemoved=true}};
+ panel.attachPrimitive(tool);
+ const shared=addIndicatorPlot(chart,engine,false,{priceScaleId:'osc'},1);
+ shared.setData(data.map(({time,close})=>({time,value:close})));
+ volume.applyOptions({priceScaleId:'osc'});
+ shared.setSeriesOrder(0);
+ const axisObject=shared.priceScale();
+ const osc=(axisObject._private__priceScale??axisObject.Ki).call(axisObject);
+ check(Object.getPrototypeOf(osc)===Object.prototype,'unexpected vendor scale');
+ axisObject.setVisibleRange({from:1,to:80});
+ const manual=axisObject.getVisibleRange();
+ check(manual.from===1&&manual.to===80&&!axisObject.options().autoScale,'manual price limits');
+ axisObject.setAutoScale(true);
+ panel.priceScale('osc').applyOptions({invertScale:true});
+ chart.takeScreenshot();
+ check(panel.getStretchFactor()===1.75&&panel.getHeight()>0&&panel.preserveEmptyPane(),'pane state');
+ check(paneDraws>0&&shared.priceScale().options().invertScale&&volume.priceScale().options().invertScale,'shared overlay');
+ panel.detachPrimitive(tool);
+ check(paneRemoved,'pane detach');
+ volume.applyOptions({priceScaleId:'right'});
+ check(panel.priceScale('osc').options().invertScale,'retained shared scale');
+ chart.removeSeries(shared);
+ let missing=false;
+ try{panel.priceScale('osc')}catch{missing=true}
+ check(missing,'last source releases overlay scale');
+ panel.setPreserveEmptyPane(false);
  const source=plot=>plot._internal__series??plot.ae;
  for(const plot of [base,line,volume]){
   check(Object.getPrototypeOf(source(plot))===Object.prototype,'unexpected vendor source');
