@@ -62,16 +62,26 @@ pub(crate) fn sqlite_error(factory: &Bound<'_, PyAny>, error: history::Error) ->
 
 /// A registered DB-API adapter can change the stored representation of a built-in type.
 pub(crate) fn builtin_adapters(py: Python<'_>) -> PyResult<bool> {
+    has_adapters(
+        py,
+        [
+            py.get_type::<PyInt>(),
+            py.get_type::<PyFloat>(),
+            py.get_type::<PyString>(),
+            py.get_type::<PyBytes>(),
+            py.None().bind(py).get_type(),
+        ],
+    )
+}
+
+pub(crate) fn has_adapters<'py>(
+    py: Python<'py>,
+    kinds: impl IntoIterator<Item = Bound<'py, pyo3::types::PyType>>,
+) -> PyResult<bool> {
     let sqlite = py.import("sqlite3")?;
     let protocol = sqlite.getattr("PrepareProtocol")?;
     let adapters = sqlite.getattr("adapters")?;
-    for kind in [
-        py.get_type::<PyInt>(),
-        py.get_type::<PyFloat>(),
-        py.get_type::<PyString>(),
-        py.get_type::<PyBytes>(),
-        py.None().bind(py).get_type(),
-    ] {
+    for kind in kinds {
         if adapters.contains((kind, &protocol))? {
             return Ok(true);
         }

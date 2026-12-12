@@ -333,6 +333,40 @@ impl ScanSubmission {
         )
     }
 
+    fn submit<'py>(slf: &Bound<'py, Self>) -> PyResult<Obj<'py>> {
+        let py = slf.py();
+        let submission = slf.borrow();
+        let service = submission.service.bind(py);
+        let module = submission.module.bind(py);
+        let cache = module.getattr("native_cache")?;
+        let result = with_connection(&service.getattr("db")?, |db| {
+            let submit = cache.getattr("job_submit")?;
+            if !submit.is_none()
+                && submission.file_compatible(py)?
+                && !crate::history_write::has_adapters(
+                    py,
+                    [
+                        py.get_type::<pyo3::types::PyBytes>(),
+                        py.None().bind(py).get_type(),
+                    ],
+                )?
+            {
+                let path = module
+                    .call_method1("storage_path", (db, service.getattr("native_database")?))?;
+                if !path.is_none() {
+                    let timeout = db
+                        .call_method1("execute", ("PRAGMA busy_timeout",))?
+                        .call_method0("fetchone")?
+                        .get_item(0)?;
+                    return submit.call1((path, timeout, slf, cache.getattr("database_error")?));
+                }
+            }
+            use pyo3::IntoPyObjectExt;
+            submission.claim(db)?.into_bound_py_any(py)
+        })?;
+        submission.finish(py, &result)
+    }
+
     // The caller exits its connection manager before dispatch, so a rollback
     // or failed commit never leaves an in-memory worker without a durable job.
     fn finish<'py>(&self, py: Python<'py>, result: &Obj<'py>) -> PyResult<Obj<'py>> {

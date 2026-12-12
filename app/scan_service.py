@@ -15,9 +15,9 @@ from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
     scan_execution_session, scan_monitor_session, scan_schedule_run, scan_monitor_due,
     scan_job_summary_row, scan_hydrate_job, scan_push_audit,
-    scan_monitor_markets, scan_visible_job, scan_runner, scan_control, scan_halt, scan_read_job, scan_get_record,
-    scan_list_records, scan_monitor_deleted, scan_store_summary, scan_put_record, scan_progress, scan_write_progress,
-    scan_execute, scan_resolve, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
+    scan_monitor_markets, scan_visible_job, scan_runner, scan_control, ScanStore, scan_read_job,
+    scan_list_records, scan_monitor_deleted, scan_store_summary,
+    ScanRun, scan_resolve, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
     scan_market_sources, scan_load, scan_evaluate_history, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
@@ -33,11 +33,14 @@ from .ledger import storage_path
 from .scan_audit import execution_plan
 
 
-from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch, scan_job_start, scan_job_abort
+from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch
 
 
 def dump(value): return json.dumps(value, ensure_ascii=False, allow_nan=False)
 def uid(): return uuid.uuid4().hex
+
+
+_store = ScanStore(sys.modules[__name__])
 
 
 TERMINAL_STATUSES = ('completed', 'partial', 'cancelled', 'failed', 'interrupted')
@@ -94,82 +97,23 @@ class ScanService:
 
     @property
     def native_database(self):
-        if self.database_path is not None and self.db == self.main.connect_db and (str, sqlite3.PrepareProtocol) not in sqlite3.adapters:
-            return self.database_path()
-        return None
+        return _store.database(self, False)
 
     @property
     def job_store_path(self):
-        if (native_cache.save_job_checkpoint is not None and native_cache.read_job is not None
-                and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (int, float, bytes, type(None)))):
-            return self.native_database
-        return None
+        return _store.database(self, True)
 
     def native_queue_rows(self, query, cutoff=None):
-        path = self.native_database if native_cache.job_queue_rows is not None else None
-        if path is not None:
-            try:
-                return native_cache.job_queue_rows(path, query, native_cache.database_error, cutoff, self.job_connection.get())
-            except sqlite3.DatabaseError:
-                pass  # Preserve sqlite3 decoding and exception details on damaged databases.
-        return None
+        return _store.rows(self, query, cutoff)
 
     def get(self, kind, ident):
-        path = self.native_database if kind == 'jobs' and native_cache.read_job is not None else None
-        if path is not None and type(ident) is str:
-            try:
-                checkpoint = native_cache.read_job(path, ident, native_cache.database_error, self.job_connection.get())
-            except sqlite3.DatabaseError:
-                pass  # sqlite3 reports the original decoding error for damaged legacy text.
-            else:
-                if checkpoint is None:
-                    raise KeyError(ident)
-                return self.hydrate_job(*checkpoint)
-        with self.db() as db:
-            return scan_get_record(db, kind, ident)
+        return _store.get(self, kind, ident)
 
     def put(self, kind, value):
-        value['updated']=time.time()
-        if kind == 'jobs':
-            path = self.job_store_path
-            monitor = value.get('monitor_id') or None
-            if path is not None and type(value.get('id')) is str and (monitor is None or type(monitor) is str):
-                try:
-                    job = dump(value)
-                except (KeyError, AttributeError, TypeError, ValueError, OverflowError, RecursionError):
-                    # V1 checks deletion before inspecting the contents of a late write.
-                    pass
-                else:
-                    result = native_cache.save_job_checkpoint(path, value['id'], monitor, job, value['updated'],
-                                                              native_cache.database_error, self.job_connection.get())
-                    if result is True:
-                        return value
-                    if result is None:
-                        raise KeyError(value['id'])
-                    if result is not NotImplemented:
-                        return self.hydrate_job(*result)
-        with self.db() as db:
-            return scan_put_record(db, kind, value, time.time, dump)
+        return _store.put(self, kind, value)
 
     def save_progress(self, job, result=None):
-        progress = scan_progress(job, time.time)
-        path = self.native_database if native_cache.save_job_progress is not None else None
-        monitor = job.get('monitor_id') or None
-        if (path is not None and type(job['id']) is str and (monitor is None or type(monitor) is str)
-                and type(job['done']) is int and -(2**63) <= job['done'] < 2**63
-                and (int, sqlite3.PrepareProtocol) not in sqlite3.adapters):
-            try:
-                journal_row = (job['done'], dump(result)) if result is not None else None
-                summary = dump(progress)
-            except (TypeError, ValueError, OverflowError):
-                # Deleting a monitor takes precedence over serializing its last result.
-                pass
-            else:
-                native_cache.save_job_progress(path, job['id'], monitor, summary, journal_row,
-                                               native_cache.database_error, self.job_connection.get())
-                return
-        with self.db() as db:
-            scan_write_progress(db, job, result, progress, dump)
+        _store.save_progress(self, job, result)
 
     @contextmanager
     def scan_phase(self, job, phase, symbol, period):
@@ -248,15 +192,7 @@ class ScanService:
                      *, schedule_update=None):
         submission = ScanSubmission(self, p, monitor, request_id, force, reuse_seconds, source, parent,
                                     schedule_update, sys.modules[__name__])
-        with self.db() as db:
-            path = storage_path(db, self.native_database) if native_cache.job_submit is not None else None
-            if (path is not None and submission.file_compatible()
-                    and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (bytes, type(None)))):
-                timeout = db.execute('PRAGMA busy_timeout').fetchone()[0]
-                result = native_cache.job_submit(path, timeout, submission, native_cache.database_error)
-            else:
-                result = submission.claim(db)
-        return submission.finish(result)
+        return submission.submit()
 
     async def control(self, ident, action):
         path = self.job_store_path if type(ident) is str else None
@@ -266,15 +202,7 @@ class ScanService:
         return self.job_view(value)
 
     def halt_requested(self, job):
-        ident = job['id']
-        path = self.native_database if native_cache.job_control_state is not None and type(ident) is str else None
-        row = NotImplemented
-        if path is not None:
-            try:
-                row = native_cache.job_control_state(path, ident, native_cache.database_error, self.job_connection.get())
-            except sqlite3.DatabaseError:
-                pass
-        return scan_halt(self, job, row, time.time)
+        return _store.halt(self, job)
 
     async def load(self, symbol, period, live=False, mode='regular', session_end=None, review_close=None):
         return await drive(scan_load(self, sys.modules[__name__], symbol, period, live, mode, session_end))
@@ -286,26 +214,11 @@ class ScanService:
         return await drive(scan_execution_session(self, job, market, time.time, replace))
 
     async def execute(self, j, targets, monitor):
-        token = None
-        try:
+        with ScanRun(self, sys.modules[__name__], j, monitor) as run:
             async with self.serial:
-                if native_cache.job_session is not None and self.native_database is not None:
-                    token = self.job_connection.set(native_cache.job_session())
-                if self.halt_requested(j):
-                    return
-                j = scan_job_start(self, j['id'], time.time)
-                await drive(scan_execute(self, sys.modules[__name__], j, monitor, targets))
-        except asyncio.CancelledError:
-            scan_job_abort(self, j, True, None, time.time)
-            raise
-        except Exception as error:
-            scan_job_abort(self, j, False, error, time.time)
-        finally:
-            if token is not None:
-                self.job_connection.get().close()
-                self.job_connection.reset(token)
-            if monitor:
-                self.finish_monitor(self.get('jobs', j['id']))
+                request = run.start(targets)
+                if request is not None:
+                    await drive(request)
 
     def finish_monitor(self, job):
         now = time.time()

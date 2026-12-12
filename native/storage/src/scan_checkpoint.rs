@@ -126,16 +126,25 @@ pub fn history(job: &Object) -> Option<[Value; 7]> {
     let null = raw(());
     let conditions = raw(length(&plan, "rules")?);
     let failures = raw(length(job, "failures")?);
-    for (key, source) in [
-        ("plan_name", "name"),
-        ("plan_version", "version"),
-        ("live", "live"),
-    ] {
-        summary.insert(key, plan.get(source).unwrap_or(&null));
-    }
+    summary.insert("plan_name", plan.get("name").unwrap_or(&null));
+    summary.insert("plan_version", plan.get("version").unwrap_or(&null));
     summary.insert("market", scope.get("market").unwrap_or(&null));
+    summary.insert("live", plan.get("live").unwrap_or(&null));
     summary.insert("condition_count", &conditions);
     summary.insert("failure_count", &failures);
+
+    // Match the separators of the original SQLite writer without re-encoding
+    // nested values or rounding numbers from the checkpoint.
+    let mut payload = String::from("{");
+    for (index, (key, value)) in summary.into_iter().enumerate() {
+        if index > 0 {
+            payload.push_str(", ");
+        }
+        payload.push_str(&serde_json::to_string(key).ok()?);
+        payload.push_str(": ");
+        payload.push_str(value.get());
+    }
+    payload.push('}');
     let created = if job.contains_key("created") {
         field::<f64>(job, "created")?
     } else {
@@ -153,7 +162,7 @@ pub fn history(job: &Object) -> Option<[Value; 7]> {
         Value::Text(field(job, "status")?),
         nullable_text(&scope, "market")?.into(),
         nullable_text(&plan, "id")?.into(),
-        Value::Text(serde_json::to_string(&summary).ok()?),
+        Value::Text(payload),
     ])
 }
 
