@@ -87,11 +87,9 @@ pub fn create(body: &[u8], stock: bool) -> Option<Vec<u8>> {
     serde_json::to_vec(&(method, (fields,))).ok()
 }
 
-/// Validate the merged shape like the browser model, but send only supplied
-/// keys. The worker reloads the row under the write lock and applies the patch.
-pub fn edit(id: &str, body: &[u8], stored: &str) -> Option<Vec<u8>> {
+/// Validate the merged shape under the write lock and keep only supplied keys.
+pub fn edit(body: &[u8], previous: &Value) -> Option<Object> {
     let patch: Object = serde_json::from_slice(body).ok()?;
-    let previous: Value = serde_json::from_str(stored).ok()?;
     let defaults: Value = serde_json::from_str(DEFAULTS).ok()?;
     let fields = defaults.as_object()?;
     if !previous.is_object() || patch.keys().any(|k| !fields.contains_key(k)) {
@@ -106,7 +104,7 @@ pub fn edit(id: &str, body: &[u8], stored: &str) -> Option<Vec<u8>> {
             return None;
         }
     }
-    serde_json::to_vec(&("edit", (id, patch))).ok()
+    Some(patch)
 }
 
 #[cfg(test)]
@@ -114,11 +112,12 @@ mod tests {
     use super::*;
     #[test]
     fn edits_do_not_send_unspecified_fields() {
-        let prior = r#"{"plan_id":"p","enabled":true,"name":"updated by another client"}"#;
-        let request = edit("m", br#"{"enabled":false}"#, prior).unwrap();
-        let decoded: Value = serde_json::from_slice(&request).unwrap();
-        assert_eq!(decoded, serde_json::json!(["edit",["m",{"enabled":false}]]));
-        assert!(edit("m", br#"{"interval_seconds":29}"#, prior).is_none());
-        assert!(edit("m", br#"{"request_id":"invalid"}"#, prior).is_none());
+        let prior =
+            serde_json::json!({"plan_id":"p","enabled":true,"name":"updated by another client"});
+        let patch = edit(br#"{"enabled":false}"#, &prior).unwrap();
+        assert_eq!(patch.len(), 1);
+        assert_eq!(patch["enabled"].get(), "false");
+        assert!(edit(br#"{"interval_seconds":29}"#, &prior).is_none());
+        assert!(edit(br#"{"request_id":"invalid"}"#, &prior).is_none());
     }
 }

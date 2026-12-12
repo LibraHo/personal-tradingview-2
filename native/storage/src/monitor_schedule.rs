@@ -125,3 +125,111 @@ impl Schedule {
         state
     }
 }
+
+/// Accept canonical HH:MM from the browser. The compatibility adapter handles
+/// older clock strings using Unicode decimal digits and OS-only timezone aliases.
+fn minute(value: &Value) -> Option<i64> {
+    let s = value.as_str()?;
+    if !matches!(
+        s.as_bytes(),
+        [b'0'..=b'2', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9']
+    ) {
+        return None;
+    }
+    minutes(s)
+}
+
+pub fn normalize_schedule(value: &Value) -> Option<Value> {
+    if value.is_null() {
+        return Some(Value::Null);
+    }
+    if value["kind"] != "daily" {
+        return None;
+    }
+    let times = value["times"]
+        .as_array()
+        .filter(|t| (1..=24).contains(&t.len()))?;
+    let mut sorted = BTreeSet::new();
+    for time in times {
+        minute(time)?;
+        sorted.insert(time.as_str()?);
+    }
+    let mut weekdays = BTreeSet::new();
+    if let Some(days) = value.get("weekdays") {
+        for day in days.as_array()? {
+            weekdays.insert(day.as_u64().filter(|&n| n < 7)?);
+        }
+        if weekdays.is_empty() {
+            return None;
+        }
+    } else {
+        weekdays.extend(0..=4)
+    }
+    let zone = value
+        .get("timezone")
+        .map_or(Some("Asia/Shanghai"), Value::as_str)?;
+    zone.parse::<Tz>().ok()?;
+    Some(serde_json::json!({"kind":"daily","times":sorted,"weekdays":weekdays,"timezone":zone}))
+}
+
+pub fn normalize_windows(value: &Value) -> Option<Value> {
+    let mut result = serde_json::json!({});
+    if value.is_null() {
+        return Some(result);
+    }
+    for (market, windows) in value.as_object()? {
+        let us = match market.as_str() {
+            "US" => true,
+            "CN" => false,
+            _ => return None,
+        };
+        let exchange = market_zone(us).name();
+        let mut common = None;
+        let mut used = [vec![], vec![]];
+        let mut sorted = vec![];
+        for window in windows.as_array().filter(|v| (1..=8).contains(&v.len()))? {
+            if window
+                .as_object()?
+                .keys()
+                .any(|key| !matches!(key.as_str(), "start" | "end" | "timezone" | "basis"))
+            {
+                return None;
+            }
+            let (start, end) = (minute(&window["start"])?, minute(&window["end"])?);
+            let zone = window
+                .get("timezone")
+                .map_or(Some(exchange), Value::as_str)?;
+            if (zone != exchange && zone != "Asia/Shanghai")
+                || common.replace(zone).is_some_and(|z| z != zone)
+            {
+                return None;
+            }
+            let review = window.get("basis").is_some();
+            if review && (us || window["basis"] != "close" || start < 900) {
+                return None;
+            }
+            if start == end || (!us && start > end) {
+                return None;
+            }
+            if !us && !review && !(start < 690 && end > 570 || start < 900 && end > 780) {
+                return None;
+            }
+            let spans = &mut used[usize::from(review)];
+            let parts = if start < end {
+                vec![(start, end)]
+            } else {
+                vec![(start, 1440), (0, end)]
+            };
+            for (x, y) in parts {
+                if spans.iter().any(|&(a, b)| x.max(a) < y.min(b)) {
+                    return None;
+                }
+                spans.push((x, y));
+            }
+            sorted.push((start, window.clone()));
+        }
+        sorted.sort_by_key(|v| v.0);
+        result[market] = Value::Array(sorted.into_iter().map(|v| v.1).collect());
+    }
+    Some(result)
+}

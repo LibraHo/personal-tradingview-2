@@ -199,7 +199,7 @@ def market_worker(main):
         if method == 'time_grid':
             symbol, period, mode, day, label = args
             return await main.app.state.time_grid(symbol, period, mode, date.fromisoformat(day), label)
-        if method in ('create', 'stock', 'edit', 'enabled'):
+        if method in ('create', 'stock'):
             return await main.app.state.scanner_dispatch(method, args, receipt=True)
         return await main.app.state.scanner_dispatch(method, args)
     return dispatch

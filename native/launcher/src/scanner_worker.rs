@@ -164,12 +164,7 @@ impl Route {
         .ok()?
     }
 
-    async fn command(
-        &self,
-        db: &Path,
-        body: Bytes,
-        key: Option<&str>,
-    ) -> Option<Result<Vec<u8>, Reply>> {
+    fn command(&self, body: Bytes, key: Option<&str>) -> Option<Result<Vec<u8>, Reply>> {
         let source = if self.scope.is_some() {
             "api"
         } else {
@@ -183,25 +178,7 @@ impl Route {
                 return crate::monitor_input::create(&body, matches!(self.action, Action::Stock))
                     .map(Ok)
             }
-            Action::Edit => {
-                let path = db.to_owned();
-                let id = id.clone();
-                return tokio::task::spawn_blocking(move || {
-                    let conn = rusqlite::Connection::open_with_flags(
-                        path,
-                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                    )
-                    .ok()?;
-                    let previous: String = conn
-                        .query_row(nas_market_storage::scan_submit::MONITOR, [&id], |row| {
-                            row.get(0)
-                        })
-                        .ok()?;
-                    crate::monitor_input::edit(&id, &body, &previous).map(Ok)
-                })
-                .await
-                .ok()?;
-            }
+            Action::Edit | Action::Enable(_) => return None,
             Action::Run => {
                 // Serde also accepts positional struct arrays. This API requires an object.
                 if body.trim_ascii_start().starts_with(b"[") {
@@ -241,7 +218,6 @@ impl Route {
             Action::Control(action) => json!(["control", [id, action]]),
             Action::Monitors => json!(["monitors", []]),
             Action::Monitor => json!(["monitors", [id]]),
-            Action::Enable(enabled) => json!(["enabled", [id, enabled]]),
             Action::Delete => json!(["delete", [id]]),
             Action::InvalidAction => {
                 return Some(Err(Reply::detail(422, "操作须为 start 或 pause")))
@@ -344,18 +320,21 @@ impl Route {
                 return self.reply(200, rows);
             }
         }
-        if let Action::Enable(enabled) = self.action {
-            use crate::monitor_read::Toggle;
-            match crate::monitor_read::toggle(db, &self.id, enabled).await {
-                Toggle::Updated => {
-                    return Some(self.committed_monitor(db, socket, self.id.clone()).await)
-                }
-                Toggle::Rejected(reply) => return Some(reject(reply)),
-                Toggle::Failed => return Some(failed()),
-                Toggle::Unsupported => {}
-            }
+        use crate::monitor_write::{self, Change, Outcome};
+        let change = match self.action {
+            Action::Enable(enabled) => Some(Change::Enable(enabled)),
+            Action::Edit => Some(Change::Edit(bytes.clone())),
+            _ => None,
+        };
+        if let Some(change) = change {
+            return match monitor_write::apply(db, &self.id, change).await {
+                Outcome::Updated => Some(self.committed_monitor(db, socket, self.id.clone()).await),
+                Outcome::Rejected(reply) => Some(reject(reply)),
+                Outcome::Failed => Some(failed()),
+                Outcome::Unsupported => None,
+            };
         }
-        let command = match self.command(db, bytes, key).await? {
+        let command = match self.command(bytes, key)? {
             Ok(cmd) => cmd,
             Err(reply) => return Some(reject(reply)),
         };
@@ -365,12 +344,7 @@ impl Route {
         // Once sent, even a lost reply may represent a committed write. Never proxy it again.
         Some(
             match exchange(&socket.with_file_name("scanner.sock"), &command).await {
-                Ok((200, data))
-                    if matches!(
-                        self.action,
-                        Action::Create | Action::Stock | Action::Edit | Action::Enable(_)
-                    ) =>
-                {
+                Ok((200, data)) if matches!(self.action, Action::Create | Action::Stock) => {
                     match serde_json::from_slice::<Option<String>>(&data) {
                         Ok(Some(id)) => self.committed_monitor(db, socket, id).await,
                         Ok(None) => reject(Reply::detail(404, "记录不存在")),

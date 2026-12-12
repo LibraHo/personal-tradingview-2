@@ -22,7 +22,7 @@ type Fields = IndexMap<String, Box<RawValue>>;
 type Markets = BTreeSet<&'static str>;
 const ROWS: &str = include_str!("../../storage/src/monitor_rows.sql");
 
-fn decode(cell: Sql) -> Option<Value> {
+pub(super) fn decode(cell: Sql) -> Option<Value> {
     if cell == Sql::Null {
         return Some(Value::Null);
     }
@@ -49,7 +49,7 @@ fn summary(cell: Sql) -> Option<Box<RawValue>> {
     to_raw_value(&fields).ok()
 }
 
-fn channels(db: &Connection) -> Option<Vec<Value>> {
+pub(super) fn channels(db: &Connection) -> Option<Vec<Value>> {
     if !db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='notification_channels')",[], |r|r.get::<_,bool>(0)).ok()? {
         return Some(vec![]);
     }
@@ -85,7 +85,7 @@ fn delivery(row: &Value, binding: &Value, channels: &[Value]) -> Option<(Vec<Str
     Some((ids, count))
 }
 
-fn validity(row: &mut Value, now: f64) -> Option<&'static str> {
+pub(super) fn validity(row: &mut Value, now: f64) -> Option<&'static str> {
     if row["validity"].is_null() {
         row["validity"] = json!({"mode":"always"})
     }
@@ -311,73 +311,10 @@ pub async fn read(db: &Path, socket: &Path, id: Option<String>) -> Option<Vec<u8
         .ok()?
 }
 
-// No runner is cancelled by a pause. The scheduler observes these flags on its
-// next tick. Never delegate a write after the update could have committed.
-pub enum Toggle {
-    Updated,
-    Rejected(crate::http_reply::Reply),
-    Unsupported,
-    Failed,
-}
-
-fn toggle_locked(db: &mut Connection, id: &str, enabled: bool) -> rusqlite::Result<Toggle> {
-    use crate::http_reply::Reply;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let Some(cell) = tx
-        .query_row("SELECT payload FROM scan_monitors WHERE id=?", [id], |r| {
-            r.get(0)
-        })
-        .optional()?
-    else {
-        return Ok(Toggle::Rejected(Reply::detail(404, "记录不存在")));
-    };
-    let Some(mut row) = decode(cell).filter(Value::is_object) else {
-        return Ok(Toggle::Unsupported);
-    };
-    let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
-        return Ok(Toggle::Failed);
-    };
-    let now = now.as_secs_f64();
-    match validity(&mut row, now) {
-        None => return Ok(Toggle::Unsupported),
-        Some("active") => {}
-        _ if enabled => {
-            return Ok(Toggle::Rejected(Reply::detail(
-                409,
-                "此监控已失效，请先修改有效期",
-            )))
-        }
-        _ => {}
-    }
-    let changes = json!({"enabled":enabled,"next_run":0,"force_run":enabled,"updated":now});
-    if tx.execute(
-        "UPDATE scan_monitors SET payload=json_patch(payload,?),updated=? WHERE id=?",
-        rusqlite::params![changes.to_string(), now, id],
-    )? != 1
-    {
-        return Ok(Toggle::Rejected(Reply::detail(404, "记录不存在")));
-    }
-    tx.commit()?;
-    Ok(Toggle::Updated)
-}
-
-pub async fn toggle(db: &Path, id: &str, enabled: bool) -> Toggle {
-    let path = db.to_owned();
-    let id = id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        toggle_locked(&mut db, &id, enabled)
-    })
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .unwrap_or(Toggle::Failed)
-}
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    fn fixture() -> Connection {
+    pub(crate) fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("../../storage/src/scan_schema.sql"))
             .unwrap();
@@ -419,31 +356,5 @@ mod tests {
         let view = snapshot(&mut db, Some("m"), 1751553000.).unwrap();
         let rows: Value = serde_json::from_slice(&view.encode(vec![None]).unwrap()).unwrap();
         assert_eq!(rows[0]["schedule_state"], "calendar_pending");
-    }
-    #[test]
-    fn toggle_keeps_terminal_monitor_stopped_and_updates_only_run_flags() {
-        let mut db = fixture();
-        assert!(
-            matches!(toggle_locked(&mut db,"x",true).unwrap(),Toggle::Rejected(r) if r.code==409)
-        );
-        assert!(
-            matches!(toggle_locked(&mut db,"missing",true).unwrap(),Toggle::Rejected(r) if r.code==404)
-        );
-        for enabled in [false, true] {
-            assert!(matches!(
-                toggle_locked(&mut db, "m", enabled).unwrap(),
-                Toggle::Updated
-            ));
-            let payload: String = db
-                .query_row("SELECT payload FROM scan_monitors WHERE id='m'", [], |r| {
-                    r.get(0)
-                })
-                .unwrap();
-            let row: Value = serde_json::from_str(&payload).unwrap();
-            assert_eq!(row["enabled"], enabled);
-            assert_eq!(row["force_run"], enabled);
-            assert_eq!(row["next_run"], 0);
-            assert_eq!(row["plan"]["scope"]["groups"][0], "US:g");
-        }
     }
 }
