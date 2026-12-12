@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from nasmarket_scan_native import opend_frame_bars, opend_fetch_bars
+from nasmarket_scan_native import OpenDQuoteSession, opend_frame_bars, opend_fetch_bars, opend_watchlists
 
 from .depth import DepthFeed
 from .hour_bars import aggregate_hours, hour_bucket, is_us_hour
@@ -64,7 +64,7 @@ def frame_to_bars(frame, symbol):
     return opend_frame_bars(frame, symbol, opend_history._parse_time)
 
 
-class OpenDMarket:
+class OpenDMarket(OpenDQuoteSession):
     source_id = 'opend'
     adjustments = ('none', 'qfq', 'hfq')
     live_adjustments = ('qfq',)
@@ -108,33 +108,6 @@ class OpenDMarket:
                 self.last_activity = time.monotonic()
                 return page
         return self.chip_pages.get(market, offset, limit, fetch)
-
-    @staticmethod
-    def permission_market(symbol):
-        return 'CN' if symbol.startswith(('SH.', 'SZ.')) else symbol.split('.')[0]
-
-    def check_permission(self, symbol):
-        market = self.permission_market(symbol)
-        error = self.permission_errors.get(market)
-        if error and error['until'] > time.time():
-            raise QuotePermissionError(error['message'])
-        self.permission_errors.pop(market, None)
-
-    def raise_quote_error(self, symbol, error):
-        message = str(error)
-        if '无权限' in message or 'permission' in message.lower() or 'no quote right' in message.lower():
-            market = self.permission_market(symbol)
-            hint = ('OpenD 当前没有 A 股行情权限，已保留 NAS 缓存；请检查 OpenD 行情授权及登录网络地区。'
-                    if market == 'CN' else 'OpenD 当前没有该市场的行情权限，已保留 NAS 缓存。')
-            self.permission_errors[market] = {'until': time.time()+300, 'message': hint, 'detail': message}
-            raise QuotePermissionError(hint)
-        raise RuntimeError(message)
-
-    def rate_limit(self):
-        delay = 0.52 - (time.monotonic() - self.last_request)
-        if delay > 0:
-            time.sleep(delay)
-        self.last_request = time.monotonic()
 
     def ensure(self):
         if self.ctx is not None:
@@ -193,18 +166,6 @@ class OpenDMarket:
         frame = DataFrame(columns) if len(update) else DataFrame(columns=list(columns))
         update.deliver(symbol, kind, self, opend_history._parse_time)
         return 0, frame
-
-    def reset(self, message):
-        self.last_error = str(message)
-        if self.ctx:
-            try:
-                self.ctx.close()
-            except Exception:
-                pass
-        self.ctx = None
-        self.active.clear()
-        self.live_sessions.clear()
-        self.basis_errors.clear()
 
     def fetch_bars(self, key, days, end_date, adjustment):
         import moomoo
@@ -334,29 +295,9 @@ class OpenDMarket:
             return result
 
     def watchlists(self):
-        from moomoo import RET_OK, UserSecurityGroupType
+        from moomoo import UserSecurityGroupType
         with self.lock:
-            ctx = self.ensure()
-            self.rate_limit()
-            ret, data = ctx.get_user_security_group(UserSecurityGroupType.ALL)
-            if ret != RET_OK:
-                raise RuntimeError(str(data))
-            groups = []
-            for row in data.to_dict('records'):
-                name, kind = str(row['group_name']), str(row['group_type'])
-                # Market-wide system categories are not personal watchlists.
-                if kind != 'CUSTOM' and name != 'Favorites':
-                    continue
-                # The OpenD watchlist endpoint has a stricter request quota.
-                time.sleep(max(0, 3.2 - (time.monotonic() - self.last_request)))
-                self.last_request = time.monotonic()
-                ret, stocks = ctx.get_user_security(name)
-                if ret != RET_OK:
-                    raise RuntimeError(f'{name}: {stocks}')
-                codes = list(dict.fromkeys(str(item['code']) for item in stocks.to_dict('records')))
-                groups.append({'name': name, 'kind': kind, 'symbols': codes})
-            self.last_activity = time.monotonic()
-            return groups
+            return opend_watchlists(self, UserSecurityGroupType.ALL)
 
     def subscribe(self, key):
         from moomoo import SubType, Session, RET_OK
@@ -474,12 +415,6 @@ class OpenDMarket:
                     self.native_hours.pop(key, None)
                 self.unsubscribe_unused()
         return cancel
-
-    def is_subscribed(self, key):
-        return key in self.active
-
-    def stream_healthy(self, key):
-        return key in self.active and key not in self.basis_errors
 
     def retry(self, symbol):
         with self.lock:

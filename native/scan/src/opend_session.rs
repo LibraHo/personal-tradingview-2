@@ -1,0 +1,203 @@
+//! Quote connection readiness, request quotas and per-market permission cooldowns.
+use pyo3::{
+    exceptions::{PyException, PyRuntimeError},
+    prelude::*,
+    types::{PyDict, PyList, PyTuple},
+};
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+#[pyfunction]
+pub fn opend_connect_quote<'py>(
+    factory: &Obj<'py>,
+    timeout: &Obj<'py>,
+    clock: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    let py = factory.py();
+    let seconds = if timeout.is_none() {
+        let default = py
+            .import("os")?
+            .call_method1("getenv", ("OPEND_CONNECT_TIMEOUT_SECONDS", "8"))?;
+        let b = py.import("builtins")?;
+        let configured = b.call_method1("float", (default,))?;
+        b.call_method1("max", (1, b.call_method1("min", (configured, 30))?))?
+    } else {
+        timeout.clone()
+    };
+    let context = factory.call0()?;
+    let deadline = clock.call_method0("monotonic")?.add(seconds)?;
+    let wait = || -> PyResult<()> {
+        while !context.call_method0("get_sync_conn_id")?.is_truthy()? {
+            if clock.call_method0("monotonic")?.ge(&deadline)? {
+                return Err(PyRuntimeError::new_err(
+                    "OpenD 连接超时，请检查 OpenD 是否已登录；登录后可重试，无需重启看盘服务",
+                ));
+            }
+            clock.call_method1("sleep", (0.1,))?;
+        }
+        Ok(())
+    };
+    if let Err(error) = wait() {
+        if error.is_instance_of::<PyException>(py) {
+            if let Err(close) = context.call_method0("close") {
+                if !close.is_instance_of::<PyException>(py) {
+                    return Err(close);
+                }
+            }
+        }
+        return Err(error);
+    }
+    Ok(context)
+}
+
+fn market(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
+    py.import("app.opend_market")
+}
+fn clock(py: Python<'_>) -> PyResult<Obj<'_>> {
+    market(py)?.getattr("time")
+}
+fn permission_error(message: &Obj<'_>) -> PyResult<PyErr> {
+    Ok(PyErr::from_value(
+        market(message.py())?.call_method1("QuotePermissionError", (message,))?,
+    ))
+}
+
+#[pyclass(subclass)]
+pub struct OpenDQuoteSession;
+
+#[pymethods]
+impl OpenDQuoteSession {
+    #[new]
+    #[pyo3(signature=(*_args, **_kwargs))]
+    fn new(_args: &Bound<'_, PyTuple>, _kwargs: Option<&Bound<'_, PyDict>>) -> Self {
+        Self
+    }
+    #[staticmethod]
+    fn permission_market(symbol: &str) -> &str {
+        if symbol.starts_with("SH.") || symbol.starts_with("SZ.") {
+            "CN"
+        } else {
+            symbol.split('.').next().unwrap_or("")
+        }
+    }
+    fn check_permission(slf: &Bound<'_, Self>, symbol: &Obj<'_>) -> PyResult<()> {
+        let name = slf.call_method1("permission_market", (symbol,))?;
+        let cache = slf.getattr("permission_errors")?;
+        let error = cache.call_method1("get", (&name,))?;
+        if error.is_truthy()?
+            && error
+                .get_item("until")?
+                .gt(clock(slf.py())?.call_method0("time")?)?
+        {
+            return Err(permission_error(&error.get_item("message")?)?);
+        }
+        cache.call_method1("pop", (name, slf.py().None()))?;
+        Ok(())
+    }
+    fn raise_quote_error(slf: &Bound<'_, Self>, symbol: &Obj<'_>, error: &Obj<'_>) -> PyResult<()> {
+        let py = slf.py();
+        let message = error.str()?.to_string();
+        let lower = message.to_lowercase();
+        if !message.contains("无权限")
+            && !lower.contains("permission")
+            && !lower.contains("no quote right")
+        {
+            return Err(PyRuntimeError::new_err(message));
+        }
+        let name = slf.call_method1("permission_market", (symbol,))?;
+        let hint = if name.eq("CN")? {
+            "OpenD 当前没有 A 股行情权限，已保留 NAS 缓存；请检查 OpenD 行情授权及登录网络地区。"
+        } else {
+            "OpenD 当前没有该市场的行情权限，已保留 NAS 缓存。"
+        };
+        let details = PyDict::new(py);
+        details.set_item("until", clock(py)?.call_method0("time")?.add(300)?)?;
+        details.set_item("message", hint)?;
+        details.set_item("detail", message)?;
+        slf.getattr("permission_errors")?.set_item(name, &details)?;
+        Err(permission_error(&details.get_item("message")?.unwrap())?)
+    }
+    fn rate_limit(slf: &Bound<'_, Self>) -> PyResult<()> {
+        paced(slf.as_any(), &clock(slf.py())?, 0.52, false)
+    }
+    fn reset(slf: &Bound<'_, Self>, message: &Obj<'_>) -> PyResult<()> {
+        slf.setattr("last_error", message.str()?)?;
+        let ctx = slf.getattr("ctx")?;
+        if ctx.is_truthy()? {
+            if let Err(error) = ctx.call_method0("close") {
+                if !error.is_instance_of::<PyException>(slf.py()) {
+                    return Err(error);
+                }
+            }
+        }
+        slf.setattr("ctx", slf.py().None())?;
+        for key in ["active", "live_sessions", "basis_errors"] {
+            slf.getattr(key)?.call_method0("clear")?;
+        }
+        Ok(())
+    }
+    fn is_subscribed(slf: &Bound<'_, Self>, key: &Obj<'_>) -> PyResult<bool> {
+        slf.getattr("active")?.contains(key)
+    }
+    fn stream_healthy(slf: &Bound<'_, Self>, key: &Obj<'_>) -> PyResult<bool> {
+        Ok(slf.getattr("active")?.contains(key)? && !slf.getattr("basis_errors")?.contains(key)?)
+    }
+}
+
+fn paced(ctx: &Obj<'_>, clock: &Obj<'_>, interval: f64, always_sleep: bool) -> PyResult<()> {
+    let now: f64 = clock.call_method0("monotonic")?.extract()?;
+    let last: f64 = ctx.getattr("last_request")?.extract()?;
+    let delay = interval - (now - last);
+    if always_sleep || delay > 0.0 {
+        clock.call_method1("sleep", (delay.max(0.0),))?;
+    }
+    ctx.setattr("last_request", clock.call_method0("monotonic")?)
+}
+
+/// The caller holds the quote context's reentrant lock for the full group sequence.
+#[pyfunction]
+pub fn opend_watchlists<'py>(
+    bridge: &Obj<'py>,
+    all_groups: &Obj<'py>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = bridge.py();
+    let clock = clock(py)?;
+    let ctx = bridge.call_method0("ensure")?;
+    bridge.call_method0("rate_limit")?;
+    let (ret, data): (Obj, Obj) = ctx
+        .call_method1("get_user_security_group", (all_groups,))?
+        .extract()?;
+    if ret.ne(0)? {
+        return Err(PyRuntimeError::new_err(data.str()?.to_string()));
+    }
+    let groups = PyList::empty(py);
+    for row in data.call_method1("to_dict", ("records",))?.try_iter()? {
+        let row = row?;
+        let name = row.get_item("group_name")?.str()?;
+        let kind = row.get_item("group_type")?.str()?;
+        if !kind.eq("CUSTOM") && !name.eq("Favorites") {
+            continue;
+        }
+        paced(bridge, &clock, 3.2, true)?;
+        let (ret, stocks): (Obj, Obj) =
+            ctx.call_method1("get_user_security", (&name,))?.extract()?;
+        if ret.ne(0)? {
+            return Err(PyRuntimeError::new_err(format!(
+                "{}: {}",
+                name,
+                stocks.str()?
+            )));
+        }
+        let codes = PyDict::new(py);
+        for item in stocks.call_method1("to_dict", ("records",))?.try_iter()? {
+            codes.set_item(item?.get_item("code")?.str()?, py.None())?;
+        }
+        let group = PyDict::new(py);
+        group.set_item("name", name)?;
+        group.set_item("kind", kind)?;
+        group.set_item("symbols", codes.keys())?;
+        groups.append(group)?;
+    }
+    bridge.setattr("last_activity", clock.call_method0("monotonic")?)?;
+    Ok(groups)
+}

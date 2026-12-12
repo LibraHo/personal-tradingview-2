@@ -73,6 +73,7 @@ mod opend_packet;
 mod opend_positions;
 mod opend_push;
 mod opend_quotes;
+mod opend_session;
 mod opend_streams;
 mod opend_trade_quote;
 mod opening_range;
@@ -529,6 +530,12 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(broker_archive::archive_time, module)?)?;
     module.add_class::<opend_broker::OpenDBrokerAdapter>()?;
+    module.add_class::<opend_session::OpenDQuoteSession>()?;
+    module.add_function(wrap_pyfunction!(
+        opend_session::opend_connect_quote,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_session::opend_watchlists, module)?)?;
     module.add_class::<broker_rpc::BrokerRpc>()?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
     module.add_class::<scan_session_gate::ScanSessionGate>()?;
