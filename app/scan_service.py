@@ -14,6 +14,8 @@ from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
+    scan_execution_window, scan_execution_deadline,
+    scan_candidate_markets, scan_eligible_targets, scan_freeze_targets, scan_recover_targets,
     scan_market_sources, ScanCacheCoverage, ScanTail, scan_check_tail, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
@@ -665,21 +667,12 @@ class ScanService:
 
     async def execution_session(self, job, market):
         monitor = self.get('monitors', job['monitor_id'])
-        if monitor.get('validity_revision') != (job.get('monitor_snapshot') or {}).get('validity_revision'):
+        window = scan_execution_window(monitor, job, time.time)
+        if window is None:
             return None
-        if not monitor['enabled'] or validity_status(monitor, time.time()) != 'active' or monitor['plan']['id'] != job['plan']['id'] or monitor['plan']['version'] != job['plan']['version']:
-            return None
-        now = time.time()
-        trigger = job.get('trigger_slot',job.get('session_trigger',job['created']))
-        if not 0 <= now-trigger < 86460:
-            return None
-        session = await self.monitor_session(monitor,market,trigger,bool(monitor.get('schedule')),valid_at=now)
-        validity = monitor.get('validity') or {}
-        if session and validity.get('mode') == 'until':
-            session = replace(session, deadline=min(session.deadline, validity['expires_at']))
-        if session and session.start <= time.time() < session.deadline:
-            return session
-        return None
+        trigger, fixed, now = window
+        session = await self.monitor_session(monitor, market, trigger, fixed, valid_at=now)
+        return scan_execution_deadline(monitor, session, time.time, replace)
 
     async def execute(self, j, targets, monitor):
         token = None
@@ -697,7 +690,7 @@ class ScanService:
                 async def available(market):
                     return await self.execution_session(j,market)
                 eligible_markets = set()
-                candidate_markets = {market_of(t['symbol']) for t in targets} if targets else scope_markets(scope)
+                candidate_markets = scan_candidate_markets(targets, scope, ZONES)
                 if monitor:
                     for market in candidate_markets:
                         if await available(market):
@@ -717,36 +710,13 @@ class ScanService:
                     if frozen_boards is not None:
                         options['frozen_boards']=frozen_boards
                     targets = await self.resolve(scope, cached_names_only=True, **options)
-                    if j['results']:
-                        known = {target['symbol'] for target in targets}
-                        for result in j['results']:
-                            if result['symbol'] not in known:
-                                targets.append({key:result[key] for key in ('symbol','name','groups') if key in result})
-                                known.add(result['symbol'])
-                        j['scope_recovered'] = True
+                    scan_recover_targets(targets, j)
                 periods_by_symbol = j.get('retry_periods', {})
                 if freeze_scope:
-                    current_monitor = self.get('monitors', monitor['id'])
-                    if (not current_monitor['follow_watchlists'] and current_monitor['plan']==monitor['plan'] and
-                        current_monitor.get('activated_at')==monitor.get('activated_at')):
-                        if frozen_boards is None or set(scope['symbols'])<=frozen_boards.keys():
-                            current_monitor['targets'] = targets
-                            current_monitor.pop('frozen_boards',None)
-                            current_monitor['scope_snapshot'] = j.get('scope_snapshot')
-                        else:
-                            current_monitor['frozen_boards'] = frozen_boards
-                        with self.db() as db:
-                            changes = {key:current_monitor.get(key) for key in ('targets','frozen_boards','scope_snapshot')}
-                            db.execute("""UPDATE scan_monitors SET payload=json_patch(payload,?),updated=?
-                                          WHERE id=? AND json_extract(payload,'$.activated_at')=?
-                                          AND NOT json_extract(payload,'$.follow_watchlists')""",
-                                       (dump(changes),time.time(),monitor['id'],monitor['activated_at']))
+                    with self.db() as db:
+                        scan_freeze_targets(db, monitor, j, scope, targets, frozen_boards, dump, time.time)
                 if monitor:
-                    covered = {market_of(t['symbol']) for t in targets}
-                    if scope.get('kind')=='members':
-                        covered.update(scope_markets(scope))
-                    j['excluded_markets'] = sorted(covered - eligible_markets)
-                    targets = [t for t in targets if market_of(t['symbol']) in eligible_markets]
+                    targets = scan_eligible_targets(j, targets, scope, eligible_markets, ZONES)
                 batch = _native_batch(p, periods_by_symbol, j['results'])
                 total = batch.total(targets)
                 j.update(targets=targets, total=total)

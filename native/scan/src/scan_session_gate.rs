@@ -205,3 +205,82 @@ pub fn scan_schedule_state(
     }
     Ok(state)
 }
+
+/// Recheck the monitor snapshot before fetching calendar data for a queued execution.
+#[pyfunction]
+pub fn scan_execution_window<'py>(
+    monitor: &Bound<'py, PyAny>,
+    job: &Bound<'py, PyAny>,
+    clock: &Bound<'py, PyAny>,
+) -> PyResult<Option<(Bound<'py, PyAny>, bool, Bound<'py, PyAny>)>> {
+    let py = job.py();
+    let snapshot = job.call_method1("get", ("monitor_snapshot",))?;
+    let revision = if snapshot.is_truthy()? {
+        snapshot.call_method1("get", ("validity_revision",))?
+    } else {
+        py.None().into_bound(py)
+    };
+    if !monitor
+        .call_method1("get", ("validity_revision",))?
+        .eq(revision)?
+        || !monitor.get_item("enabled")?.is_truthy()?
+        || crate::monitor_settings::validity_status(monitor, &clock.call0()?)? != "active"
+    {
+        return Ok(None);
+    }
+    let plan = monitor.get_item("plan")?;
+    let submitted = job.get_item("plan")?;
+    for key in ["id", "version"] {
+        if !plan.get_item(key)?.eq(submitted.get_item(key)?)? {
+            return Ok(None);
+        }
+    }
+    let now = clock.call0()?;
+    let prior = job.call_method1("get", ("session_trigger", job.get_item("created")?))?;
+    let trigger = job.call_method1("get", ("trigger_slot", prior))?;
+    let age = now.sub(&trigger)?;
+    if !age.ge(0)? || !age.lt(86460)? {
+        return Ok(None);
+    }
+    Ok(Some((
+        trigger,
+        monitor.call_method1("get", ("schedule",))?.is_truthy()?,
+        now,
+    )))
+}
+
+/// Calendar I/O can outlive an eligible window. Clamp the deadline and read the clock again.
+#[pyfunction]
+pub fn scan_execution_deadline<'py>(
+    monitor: &Bound<'py, PyAny>,
+    session: &Bound<'py, PyAny>,
+    clock: &Bound<'py, PyAny>,
+    replace: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if !session.is_truthy()? {
+        return Ok(None);
+    }
+    let validity = monitor.call_method1("get", ("validity",))?;
+    let window = if validity.is_truthy()? && validity.call_method1("get", ("mode",))?.eq("until")? {
+        let deadline = session.getattr("deadline")?;
+        let expiry = validity.get_item("expires_at")?;
+        let kwargs = PyDict::new(session.py());
+        kwargs.set_item(
+            "deadline",
+            if expiry.lt(&deadline)? {
+                expiry
+            } else {
+                deadline
+            },
+        )?;
+        replace.call((session,), Some(&kwargs))?
+    } else {
+        session.clone()
+    };
+    let now = clock.call0()?;
+    if window.getattr("start")?.le(&now)? && now.lt(window.getattr("deadline")?)? {
+        Ok(Some(window))
+    } else {
+        Ok(None)
+    }
+}

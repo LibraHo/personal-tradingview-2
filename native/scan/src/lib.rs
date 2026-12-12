@@ -112,6 +112,7 @@ mod scan_cache_coverage;
 mod scan_calendar_input;
 mod scan_decisions;
 mod scan_evaluate;
+mod scan_execution_scope;
 mod scan_history_evaluation;
 mod scan_history_rows;
 mod scan_operand;
@@ -572,6 +573,14 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_session::opend_watchlists, module)?)?;
     module.add_class::<broker_rpc::BrokerRpc>()?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
+    module.add_function(wrap_pyfunction!(
+        scan_session_gate::scan_execution_window,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_session_gate::scan_execution_deadline,
+        module
+    )?)?;
     module.add_class::<scan_session_gate::ScanSessionGate>()?;
     module.add_function(wrap_pyfunction!(
         scan_session_gate::scan_schedule_state,
@@ -748,6 +757,22 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_batch::scan_job_start, module)?)?;
     module.add_class::<chart_gateway::ChartForward>()?;
     module.add_class::<chart_gateway::GatewayStream>()?;
+    module.add_function(wrap_pyfunction!(
+        scan_execution_scope::scan_candidate_markets,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_execution_scope::scan_recover_targets,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_execution_scope::scan_eligible_targets,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_execution_scope::scan_freeze_targets,
+        module
+    )?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
     module.add_function(wrap_pyfunction!(
         notifications::notification_collect,
