@@ -69,6 +69,7 @@ struct Config {
     #[serde(flatten)]
     scanner: scanner::Sources,
     cache_retention: Option<[i64; 3]>,
+    chart_cache: Option<crate::chart_cache::Config>,
 }
 
 struct Chart {
@@ -287,18 +288,25 @@ impl Chart {
             }
         }
         if !req.headers().contains_key(UPGRADE) {
-            if path == "/api/symbols/search" && req.method() == Method::GET
+            let search = path == "/api/symbols/search";
+            let local_history = self.config.chart_cache.is_some()
+                && (matches!(path, "/api/bars/window" | "/api/bars/older")
+                    || path == "/api/bars" && req.uri().query().is_some_and(|args| args.contains("prefer_cache")));
+            if (search || local_history) && req.method() == Method::GET
                 && matches!(self.access(&req), Some(Access::Allow))
             {
                 let chart = self.clone();
+                let endpoint = path.to_owned();
                 let query = req.uri().query().unwrap_or("").to_owned();
                 if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
-                    chart.directory.read(
-                        &chart.config.database,
-                        &chart.socket,
-                        chart.config.scanner.scanner_feed.as_deref(),
-                        &query,
-                    )
+                    let feed = chart.config.scanner.scanner_feed.as_deref();
+                    if search {
+                        chart.directory.read(&chart.config.database, &chart.socket, feed, &query)
+                    } else {
+                        chart.config.chart_cache.as_ref()?.read(
+                            &chart.config.database, &endpoint, feed?, &query, crate::trade_http::now()
+                        )
+                    }
                 }).await {
                     return Ok(res);
                 }
@@ -681,6 +689,7 @@ mod tests {
             schema: Some(r#"{"info":"fixture"}"#.into()),
             js_mime: "text/javascript".into(),
             cache_retention: Some([30, 1825, 3650]),
+            chart_cache: None,
             scanner: scanner::Sources {
                 archive_provider: Some(crate::archive_status::Provider { source: "opend".into(), enabled: true, interval_seconds: 300 }),
                 scanner_feed: Some(feed.into()),

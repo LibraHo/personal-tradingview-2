@@ -1,8 +1,37 @@
 //! Trading day projection shared by chart clients. Only the provider's published
 //! calendar can create slots. No inferred sessions on missing dates.
-use chrono::{Datelike, Duration, NaiveDate, TimeZone};
+use crate::monitor_clock::market_zone;
+use chrono::{Datelike, Duration, NaiveDate, TimeZone, Timelike};
 use chrono_tz::{America::New_York, Asia::Shanghai, Tz};
 use std::collections::BTreeMap;
+
+pub fn session_name(us: bool, minute: u32) -> (&'static str, bool) {
+    if !us {
+        return ("regular", false);
+    }
+    match minute {
+        0..240 => ("overnight", false),
+        240..570 => ("pre", false),
+        570..960 => ("regular", false),
+        960..1200 => ("post", false),
+        _ => ("overnight", true),
+    }
+}
+
+pub fn session_parts(stamp: i64, us: bool) -> Option<(&'static str, NaiveDate, NaiveDate)> {
+    let dt = market_zone(us).timestamp_opt(stamp, 0).single()?;
+    let day = dt.date_naive();
+    if !(1..=9999).contains(&day.year()) {
+        return None;
+    }
+    let minute = dt.hour() * 60 + dt.minute();
+    let (name, tomorrow) = session_name(us, minute);
+    let trade_day = if tomorrow { day.succ_opt()? } else { day };
+    if trade_day.year() > 9999 {
+        return None;
+    }
+    Some((name, day, trade_day))
+}
 
 fn timestamp(day: NaiveDate, minute: i64, zone: Tz) -> Option<i64> {
     let wall_time = day

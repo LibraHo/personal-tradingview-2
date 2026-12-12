@@ -165,25 +165,13 @@ impl Session<'_> {
     }
 }
 
+pub(crate) use nas_market_storage::chart_grid::{session_name, session_parts};
 pub(super) use nas_market_storage::monitor_clock::{market_zone, wall_timestamp};
 
 #[pyfunction]
 pub fn session_fields(stamp: i64, us: bool) -> Option<(&'static str, String, String)> {
     let (session, day, trade_day) = session_parts(stamp, us)?;
     Some((session, day.to_string(), trade_day.to_string()))
-}
-
-fn session_name(us: bool, minute: u32) -> (&'static str, bool) {
-    if !us {
-        return ("regular", false);
-    }
-    match minute {
-        0..240 => ("overnight", false),
-        240..570 => ("pre", false),
-        570..960 => ("regular", false),
-        960..1200 => ("post", false),
-        _ => ("overnight", true),
-    }
 }
 
 #[pyfunction]
@@ -225,21 +213,6 @@ pub fn market_session_fields(
         local.clone()
     };
     Ok((name, local, trade))
-}
-
-pub(crate) fn session_parts(stamp: i64, us: bool) -> Option<(&'static str, NaiveDate, NaiveDate)> {
-    let dt = market_zone(us).timestamp_opt(stamp, 0).single()?;
-    let day = dt.date_naive();
-    if !(1..=9999).contains(&day.year()) {
-        return None;
-    }
-    let minute = dt.hour() * 60 + dt.minute();
-    let (name, tomorrow) = session_name(us, minute);
-    let trade_day = if tomorrow { day.succ_opt()? } else { day };
-    if trade_day.year() > 9999 {
-        return None;
-    }
-    Some((name, day, trade_day))
 }
 
 #[pyfunction]

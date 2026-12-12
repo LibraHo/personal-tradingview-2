@@ -46,19 +46,34 @@ pub fn remember(
 
 pub fn covering_start(
     path: &Path,
-    [scope, symbol, period, mode]: &Series,
+    key: &Series,
     start: i64,
     end: i64,
     checked: f64,
 ) -> Result<Option<i64>> {
-    open_wal(path)?
-        .query_row(
-            "SELECT start FROM history_windows WHERE scope=? AND symbol=? AND period=? AND mode=?
+    covering_start_in(
+        &open_wal(path)?,
+        key.each_ref().map(String::as_str),
+        start,
+        end,
+        checked,
+    )
+}
+
+pub fn covering_start_in(
+    db: &rusqlite::Connection,
+    [scope, symbol, period, mode]: [&str; 4],
+    start: i64,
+    end: i64,
+    checked: f64,
+) -> Result<Option<i64>> {
+    db.query_row(
+        "SELECT start FROM history_windows WHERE scope=? AND symbol=? AND period=? AND mode=?
         AND start<=? AND end>=? AND checked>? ORDER BY start LIMIT 1",
-            params![scope, symbol, period, mode, start, end, checked],
-            |r| r.get(0),
-        )
-        .optional()
+        params![scope, symbol, period, mode, start, end, checked],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 pub fn page_days(

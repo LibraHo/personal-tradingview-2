@@ -1,0 +1,445 @@
+//! Read the browser's initial chart preview directly from a SQLite snapshot.
+//! An expired receipt may have a provider failure in the worker's backoff map.
+//! Let that worker resolve ambiguous previews, cache misses and actual fetches.
+use crate::{
+    cache_status::{revision, PERIODS},
+    chart_http::{response, Body},
+    http_reply::boolean,
+    legacy_json::{encode, float, string, Encoding},
+};
+use hyper::{Response, StatusCode};
+use indexmap::IndexMap;
+use nas_market_history::{read_window, Table, Value, Window};
+use nas_market_storage::{
+    chart_grid::session_parts,
+    monitor_clock::{local, market_zone, wall_timestamp},
+};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use serde::Deserialize;
+use serde_json::value::RawValue;
+use std::{collections::HashMap, fmt::Write, path::Path, time::Duration};
+
+#[derive(Deserialize)]
+pub struct Config {
+    refresh: i64,
+    lookback: i64,
+    series: HashMap<String, Spec>,
+}
+
+#[derive(Deserialize)]
+struct Spec {
+    default_days: i64,
+    retention_days: i64,
+    label: String,
+    metadata: IndexMap<String, Box<RawValue>>,
+}
+
+impl Config {
+    pub fn read(
+        &self,
+        path: &Path,
+        endpoint: &str,
+        manifest: &str,
+        args: &str,
+        now: f64,
+    ) -> Option<Response<Body>> {
+        let params: HashMap<_, _> = form_urlencoded::parse(args.as_bytes()).collect();
+        let get = |name: &str| params.get(name).map(|s| s.as_ref());
+        let preview = endpoint == "/api/bars";
+        if preview && !boolean(get("prefer_cache")?)? {
+            return None;
+        }
+        if !preview && (get("mode").is_none() || get("period").is_none()) {
+            return None;
+        }
+        let symbol = get("symbol")?;
+        // The original history budget treats lowercase mainland prefixes
+        // differently. Defer noncanonical input and validation details.
+        if !nas_market_storage::scan_scope::radar_symbol(symbol, true) {
+            return None;
+        }
+        let us = symbol.starts_with("US.");
+        let market = if us { "US" } else { "CN" };
+        let period = get("period").unwrap_or("5m");
+        let mode = get("mode").unwrap_or("all");
+        let long = matches!(period, "1d" | "1w" | "1mo");
+        if !PERIODS.contains(&period)
+            || !matches!(mode, "all" | "extended" | "regular")
+            || ((long || !us) && mode != "regular")
+        {
+            return None;
+        }
+        let routes: serde_json::Value = serde_json::from_str(manifest).ok()?;
+        let route = &routes[market];
+        let provider = route["history"].as_str()?;
+        let basis = match get("adjustment") {
+            Some("none") => "none",
+            None => route["adjustment"].as_str()?,
+            _ => return None,
+        };
+        let spec = self.series.get(&format!("{market}:{period}:{basis}"))?;
+        let label = std::env::var("OPENING_RANGE_BAR_LABEL").unwrap_or_else(|_| "end".into());
+        let scope = revision(provider, basis, us, period, now, &label)?;
+        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        db.busy_timeout(Duration::from_secs(5)).ok()?;
+        let tx = db.transaction().ok()?;
+
+        let series = [scope.as_str(), symbol, period, mode];
+        let history_seconds = self.lookback.max(spec.retention_days).checked_mul(86400)?;
+        let cutoff = (now as i64).checked_sub(history_seconds)?;
+        let coverage = |left, right| {
+            nas_market_history::coverage::covering_start_in(&tx, series, left, right, now - 86400.)
+                .ok()
+                .flatten()
+        };
+        let mut suffix = String::new();
+        let mut page = None;
+        let window = match endpoint {
+            "/api/bars/window" => {
+                let start = get("start")?.parse::<i64>().ok()?;
+                let end = get("end")?.parse::<i64>().ok()?;
+                if start >= end
+                    || end.checked_sub(start)? > 31 * 86400
+                    || end as f64 > now + 86400.
+                    || (start as f64) < now - history_seconds as f64
+                {
+                    return None;
+                }
+                coverage(start, end)?;
+                Window::Range {
+                    since: start,
+                    through: end,
+                }
+            }
+            "/api/bars/older" => {
+                let before = get("before")?.parse::<i64>().ok()?;
+                if before <= 0 || before > now as i64 + 86400 {
+                    return None;
+                }
+                let limit = get("limit")
+                    .unwrap_or("1000")
+                    .parse::<i64>()
+                    .ok()?
+                    .clamp(1, 2000);
+                let floor = if before <= cutoff {
+                    before
+                } else {
+                    coverage(before - 1, before - 1)?
+                };
+                // Do not jump a gap to an older, disconnected window.
+                page = Some(if before <= cutoff {
+                    before
+                } else {
+                    floor.max(cutoff)
+                });
+                let since = (now as i64)
+                    .checked_sub(self.lookback.checked_mul(86400)?)?
+                    .max(floor);
+                Window::Before {
+                    since,
+                    before,
+                    limit,
+                }
+            }
+            "/api/bars" => {
+                let forced = boolean(get("refresh").unwrap_or("false"))?;
+                let limit = get("limit")
+                    .unwrap_or("5000")
+                    .parse::<i64>()
+                    .ok()?
+                    .clamp(1, 10000);
+                let days = get("days")
+                    .map(str::parse::<i64>)
+                    .transpose()
+                    .ok()?
+                    .unwrap_or(spec.default_days)
+                    .max(1)
+                    .min(spec.retention_days);
+                // V1 subtracts whole New York calendar days even for Shanghai bars.
+                let zone = market_zone(true);
+                let wall = local(now, zone)?
+                    .naive_local()
+                    .checked_sub_signed(chrono::Duration::try_days(days)?)?;
+                let since = wall_timestamp(zone, wall)?;
+                let receipt = tx
+                    .query_row(
+                        "SELECT requested_days,last_success FROM cache_sync
+            WHERE scope=? AND symbol=? AND period=? AND mode=?",
+                        [&scope, symbol, period, mode],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
+                    )
+                    .optional()
+                    .ok()?;
+                let (known, success) = receipt.unwrap_or((0, 0.));
+                let age = now - success;
+                // Near expiry the worker's monotonic clock is authoritative.
+                if !forced && (known < days || age < 0. || age + 1. >= self.refresh as f64) {
+                    return None;
+                }
+                write!(suffix,",\"stale\":{forced},\"revalidate\":{forced},\"source\":\"nas_cache\",\"last_success\":").ok()?;
+                if receipt.is_none() {
+                    suffix.push('0')
+                } else {
+                    suffix.push_str(&float(success)?)
+                }
+                Window::Recent { since, limit }
+            }
+            _ => return None,
+        };
+        let table = read_window(&tx, &scope, symbol, period, mode, window).ok()?;
+        drop(tx);
+        if preview && table.rows.is_empty() {
+            return None;
+        }
+        if let Some(fallback) = page {
+            let cursor = if let Some(first) = table.rows.first() {
+                let column = table.columns.iter().position(|name| name == "time")?;
+                let Value::Integer(stamp) = first[column] else {
+                    return None;
+                };
+                stamp
+            } else {
+                fallback
+            };
+            write!(
+                suffix,
+                ",\"next_before\":{cursor},\"has_more\":{}",
+                cursor > cutoff
+            )
+            .ok()?;
+        }
+        let mut out = String::with_capacity(table.rows.len() * 350);
+        out.push_str("{\"bars\":[");
+        project(&mut out, table, provider, basis, &spec.label, us, long)?;
+        out.push(']');
+        out.push_str(&suffix);
+        for (key, value) in &spec.metadata {
+            out.push(',');
+            string(&mut out, key, Encoding::Compact)?;
+            out.push(':');
+            out.push_str(value.get());
+        }
+        out.push_str(",\"series_revision\":");
+        string(&mut out, &scope, Encoding::Compact)?;
+        out.push('}');
+        Some(response(StatusCode::OK, "application/json", out))
+    }
+}
+
+fn project(
+    out: &mut String,
+    table: Table,
+    provider: &str,
+    basis: &str,
+    label: &str,
+    us: bool,
+    long: bool,
+) -> Option<()> {
+    let mut sessions = HashMap::new();
+    let mut info = String::from(",\"adjustment\":");
+    string(&mut info, basis, Encoding::Compact)?;
+    info.push_str(",\"provider\":");
+    string(&mut info, provider, Encoding::Compact)?;
+    info.push_str(",\"bar_label\":");
+    string(&mut info, label, Encoding::Compact)?;
+    let keys = table
+        .columns
+        .iter()
+        .map(|name| serde_json::to_string(name))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    for (index, row) in table.rows.into_iter().enumerate() {
+        if index > 0 {
+            out.push(',')
+        }
+        out.push('{');
+        let mut first = true;
+        let mut stamp = None;
+        let mut extra = None;
+        for ((name, key), cell) in table.columns.iter().zip(&keys).zip(row) {
+            match (name.as_str(), &cell) {
+                ("scope", _) | ("extra_fields" | "origin", Value::Null) => continue,
+                ("origin", Value::Text(source)) if source.is_empty() || source == provider => {
+                    continue
+                }
+                ("extra_fields", Value::Text(_)) => {
+                    extra = Some(cell);
+                    continue;
+                }
+                // Alternate origins need the live provider's own time label.
+                (
+                    "origin" | "extra_fields" | "provider" | "session" | "adjustment" | "bar_label"
+                    | "fields" | "session_date" | "calendar_date" | "trade_date",
+                    _,
+                ) => return None,
+                ("time", Value::Integer(value)) => stamp = Some(*value),
+                _ => {}
+            }
+            if !first {
+                out.push(',')
+            }
+            first = false;
+            out.push_str(key);
+            out.push(':');
+            match cell {
+                Value::Integer(v) => write!(out, "{v}").ok()?,
+                Value::Real(v) => out.push_str(&float(v)?),
+                Value::Text(v) => string(out, &v, Encoding::Compact)?,
+                Value::Null => out.push_str("null"),
+                Value::Blob(_) => return None,
+            }
+        }
+        if let Some(Value::Text(text)) = extra {
+            if !text.is_empty() {
+                fields(out, &text)?;
+            }
+        }
+        out.push_str(&info);
+        let (kind, day, trade) = session_parts(stamp?.checked_sub(i64::from(label == "end"))?, us)?;
+        let kind = if long { "regular" } else { kind };
+        let suffix=sessions.entry((kind,day,trade)).or_insert_with(||format!(
+            ",\"session\":\"{kind}\",\"calendar_date\":\"{day}\",\"trade_date\":\"{trade}\",\"session_date\":\"{trade}:{kind}\"}}"));
+        out.push_str(suffix);
+    }
+    Some(())
+}
+
+fn fields(out: &mut String, text: &str) -> Option<()> {
+    let data: IndexMap<String, &RawValue> = serde_json::from_str(text).ok()?;
+    let mut seen = false;
+    for (key, value) in data {
+        if key == "_observed_at" {
+            continue;
+        }
+        if seen {
+            out.push(',')
+        } else {
+            out.push_str(",\"fields\":{");
+            seen = true;
+        }
+        string(out, &key, Encoding::Compact)?;
+        out.push(':');
+        encode(value, out, 1, Encoding::Compact)?;
+    }
+    if seen {
+        out.push('}')
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http_body_util::BodyExt;
+
+    #[tokio::test]
+    async fn page_reads_require_contiguous_coverage() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("bars.db");
+        nas_market_history::lifecycle::initialize(&db).unwrap();
+        let connection = Connection::open(&db).unwrap();
+        let manifest = r#"{"US":{"history":"opend","adjustment":"none"}}"#;
+        let config:Config=serde_json::from_str(r#"{
+            "refresh":120,"lookback":3650,
+            "series":{"US:5m:none":{"default_days":5,"retention_days":30,"label":"end","metadata":{}}}
+        }"#).unwrap();
+        let now = 1_800_000_000.;
+        let page = |endpoint: &str, query: &str| {
+            config.read(
+                &db,
+                endpoint,
+                manifest,
+                &format!("symbol=US.SPY&period=5m&mode=all&{query}"),
+                now,
+            )
+        };
+        let window = "/api/bars/window";
+        let older = "/api/bars/older";
+        connection
+            .execute_batch(
+                "INSERT INTO history_windows VALUES
+            ('opend/none/stable','US.SPY','5m','all',1799999000,1800000000,1799999999);
+            INSERT INTO bars(scope,symbol,period,mode,time) VALUES
+            ('opend/none/stable','US.SPY','5m','all',1799998000),
+            ('opend/none/stable','US.SPY','5m','all',1799999500),
+            ('opend/none/stable','US.SPY','5m','all',1800000000);",
+            )
+            .unwrap();
+        assert!(page(window, "start=1799998000&end=1800000000").is_none());
+        assert!(page(older, "before=1799999000").is_none());
+        let read = async |reply: Response<Body>| {
+            serde_json::from_slice::<serde_json::Value>(&reply.collect().await.unwrap().to_bytes())
+                .unwrap()
+        };
+        let range = read(page(window, "start=1799999500&end=1800000000").unwrap()).await;
+        assert_eq!(range["bars"].as_array().unwrap().len(), 2);
+        let previous = read(page(older, "before=1800000000").unwrap()).await;
+        assert_eq!(previous["bars"].as_array().unwrap().len(), 1);
+        assert_eq!(previous["next_before"], 1799999500);
+        let empty = read(page(older, "before=1799999500").unwrap()).await;
+        assert_eq!(empty["next_before"], 1799999000);
+        assert_eq!(empty["has_more"], true);
+    }
+
+    #[tokio::test]
+    async fn chart_preview_obeys_receipt_and_end_label() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join("chart.sqlite");
+        nas_market_history::lifecycle::initialize(&db).unwrap();
+        let manifest = r#"{"US":{"history":"opend","adjustment":"qfq"}}"#;
+        let config: Config = serde_json::from_str(
+            r#"{
+            "refresh":120,"lookback":3650,
+            "series":{"US:5m:none":{"default_days":5,"retention_days":30,"label":"end",
+                "metadata":{"provider":"opend","adjustment":"none","live_supported":false}}}
+        }"#,
+        )
+        .unwrap();
+        let stamp = chrono::DateTime::parse_from_rfc3339("2026-03-09T09:30:00-04:00")
+            .unwrap()
+            .timestamp();
+        let now = (stamp + 3600) as f64;
+        let connection = Connection::open(&db).unwrap();
+        let query = "symbol=US.SPY&adjustment=none&prefer_cache=true&limit=2";
+        let read = |q: &str| config.read(&db, "/api/bars", manifest, q, now);
+        for time in [stamp - 300, stamp, stamp + 300] {
+            connection
+                .execute(
+                    "INSERT INTO bars(scope,symbol,period,mode,time,close,extra_fields)
+                VALUES('opend/none/stable','US.SPY','5m','all',?,12.5,?)",
+                    rusqlite::params![time, r#"{"_observed_at":10,"amount":2.5}"#],
+                )
+                .unwrap();
+        }
+        assert!(read(query).is_none());
+        connection
+            .execute(
+                "INSERT INTO cache_sync VALUES('opend/none/stable','US.SPY','5m','all',5,?)",
+                [now - 10.],
+            )
+            .unwrap();
+        let data = read(query).unwrap().collect().await.unwrap().to_bytes();
+        let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(value["series_revision"], "opend/none/stable");
+        assert_eq!(value["revalidate"], false);
+        assert_eq!(value["bars"].as_array().unwrap().len(), 2);
+        assert_eq!(value["bars"][0]["session_date"], "2026-03-09:pre");
+        assert_eq!(value["bars"][1]["session"], "regular");
+        assert_eq!(
+            value["bars"][1]["fields"],
+            serde_json::json!({"amount":2.5})
+        );
+        assert_eq!(value["bars"][1]["close"], 12.5);
+        assert!(read(&format!("{query}&days=6")).is_none());
+        assert!(read(&format!("{query}&prefer_cache=false")).is_none());
+        let data = read(&format!("{query}&refresh=true"))
+            .unwrap()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let forced: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(forced["revalidate"], true);
+        assert_eq!(forced["stale"], true);
+    }
+}

@@ -6,7 +6,7 @@ use nas_market_storage::monitor_clock::{local, market_zone};
 use serde::Serialize;
 use std::{collections::HashMap, path::Path};
 
-const PERIODS: [&str; 10] = [
+pub(crate) const PERIODS: [&str; 10] = [
     "1m", "5m", "15m", "30m", "60m", "120m", "240m", "1d", "1w", "1mo",
 ];
 
@@ -47,6 +47,27 @@ fn series(row: Vec<Value>) -> Option<Series> {
     })
 }
 
+pub(crate) fn revision(
+    provider: &str,
+    adjustment: &str,
+    us: bool,
+    period: &str,
+    now: f64,
+    label: &str,
+) -> Option<String> {
+    let revision = if adjustment == "qfq" {
+        local(now, market_zone(us))?.date_naive().to_string()
+    } else {
+        "stable".into()
+    };
+    let prefix = if us && provider == "opend" && matches!(period, "120m" | "240m") {
+        format!("hours2-{label}-")
+    } else {
+        String::new()
+    };
+    Some(format!("{provider}/{adjustment}/{prefix}{revision}"))
+}
+
 // A dynamic provider can vary cache_revision per symbol and is deliberately
 // absent from the launcher's built-in route manifest.
 fn scopes(
@@ -64,20 +85,10 @@ fn scopes(
     {
         return None;
     }
-    let revision = if adjustment == "qfq" {
-        local(now, market_zone(us))?.date_naive().to_string()
-    } else {
-        "stable".into()
-    };
     let mut by_period = HashMap::new();
     let mut order = Vec::new();
     for period in PERIODS {
-        let prefix = if us && provider == "opend" && matches!(period, "120m" | "240m") {
-            format!("hours2-{label}-")
-        } else {
-            String::new()
-        };
-        let scope = format!("{provider}/{adjustment}/{prefix}{revision}");
+        let scope = revision(provider, adjustment, us, period, now, label)?;
         if !order.contains(&scope) {
             order.push(scope.clone())
         }

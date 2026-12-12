@@ -60,6 +60,27 @@ def scanner_feed_identity(routes):
     return None
 
 
+def chart_cache_config(main):
+    """Snapshot built-in provider attributes once, without opening a data connection."""
+    series = {}
+    for market, symbol in (('US', 'US.AAPL'), ('CN', 'SH.600000')):
+        history = main.market_data.for_market(symbol)
+        if getattr(history.provider, 'history_status', None):
+            continue
+        for basis in dict.fromkeys((history.adjustment, 'none')):
+            if basis not in history.provider.adjustments:
+                continue
+            with history.using_adjustment(basis):
+                for period in main.PERIODS:
+                    series[f'{market}:{period}:{basis}'] = dict(
+                        default_days=main.default_history_days(period, symbol),
+                        retention_days=main.retention_days(period, symbol),
+                        label=history.time_label(symbol, period),
+                        metadata=main.market_data.metadata(symbol, period),
+                    )
+    return dict(series=series, refresh=main.REFRESH, lookback=main.HISTORY_LOOKBACK_DAYS)
+
+
 def watchlist_sources(routes):
     # These built-in adapters fix their source ID at construction. Extension
     # providers can expose a runtime-dependent ID and resolve it per request.
@@ -300,6 +321,7 @@ async def serve(role, host, port):
             if config['scanner_feed'] is not None:
                 from .main import scan_service
                 from nasmarket_scan_native import scan_market_menu
+                config['chart_cache'] = chart_cache_config(main)
                 config['scanner_market_menu'] = JSONResponse(scan_market_menu(scan_service.market_sources())).body.decode('utf-8')
         options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')
         app = socket_peer(app, header.encode('ascii'), secure)
