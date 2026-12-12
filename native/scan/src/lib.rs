@@ -9,6 +9,7 @@ mod analysis_jobs;
 mod analysis_levels;
 mod analysis_patterns;
 mod analysis_ranges;
+mod analysis_sample;
 mod analysis_strokes;
 mod archive_sync;
 mod basic_indicators;
@@ -1182,6 +1183,13 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(macd, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_sample::analysis_periods, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_sample::analysis_recent, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_sample::analysis_indicator_snapshot,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(analysis_sample::analysis_sample, module)?)?;
     macd_lines::register(module)?;
     module.add_function(wrap_pyfunction!(macd_events::macd_wave_events, module)?)?;
     module.add_function(wrap_pyfunction!(rsi, module)?)?;

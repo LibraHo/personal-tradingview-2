@@ -1,6 +1,7 @@
 """On-demand multi-timeframe chart analysis for the authenticated chart."""
 import json
-import math
+import sys
+from nasmarket_scan_native import analysis_periods, analysis_recent, analysis_indicator_snapshot, analysis_sample
 import os
 from datetime import datetime, timezone
 from typing import Literal, get_args
@@ -54,29 +55,11 @@ class AnalysisRequest(Chart):
 
 
 def reference_periods(chart):
-    cn = not chart.symbol.startswith('US.')
-    # Mainland 240m is backed by the native daily candle.
-    primary = '1d' if cn and chart.period == '240m' else chart.period
-    higher = list(PERIODS[PERIODS.index(primary) + 1:])
-    if cn and '240m' in higher:
-        higher.remove('240m')
-    anchors = ['60m', '1d', '1w', '1mo']
-    return higher, [period for period in anchors if period in higher][:2]
+    return analysis_periods(chart, PERIODS)
 
 
 def recent_bars(symbol, period, mode, limit, adjustment=None):
-    if period == '1mo':
-        days = (limit + 1) * 31
-    elif period == '1w':
-        days = (limit + 1) * 7
-    else:
-        session_minutes = 390 if symbol.startswith('US.') else 240
-        bars_per_session = 1 if period == '1d' else math.ceil(session_minutes / int(period[:-1]))
-        days = math.ceil(limit / bars_per_session * 7 / 5) + 5
-    params = dict(symbol=symbol, period=period, mode=mode, limit=limit, days=days)
-    if adjustment:
-        params['adjustment'] = adjustment
-    return read_analysis_bars(params)
+    return analysis_recent(sys.modules[__name__], symbol, period, mode, limit, adjustment)
 
 
 def read_analysis_bars(params):
@@ -90,52 +73,11 @@ def read_analysis_bars(params):
 
 
 def indicator_snapshot(rows, names):
-    result = {}
-    for name in dict.fromkeys(names):
-        try:
-            if not rows:
-                raise ValueError('暂无有效 K 线')
-            check_inputs(rows, name)
-            values = calculate(rows, name)
-            result[name] = {'time': [b['time'] for b in rows[-3:]],
-                            'lines': {line: data[-3:] for line, data in values.items()}}
-        except ValueError as exc:
-            result[name] = {'issue': str(exc)}
-    return result
+    return analysis_indicator_snapshot(sys.modules[__name__], rows, names)
 
 
 def sample(chart, period, limit, before=None):
-    mode = 'regular' if period in LONG or not chart.symbol.startswith('US.') else chart.mode
-    item = {'period': period, 'mode': mode, 'bars': [], 'stale': False}
-    try:
-        names = getattr(chart, 'indicators', [])
-        basis = 'none' if 'CHIEF_RESONANCE_PANE' in names else chart.adjustment
-        adjustment = {'adjustment': basis} if basis else {}
-        if before is None:
-            data = recent_bars(chart.symbol, period, mode, limit, **adjustment)
-        else:
-            data = read_analysis_bars(dict(symbol=chart.symbol, period=period, mode=mode,
-                                           before=before, limit=limit, **adjustment))
-        accepted = []
-        item.update({key: data[key] for key in ('provider','adjustment','series_revision','has_more','next_before') if key in data})
-        for bar in data['bars'][-limit:]:
-            if period not in LONG and (mode == 'regular' and bar['session'] != 'regular'
-                                       or mode == 'extended' and bar['session'] == 'overnight'):
-                continue
-            row = [bar[k] for k in COLUMNS]
-            if all(isinstance(v, (int, float)) and math.isfinite(v) for v in row[:-1]) and (row[-1] is None or isinstance(row[-1], (int,float)) and math.isfinite(row[-1])):
-                item['bars'].append(row)
-                if names:
-                    accepted.append({**bar, 'symbol': chart.symbol, 'period': period,
-                                     'adjustment': bar.get('adjustment', data.get('adjustment'))})
-        if names:
-            item['indicators'] = indicator_snapshot(accepted, names)
-        item['stale'] = bool(data.get('stale'))
-    except (OSError, ValueError, KeyError, TypeError, HTTPException):
-        item['issue'] = '行情读取失败'
-    if not item['bars'] and 'issue' not in item and 'has_more' not in item:
-        item['issue'] = '暂无有效 K 线'
-    return item
+    return analysis_sample(sys.modules[__name__], chart, period, limit, before)
 
 
 def watch_draft(body, generate):
