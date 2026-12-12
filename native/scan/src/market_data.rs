@@ -67,7 +67,9 @@ pub(super) fn prices<'py>(
     }
 }
 
-fn pair<'py>(item: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+pub(crate) fn pair<'py>(
+    item: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
     if let Ok(tuple) = item.downcast_exact::<PyTuple>() {
         if tuple.len() == 2 {
             return Ok((tuple.get_item(0)?, tuple.get_item(1)?));
