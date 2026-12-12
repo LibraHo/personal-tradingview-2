@@ -926,6 +926,48 @@ async function checkPriceGestures(charts){
  return count;
 }
 
+function checkSeriesCommit(module){
+ const parents=[0,1].map(()=>document.body.appendChild(document.createElement('div')));
+ const options={width:340,height:140,layout:{attributionLogo:false}};
+ const charts=[createChart(parents[0],options),createMarketChart(parents[1],module,options)];
+ const dev='_private__dataLayer' in charts[0],present=dev?'_private__indicesWithData':'ec';
+ const revision=dev?'_private__indicesWithDataUpdateId':'rc';
+ const axes=charts.map(c=>c.timeScale());
+ const underlying=axes.map(a=>a[dev?'_private__timeScale':'ia']);
+ const events=[[],[]];let count=0;
+ axes.forEach((a,i)=>a.subscribeVisibleLogicalRangeChange(r=>events[i].push(r)));
+ try{
+  for(const ignore of [false,true])for(const shift of [false,true])for(const afterSpace of [false,true])for(const atEnd of [false,true]){
+   charts.forEach(c=>c.applyOptions({timeScale:{ignoreWhitespaceIndices:ignore,
+    shiftVisibleRangeOnNewBar:shift,allowShiftVisibleRangeOnWhitespaceReplacement:afterSpace}}));
+   const main=charts.map(c=>c.addSeries(LineSeries)),other=charts.map(c=>c.addSeries(HistogramSeries));
+   const origins=underlying.map(s=>s[revision]);
+   const initial=Array.from({length:36},(_,i)=>i%3===0?{time:100+i}:{time:100+i,value:i});
+   try{
+    const steps=[
+     i=>main[i].setData(structuredClone(initial)), i=>other[i].setData([{time:101,value:6},{time:137}]),
+     i=>axes[i].setVisibleLogicalRange(atEnd?{from:20,to:36}:{from:4,to:19}),
+     i=>main[i].update({time:137,value:9}), i=>main[i].update({time:138,value:10}),
+     i=>other[i].setData([{time:85,value:4},{time:98,value:2},{time:101,value:7},{time:139}]),
+     i=>main[i].update({time:103,value:4},true), i=>main[i].pop(2),
+     i=>other[i].setData([]), i=>main[i].setData([]),
+    ];
+    for(const [step,change] of steps.entries()){
+     events.forEach(v=>v.length=0);
+     const results=charts.map((_,i)=>{
+      change(i);
+      return [axes[i].getVisibleLogicalRange(),axes[i].scrollPosition(),[...underlying[i][present]],
+       underlying[i][revision]-origins[i],main[i].data(),other[i].data(),events[i]];
+     });
+     if(JSON.stringify(results[0])!==JSON.stringify(results[1]))throw Error('Series reindex '+[ignore,shift,afterSpace,atEnd,step]+' '+JSON.stringify(results));
+     count++;
+    }
+   }finally{charts.forEach((c,i)=>{c.removeSeries(other[i]);c.removeSeries(main[i])})}
+  }
+ }finally{charts.forEach(c=>c.remove());parents.forEach(e=>e.remove())}
+ return count;
+}
+
 function checkSeriesInputs(charts){
  const dev='_private__timeScale' in charts[0].timeScale();
  const [layerKey,set,update]=dev?['_private__dataLayer','_internal_setSeriesData','_internal_updateSeriesData']:['ub','og','pg'];
@@ -1372,7 +1414,7 @@ async function checkTimeline(module,geometry){
    }
   }
   charts.forEach((c,i)=>{c[send]=originalSend[i]});
-  return steps.length*2+checkTimeScaleApi(module)+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+checkSeriesInputs(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkScaleLabels(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPublicPaneApi(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length*2+checkTimeScaleApi(module)+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+checkSeriesCommit(module)+checkSeriesInputs(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkScaleLabels(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPublicPaneApi(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

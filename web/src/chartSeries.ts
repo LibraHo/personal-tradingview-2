@@ -3,12 +3,13 @@ import {installPriceScaleApi} from './priceScaleApi';
 import {installSeriesFormatter,type FormatKernel} from './chartFormatters';
 import {installSeriesListeners} from './chartListeners';
 import type {plotGeometry} from './plotGeometry';
+import {installSeriesCommit,type CommitKernel} from './seriesCommit';
 import {installSeriesInput} from './seriesInput';
 import type {IChartApi} from 'lightweight-charts';
 
 type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
-type Kernel=ReturnType<typeof plotGeometry> & FormatKernel & {
+type Kernel=ReturnType<typeof plotGeometry> & FormatKernel & CommitKernel & {
  memory:WebAssembly.Memory;
  series_color_fields(kind:number):number;
  series_valid_input(value:number):boolean;
@@ -148,16 +149,7 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  }
  const add=host[f.add] as (...args:unknown[])=>Host;
  host[f.add]=(...args:unknown[])=>attach(add.apply(host,args));
- // The data layer can reindex existing rows in-place before the chart's public
- // time-range events run. Invalidate those snapshots before notifying consumers.
- const send=host[f.send] as (update:Host)=>void;
- host[f.send]=(update:Host)=>{
-  const changes=update[f.changed] as Map<Host,unknown>;
-  for(const source of changes.keys()){
-   const state=sources.get(source);if(state)state.dirty=true;
-  }
-  send.call(host,update);
- };
+ installSeriesCommit(host,kernel,dev,chart.horzBehaviour(),source=>sources.get(source));
  const remove=chart.removeSeries.bind(chart);
  chart.removeSeries=api=>{
   const source=(api as unknown as Host)[f.source] as Host;

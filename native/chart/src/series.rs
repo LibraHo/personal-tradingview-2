@@ -285,3 +285,78 @@ pub extern "C" fn series_valid_input(value: f64) -> bool {
     const LIMIT: f64 = 9_007_199_254_740_991.0 / 100.0;
     (-LIMIT..=LIMIT).contains(&value)
 }
+
+#[derive(Default)]
+struct Fulfilled {
+    seen: std::collections::HashSet<u64>,
+    ordered: Vec<f64>,
+}
+
+impl Fulfilled {
+    fn include(&mut self, value: f64) {
+        // JS Map compares keys using SameValueZero.
+        let key = if value == 0. {
+            0
+        } else if value.is_nan() {
+            f64::NAN.to_bits()
+        } else {
+            value.to_bits()
+        };
+        if self.seen.insert(key) {
+            self.ordered.push(value);
+        }
+    }
+}
+thread_local! {static FULFILLED:RefCell<Fulfilled>=RefCell::default();}
+
+#[no_mangle]
+pub extern "C" fn series_union_begin() {
+    FULFILLED.with_borrow_mut(|f| {
+        f.seen.clear();
+        f.ordered.clear();
+    });
+}
+#[no_mangle]
+pub extern "C" fn series_union_source(id: u32) {
+    SERIES.with_borrow(|all| {
+        if let Some(series) = all.get(&id) {
+            FULFILLED.with_borrow_mut(|f| {
+                for &index in &series.registered {
+                    f.include(index);
+                }
+            });
+        }
+    });
+}
+#[no_mangle]
+pub extern "C" fn series_union_extra(index: f64) {
+    FULFILLED.with_borrow_mut(|f| f.include(index));
+}
+#[no_mangle]
+pub extern "C" fn series_union_count() -> usize {
+    FULFILLED.with_borrow(|f| f.ordered.len())
+}
+#[no_mangle]
+pub extern "C" fn series_union_data() -> *const f64 {
+    FULFILLED.with_borrow(|f| f.ordered.as_ptr())
+}
+
+/// Bars appended while the user is scrolled back must leave their viewport anchored.
+#[no_mangle]
+pub extern "C" fn series_offset_shift(
+    base: f64,
+    next: f64,
+    old_first: f64,
+    new_first: f64,
+    last_visible: bool,
+    replaced_space: bool,
+    follow_space: bool,
+    follow_new: bool,
+) -> f64 {
+    let follows = last_visible && (!replaced_space || follow_space) && follow_new;
+    if next > base && !(old_first > new_first) && !follows {
+        next - base
+    } else {
+        0.
+    }
+}
