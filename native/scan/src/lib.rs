@@ -118,6 +118,7 @@ mod scan_evaluate;
 mod scan_execution_scope;
 mod scan_history_evaluation;
 mod scan_history_rows;
+mod scan_load;
 mod scan_operand;
 mod scan_plan;
 mod scan_restart;
@@ -731,6 +732,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_class::<scan_cache_coverage::ScanCacheCoverage>()?;
     module.add_class::<scan_tail::ScanTail>()?;
+    module.add_class::<scan_load::ScanLoadPlan>()?;
+    module.add_class::<scan_load::ScanLoadWindow>()?;
     module.add_function(wrap_pyfunction!(scan_tail::scan_check_tail, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::us_segments, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::extended_bars, module)?)?;

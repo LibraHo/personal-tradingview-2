@@ -133,3 +133,29 @@ class ScanCacheCoverageTests(unittest.IsolatedAsyncioTestCase):
                         args = period, latest, retention, sequence, legacy
                         with self.subTest(period=period, latest=latest, replies=sequence, legacy=legacy):
                             self.assertEqual(await run(scan_service, *args), await run(self.prior, *args))
+
+    async def test_market_source_selection_deadline_and_stale_provider(self):
+        async def replay(module,symbol,period,mode,provider_kind,stale,deadline):
+            trace=[]
+            def status(code):
+                trace.append(('status',code))
+                return {'stale':stale,'history_notice':'', 'error':'fixture' if stale==1 else ''}
+            provider=SimpleNamespace(source_id=provider_kind,overnight=provider_kind!='daytime',history_status=status)
+            def select(_feed,code,cap):
+                trace.append(('source',code,cap))
+                return SimpleNamespace(provider=provider) if provider_kind else None
+            def days(code):
+                trace.append(('days',code))
+                return {}
+            service=SimpleNamespace(main=SimpleNamespace(),calendar=SimpleNamespace(days=days))
+            with patch.object(module,'select_feed',select),patch('time.time',return_value=100):
+                try: await module.ScanService.load(service,symbol,period,mode=mode,session_end=deadline)
+                except ValueError as error: return trace,str(error)
+                self.fail('expected empty calendar or earlier validation error')
+        for symbol,period,mode in [('US.X','120m','all'),('US.X','240m','regular'),('SH.600000','5m','extended'),
+                                   ('SH.600000','1d','regular'),('US.X','1d','all'),('US.X','1d','bad')]:
+            for provider in ('','daytime','opend'):
+                for stale,deadline in [(0,None),(1,120),(2,100),(2,None)]:
+                    args=(symbol,period,mode,provider,stale,deadline)
+                    with self.subTest(args=args):
+                        self.assertEqual(await replay(scan_service,*args),await replay(self.prior,*args))

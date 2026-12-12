@@ -16,11 +16,11 @@ from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
     scan_execution_window, scan_execution_deadline,
     scan_candidate_markets, scan_eligible_targets, scan_freeze_targets, scan_recover_targets,
-    scan_market_sources, ScanCacheCoverage, ScanTail, scan_check_tail, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
+    scan_market_sources, ScanLoadPlan, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
 from .scan_engine import validate_plan, evaluate, HistoryShortage
-from .scan_history import ScanBars, scan_history_limits
+from .scan_history import ScanBars
 from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
 from .scan_session_data import session_values
@@ -582,73 +582,43 @@ class ScanService:
         return True
 
     async def load(self, symbol, period, live=False, mode='regular', session_end=None, review_close=None):
-        def check_window():
-            if session_end is not None and time.time() >= session_end:
-                raise ValueError('已到监控时段结束时间')
+        plan = ScanLoadPlan(self.main, symbol, period, live, mode, session_end, select_feed, time.time)
+        pending = plan.status_request(asyncio.to_thread)
+        if pending is not None:
+            plan.check_status(await pending)
+        days = await asyncio.to_thread(self.calendar.days, symbol)
+        window = plan.calendar(days, ScanBars, time.time)
+        rows = window.rows
 
-        if mode not in ('regular', 'extended', 'all'):
-            raise ValueError('行情时段无效')
-        if not symbol.startswith('US.') and mode != 'regular':
-            raise ValueError('A 股仅支持常规交易时段')
-        if not period.endswith('m'):
-            mode = 'regular'
-        feed = select_feed(getattr(self.main, 'market_data', None), symbol, 'history')
-        if mode == 'all' and feed and getattr(feed.provider,'overnight',True) is False:
-            raise ValueError('当前美股行情源未启用隔夜行情')
-        # OpenD constructs US 2h/4h bars from native 60m bars. Perform that
-        # aggregation against the actual exchange calendar, including early closes.
-        aggregate = symbol.startswith('US.') and period in ('120m','240m') and feed and feed.provider.source_id == 'opend'
-        source_period = '60m' if aggregate else period
+        async def sync_state():
+            pending = window.sync_request(asyncio.to_thread)
+            return (0, 0, None) if pending is None else await pending
 
-        check_window()
-        status_reader = getattr(feed.provider, 'history_status', None) if feed else None
-        if status_reader:
-            status = await asyncio.to_thread(status_reader, symbol)
-            if status.get('stale'):
-                raise ValueError('行情过期：'+str(status.get('history_notice') or status.get('error') or feed.provider.source_id))
-        days=await asyncio.to_thread(self.calendar.days,symbol)
-        if not days:
-            raise ValueError('缺少交易日历，无法确认最新收线')
-        rows=ScanBars(self.main,symbol,period,mode,source_period,aggregate,days,session_end)
-        key=(symbol,source_period,mode)
-        now=time.time()
-        rows.valid_until, required, native_due = scan_history_limits(days, symbol, period, source_period, mode, now, live)
-        known,success,latest=await asyncio.to_thread(self.main.sync_state,key) if hasattr(self.main,'sync_state') else (0,0,None)
-        retention = self.main.retention_days(source_period, symbol) if hasattr(self.main, 'retention_days') else None
-        tail = ScanTail(symbol, period, now, required, native_due, latest, retention)
-        if hasattr(self.main, 'read_bars'):
-            reader = getattr(self.main, 'read_scan_bars', self.main.read_bars)
-            cached = await asyncio.to_thread(reader, key, tail.read_days(known, latest), 10000)
-            await rows.merge(cached)
-
-        coverage = ScanCacheCoverage(days, symbol, period, mode, now, live, bool(aggregate), required, native_due)
-
-        def current():
-            return coverage.current(rows, rows.native, hasattr(self.main, 'read_scan_bars'), time.time)
-
-        intraday_open = tail.session_open(days, mode)
-        if current() and tail.reusable(success, live and intraday_open, self.main):
+        known, success, latest = await sync_state()
+        tail = window.cache(latest)
+        cached = window.read(tail, known, latest, asyncio.to_thread)
+        if cached is not None:
+            await rows.merge(await cached)
+        coverage = window.coverage()
+        if window.reusable(tail, coverage, success, True):
             return rows
 
         for attempt in range(2):
             rows.check()
             try:
-                if hasattr(self.main,'scan_tail'):
-                    payload=await self.main.scan_tail(symbol,source_period,mode,tail.tail_days)
-                else:
-                    payload=await self.main.bars(symbol,source_period,mode,tail.tail_days,10000,bool(attempt or rows))
-                scan_check_tail(payload, rows.scope)
+                payload = await window.fetch(tail, attempt)
+                window.check_tail(payload)
             except Exception:
-                if attempt:raise
+                if attempt:
+                    raise
                 await asyncio.sleep(3.2)
                 continue
             await rows.merge(payload['bars'])
-            if rows.native:
-                rows.cursor=min(rows.native)
-            _,success,_=await asyncio.to_thread(self.main.sync_state,key) if hasattr(self.main,'sync_state') else (0,0,None)
-            if current() and tail.reusable(success, False, self.main):
+            window.advance()
+            _, success, _ = await sync_state()
+            if window.reusable(tail, coverage, success, False):
                 return rows
-        tail.exhausted(required, period)
+        window.exhausted(tail)
 
     async def evaluate_history(self,data,plan,period,monitor,symbol):
         request = ScanHistoryEvaluation(self, sys.modules[__name__], data, plan, period, monitor, symbol)

@@ -39,7 +39,7 @@ pub struct ScanCacheCoverage {
 impl ScanCacheCoverage {
     #[new]
     #[pyo3(signature=(days, symbol, period, mode, now, live, aggregate, required, native_due))]
-    fn new(
+    pub(crate) fn new(
         days: &Bound<'_, PyDict>,
         symbol: &str,
         period: &str,
@@ -75,7 +75,7 @@ impl ScanCacheCoverage {
         })
     }
 
-    fn current(
+    pub(crate) fn current(
         &self,
         rows: &Bound<'_, PyList>,
         sources: &Bound<'_, PyDict>,

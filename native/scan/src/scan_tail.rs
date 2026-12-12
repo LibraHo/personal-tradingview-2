@@ -19,14 +19,14 @@ pub struct ScanTail {
     local_time: DateTime<Tz>,
     freshness: f64,
     #[pyo3(get)]
-    tail_days: i64,
+    pub(crate) tail_days: i64,
 }
 
 #[pymethods]
 impl ScanTail {
     #[new]
     #[pyo3(signature=(symbol, period, now, required, native_due, latest, retention))]
-    fn new(
+    pub(crate) fn new(
         symbol: &str,
         period: &str,
         now: f64,
@@ -60,7 +60,7 @@ impl ScanTail {
     }
 
     #[pyo3(signature=(known, latest))]
-    fn read_days(&self, known: i64, latest: Option<f64>) -> i64 {
+    pub(crate) fn read_days(&self, known: i64, latest: Option<f64>) -> i64 {
         if latest.is_none_or(|t| self.now - t <= self.tail_days as f64 * 86400.) {
             self.tail_days.max(known)
         } else {
@@ -68,7 +68,7 @@ impl ScanTail {
         }
     }
 
-    fn session_open(&self, days: &Bound<'_, PyDict>, mode: &str) -> PyResult<bool> {
+    pub(crate) fn session_open(&self, days: &Bound<'_, PyDict>, mode: &str) -> PyResult<bool> {
         if mode == "regular" {
             let day = self.local_time.date_naive().to_string();
             let kind = days
@@ -91,7 +91,7 @@ impl ScanTail {
         Ok(false)
     }
 
-    fn reusable(
+    pub(crate) fn reusable(
         &self,
         success: f64,
         live_session: bool,
@@ -111,7 +111,7 @@ impl ScanTail {
         Ok(false)
     }
 
-    fn exhausted(&self, required: Option<f64>, period: &str) -> PyResult<()> {
+    pub(crate) fn exhausted(&self, required: Option<f64>, period: &str) -> PyResult<()> {
         let label = if let Some(close) = required.filter(|t| *t != 0.) {
             exchange_time(close, self.local_time.timezone())?
                 .format("%Y-%m-%dT%H:%M%:z")
