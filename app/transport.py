@@ -62,6 +62,10 @@ def scanner_feed_identity(routes):
 
 def chart_cache_config(main):
     """Snapshot built-in provider attributes once, without opening a data connection."""
+    import sys
+    from .advanced_indicators import DEFAULTS as advanced
+    from .extra_indicators import DEFAULTS as extra
+
     series = {}
     for market, symbol in (('US', 'US.AAPL'), ('CN', 'SH.600000')):
         history = main.market_data.for_market(symbol)
@@ -78,7 +82,8 @@ def chart_cache_config(main):
                         label=history.time_label(symbol, period),
                         metadata=main.market_data.metadata(symbol, period),
                     )
-    return dict(series=series, refresh=main.REFRESH, lookback=main.HISTORY_LOOKBACK_DAYS)
+    return dict(series=series, refresh=main.REFRESH, lookback=main.HISTORY_LOOKBACK_DAYS,
+                indicators=dict(compensated=sys.version_info[:2] == (3, 12), advanced=advanced, extra=extra))
 
 
 def watchlist_sources(routes):

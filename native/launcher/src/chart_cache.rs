@@ -1,4 +1,4 @@
-//! Read the browser's initial chart preview directly from a SQLite snapshot.
+//! Read chart history and indicator inputs directly from a SQLite snapshot.
 //! An expired receipt may have a provider failure in the worker's backoff map.
 //! Let that worker resolve ambiguous previews, cache misses and actual fetches.
 use crate::{
@@ -24,6 +24,8 @@ pub struct Config {
     refresh: i64,
     lookback: i64,
     series: HashMap<String, Spec>,
+    #[serde(default)]
+    indicators: crate::chart_indicators::Settings,
 }
 
 #[derive(Deserialize)]
@@ -45,11 +47,18 @@ impl Config {
     ) -> Option<Response<Body>> {
         let params: HashMap<_, _> = form_urlencoded::parse(args.as_bytes()).collect();
         let get = |name: &str| params.get(name).map(|s| s.as_ref());
-        let preview = endpoint == "/api/bars";
-        if preview && !boolean(get("prefer_cache")?)? {
-            return None;
-        }
-        if !preview && (get("mode").is_none() || get("period").is_none()) {
+        let recent = endpoint == "/api/bars";
+        let preview = recent && boolean(get("prefer_cache").unwrap_or("false"))?;
+        let indicator = if endpoint == "/api/indicators" {
+            Some(self.indicators.request(
+                get("name")?,
+                get("params").unwrap_or("{}"),
+                get("reset").unwrap_or("session"),
+            )?)
+        } else {
+            None
+        };
+        if !recent && (get("mode").is_none() || get("period").is_none()) {
             return None;
         }
         let symbol = get("symbol")?;
@@ -72,7 +81,8 @@ impl Config {
         let routes: serde_json::Value = serde_json::from_str(manifest).ok()?;
         let route = &routes[market];
         let provider = route["history"].as_str()?;
-        let basis = match get("adjustment") {
+        let basis = match get("adjustment").filter(|_| indicator.is_none()) {
+            None if indicator.as_ref().is_some_and(|i| i.unadjusted()) => "none",
             Some("none") => "none",
             None => route["adjustment"].as_str()?,
             _ => return None,
@@ -141,9 +151,13 @@ impl Config {
                     limit,
                 }
             }
-            "/api/bars" => {
-                let forced = boolean(get("refresh").unwrap_or("false"))?;
+            "/api/bars" | "/api/indicators" => {
+                let forced = recent && boolean(get("refresh").unwrap_or("false"))?;
+                if forced && !preview {
+                    return None;
+                }
                 let limit = get("limit")
+                    .filter(|_| recent)
                     .unwrap_or("5000")
                     .parse::<i64>()
                     .ok()?
@@ -173,14 +187,23 @@ impl Config {
                 let (known, success) = receipt.unwrap_or((0, 0.));
                 let age = now - success;
                 // Near expiry the worker's monotonic clock is authoritative.
-                if !forced && (known < days || age < 0. || age + 1. >= self.refresh as f64) {
+                if !forced
+                    && (known < days
+                        || !age.is_finite()
+                        || age < 0.
+                        || age + 1. >= self.refresh as f64)
+                {
                     return None;
                 }
-                write!(suffix,",\"stale\":{forced},\"revalidate\":{forced},\"source\":\"nas_cache\",\"last_success\":").ok()?;
-                if receipt.is_none() {
-                    suffix.push('0')
+                if preview {
+                    write!(suffix,",\"stale\":{forced},\"revalidate\":{forced},\"source\":\"nas_cache\",\"last_success\":").ok()?;
+                    if receipt.is_none() {
+                        suffix.push('0')
+                    } else {
+                        suffix.push_str(&float(success)?)
+                    }
                 } else {
-                    suffix.push_str(&float(success)?)
+                    suffix.push_str(r#","stale":false,"source":"nas_cache""#);
                 }
                 Window::Recent { since, limit }
             }
@@ -188,8 +211,12 @@ impl Config {
         };
         let table = read_window(&tx, &scope, symbol, period, mode, window).ok()?;
         drop(tx);
-        if preview && table.rows.is_empty() {
+        if (recent || indicator.is_some()) && table.rows.is_empty() {
             return None;
+        }
+        if let Some(request) = indicator {
+            let out = request.calculate(table, provider, &spec.label, us, long)?;
+            return Some(response(StatusCode::OK, "application/json", out));
         }
         if let Some(fallback) = page {
             let cursor = if let Some(first) = table.rows.first() {
@@ -405,8 +432,8 @@ mod tests {
         for time in [stamp - 300, stamp, stamp + 300] {
             connection
                 .execute(
-                    "INSERT INTO bars(scope,symbol,period,mode,time,close,extra_fields)
-                VALUES('opend/none/stable','US.SPY','5m','all',?,12.5,?)",
+                    "INSERT INTO bars(scope,symbol,period,mode,time,open,high,low,close,volume,extra_fields)
+                VALUES('opend/none/stable','US.SPY','5m','all',?,12,13,11,12.5,42,?)",
                     rusqlite::params![time, r#"{"_observed_at":10,"amount":2.5}"#],
                 )
                 .unwrap();
@@ -431,7 +458,46 @@ mod tests {
         );
         assert_eq!(value["bars"][1]["close"], 12.5);
         assert!(read(&format!("{query}&days=6")).is_none());
-        assert!(read(&format!("{query}&prefer_cache=false")).is_none());
+        let ordinary = "symbol=US.SPY&adjustment=none&limit=2";
+        for q in [ordinary, &format!("{query}&prefer_cache=false")] {
+            let data = read(q).unwrap().collect().await.unwrap().to_bytes();
+            let normal: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(normal["bars"], value["bars"]);
+            assert_eq!(normal["stale"], false);
+            assert_eq!(normal["source"], "nas_cache");
+            assert!(normal.get("last_success").is_none() && normal.get("revalidate").is_none());
+        }
+        assert!(read(&format!("{ordinary}&refresh=true")).is_none());
+        assert!(read(&format!("{ordinary}&days=6")).is_none());
+        assert!(config
+            .read(&db, "/api/bars", manifest, ordinary, now + 120.)
+            .is_none());
+
+        let native = |args: &str| {
+            config.read(
+                &db,
+                "/api/indicators",
+                r#"{"US":{"history":"opend","adjustment":"none"}}"#,
+                &format!("symbol=US.SPY&period=5m&mode=all&name={args}"),
+                now,
+            )
+        };
+        let result = native("sma&limit=1&params=%7B%22period%22%3A2%7D")
+            .unwrap()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let result: serde_json::Value = serde_json::from_slice(&result).unwrap();
+        assert_eq!(
+            result,
+            serde_json::json!({"time":[stamp-300,stamp,stamp+300],"values":{"main":[null,12.5,12.5]},"stale":false})
+        );
+        assert!(native("SMA&params=%5B%5D").is_none());
+        assert!(native("UNKNOWN").is_none());
+        assert!(native("VWAP&days=6").is_none());
+        assert!(native("INSTITUTION_TREND").is_none());
+        assert!(native("YAOGU_BUY").is_some());
         let data = read(&format!("{query}&refresh=true"))
             .unwrap()
             .collect()

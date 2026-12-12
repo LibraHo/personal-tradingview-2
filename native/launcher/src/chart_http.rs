@@ -290,8 +290,7 @@ impl Chart {
         if !req.headers().contains_key(UPGRADE) {
             let search = path == "/api/symbols/search";
             let local_history = self.config.chart_cache.is_some()
-                && (matches!(path, "/api/bars/window" | "/api/bars/older")
-                    || path == "/api/bars" && req.uri().query().is_some_and(|args| args.contains("prefer_cache")));
+                && matches!(path, "/api/bars/window" | "/api/bars/older" | "/api/bars" | "/api/indicators");
             if (search || local_history) && req.method() == Method::GET
                 && matches!(self.access(&req), Some(Access::Allow))
             {
