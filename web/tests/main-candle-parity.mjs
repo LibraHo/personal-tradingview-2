@@ -1615,6 +1615,58 @@ function checkTickRegistries(module) {
  return count;
 }
 
+function checkHorizontalLines(charts){
+ const dev='_private__convertMouseParams' in charts[0];
+ const f=dev?{series:'_internal__series',base:'_private__baseHorizontalLineView',last:'_private__priceLineView',
+  line:'_internal_priceLine',view:'_internal_paneView',renderer:'_internal__lineRenderer',data:'_private__data',
+  draw:'_internal__drawImpl',hit:'_internal_hitTest',show:'_internal_visible',y:'_internal_y',width:'_internal_lineWidth',
+  style:'_internal_lineStyle',id:'_internal_externalId',color:'_internal_color',ref:'_internal_hitTestData',dist:'_internal_distance',
+  kind:'_internal_itemType',priority:'_internal_priority',coord:'_internal_yCoord'}:
+  {series:'ae',base:'_a',last:'dr',line:'Yg',view:'wr',renderer:'he',data:'qt',draw:'et',hit:'Qs',show:'It',y:'ut',width:'ct',
+  style:'Gt',id:'te',color:'R',ref:'ie',dist:'ne',kind:'ee',priority:'se',coord:'ur'};
+ const pairs=charts.map(c=>{
+  const series=c.addSeries(LineSeries);const source=series[f.series];
+  const line=series.createPriceLine({price:42,id:'fixture',title:'昨收'});
+  const model=line[f.line]();
+  return {series,line,model,renderers:[source[f.base][f.renderer],source[f.last][f.renderer],model[f.view]()[f.renderer]]};
+ });
+ let checks=0;
+ function compare(name,fn){
+  const result=pairs.map((p,i)=>fn(p,i));
+  if(JSON.stringify(result[0])!==JSON.stringify(result[1]))throw Error('horizontal line '+name+' '+JSON.stringify(result));
+  checks++;
+ }
+ try{
+  compare('empty',p=>p.model[f.coord]());
+  for(const p of pairs)p.series.setData([{time:100,value:40},{time:200,value:44}]);
+  for(const price of [40,42,85]){pairs.forEach(p=>p.line.applyOptions({price}));compare('coordinate',p=>p.model[f.coord]())}
+  for(let r=0;r<3;r++)for(const y of [-4,-.5,0.5,12.3,40,41])for(const width of [0,.5,1,2,3])for(let style=0;style<=4;style++){
+   compare([r,y,width,style],p=>{
+    const renderer=p.renderers[r], data=renderer[f.data],original={...data};
+    Object.assign(data,{[f.y]:y,[f.width]:width,[f.style]:style,[f.show]:true,[f.id]:'id',[f.color]:'#636'});
+    try{
+     const hits=[-7-width-.01,-7-width,0,7+width,7+width+.01].map(delta=>{
+      const h=renderer[f.hit](200,y+delta);
+      return h&&[h[f.ref]===data,h[f.dist],h[f.priority],h[f.kind],h[f.id]];
+     });
+     const strokes=[];
+     for(const ratio of [1,1.5,2]){
+      const log=[];let lw=1.5;
+      const ctx={get lineWidth(){return lw},set lineWidth(n){if(n>0&&Number.isFinite(n))lw=n;log.push(['width',n])},
+       setLineDash(v){log.push(['dash',v])},beginPath(){log.push(['begin'])},moveTo(x,y){log.push(['move',x,y])},
+       lineTo(x,y){log.push(['line',x,y])},stroke(){log.push(['stroke',this.lineCap,this.strokeStyle])}};
+      renderer[f.draw]({context:ctx,bitmapSize:{width:111,height:40},horizontalPixelRatio:ratio,verticalPixelRatio:ratio});
+      strokes.push(log);
+     }
+     data[f.show]=false;
+     return [hits,strokes,renderer[f.hit](0,y)];
+    }finally{for(const k of Object.keys(data))if(!(k in original))delete data[k];Object.assign(data,original)}
+   });
+  }
+ }finally{pairs.forEach((p,i)=>{p.series.removePriceLine(p.line);charts[i].removeSeries(p.series)})}
+ return checks;
+}
+
 function checkPublicMouseEvents(module){
  const view={width:320,height:200,layout:{attributionLogo:false}};
  const charts=[createChart(document.body.appendChild(document.createElement('div')),view),
@@ -1681,7 +1733,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=checkPublicMouseEvents(module)+checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
+  let comparisons=checkHorizontalLines(charts)+checkPublicMouseEvents(module)+checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));

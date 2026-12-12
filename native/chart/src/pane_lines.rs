@@ -7,17 +7,22 @@ struct Lines {
     positions: Vec<f64>,
     // width, dash lengths, along-axis start/end, then perpendicular positions
     stroke: Vec<f64>,
+    price_stroke: [f64; 3],
+}
+
+fn line_dash(style: u8, width: f64) -> (f64, f64) {
+    match style {
+        1 => (width, width),
+        2 => (2.0 * width, 2.0 * width),
+        3 => (6.0 * width, 6.0 * width),
+        4 => (width, 4.0 * width),
+        _ => (0.0, 0.0),
+    }
 }
 
 impl Lines {
     fn layout(&mut self, grid: bool, scale: f64, width: f64, length: f64, style: u8) {
-        let (dash, gap) = match style {
-            1 => (width, width),
-            2 => (2.0 * width, 2.0 * width),
-            3 => (6.0 * width, 6.0 * width),
-            4 => (width, 4.0 * width),
-            _ => (0.0, 0.0),
-        };
+        let (dash, gap) = line_dash(style, width);
         let correction = if width % 2.0 != 0.0 { 0.5 } else { 0.0 };
         let (start, end) = if grid {
             (correction - width, correction + length + width)
@@ -71,7 +76,7 @@ pub extern "C" fn pane_line_stroke(
 
 #[no_mangle]
 pub extern "C" fn pane_line_count() -> usize {
-    LINES.with_borrow(|lines| lines.stroke.len() - 5)
+    LINES.with_borrow(|lines| lines.stroke.len().saturating_sub(5))
 }
 
 #[cfg(test)]
@@ -88,4 +93,45 @@ mod tests {
         lines.layout(false, 2.0, 2.0, 40.0, 3);
         assert_eq!(lines.stroke, [2.0, 12.0, 12.0, 0.0, 40.0, 3.0]);
     }
+}
+
+/// Horizontal support, last-price and baseline lines share the v5.2.1 seven-pixel grab area.
+#[no_mangle]
+pub extern "C" fn price_line_hit(y: f64, center: f64, width: f64) -> f64 {
+    if y >= center - width - 7. && y <= center + width + 7. {
+        (y - center).abs()
+    } else {
+        -1.
+    }
+}
+
+/// Round as JavaScript does, including a coordinate immediately below a half pixel.
+#[no_mangle]
+pub extern "C" fn price_line_pixel(y: f64, scale: f64, height: f64) -> f64 {
+    let raw = y * scale;
+    let floor = raw.floor();
+    let pixel = if raw - floor >= 0.5 {
+        floor + 1.
+    } else {
+        floor
+    };
+    if pixel < 0. || pixel > height {
+        f64::NEG_INFINITY
+    } else {
+        pixel
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn price_line_stroke(y: f64, width: f64, style: f64) -> *const f64 {
+    LINES.with_borrow_mut(|lines| {
+        let known = if style.fract() == 0. && (0.0..=4.0).contains(&style) {
+            style as u8
+        } else {
+            0
+        };
+        let (dash, gap) = line_dash(known, width);
+        lines.price_stroke = [y + if width % 2. != 0. { 0.5 } else { 0. }, dash, gap];
+        lines.price_stroke.as_ptr()
+    })
 }

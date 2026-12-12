@@ -1,3 +1,4 @@
+import {installHorizontalPriceLines,type PriceLineKernel} from './horizontalPriceLine';
 import {installChartMouseEvents} from './chartMouseEvents';
 import {installPaneApi} from './paneApi';
 import {installPriceScaleApi} from './priceScaleApi';
@@ -10,7 +11,7 @@ import type {IChartApi} from 'lightweight-charts';
 
 type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
-type Kernel=ReturnType<typeof plotGeometry> & FormatKernel & CommitKernel & {
+type Kernel=ReturnType<typeof plotGeometry> & FormatKernel & CommitKernel & PriceLineKernel & {
  memory:WebAssembly.Memory;
  series_color_fields(kind:number):number;
  series_valid_input(value:number):boolean;
@@ -47,6 +48,7 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  let sequence=0;
  function attach(api:Host){
   const source=api[f.source] as Host;
+  installHorizontalPriceLines(source,kernel,dev);
   const previous=(source[f.bars] as ()=>Host).call(source);
   if(source[f.data]!==previous)throw Error('Unsupported series data host');
   const state={id:++sequence,dirty:true};sources.set(source,state);
