@@ -7,13 +7,14 @@ export type HistoryEngine={
  series_color_fields(kind:number):number;
  series_custom_values(size:number):number;
  series_custom_extrema():number;
- group_prior(size:number):number;
- group_begin(size:number):void;
+ group_snapshot(size:number):number;
+ group_begin(size:number,changed:boolean):void;
+ group_finish(resync:boolean):number;
  group_position(time:number):number;
  group_end():void;
  group_order():number;
  group_check_update(historical:boolean,exists:boolean,time:number,last:number):number;
- group_tail_action(hasLast:boolean,last:number,time:number,priced:boolean):number;
+ group_edit(historical:boolean,known:boolean,hasLast:boolean,last:number,time:number,priced:boolean):number;
  group_search(size:number,target:number):number;
  group_probe(value:number):number;
  group_update_info(first:number,last:number,oldFirst:number,oldLast:number):boolean;
@@ -106,56 +107,74 @@ export function installSeriesHistory<T>(layer:Fields,engine:HistoryEngine,key:(t
   while(probe>=0)probe=engine.group_probe(at(rows[probe]));
   return ~probe;
  }
+ function snapshot(){
+  const list=Array.from(groups.values());
+  const ptr=engine.group_snapshot(list.length);
+  const data=new Float64Array(engine.memory.buffer,ptr,list.length*2);
+  let i=0;
+  for(const [stamp,group] of groups){
+   data[i++]=stamp;
+   data[i++]=members(group).size;
+  }
+  return list;
+ }
  let changes=0;
  layer[f.set]=(series:Fields,items:Fields[])=>{
   const version=++changes;
-  const previous=bySeries.get(series),oldSlots=layer[f.sorted] as Slot<T>[];
-  let cleanup=groups.size>0,changed=false;
+  const previous=bySeries.get(series);
+  let detached=false;
   if(previous){
-   if(bySeries.size===1){cleanup=false;changed=true;groups.clear()}
-   else for(const slot of oldSlots)if(members(slot.pointData).delete(series))changed=true;
+   if(bySeries.size===1){groups.clear();detached=true}
+   else for(const group of groups.values())if(members(group).delete(series))detached=true;
   }
   const rows:Fields[]=[];
   let lastPoint:T|undefined;
-  if(items.length){
-   // A string-date converter mutates source time fields. Capture the public representation first.
-   const originals=items.map(r=>r.time),convert=behavior.createConverterToInternalObj(items);
-   const makeRow=rowFactory(series);
-   const groupList=Array.from(groups.values()),ptr=engine.group_prior(groupList.length);
-   const priorKeys=new Float64Array(engine.memory.buffer,ptr,groupList.length);
-   let k=0;for(const stamp of groups.keys())priorKeys[k++]=stamp;
-   engine.group_begin(items.length);
-   try{for(let i=0;i<items.length;i++){
-    const item=items[i],time=convert(item.time),stamp=key(time);
-    const p=engine.group_position(stamp);
-    // If a user's data callback changed the chart, consult the live group references.
-    let group=version===changes?groupList[p]:groups.get(stamp);
-    if(!group){
-     group={[f.index]:0,[f.mapping]:new Map(),[f.pointTime]:time};
-     groupList[p]=group;groups.set(stamp,group);changed=true;
-    }
-    const row=makeRow(time,group[f.index],item,originals[i]);
-    members(group).set(series,row);
-    if(row[f.value]!==undefined)rows.push(row);
-    lastPoint=time;
-   }}finally{engine.group_end()}
-  }
-  if(cleanup)for(const slot of oldSlots)if(!members(slot.pointData).size)groups.delete(key(slot.time));
-  if(lastPoint!==undefined){bySeries.set(series,rows);lastTime.set(series,lastPoint)}
-  else{bySeries.delete(series);lastTime.delete(series)}
+  let list=snapshot();
+  engine.group_begin(items.length,detached);
   let firstChanged=-1;
-  if(changed){
-   const list=Array.from(groups.values()),ptr=engine.group_prior(list.length);
-   const keys=new Float64Array(engine.memory.buffer,ptr,list.length);
-   for(let i=0;i<list.length;i++)keys[i]=key(list[i][f.pointTime] as T);
-   const sortedPtr=engine.group_order();
-   const order=new Uint32Array(engine.memory.buffer,sortedPtr,list.length);
-   const slots=Array.from(order,i=>{
-    const group=list[i];
-    return {timeWeight:0,time:group[f.pointTime] as T,pointData:group,originalTime:originalTime(group)};
-   });
-   firstChanged=(layer[f.replace] as (s:Slot<T>[])=>number).call(layer,slots);
-  }
+  try{
+   if(items.length){
+    // String-date conversion may mutate the input. Preserve its public representation first.
+    const originals=items.map(r=>r.time),convert=behavior.createConverterToInternalObj(items);
+    const makeRow=rowFactory(series);
+    for(let i=0;i<items.length;i++){
+     const item=items[i],time=convert(item.time),stamp=key(time);
+     const p=engine.group_position(stamp);
+     let group=version===changes?list[p]:groups.get(stamp);
+     if(!group){
+      group={[f.index]:0,[f.mapping]:new Map(),[f.pointTime]:time};
+      list[p]=group;groups.set(stamp,group);
+     }
+     const row=makeRow(time,group[f.index],item,originals[i]);
+     if(version!==changes){
+      // A nested set can drop a provisional group before its first row is attached.
+      group=groups.get(stamp)??group;
+      groups.set(stamp,group);
+      row[f.index]=group[f.index];
+     }
+     members(group).set(series,row);
+     if(row[f.value]!==undefined)rows.push(row);
+     lastPoint=time;
+    }
+   }
+   if(lastPoint!==undefined){bySeries.set(series,rows);lastTime.set(series,lastPoint)}
+   else{bySeries.delete(series);lastTime.delete(series)}
+   // User-defined plot callbacks can update this chart synchronously. Replay
+   // the actual membership only when another operation intervened.
+   const resync=version!==changes;
+   if(resync)list=snapshot();
+   const count=engine.group_finish(resync);
+   if(count>=0){
+    const ptr=engine.group_order();
+    const order=new Uint32Array(engine.memory.buffer,ptr,list.length);
+    for(let i=count;i<order.length;i++)groups.delete(key(list[order[i]][f.pointTime] as T));
+    const slots=Array.from(order.subarray(0,count),i=>{
+     const group=list[i];
+     return {timeWeight:0,time:group[f.pointTime] as T,pointData:group,originalTime:originalTime(group)};
+    });
+    firstChanged=(layer[f.replace] as (s:Slot<T>[])=>number).call(layer,slots);
+   }
+  }finally{engine.group_end()}
   const current=bySeries.get(series);
   const at=(row:Fields)=>key(row[f.time] as T);
   const info=current?.length&&previous?.length?{[f.historical]:false,[f.append]:!!engine.group_update_info(
@@ -178,21 +197,21 @@ export function installSeriesHistory<T>(layer:Fields,engine:HistoryEngine,key:(t
   if(!group){group={[f.index]:0,[f.mapping]:new Map(),[f.pointTime]:time};groups.set(stamp,group)}
   const row=rowFactory(series)(time,group[f.index],item,item[f.original]),priced=row[f.value]!==undefined;
   members(group).set(series,row);
-  let rows=bySeries.get(series);
-  if(historical){
-   if(rows){
+  if(reason===1&&conflated()&&priced)(series[f.chunk] as (r:Fields)=>void).call(series,row);
+  const previous=bySeries.get(series),rows=previous??[],end=rows.at(-1);
+  const edit=engine.group_edit(historical,!!previous,!!end,end?key(end[f.time] as T):NaN,stamp,priced);
+  switch(edit){
+   case 1:rows.push(row);break;
+   case 2:rows[rows.length-1]=row;break;
+   case 3:rows.pop();break;
+   case 4:case 5:{
     const i=position(rows,group[f.index] as number,r=>r[f.index] as number);
-    if(priced)rows[i]=row;else rows.splice(i,1);
+    if(edit===4)rows[i]=row;else rows.splice(i,1);
+    break;
    }
-  }else{
-   if(!fresh&&stamp===lastKey&&conflated()&&priced)(series[f.chunk] as (r:Fields)=>void).call(series,row);
-   if(!rows){rows=[];bySeries.set(series,rows)}
-   const end=rows.at(-1);
-   switch(engine.group_tail_action(!!end,end?key(end[f.time] as T):NaN,stamp,priced)){
-    case 1:rows.push(row);break;
-    case 2:rows[rows.length-1]=row;break;
-    case 3:rows.pop();break;
-   }
+  }
+  if(!historical){
+   if(!previous)bySeries.set(series,rows);
    lastTime.set(series,time);
   }
   let start=-1;

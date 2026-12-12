@@ -6,7 +6,6 @@ type Slot<T>={time:T;timeWeight:number;originalTime:Time;pointData:Fields};
 export type TimeSlotEngine=HistoryEngine & {
  memory:WebAssembly.Memory;
  merge_previous(size:number):number;
- merge_times(size:number):number;
  merge_weights():number;
  merge_first_change():number;
  removed_slots(count:number):number;
@@ -77,20 +76,21 @@ export function installSlotUpdates<T>(chart:IChartApi,engine:TimeSlotEngine,axis
  }
  layer[f.replace]=(next:Slot<T>[])=>{
   const previous=layer[f.sorted] as Slot<T>[];
-  const oldPtr=engine.merge_previous(previous.length),nextPtr=engine.merge_times(next.length);
+  const oldPtr=engine.merge_previous(previous.length);
   const old=new Float64Array(engine.memory.buffer,oldPtr,previous.length*2);
-  const times=new Float64Array(engine.memory.buffer,nextPtr,next.length);
   for(let i=0;i<previous.length;i++){
    old[i*2]=key(previous[i].time);
    old[i*2+1]=previous[i].timeWeight;
   }
-  for(let i=0;i<next.length;i++)times[i]=key(next[i].time);
   const weightsPtr=engine.merge_weights();
   const weights=new Uint8Array(engine.memory.buffer,weightsPtr,next.length);
   const first=engine.merge_first_change();
   for(let i=0;i<next.length;i++){
    next[i].timeWeight=weights[i];
    assign(next[i].pointData,i);
+   // A full replacement can recreate groups without changing any timestamps.
+   // Future insertions still need the new live collection of series members.
+   if(first===-1)previous[i].pointData=next[i].pointData;
   }
   if(first!==-1)layer[f.sorted]=next;
   return first;
