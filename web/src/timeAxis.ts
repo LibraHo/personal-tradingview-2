@@ -1,6 +1,6 @@
 import {initialSurface,installChartContainer} from './chartContainer';
 import {chartCalendar} from './chartCalendar';
-import {installChartListeners} from './chartListeners';
+import {chartApi} from './chartApi';
 import {installChartSeries} from './chartSeries';
 import {installTimeScaleApi} from './timeScaleApi';
 import {installTimeline} from './chartTimeline';
@@ -34,15 +34,16 @@ export function marketTimeAxis(module:WebAssembly.Module):IHorzScaleBehavior<Tim
 export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,options:DeepPartial<ChartOptions>):IChartApi{
  const axis=marketTimeAxis(module);
  const kernel=plotGeometry(module);
- const chart=createChartEx<Time,typeof axis>(document.createElement('div'),axis,{...options,...initialSurface(kernel,element,options),
+ const initial=createChartEx<Time,typeof axis>(document.createElement('div'),axis,{...options,...initialSurface(kernel,element,options),
   localization:{dateFormat:"dd MMM 'yy",...options.localization}});
- installChartListeners(chart,plotGeometry(module),'_private__timeScale' in chart.timeScale());
- installTimeline(chart,module,axis,(time:Parameters<typeof axis.key>[0])=>Number(axis.key(time)),'_private__timeScale' in chart.timeScale());
- installChartSeries(chart,module,'_private__timeScale' in chart.timeScale());
+ const dev='_private__timeScale' in initial.timeScale();
+ const chart=chartApi(initial,axis,kernel,dev);
+ installTimeline(chart,module,axis,(time:Parameters<typeof axis.key>[0])=>Number(axis.key(time)),dev);
+ installChartSeries(chart,module,dev);
  installTickSelection(chart,module,axis);
  installMagnet(chart,module);
- installTimeScaleApi(chart,axis,'_private__timeScale' in chart.timeScale());
- installChartContainer(chart,element,kernel,'_private__timeScale' in chart.timeScale(),options);
+ installTimeScaleApi(chart,axis,dev);
+ installChartContainer(chart,element,kernel,dev,options);
  return chart;
 }
 

@@ -46,15 +46,13 @@ const collected=typeof FinalizationRegistry==='function'?new FinalizationRegistr
  ({kernel,id})=>kernel.pane_state_drop(id)):null;
 
 // The first widget already holds its pane and destroy delegate. Keep both identities.
-// Later panes use the same prototype tag for the host's pane-primitive event classifier.
-export function paneFactory(model:Host,time:Host,first:Host,kernel:Kernel,dev:boolean){
+export function paneFactory(model:Host,time:Host,kernel:Kernel,dev:boolean){
  const f=dev?development:production;
- const prototype=Object.getPrototypeOf(first);
  const bindSources=bindPaneSources(model,kernel,dev),wrap=primitiveViews(kernel,dev);
  const options=()=>model[f.options]();
  const makeScale=priceScaleFactory(kernel,dev,options().layout,options().localization,model[f.color]());
  return (existing?:Host):Host=>{
-  const pane:Host=existing??Object.create(prototype);
+  const pane:Host=existing??{};
   const destroyed=existing?.[f.destroyed]()??chartDelegate(kernel,dev);
   const id=kernel.pane_state_create(existing?.[f.width]()??0,existing?.[f.height]()??0,
    existing?.[f.stretch]()??1,existing?.[f.preserve]()??false);

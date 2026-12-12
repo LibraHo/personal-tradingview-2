@@ -25,9 +25,8 @@ const production:typeof development={
 export function installPaneModel(model:Host,kernel:ReturnType<typeof plotGeometry>,dev:boolean){
  const f=dev?development:production;
  const panes=model[f.panes] as Host[],series=model[f.allSeries] as Host[];
- const createPane=paneFactory(model,model[f.scale],panes[0],kernel,dev);
+ const createPane=paneFactory(model,model[f.scale],kernel,dev);
  panes.forEach(pane=>createPane(pane));
- const Pane=panes[0].constructor;
  const required=(p:Host|null)=>{if(p===null)throw Error('Value is null');return p};
  function edit(op:number,from:number,to=0){
   switch(kernel.pane_edit(op,panes.length,from,to)){
@@ -43,7 +42,7 @@ export function installPaneModel(model:Host,kernel:ReturnType<typeof plotGeometr
  model[f.swap]=(first:number,second:number)=>edit(1,first,second);
  model[f.move]=(from:number,to:number)=>edit(2,from,to);
  model[f.index]=(pane:Host)=>panes.indexOf(pane);
- model[f.find]=(source:Host)=>source instanceof Pane?source:panes.find(p=>p[f.ordered]().includes(source))??null;
+ model[f.find]=(source:Host)=>panes.includes(source)?source:panes.find(p=>p[f.ordered]().includes(source))??null;
  model[f.seriesPane]=(s:Host)=>panes.findIndex(p=>p[f.series]().includes(s));
  model[f.add]=(index?:number)=>{
   const pane=createPane();

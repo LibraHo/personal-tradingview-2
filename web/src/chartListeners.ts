@@ -1,4 +1,3 @@
-import type {IChartApi} from 'lightweight-charts';
 import type {plotGeometry} from './plotGeometry';
 
 type Kernel=Pick<ReturnType<typeof plotGeometry>, 'memory'|'listeners_drop'|'listeners_snapshot'|'listeners_create'|
@@ -7,15 +6,12 @@ const collected=typeof FinalizationRegistry==='function'?new FinalizationRegistr
   ({kernel,channel})=>kernel.listeners_drop(channel)):null;
 type Host=Record<string,any>;
 const development={
-  click:'_private__clickedDelegate',double:'_private__dblClickedDelegate',move:'_private__crosshairMovedDelegate',
-  time:'_private__timeRangeChanged',range:'_private__logicalRangeChanged',size:'_private__sizeChanged',
   subscribe:'_internal_subscribe',unsubscribe:'_internal_unsubscribe',owner:'_internal_unsubscribeAll',
   fire:'_internal_fire',has:'_internal_hasListeners',destroy:'_internal_destroy',
   cb:'_internal_callback',linked:'_internal_linkedObject',once:'_internal_singleshot'
 };
 const production:typeof development={
-  click:'lb',double:'ob',move:'_b',time:'nb',range:'Qu',size:'Nw',subscribe:'i',unsubscribe:'_',owner:'u',
-  fire:'p',has:'v',destroy:'m',cb:'h',linked:'l',once:'o'
+  subscribe:'i',unsubscribe:'_',owner:'u',fire:'p',has:'v',destroy:'m',cb:'h',linked:'l',once:'o'
 };
 
 function delegate(kernel:Kernel,f:typeof development){
@@ -88,14 +84,4 @@ export function installSeriesListeners(series:Host,kernel:Kernel,dev:boolean){
   series[dev?'_private__onDataChanged':'Qg']=(kind:string)=>{
     if(events[f.has]())events[f.fire](kind);
   };
-}
-
-export function installChartListeners(chart:IChartApi,kernel:Kernel,dev:boolean){
-  const f=dev?development:production;
-  function install(host:Host,key:string){
-    if(host[key]?.[f.has]()!==false)throw Error('Unexpected chart subscription at startup');
-    host[key]=delegate(kernel,f);
-  }
-  for(const key of [f.click,f.double,f.move])install(chart,key);
-  for(const key of [f.time,f.range,f.size])install(chart.timeScale(),key);
 }

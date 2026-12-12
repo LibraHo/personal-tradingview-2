@@ -26,6 +26,9 @@ type Kernel=SourceKernel & LayerKernel & AutoRangeKernel & PaneKernel & FormatKe
  series_segments(id:number,start:number,end:number):number;
  series_extent(id:number,start:number,end:number,mask:number):number;
  series_find(id:number,index:number,direction:number):number;
+ series_event_handles(count:number):number;
+ series_event_rows(index:number):void;
+ chart_event_target(kind:number,pane:boolean,identified:boolean):number;
  series_drop(id:number):void;
 };
 const development={
@@ -45,12 +48,12 @@ const production:typeof development={
 export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev:boolean){
  const f=dev?development:production,host=chart as unknown as Host;
  const kernel=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as Kernel;
- installChartMouseEvents(chart,kernel,dev);
  const scaleApi=installPriceScaleApi(host,kernel,dev);
  installPaneApi(host,kernel,dev,scaleApi);
  const handles=seriesInterface(host,module,kernel,dev);
  const layers=seriesLayers(kernel,dev);
  const sources=new WeakMap<Host,{id:number;dirty:boolean;refresh:()=>void}>();
+ installChartMouseEvents(chart,kernel,dev,source=>sources.get(source));
  let sequence=0;
  function attach(source:Host,bootstrap?:Host){
   layers(source);

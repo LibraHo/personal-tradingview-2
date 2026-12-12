@@ -13,6 +13,7 @@ function check(ok,what){if(!ok)throw Error(what)}
 try{
  const engine=await loadEngine();
  const chart=createMarketChart(document.querySelector('#plot'),engine,{width:760,height:420});
+ check(Object.getPrototypeOf(chart)===Object.prototype&&Object.getPrototypeOf(chart.timeScale())===Object.prototype,'chart handles');
  const events=[],base=addMainCandles(chart,engine,{});
  const receive=event=>events.push(event);
  base.subscribeDataChanged(receive);
@@ -89,6 +90,27 @@ try{
  chart.takeScreenshot();
  check(volume.options().priceFormat.precision===3&&volume.lastValueData(true).price===25,'histogram precision and replacement');
  const panel=volume.getPane();
+ const dev='_private__chartWidget' in chart;
+ const widget=chart[dev?'_private__chartWidget':'hv'],child=widget[dev?'_private__paneWidgets':'nM'][1];
+ const clicks=[],onClick=event=>clicks.push(event);
+ const fire=dev?'_internal_fire':'p';
+ const signal=child[dev?'_internal_clicked':'mw']();
+ const double=child[dev?'_internal_dblClicked':'ww']();
+ chart.subscribeClick(onClick);chart.subscribeDblClick(onClick);
+ signal[fire](1,{x:17,y:22},{clientX:33});
+ double[fire](2,{x:24,y:27},{clientX:40});
+ chart.unsubscribeClick(onClick);chart.unsubscribeDblClick(onClick);
+ signal[fire](0,null,null);
+ check(clicks.length===2&&clicks[0].paneIndex===1&&clicks[1].time===data[2].time,'secondary pane events');
+ check(clicks[0].seriesData.get(base).close===15&&!clicks[0].seriesData.has(volume),'sparse event row');
+ check(clicks[1].seriesData.get(volume).value===25&&clicks[1].sourceEvent.clientX===40,'updated event row');
+ const moved=[];
+ const move=event=>moved.push(event);
+ chart.subscribeCrosshairMove(move);
+ const hostModel=widget[dev?'_private__model':'sn'];
+ hostModel[dev?'_private__crosshairMoved':'wd'][fire](null,null,null);
+ chart.unsubscribeCrosshairMove(move);
+ check(moved.length===1&&moved[0].seriesData.size===0&&moved[0].logical===undefined,'cursor leave');
  panel.setStretchFactor(1.75);
  panel.setPreserveEmptyPane(true);
  let paneDraws=0,paneRemoved=false;

@@ -180,6 +180,52 @@ pub extern "C" fn series_find(id: u32, index: f64, direction: i32) -> i32 {
     SERIES.with_borrow(|all| all.get(&id).map_or(-1, |s| s.search(index, direction)))
 }
 
+// The browser supplies series handles in pane-independent chart order. Resolve
+// one logical timestamp against all sparse rows before dispatching any plugin.
+thread_local! {
+    static EVENT_ROWS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn series_event_handles(count: usize) -> *mut i32 {
+    EVENT_ROWS.with_borrow_mut(|indices| {
+        indices.resize(count, -1);
+        indices.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn series_event_rows(index: f64) {
+    EVENT_ROWS.with_borrow_mut(|indices| {
+        SERIES.with_borrow(|all| {
+            for handle in indices {
+                *handle = all
+                    .get(&(*handle as u32))
+                    .map_or(-1, |series| series.search(index, 0));
+            }
+        })
+    });
+}
+
+/// Low byte selects the event source, high byte the hit object. A custom
+/// series with no external object id is a series hit, not a custom object.
+#[no_mangle]
+pub extern "C" fn chart_event_target(kind: u32, pane: bool, identified: bool) -> u32 {
+    let source = if pane {
+        2
+    } else if matches!(kind, 3 | 4) {
+        1
+    } else {
+        0
+    };
+    let object = match kind {
+        1 if identified => 1,
+        2..=4 => kind,
+        _ => 0,
+    };
+    source | (object << 8)
+}
+
 /// The anchor can be to the right of the viewport and the last visible price can
 /// be to its left. On a sparse calendar these rows need not overlap the viewport.
 #[no_mangle]
