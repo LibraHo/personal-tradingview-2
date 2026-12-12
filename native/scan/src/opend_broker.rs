@@ -95,7 +95,10 @@ impl OpenDBrokerAdapter {
             let options = context_options(py, &rsa)?;
             options.set_item("filter_trdmarket", mm.getattr("TrdMarket")?.getattr("US")?)?;
             options.set_item("security_firm", env(py, "TRADING_SECURITY_FIRM", "N/A")?)?;
-            let ctx = mm.call_method("OpenSecTradeContext", (), Some(&options))?;
+            let factory = py
+                .import("app.opend_connection")?
+                .call_method1("packet_context", (mm.getattr("OpenSecTradeContext")?,))?;
+            let ctx = factory.call((), Some(&options))?;
             slf.setattr("ctx", ctx)?;
             slf.setattr("generation", slf.getattr("generation")?.add(1)?)?;
         }

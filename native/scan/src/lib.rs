@@ -73,6 +73,7 @@ mod opend_packet;
 mod opend_positions;
 mod opend_push;
 mod opend_quotes;
+mod opend_receive;
 mod opend_session;
 mod opend_streams;
 mod opend_trade_quote;
@@ -783,6 +784,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(opend_quotes::opend_quote_frame, module)?)?;
     module.add_function(wrap_pyfunction!(opend_packet::opend_pack_quote, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_receive::opend_receive, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_quotes::opend_snapshot_request,
         module

@@ -9,11 +9,12 @@ use pyo3::{
 type Object<'py> = Bound<'py, PyAny>;
 type Reply<'py> = (i32, Object<'py>, Object<'py>, u32, u32);
 
-fn session_cipher<'py>(
+pub(super) fn session_cipher<'py>(
     manager: &Object<'py>,
     conn_id: &Object<'py>,
     method: &Object<'py>,
-    plain: &[u8],
+    data: &[u8],
+    decrypt: bool,
 ) -> PyResult<Option<Vec<u8>>> {
     // A custom SDK adapter can implement its own transport encryption callback.
     if method
@@ -27,7 +28,11 @@ fn session_cipher<'py>(
             .and_then(|n| n.extract::<String>())
             .ok()
             .as_deref()
-            != Some("FutuConnMng.encrypt_conn_data")
+            != Some(if decrypt {
+                "FutuConnMng.decrypt_conn_data"
+            } else {
+                "FutuConnMng.encrypt_conn_data"
+            })
     {
         return Ok(None);
     }
@@ -60,8 +65,13 @@ fn session_cipher<'py>(
             Err(_) => return Ok(None),
         },
     };
-    Ok(packet_cipher::encrypt(
-        plain,
+    let crypt = if decrypt {
+        packet_cipher::decrypt
+    } else {
+        packet_cipher::encrypt
+    };
+    Ok(crypt(
+        data,
         key.to_cow()?.as_bytes(),
         iv.as_deref().map(str::as_bytes),
     ))
@@ -127,7 +137,8 @@ pub fn opend_pack_quote<'py>(
             }
         } else if encrypted {
             let method = manager.getattr("encrypt_conn_data")?;
-            if let Some(data) = session_cipher(&manager, conn_id, &method, plain.as_bytes())? {
+            if let Some(data) = session_cipher(&manager, conn_id, &method, plain.as_bytes(), false)?
+            {
                 size = data.len();
                 return Ok((0, ok, PyBytes::new(py, &data).into_any()));
             }
