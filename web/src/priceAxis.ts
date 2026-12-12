@@ -1,3 +1,4 @@
+import {installSeriesLayout} from './priceSeriesLayout';
 import {installAutoScale} from './priceAutoScale';
 import {installPriceGestures} from './priceScaleGesture';
 import {installPriceCoordinates} from './priceCoordinates';
@@ -44,6 +45,7 @@ export function installPriceTicks(pane:object,kernel:Kernel,dev:boolean) {
  function attach(scale:Host) {
   installAxisFormatting(scale,kernel,percentage,dev);
   installPriceGestures(scale,kernel,dev);
+  installSeriesLayout(scale,kernel,dev);
   installAutoScale(scale,kernel,dev);
   const coordinates=installPriceCoordinates(scale,kernel,dev);
   const numeric=(field:string)=>(scale[field] as ()=>number).call(scale);

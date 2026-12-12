@@ -469,6 +469,46 @@ function checkPriceModeChanges(scales,dev){
  return count;
 }
 
+function checkSeriesPriceLayout(scales,dev){
+ const f=dev?{
+  options:'_private__options',height:'_private__height',set:'_internal_setHeight',inner:'_internal_internalHeight',
+  top:'_private__topMarginPx',bottom:'_private__bottomMarginPx',above:'_private__marginAbove',below:'_private__marginBelow',
+  cache:'_private__internalHeightCache',marks:'_private__marksCache',valid:'_private__makeSureItIsValid',
+  range:'_internal_priceRange',lo:'_internal_minValue',hi:'_internal_maxValue',points:'_internal_pointsArrayToCoordinates',
+  bars:'_internal_barPricesToCoordinates',price:'_internal_price',y:'_internal_y',
+  prices:['_internal_open','_internal_high','_internal_low','_internal_close'],ys:['_internal_openY','_internal_highY','_internal_lowY','_internal_closeY']
+ }:{
+  options:'yn',height:'oo',set:'$o',inner:'jo',top:'qo',bottom:'Yo',above:'vo',below:'mo',
+  cache:'_o',marks:'Co',valid:'Ko',range:'ar',lo:'Je',hi:'Qe',points:'Jo',bars:'t_',price:'Mt',y:'ut',
+  prices:['jr','qr','Yr','Kr'],ys:['i_','n_','s_','e_']
+ };
+ let count=0;
+ for(const mode of [0,1,2,3])for(const inverted of [false,true])for(const base of [-12.75,0,17.125])
+  for(const height of [0,1,219.5])for(const window of [undefined,{from:1,to:6},{from:3,to:3}]){
+   const values=scales.map(scale=>{
+    const keys=['options','height','above','below','cache','marks','valid','range'].map(k=>f[k]);
+    const saved=keys.map(k=>Object.getOwnPropertyDescriptor(scale,k));
+    try{
+     scale[f.options]={...scale[f.options],mode,invertScale:inverted,scaleMargins:{top:.065,bottom:.243}};
+     scale[f.above]=2.25;scale[f.below]=3.5;scale[f.height]=1;scale[f.cache]=11;scale[f.marks]='existing';
+     scale[f.valid]=()=>{};
+     scale[f.range]=()=>({[f.lo]:()=>-17.25,[f.hi]:()=>37.7});
+     scale[f.set](height);
+     const numbers=[-19.25,Infinity,NaN,-0,1e-16,4.625,107];
+     const points=numbers.map(n=>({[f.price]:n,[f.y]:-999}));
+     const bars=numbers.map(n=>Object.fromEntries([...f.prices.map((key,i)=>[key,n+i*.25]),...f.ys.map(key=>[key,-999])]));
+     scale[f.points](points,base,window);
+     scale[f.bars](bars,base,window);
+     return [scale[f.top](),scale[f.bottom](),scale[f.inner](),scale[f.cache],scale[f.marks],
+      ...points.map(p=>p[f.y]),...bars.flatMap(p=>f.ys.map(k=>p[k]))];
+    }finally{keys.forEach((k,i)=>{if(saved[i])Object.defineProperty(scale,k,saved[i]);else delete scale[k]})}
+   });
+   if(values[0].some((v,i)=>!Object.is(v,values[1][i])))throw Error('series price projection '+[mode,inverted,base,height,JSON.stringify(window)]+' '+JSON.stringify(values));
+   count++;
+  }
+ return count;
+}
+
 async function checkAutoScale(charts){
  const dev=Boolean(charts[0].timeScale()._private__timeScale);
  const f=dev?{source:'_internal__series',scale:'_internal_priceScale',range:'_internal_priceRange',
@@ -499,6 +539,7 @@ async function checkAutoScale(charts){
     const scales=main.map(s=>s[f.source][f.scale]());
     count+=checkPriceRangeObjects(scales.map(s=>s[f.range]().constructor),dev);
     count+=checkPriceModeChanges(scales,dev);
+    count+=checkSeriesPriceLayout(scales,dev);
    }
    if(a.some((x,i)=>!Object.is(x,b[i])))throw Error('price autoscale '+[mode,base,high,visible]+' '+JSON.stringify([a,b]));
    count++;

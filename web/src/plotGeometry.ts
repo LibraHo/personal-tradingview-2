@@ -1,5 +1,9 @@
 import type {FormatKernel} from './chartFormatters';
 type Engine=FormatKernel & {
+ axis_value_buffer(count:number):number;
+ axis_project_values(base:number,mode:number,min:number,max:number,inner:number,bottom:number,height:number,inverted:boolean):void;
+ axis_margin(height:number,share:number,extra:number):number;
+ axis_drawable_height(height:number,top:number,bottom:number):number;
  price_mode_actions(old:number,requested:number,supplied:boolean):number;
  price_mode_refresh(changed:boolean,old:number,current:number,unit:number):boolean;
  price_range_merge(a:number,b:number,lower:boolean):number;

@@ -409,3 +409,41 @@ fn raster(
         );
     }
 }
+
+thread_local! {
+    static AXIS_VALUES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn axis_value_buffer(count: usize) -> *mut f64 {
+    AXIS_VALUES.with_borrow_mut(|buf| {
+        buf.resize(count, 0.0);
+        buf.as_mut_ptr()
+    })
+}
+
+/// The series renderer divides once for the visible run. Keep that operation
+/// order distinct from the public single-price coordinate conversion.
+#[no_mangle]
+pub extern "C" fn axis_project_values(
+    base: f64, mode: u8, min: f64, max: f64, inner: f64, bottom: f64, height: f64, inverted: bool,
+) {
+    let factor = (inner - 1.0) / (max - min);
+    AXIS_VALUES.with_borrow_mut(|buf| {
+        for value in buf {
+            let logical = if matches!(mode, 2 | 3) { relative(*value, base, mode) } else { *value };
+            let y = bottom + factor * (logical - min);
+            *value = if inverted { y } else { height - 1.0 - y };
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn axis_margin(height: f64, share: f64, extra: f64) -> f64 {
+    share * height + extra
+}
+
+#[no_mangle]
+pub extern "C" fn axis_drawable_height(height: f64, top: f64, bottom: f64) -> f64 {
+    height - top - bottom
+}
