@@ -27,9 +27,12 @@ pub fn scan_bars_check(series: &Obj<'_>, clock: &Obj<'_>) -> PyResult<()> {
     Ok(())
 }
 
-#[pyfunction]
-pub fn scan_bars_merge(series: &Obj<'_>, app: &Obj<'_>, bars: &Obj<'_>) -> PyResult<()> {
-    let raw = app.call_method1("scan_merge_page", (series.getattr("native")?, bars))?;
+fn scan_bars_merge(series: &Obj<'_>, app: &Obj<'_>, bars: &Obj<'_>) -> PyResult<()> {
+    let raw = crate::scan_history_rows::scan_merge_page(
+        series.py(),
+        series.getattr("native")?.downcast()?,
+        bars,
+    )?;
     let now = app.getattr("time")?.call_method0("time")?;
     let mode = series.getattr("mode")?;
     let days = series.getattr("days")?;
@@ -51,8 +54,7 @@ pub fn scan_bars_merge(series: &Obj<'_>, app: &Obj<'_>, bars: &Obj<'_>) -> PyRes
     Ok(())
 }
 
-#[pyfunction]
-pub fn scan_calendar_backfill<'py>(
+fn scan_calendar_backfill<'py>(
     series: &Obj<'py>,
     app: &Obj<'py>,
     oldest: &Obj<'py>,
@@ -105,8 +107,7 @@ pub fn scan_calendar_backfill<'py>(
     Ok(Some((reader, first, end)))
 }
 
-#[pyfunction]
-pub fn scan_calendar_page<'py>(
+fn scan_calendar_page<'py>(
     series: &Obj<'py>,
     app: &Obj<'py>,
     reader: &Obj<'py>,
@@ -130,8 +131,7 @@ pub fn scan_calendar_page<'py>(
     Ok(Some((start, future)))
 }
 
-#[pyfunction]
-pub fn scan_older_request<'py>(
+fn scan_older_request<'py>(
     series: &Obj<'py>,
     needed: &Obj<'py>,
 ) -> PyResult<Option<(Obj<'py>, Obj<'py>)>> {
@@ -174,8 +174,7 @@ pub fn scan_older_request<'py>(
     Ok(Some((before, future)))
 }
 
-#[pyfunction]
-pub fn scan_older_chunk<'py>(
+fn scan_older_chunk<'py>(
     series: &Obj<'py>,
     page: &Obj<'py>,
     before: &Obj<'py>,
@@ -200,8 +199,7 @@ pub fn scan_older_chunk<'py>(
     Ok(rows)
 }
 
-#[pyfunction]
-pub fn scan_older_finish<'py>(
+fn scan_older_finish<'py>(
     series: &Obj<'py>,
     page: &Obj<'py>,
     chunk: &Obj<'py>,
@@ -224,4 +222,93 @@ pub fn scan_older_finish<'py>(
         series.setattr("empty_pages", series.getattr("empty_pages")?.add(1)?)?;
         Ok(more)
     }
+}
+
+use crate::scan_io::ScanRequest;
+
+#[pyfunction]
+pub fn scan_merge(series: Py<PyAny>, app: Py<PyAny>, bars: Py<PyAny>) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        let pending = Python::with_gil(|py| -> PyResult<_> {
+            let rows = series.bind(py);
+            rows.call_method0("check")?;
+            if !bars.bind(py).is_truthy()? {
+                return Ok(None);
+            }
+            let oldest = crate::scan_history_rows::scan_page_oldest(py, bars.bind(py))?;
+            Ok(Some(
+                rows.call_method1("extend_calendar", (oldest,))?.unbind(),
+            ))
+        })?;
+        if let Some(pending) = pending {
+            io.wait(pending).await?;
+            Python::with_gil(|py| scan_bars_merge(series.bind(py), app.bind(py), bars.bind(py)))?;
+        }
+        Ok(Python::with_gil(|py| py.None()))
+    })
+}
+
+#[pyfunction]
+pub fn scan_extend_calendar(series: Py<PyAny>, app: Py<PyAny>, oldest: Py<PyAny>) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        let bounds = Python::with_gil(|py| {
+            scan_calendar_backfill(series.bind(py), app.bind(py), oldest.bind(py)).map(|v| {
+                v.map(|(reader, first, end)| (reader.unbind(), first.unbind(), end.unbind()))
+            })
+        })?;
+        if let Some((reader, first, mut end)) = bounds {
+            while let Some((start, pending)) = Python::with_gil(|py| {
+                scan_calendar_page(
+                    series.bind(py),
+                    app.bind(py),
+                    reader.bind(py),
+                    first.bind(py),
+                    end.bind(py),
+                )
+                .map(|v| v.map(|(s, p)| (s.unbind(), p.unbind())))
+            })? {
+                let days = io.wait(pending).await?;
+                // Commit each completed page. A later failure must not skip the gap.
+                Python::with_gil(|py| {
+                    let rows = series.bind(py);
+                    rows.getattr("days")?.call_method1("update", (days,))?;
+                    rows.setattr("calendar_start", start.bind(py).call_method0("isoformat")?)
+                })?;
+                end = start;
+            }
+        }
+        Ok(Python::with_gil(|py| py.None()))
+    })
+}
+
+#[pyfunction]
+pub fn scan_older(series: Py<PyAny>, needed: Py<PyAny>) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        let request = Python::with_gil(|py| {
+            scan_older_request(series.bind(py), needed.bind(py))
+                .map(|v| v.map(|(before, pending)| (before.unbind(), pending.unbind())))
+        })?;
+        let Some((before, pending)) = request else {
+            return Python::with_gil(|py| {
+                Ok(false.into_pyobject(py)?.to_owned().into_any().unbind())
+            });
+        };
+        let page = io.wait(pending).await?;
+        let (chunk, pending) = Python::with_gil(|py| -> PyResult<_> {
+            let rows = series.bind(py);
+            let chunk = scan_older_chunk(rows, page.bind(py), before.bind(py))?;
+            let merge = rows.call_method1("merge", (&chunk,))?;
+            Ok((chunk.into_any().unbind(), merge.unbind()))
+        })?;
+        io.wait(pending).await?;
+        Python::with_gil(|py| {
+            scan_older_finish(
+                series.bind(py),
+                page.bind(py),
+                chunk.bind(py),
+                before.bind(py),
+            )
+            .map(Bound::unbind)
+        })
+    })
 }

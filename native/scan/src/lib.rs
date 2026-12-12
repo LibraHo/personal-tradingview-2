@@ -132,6 +132,7 @@ mod scan_execution;
 mod scan_execution_scope;
 mod scan_history_evaluation;
 mod scan_history_rows;
+mod scan_io;
 mod scan_load;
 mod scan_operand;
 mod scan_plan;
@@ -615,16 +616,16 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(quote_http::quote_snapshot_result, module)?)?;
     module.add_class::<opend_broker::OpenDBrokerAdapter>()?;
     module.add_function(wrap_pyfunction!(scan_backfill::scan_bars_check, module)?)?;
-    module.add_function(wrap_pyfunction!(scan_backfill::scan_bars_merge, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_backfill::scan_merge, module)?)?;
     module.add_function(wrap_pyfunction!(
-        scan_backfill::scan_calendar_backfill,
+        scan_backfill::scan_extend_calendar,
         module
     )?)?;
-    module.add_function(wrap_pyfunction!(scan_backfill::scan_calendar_page, module)?)?;
-    module.add_function(wrap_pyfunction!(scan_backfill::scan_older_request, module)?)?;
-    module.add_function(wrap_pyfunction!(scan_backfill::scan_older_chunk, module)?)?;
-    module.add_function(wrap_pyfunction!(scan_backfill::scan_older_finish, module)?)?;
-    module.add_class::<scan_history_evaluation::ScanHistoryEvaluation>()?;
+    module.add_function(wrap_pyfunction!(scan_backfill::scan_older, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_history_evaluation::scan_evaluate_history,
+        module
+    )?)?;
     module.add_class::<opend_session::OpenDQuoteSession>()?;
     module.add_function(wrap_pyfunction!(
         opend_session::opend_connect_quote,
@@ -806,8 +807,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_class::<scan_cache_coverage::ScanCacheCoverage>()?;
     module.add_class::<scan_tail::ScanTail>()?;
-    module.add_class::<scan_load::ScanLoadPlan>()?;
-    module.add_class::<scan_load::ScanLoadWindow>()?;
+    module.add_function(wrap_pyfunction!(scan_load::scan_load, module)?)?;
     module.add_function(wrap_pyfunction!(scan_tail::scan_check_tail, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::us_segments, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::extended_bars, module)?)?;

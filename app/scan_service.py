@@ -17,11 +17,12 @@ from nasmarket_scan_native import (
     scan_monitor_markets, scan_visible_job, scan_runner, scan_control, scan_halt, scan_read_job, scan_get_record,
     scan_list_records, scan_monitor_deleted, scan_store_summary, scan_put_record, scan_progress, scan_write_progress,
     ScanExecution, ScanWork, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
-    scan_market_sources, ScanLoadPlan, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
+    scan_market_sources, scan_load, scan_evaluate_history, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
 from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars
+from .scan_io import drive
 from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
 from .radar import SYMBOL, BOARD, save_labels, select_feed
@@ -289,58 +290,10 @@ class ScanService:
         return scan_halt(self, job, row, time.time)
 
     async def load(self, symbol, period, live=False, mode='regular', session_end=None, review_close=None):
-        plan = ScanLoadPlan(self.main, symbol, period, live, mode, session_end, select_feed, time.time)
-        pending = plan.status_request(asyncio.to_thread)
-        if pending is not None:
-            plan.check_status(await pending)
-        days = await asyncio.to_thread(self.calendar.days, symbol)
-        window = plan.calendar(days, ScanBars, time.time)
-        rows = window.rows
+        return await drive(scan_load(self, sys.modules[__name__], symbol, period, live, mode, session_end))
 
-        async def sync_state():
-            pending = window.sync_request(asyncio.to_thread)
-            return (0, 0, None) if pending is None else await pending
-
-        known, success, latest = await sync_state()
-        tail = window.cache(latest)
-        cached = window.read(tail, known, latest, asyncio.to_thread)
-        if cached is not None:
-            await rows.merge(await cached)
-        coverage = window.coverage()
-        if window.reusable(tail, coverage, success, True):
-            return rows
-
-        for attempt in range(2):
-            rows.check()
-            try:
-                payload = await window.fetch(tail, attempt)
-                window.check_tail(payload)
-            except Exception:
-                if attempt:
-                    raise
-                await asyncio.sleep(3.2)
-                continue
-            await rows.merge(payload['bars'])
-            window.advance()
-            _, success, _ = await sync_state()
-            if window.reusable(tail, coverage, success, False):
-                return rows
-        window.exhausted(tail)
-
-    async def evaluate_history(self,data,plan,period,monitor,symbol):
-        request = ScanHistoryEvaluation(self, sys.modules[__name__], data, plan, period, monitor, symbol)
-        while True:
-            while refresh := request.refresh():
-                key, pending = refresh
-                data[key] = await pending
-            try:
-                result = await request.evaluate()
-                if request.current():
-                    return result
-            except HistoryShortage as shortage:
-                page = request.older(shortage)
-                if page is None or not await page:
-                    raise ValueError(f'{shortage}；可用历史已到边界') from shortage
+    async def evaluate_history(self, data, plan, period, monitor, symbol):
+        return await drive(scan_evaluate_history(self, sys.modules[__name__], data, plan, period, monitor, symbol))
 
     async def execution_session(self, job, market):
         monitor = self.get('monitors', job['monitor_id'])

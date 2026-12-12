@@ -8,7 +8,6 @@ use pyo3::{
 
 type Obj<'py> = Bound<'py, PyAny>;
 
-#[pyclass]
 pub struct ScanHistoryEvaluation {
     service: Py<PyAny>,
     app: Py<PyAny>,
@@ -25,9 +24,7 @@ pub struct ScanHistoryEvaluation {
     cursor: usize,
 }
 
-#[pymethods]
 impl ScanHistoryEvaluation {
-    #[new]
     fn new<'py>(
         service: &Obj<'py>,
         app: &Obj<'py>,
@@ -214,5 +211,72 @@ impl ScanHistoryEvaluation {
         Ok(Some(
             rows.call_method1("older", (shortage.getattr("needed")?,))?,
         ))
+    }
+}
+
+use crate::scan_io::{Io, ScanRequest};
+
+#[pyfunction]
+pub fn scan_evaluate_history<'py>(
+    service: &Obj<'py>,
+    app: &Obj<'py>,
+    data: &Obj<'py>,
+    plan: &Obj<'py>,
+    period: &Obj<'py>,
+    monitor: &Obj<'py>,
+    symbol: &Obj<'py>,
+) -> PyResult<ScanRequest> {
+    let request = ScanHistoryEvaluation::new(service, app, data, plan, period, monitor, symbol)?;
+    Ok(ScanRequest::new(move |io| request.run(io)))
+}
+
+impl ScanHistoryEvaluation {
+    async fn run(mut self, io: Io) -> PyResult<Py<PyAny>> {
+        loop {
+            while let Some((key, pending)) = Python::with_gil(|py| {
+                self.refresh(py)
+                    .map(|v| v.map(|(k, v)| (k.unbind(), v.unbind())))
+            })? {
+                let fresh = io.wait(pending).await?;
+                Python::with_gil(|py| self.data.bind(py).set_item(key, fresh))?;
+            }
+            // A checkpoint can predate the window before the evaluator even runs.
+            let result = match Python::with_gil(|py| self.evaluate(py).map(Bound::unbind)) {
+                Ok(pending) => io.wait(pending).await,
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(result) => {
+                    if Python::with_gil(|py| self.current(py))? {
+                        return Ok(result);
+                    }
+                }
+                Err(error) => {
+                    let shortage = Python::with_gil(|py| {
+                        error
+                            .value(py)
+                            .is_instance(&self.app.bind(py).getattr("HistoryShortage")?)
+                    })?;
+                    if !shortage {
+                        return Err(error);
+                    }
+                    let page = Python::with_gil(|py| {
+                        self.older(error.value(py)).map(|v| v.map(Bound::unbind))
+                    })?;
+                    if let Some(page) = page {
+                        let more = io.wait(page).await?;
+                        if Python::with_gil(|py| more.bind(py).is_truthy())? {
+                            continue;
+                        }
+                    }
+                    return Python::with_gil(|py| {
+                        let boundary =
+                            PyValueError::new_err(format!("{}；可用历史已到边界", error.value(py)));
+                        boundary.set_cause(py, Some(error));
+                        Err(boundary)
+                    });
+                }
+            }
+        }
     }
 }
