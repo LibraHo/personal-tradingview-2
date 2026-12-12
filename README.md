@@ -49,6 +49,8 @@ python scripts/check_history.py --rust-reader native/cache/target/release/nas-ma
 
 ## 验收
 
+普通分支推送检查 Rust 服务与 WASM 编译、Python 语法、前端构建和随仓库发布的静态文件。合并请求、标签推送和手动触发 `V1 parity` 时执行完整回归。仅手动勾选 `benchmark` 时测量完整扫描速度。
+
 ```bash
 python scripts/check_v1_routes.py
 python -m unittest discover -s tests -v
