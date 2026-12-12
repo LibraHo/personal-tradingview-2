@@ -1,6 +1,6 @@
 //! Select completed trading days for journal backfill, retaining the last eligible day
 //! even if a later calendar entry fails. Daily revisions take effect at the close.
-use crate::plan_calendar::plan_session;
+use crate::plan_calendar::canonical_session;
 use pyo3::{
     prelude::*,
     types::{PyDict, PyList, PySet},
@@ -57,7 +57,7 @@ impl DailyReview {
             let native = kind
                 .extract::<String>()
                 .ok()
-                .and_then(|kind| plan_session(market, &label, &kind));
+                .and_then(|kind| canonical_session(market, &label, &kind));
             let end = match native {
                 Some((_, close)) => close,
                 None => session

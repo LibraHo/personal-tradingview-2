@@ -115,6 +115,7 @@ mod order_numbers;
 mod order_preview;
 mod plan_autofill;
 mod plan_backfill;
+mod plan_boundary;
 mod plan_calendar;
 mod plan_daily_review;
 mod plan_defense;
@@ -1570,6 +1571,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         sixpulse_numeric::sixpulse_signal_values,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(plan_boundary::plan_six_boundary, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_boundary, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_lines, module)?)?;
     module.add_function(wrap_pyfunction!(sixpulse::sixpulse_signals, module)?)?;
