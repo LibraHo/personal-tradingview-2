@@ -170,6 +170,7 @@ mod watch_quote;
 mod watchlist;
 mod workspace;
 mod workspace_tiles;
+mod strategy_editor;
 mod workspace_defaults;
 mod workspace_quotes;
 
