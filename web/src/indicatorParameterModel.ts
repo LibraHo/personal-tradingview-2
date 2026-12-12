@@ -5,11 +5,15 @@ type Engine={
  parameter_input(size:number):number;
  parameter_event():number;
  parameter_output():number;
+ chart_period(value:number):number;
+ chart_factor(value:number):number;
+ chart_macd_period(index:number,value:number):number;
+ chart_bbi_period(value:number):number;
 };
-let instance:Engine;
+const instance=browserInstance() as unknown as Engine;
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 function view<T>(op:string,data:object={}){
- const engine=instance??=browserInstance() as unknown as Engine;
+ const engine=instance;
  const bytes=encoder.encode(JSON.stringify({op,...data}));
  const address=engine.parameter_input(bytes.length);
  new Uint8Array(engine.memory.buffer,address,bytes.length).set(bytes);
@@ -24,6 +28,22 @@ const catalog=view<{advancedFields:Record<string,Advanced[]>;fields:Record<strin
  sixPulseGroups:Group[];lists:string[];presets:number[][];lineWidths:number[]}>('catalog');
 export const {advancedFields,fields,sixPulseGroups,lists,presets,lineWidths}=catalog;
 export const standardDefaults=Object.fromEntries(Object.entries(catalog.defaults).map(([key,pairs])=>[key,Object.fromEntries(pairs)]));
+// The catalog is initialized above. Keep chart defaults independent of edits
+// to the arrays exposed to the settings controls.
+const bbiDefaults = (standardDefaults.BBI.periods as number[]).slice();
+export const chartPeriod=(value:unknown)=>instance.chart_period(Number(value));
+export const chartFactor=(value:unknown)=>instance.chart_factor(Number(value));
+export function chartMacd(p:Record<string,unknown>):[number,number,number] {
+ return [instance.chart_macd_period(0,Number(p.fast)),instance.chart_macd_period(1,Number(p.slow)),
+   instance.chart_macd_period(2,Number(p.signal))];
+}
+export function chartBbi(periods:unknown){
+ const list = (periods || bbiDefaults) as unknown[];
+ return list.map(value=>instance.chart_bbi_period(Number(value)));
+}
+export const vwapColumn=(reset:unknown)=>view<'trade_date'|'session_date'|null>(
+ 'vwap_column',{reset:typeof reset==='string'?reset:undefined});
+
 export function editableParameters(params:string):Record<string,any>{
  try{
   const value=JSON.parse(params);

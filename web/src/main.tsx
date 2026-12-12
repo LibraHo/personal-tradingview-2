@@ -40,7 +40,7 @@ import{createPortal}from'react-dom';
 import{trendExtension,drawingTimeCoordinate}from'./TrendExtensions';
 import{drawingTimeAtX,moveTrendEndpoint,hitTestTrendEndpoint,type TimeSample}from'./trendGeometry';
 import type{PointerEvent as ReactPointerEvent}from'react';
-import {createChartFeed,mergeBars,sessionBars,chartPlan,openingUpdate,formulaRequests,alignFormula} from './chartFeed';
+import {createChartFeed,mergeBars,sessionBars,chartPlan,openingUpdate,alignFormula} from './chartFeed';
 import{marketDateWindow}from'./historyTools';
 import{type SeriesMarker,type TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
 import './analysis-tool.css';
@@ -232,8 +232,6 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const [bars,setBars]=useState<Bar[]>([]),[loadedKey,setLoadedKey]=useState(''),[error,setError]=useState(''),[formulaError,setFormulaError]=useState(''),[stale,setStale]=useState(false),[live,setLive]=useState(false),[draw,setDraw]=useState<'off'|'horizontal'|'trend'|'fib'|'measureTime'|'measurePrice'|Pattern>('off'),[trendStart,setTrendStart]=useState<TrendPoint|null>(null);
  const measureAxis:MeasureAxis|null=draw==='measureTime'?'horizontal':draw==='measurePrice'?'vertical':null;
  const measurePreview=useRef<ReturnType<typeof measureLine>|null>(null);
- const [pythonResults,setPythonResults]=useState<Record<string,{time:number[];values:Record<string,(number|null)[]>}>>({}),[pythonError,setPythonError]=useState('');
- const lastPythonRun=useRef({key:'',time:0});
  const volumeSeries=useRef<{series:ISeriesApi<any>;colors?:Record<string,string>}[]>([]);
  const [historyCursor,setHistoryCursor]=useState<number|null>(null),[hasMore,setHasMore]=useState(true),[loadingOlder,setLoadingOlder]=useState(false),[historyError,setHistoryError]=useState('');
  const historyInteraction=useRef(false),pendingHistoryJump=useRef<{from:number;to:number}|null>(null);
@@ -426,16 +424,23 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const timeToDrawingX=(time:number)=>chartRef.current?drawingTimeCoordinate(geometry,chartRef.current,time,gridTimes,drawingStep):null;
 
  const latestPythonBar=filtered.at(-1);
- const pythonFingerprint=latestPythonBar?`${filtered.length}:${latestPythonBar.time}:${latestPythonBar.high}:${latestPythonBar.low}:${latestPythonBar.close}:${latestPythonBar.volume}`:'';
- const pythonCodeKey=pythonIndicators.map(ind=>`${ind.id}:${ind.params}`).join('|');
+ const pythonFingerprint=latestPythonBar?`${filtered.length}:${latestPythonBar.time}:${latestPythonBar.open}:${latestPythonBar.high}:${latestPythonBar.low}:${latestPythonBar.close}:${latestPythonBar.volume}`:'';
+ type FormulaResults=Record<string,{time:number[];values:Record<string,(number|null)[]>}>;
+ const pythonCodeKey=useMemo(()=>JSON.stringify(pythonIndicators.map(({id,name,params})=>({id,name,params}))),[pythonIndicators]);
+ const pythonReady=pythonIndicators.length>0&&filtered.length>0&&loadedKey===key;
+ // Invalidate displayed rows immediately, before a new effect can run.
+ // Unchanged studies keep their last result between live ticks.
+ const pythonScope=useMemo(()=>({indicators:JSON.parse(pythonCodeKey) as object[],empty:{} as FormulaResults}),
+  [feedModel,pythonCodeKey,pythonReady]);
+ const [pythonReply,setPythonReply]=useState<{scope:typeof pythonScope;values:FormulaResults;error:string}>();
+ const pythonResults=pythonReply?.scope===pythonScope?pythonReply.values:pythonScope.empty;
+ const pythonError=pythonReply?.scope===pythonScope?pythonReply.error:'';
  useEffect(()=>{
-  const runKey=`${key}:${pythonCodeKey}`;
-  if(lastPythonRun.current.key!==runKey)lastPythonRun.current={key:runKey,time:0};
-  if(!pythonIndicators.length||!filtered.length||loadedKey!==key){setPythonResults({});setPythonError('');return}
-  let stopped=false;const controller=new AbortController();
-  const {delay,jobs}=formulaRequests(plan.indicator,pythonIndicators,lastPythonRun.current.time);
+  if(!pythonReady){setPythonReply(undefined);return}
+  const controller=new AbortController();
+  const {ticket,delay,jobs}=feedModel.prepareFormula(plan.indicator,pythonScope.indicators);
   const timer=window.setTimeout(async()=>{
-   lastPythonRun.current.time=Date.now();
+   if(!feedModel.startFormula(ticket))return;
    const results=await Promise.all(jobs.map(async ind=>{
     if('error' in ind)return ind;
     try{
@@ -444,12 +449,13 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
      return {id:ind.id,data};
     }catch(e){return {id:ind.id,error:String(e)}}
    }));
-   if(stopped)return;
-   setPythonResults(Object.fromEntries(results.filter(x=>'data'in x).map(x=>[x.id,x.data])));
-   setPythonError(results.find(x=>'error'in x)?.error||'');
+   if(!feedModel.finishFormula(ticket))return;
+   setPythonReply({scope:pythonScope,
+    values:Object.fromEntries(results.filter(x=>'data'in x).map(x=>[x.id,x.data])),
+    error:results.find(x=>'error'in x)?.error||''});
   },delay);
-  return()=>{stopped=true;clearTimeout(timer);controller.abort()};
- },[key,loadedKey,pythonIndicators,pythonCodeKey,pythonFingerprint]);
+  return()=>{feedModel.cancelFormula(ticket);clearTimeout(timer);controller.abort()};
+ },[feedModel,pythonScope,pythonReady,pythonFingerprint,plan.indicator]);
  useEffect(()=>{if(!box.current)return;const chart=createMarketChart(box.current,chartEngine,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=dayTick?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const trackInteraction=()=>{historyInteraction.current=true};const unbindWheel=bindViewportWheel(chart,geometry,trackInteraction),unbindDrag=bindViewportDrag(chart,geometry,trackInteraction),unbindPinch=bindViewportPinch(chart,geometry,trackInteraction);const candle=addMainCandles(chart,chartEngine,candleStyle(appearance).options);candleRef.current=candle;const freeCrosshair=document.createElement('div');
   freeCrosshair.className='chart-free-crosshair';
   freeCrosshair.hidden=true;

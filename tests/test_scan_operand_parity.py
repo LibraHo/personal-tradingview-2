@@ -26,6 +26,8 @@ class OperandReplay(unittest.TestCase):
         return b
 
     def test_catalog_validation_warmup_and_offsets(self):
+        self.assertEqual(list(engine.LINES.items()), list(self.old.LINES.items()))
+        self.assertEqual(list(engine.DEFAULT_PERIODS.items()), list(self.old.DEFAULT_PERIODS.items()))
         self.assertEqual(engine.GRAPH_HISTORY,self.old.GRAPH_HISTORY)
         bar=dict(name='PRICE',line='close')
         simple=dict(left=bar,right={'name':'NUMBER','value':1},op='gt')

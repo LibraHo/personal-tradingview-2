@@ -24,6 +24,10 @@ pub mod parameters;
 #[cfg(target_arch = "wasm32")]
 mod plan_analysis;
 pub mod sixpulse;
+#[cfg(target_arch = "wasm32")]
+mod sixpulse_overlay;
+#[cfg(target_arch = "wasm32")]
+mod sixpulse_pane;
 pub mod sixpulse_price;
 pub mod swings;
 pub mod tdx;

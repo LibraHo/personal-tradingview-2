@@ -1,12 +1,46 @@
 //! Indicator parameter editor. The host keeps the raw JSON and patches only
 //! edited fields so unknown user settings survive a round trip.
+use crate::indicator_schema::{advanced_schema, BBI, FACTOR, LEGACY_PERIOD, MACD, SCAN_PARAMETERS};
 use crate::scan_panel::{items, string};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 
 const PERIOD_LIMIT: u16 = 2000;
 const AVERAGES: [u16; 3] = [5, 10, 20];
-const MACD: [u16; 3] = [12, 26, 9];
+fn fallback(value: f64, default: u16) -> f64 {
+    if value.is_nan() || value == 0.0 {
+        f64::from(default)
+    } else {
+        value
+    }
+}
+
+// Keep JS numeric conversion at the browser boundary. Non-finite values and
+// fractional periods in old workspaces must survive without a JSON round trip.
+#[no_mangle]
+pub extern "C" fn chart_period(raw: f64) -> f64 {
+    fallback(raw, LEGACY_PERIOD).max(1.)
+}
+
+#[no_mangle]
+pub extern "C" fn chart_factor(raw: f64) -> f64 {
+    fallback(raw, FACTOR)
+}
+
+#[no_mangle]
+pub extern "C" fn chart_macd_period(index: usize, raw: f64) -> f64 {
+    fallback(raw, MACD[index])
+}
+
+#[no_mangle]
+pub extern "C" fn chart_bbi_period(raw: f64) -> f64 {
+    // Math.max(1, NaN) is NaN. A bad period leaves the line unpopulated.
+    if raw < 1. {
+        1.
+    } else {
+        raw
+    }
+}
 
 fn basic(key: &str) -> Value {
     let (label, fallback, decimal) = match key {
@@ -15,15 +49,13 @@ fn basic(key: &str) -> Value {
         "signal" => ("信号周期", MACD[2], false),
         "smoothK" => ("K 平滑周期", 3, false),
         "smoothD" => ("D 平滑周期", 3, false),
-        "stddev" => ("标准差倍数", 2, true),
-        "multiplier" => ("止损倍数", 2, true),
-        _ => ("计算周期", 14, false),
+        "stddev" => ("标准差倍数", FACTOR, true),
+        "multiplier" => ("止损倍数", FACTOR, true),
+        _ => ("计算周期", LEGACY_PERIOD, false),
     };
     json!({"key":key,"label":label,"fallback":fallback,"min":if decimal{0.01}else{1.0},
         "max":if decimal{100}else{PERIOD_LIMIT},"step":if decimal{0.1}else{1.0}})
 }
-
-use crate::indicator_schema::advanced_schema;
 
 thread_local! {static ADVANCED:Value=advanced_schema();}
 
@@ -148,14 +180,21 @@ fn catalog() -> Value {
      {"name":"MTM","keys":["mtmFast","mtmFastSmooth","mtmSlow","mtmSlowSmooth"],"labels":["快线","快线平滑","慢线","慢线平滑"]}
     ]);
     // Pairs preserve insertion order in parameter JSON and in the form.
-    let defaults = json!({
+    let mut defaults = json!({
        "ORB5":[["lineWidth",OPENING_WIDTH],["lineStyle",OPENING_STYLE],["extend","day"],["showHigh",true],["showLow",true],["showLabels",true]],
        "EMA":[["periods",AVERAGES]],"SMA":[["periods",AVERAGES]],
-       "MACD":[["fast",MACD[0]],["slow",MACD[1]],["signal",MACD[2]]],
-       "VWAP":[["reset","session"]],"BBI":[["periods",[3,6,12,24]]],
-       "BOLL":[["period",20],["stddev",2]],"ATR":[["period",14],["multiplier",2]],
-       "DMI":[["period",14]],"RSI":[["period",14]],"VOLUME":[["period",20]]
+       "VWAP":[["reset","session"]],"BBI":[["periods",BBI]]
     });
+    for &(name, params) in SCAN_PARAMETERS {
+        // The chart has a multi-line moving average and optional ATR stops.
+        if !matches!(name, "SMA" | "EMA") {
+            defaults[name] = json!(params);
+        }
+    }
+    defaults["ATR"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(["multiplier", FACTOR]));
     let fields: Value = [
         "period",
         "fast",
@@ -264,6 +303,11 @@ pub extern "C" fn parameter_event() -> usize {
         let result = match string(&d["op"]) {
             "catalog" => catalog(),
             "opening" => opening_options(&d["params"]),
+            "vwap_column" => match string(&d["reset"]) {
+                "never" => Value::Null,
+                "day" => json!("trade_date"),
+                _ => json!("session_date"),
+            },
             "number" => numeric(&d),
             "periods" => periods(&d),
             "advanced" => advanced(&d),

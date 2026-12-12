@@ -137,3 +137,37 @@ history.endNavigation(click.id);
 const scroll=history.navigate({...older,jump:false});
 assert.deepEqual(history.page(scroll.id,{bars:[],series_revision:'b',next_before:100,has_more:true}),
   {replace:false,cursor:100,more:false,jump:null});
+
+// One tile, multiple studies and quote updates. A cancelled timer does not
+// spend the 10-second interval, and a late result cannot finish a newer job.
+const studies=createChartFeed();
+const formulaRows=[{id:'same',name:'PYTHON',params:'{"code":"close"}'}];
+const prepare=(now,rows=formulaRows)=>studies.prepareFormula(daily.indicator,rows,now);
+const firstStudy=prepare(1000);
+assert.equal(firstStudy.delay,350);
+assert.equal(studies.cancelFormula(firstStudy.ticket),true);
+assert.equal(studies.startFormula(firstStudy.ticket,1350),false);
+const run=prepare(1400);
+assert.equal(run.delay,350);
+assert.equal(studies.startFormula(run.ticket,1750),true);
+assert.equal(studies.startFormula(run.ticket,1800),false);
+const refresh=prepare(2000);
+assert.equal(refresh.delay,9750);
+assert.equal(studies.finishFormula(run.ticket),false);
+assert.equal(studies.cancelFormula(run.ticket),false);
+assert.equal(studies.startFormula(refresh.ticket,11750),true);
+const edited=prepare(12000,[{...formulaRows[0],params:'{"code":"open"}'}]);
+assert.equal(edited.delay,350);
+assert.equal(studies.finishFormula(refresh.ticket),false);
+assert.equal(studies.startFormula(edited.ticket,12350),true);
+assert.equal(studies.finishFormula(edited.ticket),true);
+assert.equal(studies.finishFormula(edited.ticket),false);
+const stale=prepare(13000);
+studies.reset('US.OTHER','1d','regular',false,false);
+const other=prepare(13200);
+assert.notEqual(stale.ticket,other.ticket);
+assert.equal(studies.startFormula(stale.ticket,13350),false);
+assert.equal(studies.startFormula(other.ticket,13550),true);
+assert.equal(studies.cancelFormula(other.ticket),true);
+assert.equal(studies.finishFormula(other.ticket),false);
+console.log('Custom study throttling, cancellation, edits and late chart responses passed');

@@ -20,6 +20,7 @@ assert capital_flow.market_zone is native.capital_market_zone
 assert depth.us_book_timestamp is native.us_book_timestamp
 assert plan_tracking.tracker_enabled is native.tracker_enabled
 assert plan_tracking.tracker_persist is native.tracker_persist
+assert scan_engine.scan_catalog is native.scan_catalog
 assert scan_service.session_slot is native.session_slot
 assert monitor_sessions.session_close_for is native.session_close_for
 assert monitor_sessions.session_fixed is native.session_fixed

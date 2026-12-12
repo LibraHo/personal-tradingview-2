@@ -14,6 +14,7 @@ enum Navigation {
 
 #[derive(Default)]
 struct Feed {
+    formulas: FormulaQueue,
     navigation: Option<Navigation>,
     sequence: u32,
     query: String,
@@ -73,10 +74,60 @@ fn plan(e: &Value) -> Value {
         "opening":!daily&&e["contract"]!=true,"indicator":body})
 }
 
-fn formula_requests(e: &Value) -> Value {
+// Each tile has a separate queue. Only a dispatched batch consumes the
+// refresh interval. Replacing a timer must not delay the first request.
+#[derive(Default)]
+struct FormulaQueue {
+    ticket: u32,
+    configuration: Value,
+    last_start: Option<i64>,
+    phase: FormulaPhase,
+}
+
+#[derive(Default, PartialEq)]
+enum FormulaPhase {
+    #[default]
+    Idle,
+    Scheduled,
+    Running,
+}
+
+impl FormulaQueue {
+    fn prepare(&mut self, e: &Value) -> Value {
+        let configuration = json!([e["base"], e["indicators"]]);
+        if self.configuration != configuration {
+            self.configuration = configuration;
+            self.last_start = None;
+        }
+        self.ticket = self.ticket.wrapping_add(1);
+        self.phase = FormulaPhase::Scheduled;
+        let mut batch = formula_requests(e, self.last_start);
+        batch["ticket"] = self.ticket.into();
+        batch
+    }
+
+    fn update(&mut self, e: &Value) -> bool {
+        if e["ticket"] != self.ticket {
+            return false;
+        }
+        match text(&e["action"]) {
+            "startFormula" if self.phase == FormulaPhase::Scheduled => {
+                self.phase = FormulaPhase::Running;
+                self.last_start = e["now"].as_i64();
+            }
+            "finishFormula" if self.phase == FormulaPhase::Running => {
+                self.phase = FormulaPhase::Idle;
+            }
+            "cancelFormula" => self.phase = FormulaPhase::Idle,
+            _ => return false,
+        }
+        true
+    }
+}
+
+fn formula_requests(e: &Value, previous: Option<i64>) -> Value {
     let now = e["now"].as_i64().unwrap_or_default();
-    let previous = e["previous"].as_i64().unwrap_or_default();
-    let delay = (10_000 - (now - previous)).max(350);
+    let delay = previous.map_or(350, |last| (10_000 - (now - last).max(0)).max(350));
     let mut jobs = Vec::new();
     for row in e["indicators"].as_array().into_iter().flatten() {
         if row["name"] != "PYTHON" {
@@ -111,6 +162,10 @@ impl Feed {
         };
         let raw = config["raw"] == true;
         *self = Self {
+            formulas: FormulaQueue {
+                ticket: self.formulas.ticket,
+                ..Default::default()
+            },
             sequence: self.sequence,
             request: self.request,
             query: format!("symbol={symbol}&period={period}&mode={mode}"),
@@ -315,7 +370,9 @@ impl Feed {
         let basis = self.basis();
         match text(&e["action"]) {
             "plan" => plan(e),
-            "formulas" => formula_requests(e),
+            "formulas" => formula_requests(e, e["previous"].as_i64()),
+            "prepareFormula" => self.formulas.prepare(e),
+            "startFormula" | "finishFormula" | "cancelFormula" => json!(self.formulas.update(e)),
             "opening" => {
                 let mut delay = 30_000;
                 if e["status"] == "forming" {

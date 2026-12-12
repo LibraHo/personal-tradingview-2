@@ -1,3 +1,4 @@
+import {chartPeriod, chartFactor, chartMacd, chartBbi, vwapColumn} from './indicatorParameterModel';
 import {movingAverages} from './indicatorRules';
 import {panePolicy} from './indicatorControls';
 import {bbi, vwap, bollinger, directional, ema, macd, rsi, sma} from './indicatorMath';
@@ -25,13 +26,13 @@ export function compute(b:Bar[],name:string,params:string):Record<string,(number
     const calc=name==='EMA'?ema:sma;
     return Object.fromEntries(movingAverages(name,p).map(([key,period])=>[key,calc(c,Number(period))]));
   }
-  const n=Math.max(1,Number(p.period)||14);
-  if(name==='BBI')return bbi(c,(p.periods||[3,6,12,24]).map((x:number)=>Math.max(1,x)));
-  if(name==='MACD')return macd(c,Number(p.fast)||12,Number(p.slow)||26,Number(p.signal)||9);
-  if(name==='BOLL')return bollinger(c,n,Number(p.stddev)||2);
+  const n=chartPeriod(p.period);
+  if(name==='BBI')return bbi(c,chartBbi(p.periods));
+  if(name==='MACD')return macd(c,...chartMacd(p));
+  if(name==='BOLL')return bollinger(c,n,chartFactor(p.stddev));
   if(name==='RSI')return {main:rsi(c,n)};
-  if(name==='VWAP')return vwap(b,p.reset);
+  if(name==='VWAP')return vwap(b,vwapColumn(p.reset));
   if(name==='VOLUME'){const volume=b.map(x=>x.volume);return {volume,average:sma(volume,n)}}
-  if(name==='ATR'||name==='DMI')return directional(b,name==='DMI',n,name==='ATR'?(Number(p.multiplier)||2):0);
+  if(name==='ATR'||name==='DMI')return directional(b,name==='DMI',n,name==='ATR'?chartFactor(p.multiplier):0);
   return {};
 }

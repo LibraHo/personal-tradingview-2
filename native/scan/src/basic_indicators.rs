@@ -1,5 +1,6 @@
 //! Public chart/scanner indicator lines. Use the vector kernels for ordinary OHLCV and
 //! preserve the original numeric operations for legacy SQLite and custom series values.
+use nas_market_indicators::parameters::{BBI, FACTOR, LEGACY_PERIOD, MACD};
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
@@ -109,7 +110,7 @@ fn bbi<'py>(
     let periods = PyList::empty(py);
     let mut ordinary = true;
     for raw in params
-        .call_method1("get", ("periods", PyList::new(py, [3, 6, 12, 24])?))?
+        .call_method1("get", ("periods", PyList::new(py, BBI)?))?
         .try_iter()?
     {
         let n = period(&raw?)?;
@@ -149,8 +150,12 @@ fn bbi<'py>(
 }
 
 fn macd<'py>(app: &Obj<'py>, close: &List<'py>, params: &Obj<'py>) -> PyResult<Bound<'py, PyDict>> {
-    let get = |key: &str, default: i32| period(&params.call_method1("get", (key, default))?);
-    let (fast, slow, signal) = (get("fast", 12)?, get("slow", 26)?, get("signal", 9)?);
+    let get = |key: &str, default: u16| period(&params.call_method1("get", (key, default))?);
+    let (fast, slow, signal) = (
+        get("fast", MACD[0])?,
+        get("slow", MACD[1])?,
+        get("signal", MACD[2])?,
+    );
     let native = app.getattr("native_macd")?;
     if !native.is_none() && fast.lt(1i64 << 53)? && slow.lt(1i64 << 53)? && signal.lt(1i64 << 53)? {
         let out = native.call1((close, &fast, &slow, &signal))?;
@@ -215,7 +220,7 @@ fn bollinger<'py>(
     let py = app.py();
     let native = app.getattr("_native_bollinger")?;
     if !native.is_none() && n.lt(1i64 << 53)? {
-        let scale = params.call_method1("get", ("stddev", 2))?;
+        let scale = params.call_method1("get", ("stddev", FACTOR))?;
         if scale.is_exact_instance_of::<PyFloat>() || scale.is_exact_instance_of::<PyInt>() {
             let value = native.call1((close, n, scale.extract::<f64>()?, compensated))?;
             if !value.is_none() {
@@ -226,7 +231,7 @@ fn bollinger<'py>(
     let mid = app.call_method1("sma", (close, n))?;
     let scale = py
         .get_type::<PyFloat>()
-        .call1((params.call_method1("get", ("stddev", 2))?,))?;
+        .call1((params.call_method1("get", ("stddev", FACTOR))?,))?;
     let window = n.extract::<usize>().unwrap_or(usize::MAX);
     let sum = py.import("builtins")?.getattr("sum")?;
     let sqrt = py.import("math")?.getattr("sqrt")?;
@@ -276,7 +281,7 @@ fn directional<'py>(
     let py = app.py();
     let factor = || {
         py.get_type::<PyFloat>()
-            .call1((params.call_method1("get", ("multiplier", 2))?,))
+            .call1((params.call_method1("get", ("multiplier", FACTOR))?,))
     };
     let native = app.getattr("native_directional")?;
     if bars.is_exact_instance_of::<PyList>() && !native.is_none() && n.lt(1i64 << 53)? {
@@ -421,7 +426,7 @@ fn basic_indicator<'py>(
     let high = column(bars, "high")?;
     let low = column(bars, "low")?;
     let volume = column(bars, "volume")?;
-    let n = period(&params.call_method1("get", ("period", 14))?)?;
+    let n = period(&params.call_method1("get", ("period", LEGACY_PERIOD))?)?;
     match name {
         "EMA" | "SMA" => averages(app, &close, params, &n, name == "EMA"),
         "BBI" => bbi(app, &close, params, compensated),

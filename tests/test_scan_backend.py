@@ -37,6 +37,30 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(datetime.fromtimestamp(close_time(stamp('2026-11-25',us=True),'US.AAPL','1d',days),ZoneInfo('UTC')).hour,21)
 
 class EngineTests(unittest.TestCase):
+    def test_catalog_warmup_and_audit_defaults(self):
+        from app import scan_audit, scan_engine
+        from nasmarket_scan_native import scan_catalog
+        base = {'PRICE': ['close']}
+        lines, _, _ = scan_catalog(base, {'TEST': {'outputs': {'first': 0, 'hidden': None, 'last': 2}}}, {})
+        self.assertEqual(lines, {'PRICE': ['close'], 'TEST': ['first', 'last']})
+        self.assertNotIn('TEST', base)
+        self.assertEqual(scan_engine.DEFAULT_PERIODS, {
+            'SMA': 20, 'EMA': 20, 'RSI': 14, 'BOLL': 20, 'VOLUME': 20, 'DMI': 14, 'ATR': 14,
+        })
+        self.assertEqual(list(scan_audit.DEFAULT_PARAMS)[:8],
+                         ['SMA', 'EMA', 'RSI', 'VOLUME', 'DMI', 'ATR', 'MACD', 'BOLL'])
+        rule = {'left': operand('BOLL', 'upper'), 'right': operand('MACD', 'hist')}
+        frozen = scan_audit.execution_plan({'rules': [rule]})['rules'][0]
+        self.assertEqual(frozen['left']['params'], {'period': 20, 'stddev': 2})
+        self.assertEqual(frozen['right']['params'], {'fast': 12, 'slow': 26, 'signal': 9})
+        for side, history in [('left', 20), ('right', 35)]:
+            self.assertEqual(scan_engine.operand_history(rule[side]), history)
+            self.assertEqual(scan_engine.operand_history(frozen[side]), history)
+        rule['left']['params'] = {'period': 7}
+        self.assertEqual(scan_audit.execution_plan({'rules': [rule]})['rules'][0]['left']['params'],
+                         {'period': 7, 'stddev': 2})
+        self.assertEqual(frozen['left']['params']['period'], 20)
+
     def test_transition_boundaries_exhaustive(self):
         from app.scan_engine import compare
         definitions = {

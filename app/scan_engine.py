@@ -8,9 +8,10 @@ import time
 from nasmarket_scan_native import (
     RuleTimeline as _native_timeline, ScanRules as _native_scan_rules,
     compare_series as _compare_numeric_series, scan_compare_series, scan_compare_point,
-    scan_evaluate, scan_graph_history, scan_operand, scan_operand_history,
+    scan_catalog, scan_evaluate, scan_graph_history, scan_operand, scan_operand_history,
     scan_rule_history, scan_validate_plan,
 )
+from .advanced_indicators import DEFAULTS as ADVANCED_DEFAULTS
 from .indicators import calculate, check_inputs
 from .sixpulse import DEFAULTS as SIX_DEFAULTS
 from .stock_watch_signals import STRUCTURE_LINES, structure_lines, DIVERGENCE_LINES, divergence_lines
@@ -21,9 +22,9 @@ _native_compare = _compare_numeric_series if os.getenv('NAS_MARKET_RUST_COMPARE'
 _catalog = json.loads(Path(__file__).with_name('scan_catalog.json').read_text())
 PERIODS = set(_catalog['periods'])
 OPS = set(_catalog['operators'])
-LINES = _catalog['lines'].copy()
-LINES.update({name: [key for key, value in item['outputs'].items() if value is not None]
-              for name, item in TDX_SPEC['indicators'].items()})
+LINES, DEFAULT_PERIODS, DEFAULT_PARAMS = scan_catalog(
+    _catalog['lines'], TDX_SPEC['indicators'], ADVANCED_DEFAULTS,
+)
 
 
 def validate_plan(p):
@@ -41,7 +42,6 @@ def graph_history():
 
 
 GRAPH_HISTORY = graph_history()
-DEFAULT_PERIODS = {'SMA':20,'EMA':20,'RSI':14,'BOLL':20,'VOLUME':20,'DMI':14,'ATR':14}
 
 
 def operand_history(o):

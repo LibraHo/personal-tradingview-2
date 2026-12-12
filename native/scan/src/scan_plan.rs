@@ -1,10 +1,57 @@
 //! Authoring contract shared by scanner jobs, monitor schedules, and the analysis API.
 use crate::order_preview::get;
+use nas_market_indicators::parameters::{MACD, SCAN_PARAMETERS};
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
     types::{PyBool, PyDict, PyFloat, PyInt, PyList},
 };
+
+// One source for history requirements, warm-up masking and the effective
+// parameters frozen in job snapshots. Preserve the V1 order of both maps.
+#[pyfunction]
+pub fn scan_catalog<'py>(
+    base_lines: &Bound<'py, PyDict>,
+    indicators: &Bound<'py, PyDict>,
+    advanced: &Bound<'py, PyDict>,
+) -> PyResult<(Bound<'py, PyDict>, Bound<'py, PyDict>, Bound<'py, PyDict>)> {
+    let py = base_lines.py();
+    let lines = base_lines.copy()?;
+    for (name, indicator) in indicators.iter() {
+        let outputs = indicator.get_item("outputs")?;
+        let available = PyList::empty(py);
+        for (key, node) in outputs.downcast::<PyDict>()?.iter() {
+            if !node.is_none() {
+                available.append(key)?;
+            }
+        }
+        lines.set_item(name, available)?;
+    }
+    let periods = PyDict::new(py);
+    let params = PyDict::new(py);
+    // The V1 audit dictionary puts BOLL after MACD, while the history
+    // dictionary puts it before VOLUME. Both are serialized in user exports.
+    let mut boll = None;
+    for &(name, defaults) in SCAN_PARAMETERS {
+        let fields = PyDict::new(py);
+        for &(key, value) in defaults {
+            fields.set_item(key, value)?;
+            if key == "period" {
+                periods.set_item(name, value)?;
+            }
+        }
+        if name == "BOLL" {
+            boll = Some(fields);
+        } else {
+            params.set_item(name, fields)?;
+        }
+    }
+    if let Some(fields) = boll {
+        params.set_item("BOLL", fields)?;
+    }
+    params.update(advanced.as_mapping())?;
+    Ok((lines, periods, params))
+}
 
 fn invalid<T>(detail: &str) -> PyResult<T> {
     Err(PyValueError::new_err(detail.to_owned()))
@@ -229,7 +276,7 @@ pub fn scan_operand_history<'py>(
     let name = o.get_item("name")?;
     let line = get(o, "line")?;
     let params = o.call_method1("get", ("params", PyDict::new(py)))?;
-    let param = |k: &str, default: i32| params.call_method1("get", (k, default));
+    let param = |k: &str, default: u16| params.call_method1("get", (k, default));
     let int = |v: Bound<'py, PyAny>| py.get_type::<PyInt>().call1((v,));
     let defaults = bindings.getattr("DEFAULT_PERIODS")?;
     let n =
@@ -245,9 +292,8 @@ pub fn scan_operand_history<'py>(
             .call_method1("get", (output, 1))?
     } else {
         match name.extract::<String>()?.as_str() {
-            "MACD" | "PPO" => {
-                int(largest(param("fast", 12)?, param("slow", 26)?)?.add(param("signal", 9)?)?)?
-            }
+            "MACD" | "PPO" => int(largest(param("fast", MACD[0])?, param("slow", MACD[1])?)?
+                .add(param("signal", MACD[2])?)?)?,
             "TRIX" => {
                 let p = int(param("period", 15)?)?.mul(3)?.sub(1)?;
                 if line.eq("signal")? {

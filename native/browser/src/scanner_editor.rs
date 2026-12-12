@@ -109,6 +109,14 @@ fn entry(name: &str, label: &str, lines: &[&str], params: &[(&str, u16)]) -> Val
     json!({"name":name,"label":label,"lines":lines,"params":params,"line":default.1,"value":default.2})
 }
 
+fn basic_entry(name: &str, label: &str, lines: &[&str]) -> Value {
+    let (_, params) = crate::indicator_schema::SCAN_PARAMETERS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .expect("basic scanner entry");
+    entry(name, label, lines, params)
+}
+
 pub(super) fn view(d: &Value) -> Value {
     let mut catalog = vec![
         entry(
@@ -118,8 +126,8 @@ pub(super) fn view(d: &Value) -> Value {
             &[],
         ),
         entry("NUMBER", "固定数值", &[], &[]),
-        entry("SMA", "MA 均线", &["main"], &[("period", 20)]),
-        entry("EMA", "EMA 指数均线", &["main"], &[("period", 20)]),
+        basic_entry("SMA", "MA 均线", &["main"]),
+        basic_entry("EMA", "EMA 指数均线", &["main"]),
         entry(
             "SIXPULSE",
             "六脉",
@@ -173,7 +181,7 @@ pub(super) fn view(d: &Value) -> Value {
             &["k", "d", "j"],
             &[("period", 9), ("smoothK", 3), ("smoothD", 3)],
         ),
-        entry(
+        basic_entry(
             "MACD",
             "MACD",
             &[
@@ -189,34 +197,18 @@ pub(super) fn view(d: &Value) -> Value {
                 "顶背离",
                 "底背离",
             ],
-            &[("fast", 12), ("slow", 26), ("signal", 9)],
         ),
-        entry("RSI", "RSI", &["main"], &[("period", 14)]),
-        entry(
-            "BOLL",
-            "布林带",
-            &["upper", "mid", "lower"],
-            &[("period", 20), ("stddev", 2)],
-        ),
-        entry(
-            "VOLUME",
-            "成交量",
-            &["volume", "average"],
-            &[("period", 20)],
-        ),
-        entry(
-            "DMI",
-            "DMI / ADX",
-            &["plus_di", "minus_di", "adx"],
-            &[("period", 14)],
-        ),
+        basic_entry("RSI", "RSI", &["main"]),
+        basic_entry("BOLL", "布林带", &["upper", "mid", "lower"]),
+        basic_entry("VOLUME", "成交量", &["volume", "average"]),
+        basic_entry("DMI", "DMI / ADX", &["plus_di", "minus_di", "adx"]),
         entry(
             "VORTEX",
             "Vortex · 涡旋指标",
             &["VI+", "VI-"],
             &[("period", 14)],
         ),
-        entry("ATR", "ATR", &["main"], &[("period", 14)]),
+        basic_entry("ATR", "ATR", &["main"]),
     ];
     for item in items(&d["formulas"]) {
         let lines = items(&item["outputs"])

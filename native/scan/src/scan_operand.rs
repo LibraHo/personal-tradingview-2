@@ -1,4 +1,5 @@
 //! Project a scanner operand into an aligned series, including indicator warm-up and lag.
+use nas_market_indicators::parameters::MACD;
 use pyo3::{
     prelude::*,
     types::{PyDict, PyFloat, PyInt, PyList},
@@ -127,8 +128,8 @@ pub fn scan_operand<'py>(
     };
     if macd && !structure && !divergence {
         warmup = int
-            .call1((params.call_method1("get", ("slow", 26))?,))?
-            .add(int.call1((params.call_method1("get", ("signal", 9))?,))?)?;
+            .call1((params.call_method1("get", ("slow", MACD[1]))?,))?
+            .add(int.call1((params.call_method1("get", ("signal", MACD[2]))?,))?)?;
     }
     if name.eq("DMI")? {
         warmup = warmup.mul(2)?;

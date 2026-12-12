@@ -51,6 +51,11 @@ export function createChartFeed(){
       const [hoverIndex,quoteIndex,change,projected]=new Float64Array(wasm.memory.buffer,ptr,4);
       return {hoverIndex,quoteIndex,projected:!!projected,quoteChange:Number.isNaN(change)?null:change};
     },
+    prepareFormula:(base:object,indicators:object[],now=Date.now())=>
+      event<{ticket:number;delay:number;jobs:FormulaJob[]}>('prepareFormula',{base,indicators,now}),
+    startFormula:(ticket:number,now=Date.now())=>event<boolean>('startFormula',{ticket,now}),
+    finishFormula:(ticket:number)=>event<boolean>('finishFormula',{ticket}),
+    cancelFormula:(ticket:number)=>event<boolean>('cancelFormula',{ticket}),
     reset:(symbol:string,period:string,mode:string,raw:boolean,secure:boolean)=>
       event<void>('reset',{symbol:encodeURIComponent(symbol),period:encodeURIComponent(period),mode:encodeURIComponent(mode),raw,secure}),
     begin:(force:boolean)=>event<{id:number;cached:string;url:string}>('begin',{force}),

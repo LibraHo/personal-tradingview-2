@@ -3,6 +3,14 @@ import type {Bar} from './indicators';
 import {advancedParams} from './advancedCatalog';
 import {selectedColor} from './histogramColors';
 import {sixPulsePriceLevels} from './sixpulseLevels';
+import {indicatorEngine} from './indicatorMath';
+
+type OverlayEngine = ReturnType<typeof indicatorEngine> & {
+  six_label_rows(count: number): number;
+  six_label_layout(height: number): number;
+  six_label_offsets(x: number, width: number, barSpacing: number): void;
+};
+const stride = 8; // index, y, labelY, textWidth, tickStart, tickEnd, textX, anchor
 
 export function sixPulseLevelsOverlay(bars: Bar[], input: Record<string, unknown>, tick: number,
   colors?: Record<string, string>): ISeriesPrimitive<Time> {
@@ -21,43 +29,37 @@ export function sixPulseLevelsOverlay(bars: Bar[], input: Record<string, unknown
     }) => {
       const {width, height} = mediaSize;
       if (x < 0 || x > width) return;
-      const labels = levels.flatMap(level => {
-        const y = series.priceToCoordinate(level.price);
-        return y === null || y < 8 || y > height - 8 ? [] : [{level, y: Number(y)}];
-      })
-        .sort((a, b) => a.y - b.y);
-      if (!labels.length) return;
-      const gap = 16;
-      const positions = labels.map(item => item.y);
-      for (let i = 1; i < positions.length; i++) positions[i] = Math.max(positions[i], positions[i - 1] + gap);
-      const shift = positions.reduce((sum, y, i) => sum + y - labels[i].y, 0) / positions.length;
-      for (let i = 0; i < positions.length; i++) positions[i] -= shift;
-      const overflow = Math.max(0, positions[positions.length - 1] - (height - 10));
-      for (let i = 0; i < positions.length; i++) positions[i] -= overflow;
-      for (let i = positions.length - 2; i >= 0; i--) positions[i] = Math.min(positions[i], positions[i + 1] - gap);
-      const underflow = Math.max(0, 10 - positions[0]);
-      for (let i = 0; i < positions.length; i++) positions[i] += underflow;
+      const wasm = indicatorEngine() as OverlayEngine;
+      const ptr = wasm.six_label_rows(levels.length);
+      const input = new Float64Array(wasm.memory.buffer, ptr, levels.length * stride);
+      for (let i = 0; i < levels.length; i++) {
+        input[i * stride + 1] = series.priceToCoordinate(levels[i].price) ?? -Infinity;
+      }
+      const count = wasm.six_label_layout(height);
+      if (!count) return;
+      const rows = new Float64Array(wasm.memory.buffer, ptr, count * stride);
       const background = chart.options().layout.background;
       const backgroundColor = 'color' in background ? background.color : background.topColor;
       ctx.save();
       ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip();
       ctx.setLineDash([]);
-      for (let i = 0; i < labels.length; i++) {
-        const {level, y} = labels[i];
-        const labelY = positions[i];
+      const labels = Array.from({length: count}, (_, i) => {
+        const level = levels[rows[i * stride]];
         const emphasized = level.emphasis.length > 0;
         const color = selectedColor(colors, level.red ? 'entry' : 'exit', level.red ? '#ef5350' : '#26a69a');
         const text = `${level.names.join('/')} ${level.red ? '红' : '绿'} ${level.price.toFixed(digits)}${emphasized ? ' · ' + level.emphasis.join('/') : ''}`.trim();
-        ctx.font = `${emphasized ? '600' : '400'} 11px system-ui`;
-        const textWidth = ctx.measureText(text).width;
-        const clearance = Math.ceil(chart.timeScale().options().barSpacing / 2) + 3;
-        const offset = clearance + 16;
-        const right = width - x >= offset + textWidth + 4 || width - x >= x;
-        const direction = right ? 1 : -1;
-        const tickStart = x + direction * clearance;
-        const tickEnd = tickStart + direction * 12;
-        const textX = right ? x + offset : x - offset - textWidth;
-        const anchor = right ? textX - 3 : textX + textWidth + 3;
+        const font = `${emphasized ? '600' : '400'} 11px system-ui`;
+        ctx.font = font;
+        rows[i * stride + 3] = ctx.measureText(text).width;
+        return {font, emphasized, color, text};
+      });
+      wasm.six_label_offsets(x, width, chart.timeScale().options().barSpacing);
+      for (let i = 0; i < count; i++) {
+        const {font, emphasized, color, text} = labels[i];
+        const at = i * stride;
+        const y = rows[at + 1], labelY = rows[at + 2], textWidth = rows[at + 3];
+        const tickStart = rows[at + 4], tickEnd = rows[at + 5], textX = rows[at + 6], anchor = rows[at + 7];
+        ctx.font = font;
         // The tick stays at the actual price. Only the label moves to avoid collisions.
         ctx.lineWidth = emphasized ? 2.5 : 1;
         ctx.strokeStyle = color;

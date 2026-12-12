@@ -762,6 +762,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_compare_series, module)?)?;
     module.add_function(wrap_pyfunction!(scan_evaluate::scan_compare_exact, module)?)?;
     module.add_function(wrap_pyfunction!(scan_operand::scan_operand, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_plan::scan_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(scan_plan::scan_validate_plan, module)?)?;
     module.add_function(wrap_pyfunction!(scan_plan::scan_graph_history, module)?)?;
     module.add_function(wrap_pyfunction!(scan_plan::scan_operand_history, module)?)?;

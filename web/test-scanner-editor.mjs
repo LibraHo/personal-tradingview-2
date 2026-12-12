@@ -23,3 +23,11 @@ for(const [name,formula] of Object.entries(formulas)){
 assert.equal(editor.US.presets.some(([key])=>key==='HAOYUNLAI_WAVE'),false);
 assert.ok(editor.CN.presets.some(([key])=>key==='HAOYUNLAI_WAVE'));
 assert.deepEqual(editor.timing.filter(row=>row[2]).map(row=>row[0]),['all','any','count']);
+
+const {standardDefaults}=await loadTS('indicatorParameterModel');
+for(const name of ['RSI','BOLL','VOLUME','DMI','MACD']){
+  assert.deepEqual(operand(name).params,standardDefaults[name]);
+}
+for(const name of ['SMA','EMA'])assert.deepEqual(operand(name).params,{period:20});
+assert.deepEqual(operand('ATR').params,{period:14});
+assert.deepEqual(standardDefaults.ATR,{period:14,multiplier:2});

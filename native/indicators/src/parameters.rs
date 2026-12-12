@@ -2,6 +2,27 @@
 //! is a chart overlay and does not change the scalar K, D or J series.
 use serde_json::{json, Value};
 
+// Shared by the production browser editor, scan engine and job audit.
+// Missing legacy chart periods fall back to 14 even for indicators whose
+// new editor entries explicitly choose 20.
+pub const LEGACY_PERIOD: u16 = 14;
+pub const FACTOR: u16 = 2;
+pub const BBI: [u16; 4] = [3, 6, 12, 24];
+pub const MACD: [u16; 3] = [12, 26, 9];
+pub const MACD_FIELDS: &[(&str, u16)] =
+    &[("fast", MACD[0]), ("slow", MACD[1]), ("signal", MACD[2])];
+
+pub const SCAN_PARAMETERS: &[(&str, &[(&str, u16)])] = &[
+    ("SMA", &[("period", 20)]),
+    ("EMA", &[("period", 20)]),
+    ("RSI", &[("period", 14)]),
+    ("BOLL", &[("period", 20), ("stddev", FACTOR)]),
+    ("VOLUME", &[("period", 20)]),
+    ("DMI", &[("period", 14)]),
+    ("ATR", &[("period", 14)]),
+    ("MACD", MACD_FIELDS),
+];
+
 // Field order is the V1 form, exported JSON and validation order. The same
 // schema drives both the editor and computations loaded from a workspace.
 pub fn advanced_schema() -> Value {

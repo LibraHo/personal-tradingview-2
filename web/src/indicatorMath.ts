@@ -133,16 +133,12 @@ export function bbi(closes: Series, periods: number[]) {
   return unpackLines(wasm, wasm.bbi(), closes.length, ['main']);
 }
 
-export function vwap(bars: (Ohlcv & {trade_date:string; session_date:string})[], reset: unknown) {
+export function vwap(bars: (Ohlcv & {trade_date:string; session_date:string})[], column: 'trade_date'|'session_date'|null) {
   return barLines(bars, ['main'], wasm => {
     const ptr = wasm.vwap_resets(bars.length);
     const flags = new Uint8Array(wasm.memory.buffer, ptr, bars.length);
-    let previous = '';
-    bars.forEach((bar,i) => {
-      const key = reset === 'never' ? 'all' : reset === 'day' ? bar.trade_date : bar.session_date;
-      flags[i] = Number(key !== previous);
-      previous = key;
-    });
+    if (column === null) flags.fill(0);
+    else bars.forEach((bar,i) => { flags[i] = Number(!i || bar[column] !== bars[i-1][column]); });
     return wasm.vwap();
   });
 }
