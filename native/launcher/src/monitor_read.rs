@@ -89,30 +89,7 @@ pub(super) fn validity(row: &mut Value, now: f64) -> Option<&'static str> {
     if row["validity"].is_null() {
         row["validity"] = json!({"mode":"always"})
     }
-    let validity = &row["validity"];
-    let fields = validity.as_object()?.len();
-    let status = match validity["mode"].as_str()? {
-        "once"
-            if fields == 1
-                && row["triggered_event_id"]
-                    .as_str()
-                    .is_some_and(|s| !s.is_empty()) =>
-        {
-            "triggered"
-        }
-        "always" | "once" if fields == 1 => "active",
-        "until" if fields == 2 => {
-            let expires = validity["expires_at"]
-                .as_i64()
-                .filter(|n| (1..=253402271999).contains(n))?;
-            if expires as f64 <= now {
-                "expired"
-            } else {
-                "active"
-            }
-        }
-        _ => return None,
-    };
+    let status = nas_market_storage::monitor_schedule::validity_status(row,now)?;
     if status != "active" {
         row["enabled"] = json!(false);
         row["next_run"] = json!(0);

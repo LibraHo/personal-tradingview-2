@@ -179,6 +179,19 @@ pub fn save_checkpoint(
     if monitor_deleted(&tx, monitor)? {
         return Ok(SaveOutcome::Deleted(read_checkpoint(&tx, id)?));
     }
+    replace_checkpoint(&tx, id, job, updated, history)?;
+    tx.commit()?;
+    Ok(SaveOutcome::Written)
+}
+
+/// All callers hold a transaction covering the snapshot and journal.
+pub(crate) fn replace_checkpoint(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    job: &str,
+    updated: &Value,
+    history: &[Value; 7],
+) -> Result<()> {
     tx.execute(
         UPSERT,
         params![id, job, updated],
@@ -188,8 +201,7 @@ pub fn save_checkpoint(
         crate::scan_submit::HISTORY,
         rusqlite::params_from_iter(history),
     )?;
-    tx.commit()?;
-    Ok(SaveOutcome::Written)
+    Ok(())
 }
 
 /// A runner polls only the compact summary between units of work.

@@ -90,6 +90,13 @@ class ScanService:
             return self.database_path()
         return None
 
+    @property
+    def job_store_path(self):
+        if (native_cache.save_job_checkpoint is not None and native_cache.read_job is not None
+                and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (int, float, bytes, type(None)))):
+            return self.native_database
+        return None
+
     def native_queue_rows(self, query, cutoff=None):
         path = self.native_database if native_cache.job_queue_rows is not None else None
         if path is not None:
@@ -115,20 +122,18 @@ class ScanService:
 
     def put(self, kind, value):
         value['updated']=time.time()
-        if kind == 'jobs' and native_cache.save_job_checkpoint is not None:
-            path = self.native_database
+        if kind == 'jobs':
+            path = self.job_store_path
             monitor = value.get('monitor_id') or None
-            if (path is not None and type(value.get('id')) is str and (monitor is None or type(monitor) is str)
-                    and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (int, float, bytes, type(None)))):
+            if path is not None and type(value.get('id')) is str and (monitor is None or type(monitor) is str):
                 try:
                     job = dump(value)
-                    row = self.job_summary_row(value)
                 except (KeyError, AttributeError, TypeError, ValueError, OverflowError, RecursionError):
                     # V1 checks deletion before inspecting the contents of a late write.
                     pass
                 else:
                     result = native_cache.save_job_checkpoint(path, value['id'], monitor, job, value['updated'],
-                                                              row, native_cache.database_error, self.job_connection.get())
+                                                              native_cache.database_error, self.job_connection.get())
                     if result is True:
                         return value
                     if result is None:
@@ -266,7 +271,8 @@ class ScanService:
         return submission.finish(result)
 
     async def control(self, ident, action):
-        value, task = scan_control(self, ident, action, time.time, JobConflict)
+        path = self.job_store_path if type(ident) is str else None
+        value, task = scan_control(self, ident, action, time.time, JobConflict, path, native_cache.database_error)
         if task is not None:
             await asyncio.gather(task, return_exceptions=True)
         return self.job_view(value)
@@ -424,7 +430,8 @@ class ScanService:
     async def delete_monitor(self, ident):
         now = time.time()
         with self.db() as db:
-            jobs = scan_monitor_delete(db, self, ident, now, dump, set_monitor_routes)
+            path = storage_path(db, self.job_store_path) if type(ident) is str else None
+            jobs = scan_monitor_delete(db, self, ident, now, dump, set_monitor_routes, path, native_cache.database_error)
         tasks = [self.runners[job_id] for job_id in jobs if job_id in self.runners]
         for task in tasks:
             task.cancel()

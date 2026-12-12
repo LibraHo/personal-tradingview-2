@@ -284,34 +284,13 @@ fn edit_locked(db: &mut Connection, id: &str, body: &[u8]) -> Result<(), Outcome
 // Decide under the same lock used by job submission. A live or paused job
 // requires scheduler cancellation. In that case release the lock without writing.
 fn delete_idle(db: &mut Connection, id: &str) -> Result<(), Outcome> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let active: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM scan_job_history
-        WHERE json_extract(payload,'$.monitor_id')=? AND status IN
-        ('queued','running','pausing','paused','cancelling'))",
-        [id],
-        |r| r.get(0),
-    )?;
-    if active {
-        return Err(Outcome::NeedsRunner);
+    use nas_market_storage::scan_checkpoint::{delete_monitor, Removal};
+    match delete_monitor(db, id, now(), false)? {
+        Removal::Removed(_) => Ok(()),
+        Removal::NeedsRunner => Err(Outcome::NeedsRunner),
+        Removal::Missing => Err(reject(404, "记录不存在")),
+        Removal::Unsupported => Err(Outcome::Unsupported),
     }
-    if tx.execute("DELETE FROM scan_monitors WHERE id=?", [id])? == 0 {
-        let removed: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM scan_deleted_monitors WHERE id=?)",
-            [id],
-            |r| r.get(0),
-        )?;
-        return if removed {
-            Ok(())
-        } else {
-            Err(reject(404, "记录不存在"))
-        };
-    }
-    tx.execute("INSERT INTO scan_deleted_monitors VALUES(?)", [id])?;
-    bind(&tx, id, &json!([]))?;
-    tx.execute("DELETE FROM scan_checkpoints WHERE monitor_id=?", [id])?;
-    tx.commit()?;
-    Ok(())
 }
 
 pub async fn apply(db: &Path, id: &str, change: Change) -> Outcome {
@@ -398,6 +377,42 @@ mod tests {
             "{}"
         );
     }
+    #[test]
+    fn active_delete_commits_history_and_pending_results_together() {
+        use nas_market_storage::scan_checkpoint::{delete_monitor, Removal};
+        let mut db = fixture();
+        db.execute_batch(r#"
+        INSERT INTO scan_jobs VALUES('a','{"id":"a","monitor_id":"m","created":3,"status":"running","results":[],"failures":[]}',4);
+        INSERT INTO scan_job_pending_results VALUES('a',4,'{"symbol":"US.A","status":"failed"}');
+        INSERT INTO notification_outbox(id,channel_id,event_id,message,status,created,updated)
+          VALUES('msg','chat','started:m','{}','pending',1,1);
+        CREATE TRIGGER abort_history BEFORE INSERT ON scan_job_history BEGIN SELECT RAISE(ABORT,'test rollback'); END;
+        "#).unwrap();
+        assert!(delete_monitor(&mut db, "m", 5., true).is_err());
+        let state = |db: &Connection| {
+            db.query_row("SELECT (SELECT count(*) FROM scan_monitors WHERE id='m'),
+            (SELECT count(*) FROM scan_job_pending_results),status FROM notification_outbox WHERE id='msg'",[],
+            |r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).unwrap()
+        };
+        assert_eq!(state(&db), (1, 1, "pending".into()));
+        db.execute_batch("DROP TRIGGER abort_history").unwrap();
+        assert!(
+            matches!(delete_monitor(&mut db,"m",6.,true).unwrap(),Removal::Removed(ids) if ids==["a"])
+        );
+        assert_eq!(state(&db), (0, 0, "cancelled".into()));
+        let (job, history): (String, String) = db
+            .query_row(nas_market_storage::jobs::CHECKPOINT, ["a"], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let job: Value = serde_json::from_str(&job).unwrap();
+        let history: Value = serde_json::from_str(&history).unwrap();
+        assert_eq!(history["failure_count"], 1);
+        assert_eq!(history["status"], "cancelled");
+        assert_eq!(job["controls"][0]["reason"], "monitor_deleted");
+        assert_eq!(job["failures"][0]["symbol"], "US.A");
+    }
+
     #[test]
     fn editing_plan_and_delivery_is_atomic() {
         let mut db = fixture();

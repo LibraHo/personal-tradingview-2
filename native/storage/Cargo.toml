@@ -5,6 +5,8 @@ edition = "2021"
 
 [dependencies]
 rusqlite = "0.34"
-serde_json = { version = "1", features = ["arbitrary_precision"] }
+indexmap = { version = "2", features = ["serde"] }
+serde = "1"
+serde_json = { version = "1", features = ["arbitrary_precision","raw_value"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = "0.10"

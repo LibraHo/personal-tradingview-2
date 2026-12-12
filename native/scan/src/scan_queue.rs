@@ -3,12 +3,17 @@ use crate::{
     job_store::job_command, monitor_settings::validity_status, python_db::with_connection,
     scan_audit::scan_job_view,
 };
-use nas_market_storage::jobs;
+use nas_market_storage::{
+    jobs,
+    scan_checkpoint::{self, Decision},
+    with_job_connection,
+};
 use pyo3::{
-    exceptions::PyValueError,
+    exceptions::{PyKeyError, PyValueError},
     prelude::*,
     types::{PyDict, PyList, PyString},
 };
+use std::path::PathBuf;
 
 type Obj<'py> = Bound<'py, PyAny>;
 
@@ -83,19 +88,51 @@ pub fn scan_runner<'py>(
 
 /// The returned task, when present, must drain before the host reloads the job.
 #[pyfunction]
+#[pyo3(signature=(service,id,action,clock,conflict,database=None,database_error=None))]
 pub fn scan_control<'py>(
     service: &Obj<'py>,
     id: &Obj<'py>,
     action: &Obj<'py>,
     clock: &Obj<'py>,
     conflict: &Obj<'py>,
+    database: Option<PathBuf>,
+    database_error: Option<&Obj<'py>>,
 ) -> PyResult<(Obj<'py>, Option<Obj<'py>>)> {
     let py = service.py();
+    let command = action.extract::<String>().unwrap_or_default();
+    let valid = matches!(command.as_str(), "pause" | "resume" | "cancel");
+    let now = clock.call0()?;
+    if let (true, Some(path), Some(factory), Ok(key), Ok(stamp)) = (
+        valid,
+        database,
+        database_error,
+        id.extract::<String>(),
+        now.extract::<f64>(),
+    ) {
+        crate::history::bind_sqlite(py)?;
+        let outcome = py
+            .allow_threads(|| {
+                with_job_connection(&path, None, |db| {
+                    scan_checkpoint::control(db, &key, &command, stamp)
+                })
+            })
+            .map_err(|e| crate::history_write::sqlite_error(factory, e))?;
+        match outcome {
+            Decision::Missing => return Err(PyKeyError::new_err(key)),
+            Decision::Conflict(message) => {
+                return Err(PyErr::from_value(conflict.call1((message,))?))
+            }
+            Decision::Unchanged => return Ok((id.clone(), None)),
+            Decision::Changed { state, monitor } => {
+                let monitor = monitor.into_pyobject(py)?;
+                return apply_control(service, id, state, monitor.as_any(), None);
+            }
+            Decision::Unsupported => {}
+        }
+    }
     let job = service.call_method1("get", ("jobs", id))?;
     let state = job.get_item("status")?;
-    let now = clock.call0()?;
-    let command = action.extract::<String>().unwrap_or_default();
-    if !matches!(command.as_str(), "pause" | "resume" | "cancel") {
+    if !valid {
         return Err(PyValueError::new_err("操作须为 pause、resume 或 cancel"));
     }
     let monitor_id = job.call_method1("get", ("monitor_id",))?;
@@ -126,17 +163,32 @@ pub fn scan_control<'py>(
     job.call_method1("setdefault", ("controls", PyList::empty(py)))?
         .call_method1("append", (audit,))?;
     service.call_method1("put", ("jobs", &job))?;
-    let status = job.get_item("status")?;
-    if status.eq("cancelled")? && monitor_id.is_truthy()? {
+    let status = job.get_item("status")?.extract::<String>()?;
+    apply_control(service, id, &status, &monitor_id, Some(job))
+}
+
+fn apply_control<'py>(
+    service: &Obj<'py>,
+    id: &Obj<'py>,
+    state: &str,
+    monitor_id: &Obj<'py>,
+    job: Option<Obj<'py>>,
+) -> PyResult<(Obj<'py>, Option<Obj<'py>>)> {
+    let py = service.py();
+    if state == "cancelled" && monitor_id.is_truthy()? {
+        let job = match job {
+            Some(job) => job,
+            None => service.call_method1("get", ("jobs", id))?,
+        };
         service.call_method1("finish_monitor", (&job,))?;
     }
-    if status.eq("paused")? || status.eq("cancelled")? {
+    if matches!(state, "paused" | "cancelled") {
         let task = service.getattr("runners")?.call_method1("get", (id,))?;
         if active(&task)? {
             task.call_method0("cancel")?;
             return Ok((id.clone(), Some(task)));
         }
-    } else if command == "resume" && status.eq("queued")? {
+    } else if state == "queued" {
         let monitor = if monitor_id.is_truthy()? {
             service.call_method1("get", ("monitors", monitor_id))?
         } else {

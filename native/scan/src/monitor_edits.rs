@@ -187,6 +187,8 @@ pub fn scan_monitor_edit<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature=(db,service,id,now,dump,routes,database=None,database_error=None))]
+#[allow(clippy::too_many_arguments)]
 pub fn scan_monitor_delete<'py>(
     db: &Bound<'py, PyAny>,
     service: &Bound<'py, PyAny>,
@@ -194,8 +196,35 @@ pub fn scan_monitor_delete<'py>(
     now: &Bound<'py, PyAny>,
     dump: &Bound<'py, PyAny>,
     routes: &Bound<'py, PyAny>,
+    database: Option<std::path::PathBuf>,
+    database_error: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyList>> {
     let py = db.py();
+    if let (Some(path), Some(factory), Ok(key), Ok(stamp)) = (
+        database,
+        database_error,
+        id.extract::<String>(),
+        now.extract::<f64>(),
+    ) {
+        use nas_market_storage::{
+            scan_checkpoint::{delete_monitor, Removal},
+            with_job_connection,
+        };
+        crate::history::bind_sqlite(py)?;
+        let outcome = py
+            .allow_threads(|| {
+                with_job_connection(&path, None, |connection| {
+                    delete_monitor(connection, &key, stamp, true)
+                })
+            })
+            .map_err(|e| crate::history_write::sqlite_error(factory, e))?;
+        match outcome {
+            Removal::Removed(ids) => return PyList::new(py, ids),
+            Removal::Missing => return Err(PyKeyError::new_err(key)),
+            Removal::Unsupported => {}
+            Removal::NeedsRunner => unreachable!("scheduler owns all monitor runners"),
+        }
+    }
     db.call_method1("execute", ("BEGIN IMMEDIATE",))?;
     let deleted = db
         .call_method1("execute", ("DELETE FROM scan_monitors WHERE id=?", (id,)))?

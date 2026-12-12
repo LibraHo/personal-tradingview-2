@@ -5,6 +5,7 @@ use crate::{
 };
 use indexmap::IndexMap;
 use nas_market_storage::jobs::{self, Checkpoint};
+use nas_market_storage::scan_checkpoint::hydrate;
 use rusqlite::{params_from_iter, types::Value, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::value::{to_raw_value, RawValue};
@@ -48,38 +49,6 @@ fn boolean_field(obj: &Object, k: &str) -> Option<bool> {
         v if v.starts_with('"') => field::<String>(obj, k).map(|v| !v.is_empty()),
         v => v.parse::<f64>().ok().map(|n| n != 0.),
     }
-}
-
-fn hydrate(data: Checkpoint) -> Option<Object> {
-    let mut job: Object = parse_cell(data.job)?;
-    if data.progress != Value::Null {
-        let mut progress: Object = parse_cell(data.progress)?;
-        for key in jobs::PROGRESS_FIELDS {
-            if let Some(value) = progress.shift_remove(key) {
-                job.insert(key.into(), value);
-            }
-        }
-    }
-    if !data.pending.is_empty() {
-        let mut results: Vec<Box<RawValue>> = field(&job, "results")?;
-        let mut failures: Option<Vec<Box<RawValue>>> = None;
-        for cell in data.pending {
-            let row: Box<RawValue> = parse_cell(cell)?;
-            let record: Object = serde_json::from_str(row.get()).ok()?;
-            if field::<String>(&record, "status")? == "failed" {
-                if failures.is_none() {
-                    failures = Some(field(&job, "failures")?);
-                }
-                failures.as_mut()?.push(row.clone());
-            }
-            results.push(row);
-        }
-        insert(&mut job, "results", results)?;
-        if let Some(items) = failures {
-            insert(&mut job, "failures", items)?;
-        }
-    }
-    Some(job)
 }
 
 fn positions(db: &Connection) -> rusqlite::Result<HashMap<String, usize>> {

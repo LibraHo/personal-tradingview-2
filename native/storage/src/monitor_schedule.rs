@@ -233,3 +233,35 @@ pub fn normalize_windows(value: &Value) -> Option<Value> {
     }
     Some(result)
 }
+
+/// The listing, editing and job resume paths must agree at the expiry instant.
+pub fn validity_status(row: &Value, now: f64) -> Option<&'static str> {
+    if row["validity"].is_null() {
+        return Some("active");
+    }
+    let validity = &row["validity"];
+    let fields = validity.as_object()?.len();
+    let status = match validity["mode"].as_str()? {
+        "once"
+            if fields == 1
+                && row["triggered_event_id"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty()) =>
+        {
+            "triggered"
+        }
+        "always" | "once" if fields == 1 => "active",
+        "until" if fields == 2 => {
+            let expires = validity["expires_at"]
+                .as_i64()
+                .filter(|n| (1..=253402271999).contains(n))?;
+            if expires as f64 <= now {
+                "expired"
+            } else {
+                "active"
+            }
+        }
+        _ => return None,
+    };
+    Some(status)
+}

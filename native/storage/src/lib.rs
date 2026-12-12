@@ -5,6 +5,7 @@ use std::{path::Path, time::Duration};
 pub mod archive_status;
 pub mod chart_grid;
 pub mod jobs;
+pub mod scan_checkpoint;
 pub mod monitor_clock;
 pub mod monitor_notice;
 pub mod monitor_schedule;

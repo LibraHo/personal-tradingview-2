@@ -100,7 +100,7 @@ pub fn save_job_progress(
 }
 
 #[pyfunction]
-#[pyo3(signature=(database,id,monitor,job,updated,summary,error,session=None))]
+#[pyo3(signature=(database,id,monitor,job,updated,error,session=None))]
 pub fn save_job_checkpoint(
     py: Python<'_>,
     database: PathBuf,
@@ -108,31 +108,27 @@ pub fn save_job_checkpoint(
     monitor: Option<&str>,
     job: &str,
     updated: &Bound<'_, PyAny>,
-    summary: &Bound<'_, PyTuple>,
     error: &Bound<'_, PyAny>,
     session: Option<&ScanJobSession>,
 ) -> PyResult<Py<PyAny>> {
     let Some(updated) = crate::history_write::value(updated) else {
         return Ok(py.NotImplemented());
     };
-    let mut history = [const { Value::Null }; 7];
-    if summary.len() != history.len() {
-        return Ok(py.NotImplemented());
-    }
-    for (field, dest) in summary.iter().zip(&mut history) {
-        let Some(value) = crate::history_write::value(&field) else {
-            return Ok(py.NotImplemented());
-        };
-        *dest = value;
-    }
     bind_sqlite(py)?;
     let result = py
         .allow_threads(|| {
+            let Some(history) = nas_market_storage::scan_checkpoint::history_for_payload(job, id)
+            else {
+                return Ok(None);
+            };
             with_job_connection(&database, session.map(|s| &s.0), |db| {
-                jobs::save_checkpoint(db, id, monitor, job, &updated, &history)
+                jobs::save_checkpoint(db, id, monitor, job, &updated, &history).map(Some)
             })
         })
         .map_err(|e| sqlite_error(error, e))?;
+    let Some(result) = result else {
+        return Ok(py.NotImplemented());
+    };
     match result {
         jobs::SaveOutcome::Written => true.into_py_any(py),
         jobs::SaveOutcome::Deleted(checkpoint) => checkpoint_parts(py, checkpoint)?.into_py_any(py),
