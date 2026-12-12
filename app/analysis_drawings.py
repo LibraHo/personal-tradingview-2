@@ -6,6 +6,10 @@ from statistics import median
 from typing import NamedTuple
 
 from fastapi import HTTPException
+from nasmarket_scan_native import (
+    analysis_adaptive_strokes, analysis_confirmed_bars as confirmed_bars, analysis_retracement,
+    analysis_stroke_preview, analysis_valid_bars as valid_bars,
+)
 from .chart_patterns import chart_patterns
 
 try:
@@ -274,89 +278,16 @@ def stroke_candidates(bars):
              'lines':[geometry('trend', a, b) for a,b in zip(anchors,anchors[1:])]}]
 
 
-def valid_bars(rows):
-    return [r for r in rows if r[0] > 0 and r[2] >= max(r[1],r[4]) >= r[3] > 0
-            and min(r[1],r[4]) >= r[3] and (r[5] is None or r[5] >= 0)]
-
-
-def confirmed_bars(frame):
-    # The market service may still be updating its final candle.
-    return valid_bars(frame['bars'][-80:-1])
-
-
 def stroke_preview(bars, stale):
-    proposals = stroke_candidates(bars)
-    return {'proposals': proposals, 'evaluated': len(proposals), 'stale': stale,
-            'candles': [r[:5] for r in bars], 'trace': [[r[0], r[4]] for r in bars]}
+    return analysis_stroke_preview(bars, stale, stroke_candidates)
 
 
 def adaptive_strokes(frame, read_older):
-    # Keep the initial snapshot intact, including which candle was still live.
-    rows = frame['bars']
-    bars = confirmed_bars(frame)
-    cursor = rows[0][0]
-    stale = frame['stale']
-    previous = None
-    counts = []
-    page_count = 0
-    more = True
-    status = 'limit'
-    for size in (80, 160, 320, 640):
-        target = size - 1
-        while len(bars) < target and more:
-            if page_count >= 12:
-                status, more = 'page_limit', False
-                break
-            page = read_older(cursor, target - len(bars))
-            page_count += 1
-            if page.get('issue'):
-                status, more = 'unavailable', False
-                break
-            if any(frame.get(k) != page.get(k) for k in ('series_revision','provider','adjustment')):
-                status, more = 'changed', False
-                break
-            older = {r[0]: r for r in valid_bars(page['bars']) if r[0] < cursor}
-            bars = [older[t] for t in sorted(older)][-(target-len(bars)):] + bars
-            stale = stale or page['stale']
-            next_cursor = page.get('next_before')
-            more = page.get('has_more', False)
-            if not more:
-                status = 'exhausted'
-            elif not isinstance(next_cursor, (int, float)) or not 0 < next_cursor < cursor:
-                status, more = 'unavailable', False
-            cursor = next_cursor
-
-        if counts and counts[-1] == len(bars):
-            break
-        result = stroke_preview(bars, stale)
-        counts.append(len(bars))
-        lines = result['proposals'][0]['lines'] if result['proposals'] else []
-        if len(bars) == target and len(lines) == 6 and lines == previous:
-            status = 'stable'
-            break
-        previous = lines
-        if not more:
-            break
-    result['lookback'] = {'status': status, 'counts': counts}
-    return result
+    return analysis_adaptive_strokes(frame, read_older, stroke_candidates)
 
 
 def retracement(bars, turns):
-    anchors = swing_anchors(bars, turns)
-    if len(anchors) < 2:
-        return None
-    start, end = anchors[-2:]
-    levels = [{'ratio': ratio, 'price': end['price'] + (start['price'] - end['price']) * ratio}
-              for ratio in FIBONACCI_RATIOS]
-    delta = end['price'] - start['price']
-    direction = 1 if delta > 0 else -1
-    follow = [row for row in bars if row[0] > end['time']]
-    intact = all(direction*(row[4]-start['price']) >= 0 for row in follow)
-    breakout = bool(follow) and direction*(follow[-1][4]-end['price']) > 0
-    projections = [{'ratio':r, 'price':start['price']+delta*r} for r in (1.272,1.618)
-                   if start['price']+delta*r > 0]
-    return {'points': [start, end], 'levels': levels, 'extensions': projections,
-            'extend_by_default': bool(projections and intact and breakout)}
+    return analysis_retracement(bars, swing_anchors(bars, turns))
 
 
 def fibonacci_for_frame(frame):

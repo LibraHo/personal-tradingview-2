@@ -12,6 +12,7 @@ mod analysis_ranges;
 mod analysis_report;
 mod analysis_sample;
 mod analysis_strokes;
+mod analysis_windows;
 mod archive_sync;
 mod basic_indicators;
 mod broker_access;
@@ -454,6 +455,26 @@ fn compare_series(
 
 #[pymodule]
 fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(
+        analysis_windows::analysis_valid_bars,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_windows::analysis_confirmed_bars,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_windows::analysis_retracement,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_windows::analysis_stroke_preview,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_windows::analysis_adaptive_strokes,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         opend_commands::opend_modify_request,
         module
