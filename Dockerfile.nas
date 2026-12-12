@@ -43,5 +43,6 @@ RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl
 ENV NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1
 COPY app/ ./app/
 COPY --from=web /web/dist ./app/static/
+RUN --mount=type=bind,source=scripts/precompress_assets.py,target=/tmp/precompress_assets.py python3 /tmp/precompress_assets.py
 EXPOSE 8000 8443
 ENTRYPOINT ["nas-market-run","chart"]

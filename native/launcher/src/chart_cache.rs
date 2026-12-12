@@ -133,6 +133,7 @@ impl Config {
             _ => return None,
         };
         let spec = self.series.get(&format!("{market}:{period}:{basis}"))?;
+        let snapshot = std::env::var("NAS_MARKET_SNAPSHOT_DATE").ok();
         let offline = spec.archive_dir.is_some();
         if offline && (provider != "tencent_archive" || basis != "none") {
             return None;
@@ -202,7 +203,7 @@ impl Config {
             }
             "/api/bars" | "/api/indicators" | crate::chart_fibonacci::PATH => {
                 let forced = recent && boolean(get("refresh").unwrap_or("false"))?;
-                if forced && !preview {
+                if forced && !preview && snapshot.is_none() {
                     return None;
                 }
                 let (limit, days) = if fib {
@@ -240,7 +241,7 @@ impl Config {
                 let (known, success) = receipt.unwrap_or((0, 0.));
                 let age = now - success;
                 // Near expiry the worker's monotonic clock is authoritative.
-                if !forced
+                if snapshot.is_none() && !forced
                     && (known < days
                         || !age.is_finite()
                         || age < 0.
@@ -248,7 +249,9 @@ impl Config {
                 {
                     return None;
                 }
-                if preview {
+                if let Some(date) = &snapshot {
+                    write!(suffix, r#","stale":true,"revalidate":false,"source":"nas_cache","history_notice":"离线快照 {date}，未连接实时行情""#).ok()?;
+                } else if preview {
                     let stale = forced || offline;
                     write!(suffix,",\"stale\":{stale},\"revalidate\":{forced},\"source\":\"nas_cache\",\"last_success\":").ok()?;
                     if receipt.is_none() {

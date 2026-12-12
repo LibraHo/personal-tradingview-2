@@ -1,0 +1,15 @@
+# Build with a staged context containing app/, dist/ and scripts/ only.
+ARG RUNTIME=nas-market-v2-deps:d81ada2
+FROM ${RUNTIME}
+WORKDIR /app
+COPY --chmod=755 dist/nas-market-run /usr/local/bin/
+COPY dist/nasmarket_scan_native.abi3.so /app/
+COPY app/ ./app/
+COPY scripts/ ./scripts/
+COPY docs/ROUTES.md ./docs/
+ENV OPENBLAS_NUM_THREADS=1
+RUN python3 scripts/precompress_assets.py \
+    && python3 -c "from app import native_cache as c; import moomoo; assert all((c.read_local, c.write_local, c.job_session))" \
+    && python3 scripts/check_v1_routes.py
+EXPOSE 8000 8443
+ENTRYPOINT ["nas-market-run","chart"]

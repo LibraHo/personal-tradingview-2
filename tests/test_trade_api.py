@@ -202,7 +202,28 @@ class TradeApiTests(unittest.TestCase):
             self.assertEqual(self.client.post(ledger+'book',headers=self.headers).status_code,404)
             large = {'context': '复盘内容' * 6000}
             self.assertEqual(self.client.put('/api/market/review/days/2026-11-18?market=CN', headers=self.headers, json=large).status_code, 200)
-            self.assertEqual(self.client.put('/api/market/settings/workspace', headers=self.headers, json=large).status_code, 413)
+            self.assertEqual(self.client.put('/api/market/settings/templates', headers=self.headers, json=large).status_code, 413)
+        self.assertFalse(self.broker.rows)
+
+    def test_workspace_body_limit_is_scoped_and_requires_login_and_csrf(self):
+        route = '/api/market/settings/workspace'
+        def body(size):
+            return b'{"value":{"notes":"' + b'x' * (size - len(b'{"value":{"notes":""}}')) + b'"}}'
+        self.assertEqual(self.client.put(route, headers=self.origin, content=body(40000)).status_code, 401)
+        self.setup_account()
+        reply = MagicMock()
+        reply.__enter__.return_value = reply
+        reply.status = 200
+        reply.read.return_value = b'{}'
+        with patch('urllib.request.urlopen', return_value=reply) as forward:
+            self.assertEqual(self.client.put(route, headers=self.origin, content=body(40000)).status_code, 403)
+            self.assertEqual(self.client.put(route, headers=self.headers, content=body(524289)).status_code, 413)
+            self.assertEqual(self.client.put('/api/market/settings/theme', headers=self.headers,
+                                             content=body(32769)).status_code, 413)
+            forward.assert_not_called()
+            for size in (32769, 524288):
+                self.assertEqual(self.client.put(route, headers=self.headers, content=body(size)).status_code, 200)
+                self.assertEqual(forward.call_args.args[0].data, body(size))
         self.assertFalse(self.broker.rows)
 
     def test_agent_review_patch_forwards_bearer_without_browser_session(self):

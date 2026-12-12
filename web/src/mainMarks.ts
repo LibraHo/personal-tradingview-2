@@ -22,8 +22,22 @@ type Marks={
 type Event={index:number;side:string;state:string};
 type PaneSignal={index:number;text:string;marker:Omit<SeriesMarkerBar<Time>,'time'>};
 
+// The chart and its settings panel must use the same display defaults.
+// Keep the original calculation and any explicitly selected arrow/candle modes.
+function chartModes(ind:Indicator,p:Params){
+ const overrides=p.mainMarkModes;
+ if(ind.name==='SIXPULSE_SIGNAL'){
+  return {sixRed:'off',sixGreen:'off',downThree:'off',upThree:'off',...overrides};
+ }
+ if(ind.pane!=='main'){
+  if(ind.name==='MACD')return {golden:'off',dead:'off',...overrides};
+  if(ind.name==='KDJ')return {'低位金叉':'off','高位死叉':'off',...overrides};
+ }
+ return overrides;
+}
+
 export function markPlan(ind:Indicator,p:Params){
- return markEvent<Plan>({name:ind.name,colors:ind.colors,modes:p.mainMarkModes,confirm:p.confirm,
+ return markEvent<Plan>({name:ind.name,colors:ind.colors,modes:chartModes(ind,p),confirm:p.confirm,
   limitGolden:p.limitGolden,limitDead:p.limitDead});
 }
 
@@ -55,7 +69,7 @@ function projectMarks(ind:Indicator,bars:Bar[],values:Values,p:Params,plan:Plan,
    break;
   default:return {candles:new Map(),arrows:[]};
  }
- const result=markEvent<{missingStyle?:boolean;candles:[number,{rank:number;color:string}][];arrows:Marks['arrows']}>({action:'project',name:ind.name,colors:ind.colors,modes:p.mainMarkModes,events},flags);
+ const result=markEvent<{missingStyle?:boolean;candles:[number,{rank:number;color:string}][];arrows:Marks['arrows']}>({action:'project',name:ind.name,colors:ind.colors,modes:chartModes(ind,p),events},flags);
  if(result.missingStyle)throw new TypeError("Cannot read properties of undefined (reading 'mode')");
  return {candles:new Map(result.candles),arrows:result.arrows};
 }

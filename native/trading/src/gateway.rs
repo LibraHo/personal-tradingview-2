@@ -118,7 +118,12 @@ impl Sessions {
         };
         let review =
             req.path.starts_with("/api/market/review/") || req.path.starts_with("/api/v1/review/");
-        if length > if review { 524_288 } else { 32_768 } {
+        let limit = req
+            .path
+            .strip_prefix("/api/market/")
+            .and_then(|path| crate::chart_proxy::workspace_limit(req.method, path))
+            .unwrap_or(if review { 524_288 } else { 32_768 });
+        if length as usize > limit {
             return Denied(413, "请求过大");
         }
         if req.path.starts_with("/api/drawings/") {

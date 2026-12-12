@@ -194,6 +194,25 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let mode = args.next();
     let mode = mode.as_deref().and_then(|v| v.to_str());
+    if env::var_os("NAS_MARKET_QUOTE_TRIAL").is_some()
+        && (env::var("BROKER_PROVIDER").as_deref() != Ok("disabled")
+            || env::var_os("OPEND_LOGIN_SOCKET").is_some()
+            || env::var_os("NAS_MARKET_SNAPSHOT_DATE").is_some())
+    {
+        eprintln!("quote trial requires a disabled broker, no OpenD login socket and no snapshot date");
+        return ExitCode::from(2);
+    }
+    if let Some(date) = env::var_os("NAS_MARKET_SNAPSHOT_DATE") {
+        let valid = date.to_str().and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+        if valid.is_none()
+            || !matches!(mode, Some("chart" | "market-http" | "health-chart"))
+            || env::var("BROKER_PROVIDER").as_deref() != Ok("disabled")
+            || env::var("OPEND_HOST").as_deref() != Ok("127.0.0.1")
+        {
+            eprintln!("snapshot requires a valid date, chart only, disabled broker and local OpenD address");
+            return ExitCode::from(2);
+        }
+    }
     // The combined gateway forwards to a fixed market address. Only a
     // standalone chart and its probe can opt into a local development port.
     let local_port = match args.next() {

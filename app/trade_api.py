@@ -66,7 +66,9 @@ def create_app(data_dir=None, broker=None, session_directory=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        tasks = [asyncio.create_task(maintenance()), asyncio.create_task(strategy_poll())]
+        tasks = []
+        if 'NAS_MARKET_QUOTE_TRIAL' not in os.environ:
+            tasks = [asyncio.create_task(maintenance()), asyncio.create_task(strategy_poll())]
         yield
         for task in tasks:
             task.cancel()

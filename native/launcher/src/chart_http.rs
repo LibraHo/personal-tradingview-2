@@ -248,6 +248,15 @@ impl Chart {
     ) -> Result<Response<Body>, Infallible> {
         let mut req = req.map(BodyExt::boxed_unsync);
         let path = req.uri().path();
+        if std::env::var_os("NAS_MARKET_SNAPSHOT_DATE").is_some()
+            && !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        {
+            return Ok(response(
+                StatusCode::FORBIDDEN,
+                "application/json",
+                r#"{"detail":"离线快照禁止写入"}"#,
+            ));
+        }
         if path == "/api/stream" && req.headers().contains_key(UPGRADE) {
             let trusted = self.trusted(&req);
             return Ok(crate::chart_stream::upgrade(&mut req, &self.socket, trusted).await);

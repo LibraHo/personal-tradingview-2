@@ -98,6 +98,28 @@ fn read_part(file: &mut File, range: Span, bytes: &mut Vec<u8>) -> Option<()> {
     (file.take(count).read_to_end(bytes).ok()? as u64 == count).then_some(())
 }
 
+// Only opt in for an explicit gzip offer. Keep byte ranges on the identity file.
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    if headers.contains_key(RANGE) {
+        return false;
+    }
+    headers
+        .get_all(ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|item| {
+            let mut parts = item.split(';').map(str::trim);
+            parts.next().is_some_and(|s| s.eq_ignore_ascii_case("gzip"))
+                && parts.all(|s| {
+                    s.split_once('=').is_some_and(|(k, v)| {
+                        k.trim().eq_ignore_ascii_case("q")
+                            && v.trim().parse::<f32>().is_ok_and(|q| q > 0.0 && q <= 1.0)
+                    })
+                })
+        })
+}
+
 pub fn asset(
     index: &Path,
     path: &str,
@@ -118,10 +140,69 @@ pub fn asset(
         return None;
     }
     let path = directory.join(relative).canonicalize().ok()?;
-    if !path.starts_with(directory) {
+    if !path.starts_with(&directory) {
         return None;
     }
-    serve(&path, method, headers, true, js_mime)
+    // The image builds variants outside the public assets tree. Never compress
+    // an API response, a session-specific HTML page or a user-uploaded file.
+    let variant = if path.parent() == Some(&directory) && accepts_gzip(headers) {
+        let sibling = directory.parent()?.join("gzip").join(path.file_name()?);
+        sibling
+            .canonicalize()
+            .ok()
+            .filter(|p| p == &sibling && p.is_file())
+    } else {
+        None
+    };
+    let mut res = match variant {
+        Some(file) => {
+            let mut res = serve_file(&file, method, headers, true, js_mime, true)?;
+            res.headers_mut()
+                .insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            res
+        }
+        None => serve(&path, method, headers, true, js_mime)?,
+    };
+    res.headers_mut()
+        .append(VARY, HeaderValue::from_static("Accept-Encoding"));
+    Some(res)
+}
+
+#[cfg(test)]
+#[test]
+fn static_gzip_negotiation() {
+    let root = tempfile::tempdir().unwrap();
+    let index = root.path().join("index.html");
+    for (sub, bytes) in [("assets", "original"), ("gzip", "packed")] {
+        let dir = root.path().join(sub);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("test.wasm"), bytes).unwrap();
+    }
+    let get = |h: &HeaderMap| asset(&index, "/assets/test.wasm", &Method::GET, h, "").unwrap();
+    let mut h = HeaderMap::new();
+    let plain = get(&h);
+    assert_eq!(plain.headers()[VARY], "Accept-Encoding");
+    assert_eq!(plain.headers()[CONTENT_LENGTH], "8");
+    for value in ["br", "gzip;q=0, br", "gzip;q=0.00", "xgzip", "gzip;q=bad"] {
+        h.insert(ACCEPT_ENCODING, value.parse().unwrap());
+        assert!(!get(&h).headers().contains_key(CONTENT_ENCODING));
+    }
+    h.insert(ACCEPT_ENCODING, "deflate, GZip;q=0.8".parse().unwrap());
+    h.insert(IF_NONE_MATCH, plain.headers()[ETAG].clone());
+    h.insert(
+        IF_MODIFIED_SINCE,
+        "Sun, 06 Nov 2095 08:49:37 GMT".parse().unwrap(),
+    );
+    let packed = get(&h);
+    assert_eq!(packed.status(), StatusCode::OK);
+    assert_eq!(packed.headers()[CONTENT_ENCODING], "gzip");
+    assert_eq!(packed.headers()[CONTENT_TYPE], "application/wasm");
+    assert_eq!(packed.headers()[CONTENT_LENGTH], "6");
+    h.insert(IF_NONE_MATCH, packed.headers()[ETAG].clone());
+    assert_eq!(get(&h).status(), StatusCode::NOT_MODIFIED);
+    h.insert(RANGE, "bytes=0-1".parse().unwrap());
+    assert_eq!(get(&h).status(), StatusCode::PARTIAL_CONTENT);
+    assert!(!get(&h).headers().contains_key(CONTENT_ENCODING));
 }
 
 pub fn serve(
@@ -130,6 +211,17 @@ pub fn serve(
     headers: &HeaderMap,
     conditional: bool,
     js_mime: &str,
+) -> Option<Response<Body>> {
+    serve_file(path, method, headers, conditional, js_mime, false)
+}
+
+fn serve_file(
+    path: &Path,
+    method: &Method,
+    headers: &HeaderMap,
+    conditional: bool,
+    js_mime: &str,
+    gzip: bool,
 ) -> Option<Response<Body>> {
     if !matches!(*method, Method::GET | Method::HEAD) {
         return None;
@@ -152,16 +244,19 @@ pub fn serve(
     let modified = httpdate::fmt_http_date(stamp);
     let mtime = crate::legacy_json::float(meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9)?;
     let etag = format!(
-        "\"{:x}\"",
-        Md5::digest(format!("{mtime}-{size}").as_bytes())
+        "\"{:x}{}\"",
+        Md5::digest(format!("{mtime}-{size}").as_bytes()),
+        if gzip { "-gzip" } else { "" }
     );
     let h = |name: HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
-    let cached = h(IF_NONE_MATCH).is_some_and(|v| {
+    let cached = if let Some(v) = h(IF_NONE_MATCH) {
         v.split(',')
             .any(|t| t.trim_matches([' ', 'W', '/']) == etag)
-    }) || h(IF_MODIFIED_SINCE)
-        .and_then(|v| httpdate::parse_http_date(v).ok())
-        .is_some_and(|v| v >= stamp);
+    } else {
+        h(IF_MODIFIED_SINCE)
+            .and_then(|v| httpdate::parse_http_date(v).ok())
+            .is_some_and(|v| v >= stamp)
+    };
     if conditional && cached {
         let mut res = Response::new(full(""));
         *res.status_mut() = StatusCode::NOT_MODIFIED;

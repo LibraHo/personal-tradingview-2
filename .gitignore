@@ -5,6 +5,12 @@ drawing-api-token.txt
 /data/
 /trade-data/
 /trade-tls/
+/snapshot-work/
+/snapshots/
+/snapshot.env
+/review/
+/review.env
+/sealed/
 node_modules/
 dist/
 __pycache__/

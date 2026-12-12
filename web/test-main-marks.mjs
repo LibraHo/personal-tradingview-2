@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
 const {mainMarks,markDefinitions,markPlan}=await loadTS('mainMarks');
-const marks=(name,v,p={},colors={},bars=Array.from({length:Object.values(v)[0].length},(_,i)=>({time:i,high:10,low:10,close:10})))=>mainMarks({name,colors},bars,v,p);
+const marks=(name,v,p={},colors={},bars=Array.from({length:Object.values(v)[0].length},(_,i)=>({time:i,high:10,low:10,close:10})))=>mainMarks({name,colors,pane:'main'},bars,v,p);
 const arrows=result=>result.arrows.map(({index,key})=>[index,key]);
 for(const name of ['KDJ','KDJ_CANDLE','MACD']){
  for(const row of markDefinitions(name).filter(r=>r.key.match(/Dull|Formed|Divergence/)))assert.equal(markPlan({name},{}).styles[row.key].mode,'off');
 }
 const k={k:[20,30,80,70],d:[24,26,76,74]};
+for(const pane of [undefined,'separate']){
+ for(const [name,values,key] of [['MACD',{hist:[-1,1,-1]},'golden'],['KDJ',k,'低位金叉']]){
+  const ind={name,pane},bars=Array(4).fill({});
+  assert.equal(markPlan(ind,{}).active,false);
+  assert.deepEqual(mainMarks(ind,bars,values,{limitGolden:false,limitDead:false}).arrows,[]);
+  assert.deepEqual(arrows(mainMarks(ind,bars,values,{limitGolden:false,mainMarkModes:{[key]:'arrow'}})),[[1,key]]);
+ }
+}
 assert.deepEqual(arrows(marks('KDJ',k)),[]); // Crossings lie exactly on both limits.
 assert.deepEqual(arrows(marks('KDJ',k,{goldenBelow:26,deadAbove:74})),[[1,'低位金叉'],[3,'高位死叉']]);
 assert.deepEqual(arrows(marks('KDJ',k,{limitGolden:false})),[[1,'低位金叉']]);
@@ -17,8 +25,12 @@ assert.deepEqual([...both.candles].map(([i,s])=>[i,s.color]),[[2,'#222222'],[3,'
 assert.deepEqual(arrows(both),[[3,'bottomFormed']]);
 const counts=[null,1,3,3,6,6,3,2,0,0,3],six=Object.fromEntries(['MACD','KDJ','RSI','LWR','BBI','MTM'].map((k,j)=>[k,counts.map(n=>n===null?null:Number(j<n))]));
 const expected=[[2,'upThree'],[4,'sixRed'],[6,'downThree'],[8,'sixGreen'],[10,'upThree']];
-assert.deepEqual(arrows(marks('SIXPULSE_SIGNAL',six,{confirm:'live',enabled:['RSI']})),expected);
-assert.deepEqual(arrows(marks('SIXPULSE_SIGNAL',six)),expected.slice(0,-1));
+const voteMarks={sixRed:'arrow',sixGreen:'arrow',upThree:'arrow',downThree:'arrow'};
+assert.deepEqual(arrows(marks('SIXPULSE_SIGNAL',six,{confirm:'live',enabled:['RSI'],mainMarkModes:voteMarks})),expected);
+assert.deepEqual(arrows(marks('SIXPULSE_SIGNAL',six,{mainMarkModes:voteMarks})),expected.slice(0,-1));
+const signal={...six,ENTRY:counts.map((_,i)=>Number(i===4)),EXIT:counts.map((_,i)=>Number(i===8))};
+assert.deepEqual(arrows(marks('SIXPULSE_SIGNAL',signal)),[[4,'entry'],[8,'exit']]);
+assert.deepEqual(arrows(marks('SIXPULSE_SIGNAL',signal,{mainMarkModes:{entry:'off',sixRed:'arrow'}})),[[4,'sixRed'],[8,'exit']]);
 const breakout={BUY_SIGNAL:[0,1,0],SELL_SIGNAL:[1,0,0],BUY:[0,1,1]};
 const br=marks('MSIGM8',breakout,{mainMarkModes:{buyArrow:'candle'}},{buyArrow:'#123456'});
 assert.equal(br.candles.get(1).color,'#123456');assert.deepEqual(arrows(br),[[0,'sellArrow']]);assert.equal(br.candles.size,1);

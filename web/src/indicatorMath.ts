@@ -1,5 +1,7 @@
-import {compileInlineWasm} from './inlineWasm';
-import wasm from './wasm/indicators.wasm?url&inline';
+import {loadWasm} from './loadWasm';
+import wasm from './wasm/indicators.wasm?url';
+
+const compiled = await loadWasm(wasm);
 
 type Series = (number | null)[];
 interface Engine {
@@ -79,7 +81,7 @@ let engine: Engine | undefined;
 
 export function indicatorEngine(): Engine {
   if (!engine) {
-    engine = new WebAssembly.Instance(compileInlineWasm(wasm), {
+    engine = new WebAssembly.Instance(compiled, {
       plan: {precision14: (price: number) => Number(price.toPrecision(14))},
     }).exports as unknown as Engine;
   }

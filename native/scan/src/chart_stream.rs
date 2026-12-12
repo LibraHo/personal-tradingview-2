@@ -347,15 +347,22 @@ pub fn stream_publish(
         return Ok(());
     }
     let revision = app.call_method1("scope_for", (&symbol, &period))?;
-    let projected = crate::history_access::project(
-        app,
-        &symbol,
-        &period,
-        &revision,
-        rows.as_any(),
-        false,
-        false,
-    )?;
+    let convert = app.getattr("row_to_bar")?;
+    // Keep the native batch path unless the host supplied its own V1 row
+    // converter. Such providers can also have their own revision format.
+    let projected = if convert.is(&app.getattr("_default_row_to_bar")?) {
+        crate::history_access::project(
+            app,
+            &symbol,
+            &period,
+            &revision,
+            rows.as_any(),
+            false,
+            false,
+        )?
+    } else {
+        py.import("builtins")?.call_method1("map", (convert, rows))?
+    };
     for row in projected.try_iter()? {
         let event = PyDict::new(py);
         event.set_item("type", "bar")?;

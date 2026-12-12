@@ -10,6 +10,12 @@ pub struct Forward {
     pub challenge: bool,
 }
 
+// Workspace saves include both markets, watchlists, indicators and all drawings.
+// Match the HTTPS admission limit to the forwarded body limit.
+pub(crate) fn workspace_limit(method: &str, path: &str) -> Option<usize> {
+    (method == "PUT" && path == "settings/workspace").then_some(512 * 1024)
+}
+
 fn id(s: &str) -> bool {
     s.len() == 32
         && s.bytes()
@@ -154,6 +160,8 @@ pub fn route(group: &str, method: &str, path: &str) -> Option<Forward> {
                 if path == "review/ledger/autofill" {
                     data.timeout = 225;
                 }
+            } else if let Some(limit) = workspace_limit(method, path) {
+                data.max_bytes = limit;
             } else if !market(method, path, &parts) {
                 return None;
             }

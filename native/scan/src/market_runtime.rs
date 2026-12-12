@@ -127,7 +127,7 @@ fn directory(app: &Obj<'_>, stack: &Obj<'_>) -> PyResult<()> {
 #[pyfunction]
 pub fn market_start(app: Py<PyAny>, stack: Py<PyAny>) -> ScanRequest {
     ScanRequest::new(move |io| async move {
-        let (pending, notifications) = Python::with_gil(|py| -> PyResult<_> {
+        let startup = Python::with_gil(|py| -> PyResult<_> {
             let app = app.bind(py);
             let stack = stack.bind(py);
             app.call_method0("init_db")?;
@@ -158,6 +158,11 @@ pub fn market_start(app: Py<PyAny>, stack: Py<PyAny>) -> ScanRequest {
                 event_loop: event_loop.unbind(),
             };
             analysis.setattr("local_bar_reader", Bound::new(py, reader)?)?;
+            // A snapshot must not resume scan jobs, deliver the copied outbox,
+            // sync broker records, or poll remote directories on startup.
+            if std::env::var_os("NAS_MARKET_SNAPSHOT_DATE").is_some() {
+                return Ok(None);
+            }
             group(stack)?.append(
                 runtime.call_method1("create_task", (app.call_method0("maintenance")?,))?,
             )?;
@@ -165,8 +170,20 @@ pub fn market_start(app: Py<PyAny>, stack: Py<PyAny>) -> ScanRequest {
             let notifications = group(stack)?;
             let scan = app.getattr("scan_service")?;
             stack.call_method1("push_async_callback", (scan.getattr("stop")?,))?;
-            Ok((scan.call_method0("start")?.unbind(), notifications.unbind()))
+            if std::env::var_os("NAS_MARKET_QUOTE_TRIAL").is_some() {
+                // Keep live stream repair and on-demand scans, without resuming
+                // copied jobs, polling monitors, delivering alerts or syncing accounts.
+                scan.call_method0("init")?;
+                return Ok(None);
+            }
+            Ok(Some((
+                scan.call_method0("start")?.unbind(),
+                notifications.unbind(),
+            )))
         })?;
+        let Some((pending, notifications)) = startup else {
+            return Ok(Python::with_gil(|py| py.None()));
+        };
         io.wait(pending).await?;
         Python::with_gil(|py| {
             let app = app.bind(py);

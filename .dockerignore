@@ -7,6 +7,12 @@ native/scan/target
 *.sqlite3-*
 trade-data
 trade-tls
+snapshot-work
+snapshots
+snapshot.env
+review
+review.env
+sealed
 __pycache__
 tests/__pycache__
 

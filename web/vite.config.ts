@@ -4,11 +4,13 @@ import {version} from './package.json';
 // Distinguish deployment-specific builds without changing the release number.
 const buildId=process.env.NAS_MARKET_BUILD;
 if(buildId && !/^[0-9a-z-]+(?:\.[0-9a-z-]+)*$/i.test(buildId))throw Error('Invalid NAS_MARKET_BUILD');
-const displayVersion=buildId ? `${version}+${buildId}` : version;
+const displayVersion=buildId ? `${version.split('+')[0]}+${buildId}` : version;
 
 // The reference chart is available to browser comparison fixtures and the
 // type checker only. Inspect Rollup's graph, including lazy production chunks.
 export default defineConfig({
+ // Module evaluation awaits the shared WASM kernels before synchronous calls.
+ build:{target:['chrome89','edge89','firefox89','safari15']},
  plugins:[{
   name:'market-version',
   transformIndexHtml:html=>html.replaceAll('__MARKET_VERSION__',displayVersion),

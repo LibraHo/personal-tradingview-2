@@ -28,16 +28,20 @@ pub fn history_scope<'py>(
     }
     let upper = symbol.call_method0("upper")?;
     let revision = if basis.eq("qfq")? {
-        let zone = if upper.call_method1("startswith", ("US.",))?.is_truthy()? {
-            "ET"
+        if let Ok(date) = std::env::var("NAS_MARKET_SNAPSHOT_DATE") {
+            date
         } else {
-            "CN_TZ"
-        };
-        app.getattr("datetime")?
-            .call_method1("now", (app.getattr(zone)?,))?
-            .call_method0("date")?
-            .str()?
-            .to_string()
+            let zone = if upper.call_method1("startswith", ("US.",))?.is_truthy()? {
+                "ET"
+            } else {
+                "CN_TZ"
+            };
+            app.getattr("datetime")?
+                .call_method1("now", (app.getattr(zone)?,))?
+                .call_method0("date")?
+                .str()?
+                .to_string()
+        }
     } else {
         "stable".into()
     };

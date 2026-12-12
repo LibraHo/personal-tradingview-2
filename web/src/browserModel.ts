@@ -1,7 +1,7 @@
-import wasm from './wasm/browser.wasm?url&inline';
-import {compileInlineWasm} from './inlineWasm';
+import wasm from './wasm/browser.wasm?url';
+import {loadWasm} from './loadWasm';
 
-let compiled: WebAssembly.Module;
+const compiled = await loadWasm(wasm);
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 const chinese=new Intl.Collator('zh');
 const amount=new Intl.NumberFormat('en-US');
@@ -21,7 +21,6 @@ function exchangeWallTime(candidate:number,us:number) {
   return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second);
 }
 export function browserInstance() {
-  compiled ??= compileInlineWasm(wasm);
   let memory:WebAssembly.Memory;
   const instance=new WebAssembly.Instance(compiled,{browser:{
     exchange_wall_time:exchangeWallTime,

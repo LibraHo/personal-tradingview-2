@@ -125,6 +125,9 @@ def row_to_bar(row, include_observation=False):
     return native_cache.history_row(sys.modules[__name__], row, include_observation)
 
 
+_default_row_to_bar = row_to_bar
+
+
 def _read_cached_bars(key, since, limit=None, *, before=None, through=None, include_observation=False):
     return native_cache.cached_bars(sys.modules[__name__], key, since, limit, before, through,
                                     include_observation, scan_service.job_connection.get())
@@ -171,6 +174,9 @@ def stream_error(key, message):
 
 
 def Bridge():
+    if 'NAS_MARKET_QUOTE_TRIAL' in os.environ:
+        from .trial_quotes import TrialQuotes
+        return TrialQuotes(connect_db, listeners, stream_error)
     return OpenDMarket(connect_db, listeners, stream_error)
 
 

@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import moduleUrl from './wasm/candles.wasm?url';
+import {loadWasm} from './loadWasm';
 import type {Bar} from './indicators';
 
 type Engine = {
@@ -14,10 +15,7 @@ type Engine = {
 
 let compiled:Promise<WebAssembly.Module>|undefined;
 export function loadEngine() {
-  compiled ??= fetch(moduleUrl).then(async response => {
-    if (!response.ok) throw Error('K 线引擎加载失败');
-    return WebAssembly.compile(await response.arrayBuffer());
-  }).catch(error => { compiled = undefined; throw error });
+  compiled ??= loadWasm(moduleUrl).catch(error => { compiled = undefined; throw error });
   return compiled;
 }
 

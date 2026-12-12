@@ -56,7 +56,10 @@ pub(crate) fn revision(
     label: &str,
 ) -> Option<String> {
     let revision = if adjustment == "qfq" {
-        local(now, market_zone(us))?.date_naive().to_string()
+        match std::env::var("NAS_MARKET_SNAPSHOT_DATE") {
+            Ok(date) => date,
+            Err(_) => local(now, market_zone(us))?.date_naive().to_string(),
+        }
     } else {
         "stable".into()
     };
