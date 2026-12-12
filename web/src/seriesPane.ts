@@ -2,7 +2,7 @@ import type {CustomData,CustomSeriesOptions,IChartApi,ICustomSeriesPaneView,ISer
 import {linePainter,type LineFrame} from './indicatorLine';
 
 type Host=Record<string,any>;
-type Kind='candle'|'histogram'|'line';
+type Kind='candle'|'histogram'|'line'|'custom';
 type State={id:number;refresh():void};
 type Window={from:number;to:number};
 type Slot={time:number;x:number;originalData:Host;barColor:string};
@@ -19,6 +19,11 @@ export type PaneKernel={
 };
 export const candleSources=new WeakSet<object>();
 const views=new WeakMap<object,{view:Host;kind:Kind}>();
+export function customDefinition(view:Host){
+ const definition={type:'Custom',isBuiltIn:false,defaultOptions:view.defaultOptions()};
+ views.set(definition,{kind:'custom',view});
+ return definition;
+}
 export function addMarketSeries<Data extends CustomData<Time>,Options extends CustomSeriesOptions>(
  chart:IChartApi,kind:'candle'|'histogram',view:ICustomSeriesPaneView<Time,Data,Options>,options:SeriesPartialOptions<Options>,pane:number
 ){

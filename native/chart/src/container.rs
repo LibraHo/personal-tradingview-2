@@ -156,3 +156,14 @@ mod tests {
         assert_eq!(chart_surface_actions(false, 1, true, true, true, true), 18);
     }
 }
+
+const CHART_DEFAULTS: &[u8] = include_bytes!("chart_defaults.json");
+#[no_mangle]
+pub extern "C" fn chart_defaults() -> *const u8 {
+    CHART_DEFAULTS.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn chart_defaults_size() -> usize {
+    CHART_DEFAULTS.len()
+}

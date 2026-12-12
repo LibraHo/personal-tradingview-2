@@ -49,15 +49,14 @@ function momentum(kernel:Kernel, spacing:number, fields:typeof development) {
  };
 }
 
-export function paneScrollBinder(kernel:Kernel,dev:boolean){
+export function paneScrollBinder(kernel:Kernel,dev:boolean,model:Widget){
  const f=dev?development:production;
  const bound=new WeakSet<Widget>();
  const hover=paneHover(kernel,dev);
- let modelBound=false;
+ hover.bindModel(model);
  return (widget:Widget)=>{
   if(bound.has(widget))return;
   bound.add(widget);
-  if(!modelBound){hover.bindModel(widget[f.model]());modelBound=true}
   hover.bindWidget(widget);
   bindPaneTracking(widget,kernel,dev);
   let stage=0, x=0, y=0, at=0;

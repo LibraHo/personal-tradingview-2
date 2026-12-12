@@ -17,9 +17,7 @@ export function installTimeline<T>(chart:IChartApi,module:WebAssembly.Module,axi
  const api=chart.timeScale();
  const fields=dev?{scale:'_private__timeScale',update:'_internal_update',find:'_internal_timeToIndex'}:
   {scale:'ia',update:'Pt',find:'Mc'};
- // These are the time-scale hooks of the pinned Lightweight Charts 5.2.1 host.
  const host=(api as unknown as Record<string,Record<string,Function>>)[fields.scale];
- if(typeof host?.[fields.find]!=='function')throw Error('Unsupported chart timeline host');
  const engine=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as IndexEngine;
  installTimeCoordinates(host,engine,dev);
  installCrosshairPosition(chart,engine,dev);

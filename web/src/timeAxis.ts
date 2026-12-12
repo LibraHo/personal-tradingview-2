@@ -1,7 +1,6 @@
-import {chartColors} from './chartColors';
+import {chartState} from './chartState';
 import {installTimeWidget} from './timeWidget';
-import {installChartModel} from './chartModel';
-import {initialSurface,installChartContainer} from './chartContainer';
+import {installChartContainer} from './chartContainer';
 import {chartCalendar} from './chartCalendar';
 import {chartApi} from './chartApi';
 import {installChartSeries} from './chartSeries';
@@ -11,7 +10,7 @@ import {installPaneLayout} from './paneLayout';
 import {installPriceLabelLayout} from './priceLabelLayout';
 import {installTimeAxisPainter} from './timeAxisPainter';
 import {installMagnet} from './crosshairMagnet';
-import {version,createChartEx,type IHorzScaleBehavior,type ChartOptions,type DeepPartial,type IChartApi,type Time,type TickMarkWeightValue} from 'lightweight-charts';
+import type {IHorzScaleBehavior,ChartOptions,DeepPartial,IChartApi,Time,TickMarkWeightValue} from 'lightweight-charts';
 import {plotGeometry} from './plotGeometry';
 
 export function marketTimeAxis(module:WebAssembly.Module):IHorzScaleBehavior<Time>{
@@ -37,17 +36,13 @@ export function marketTimeAxis(module:WebAssembly.Module):IHorzScaleBehavior<Tim
 export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,options:DeepPartial<ChartOptions>):IChartApi{
  const axis=marketTimeAxis(module);
  const kernel=plotGeometry(module);
- const initial=createChartEx<Time,typeof axis>(document.createElement('div'),axis,{...options,...initialSurface(kernel,element,options),
-  localization:{dateFormat:"dd MMM 'yy",...options.localization}});
- const dev='_private__timeScale' in initial.timeScale();
- const chart=chartApi(initial,axis,kernel,dev);
- const model=(chart.timeScale() as unknown as Record<string,any>)[dev?'_private__model':'sn'];
- model[dev?'_private__colorParser':'Io']=chartColors(kernel,dev,model[dev?'_private__options':'yn'].layout.colorParsers);
+ const dev=import.meta.env.DEV;
+ const host=chartState(element,axis,options,kernel,dev);
+ const chart=chartApi(host,axis,kernel,dev);
  installTimeline(chart,module,axis,(time:Parameters<typeof axis.key>[0])=>Number(axis.key(time)),dev);
  installChartSeries(chart,module,dev);
  installTickSelection(chart,module,axis);
  installMagnet(chart,module);
- installChartModel(model,kernel,dev);
  installTimeScaleApi(chart,axis,dev);
  installChartContainer(chart,element,kernel,dev,options);
  return chart;
@@ -64,14 +59,13 @@ function installTickSelection(chart:IChartApi,module:WebAssembly.Module,axis:IHo
    configure:'_internal_setUniformDistribution',update:'_internal_setTimeScalePoints',build:'_internal_build'}:
   {scale:'ia',ticks:'Ku',uniform:'Bu',labels:'Gu',format:'Fc',localization:'Do',configure:'Eu',update:'Au',build:'zu'};
  const host=api as unknown as Record<string,Record<string,unknown>>;
- const scale=host[fields.scale], previous=scale?.[fields.ticks] as Record<string,unknown>|undefined;
- if(version()!=='5.2.1'||typeof previous?.[fields.build]!=='function')throw Error('Unsupported time tick host '+version());
+ const scale=host[fields.scale];
  const kernel=plotGeometry(module);
  installTimeWidget(chart,axis,kernel,dev);
  installPaneLayout(chart,kernel,dev);
  installTimeAxisPainter(chart,kernel,dev);
  installPriceLabelLayout(chart,kernel,dev);
- const id=kernel.tick_registry_create(Boolean(previous[fields.uniform]));
+ const id=kernel.tick_registry_create(Boolean((scale[dev?'_private__options':'yn'] as {uniformDistribution:boolean}).uniformDistribution));
  // Keep locale callback results in the browser. Rust owns the 50-entry insertion order per weight.
  let labels=new Map<number,ReturnType<typeof axis.formatTickmark>>();
  let released=false;

@@ -158,16 +158,6 @@ export function installFrameUpdates(host:Host,model:Host,kernel:ReturnType<typeo
       },
     });
   };
-  // The detached canvas may already have scheduled its first frame. Transfer
-  // that work before it can run against the new queue and options handlers.
-  if(host[f.pending]){
-    const initial=host[f.pending],frame=new Frame(initial[f.level]);
-    frame[f.panes]=initial[f.panes];
-    frame[f.times]=initial[f.times];
-    if(host[f.raf])cancelAnimationFrame(host[f.raf]);
-    host[f.raf]=0;host[f.planned]=false;host[f.pending]=null;
-    model[f.handler](frame);
-  }
   host[f.sync]=()=>host[dev?'_private__syncGuiWithModel':'MM']();
   host[f.draw]=(mask:Host,time:number)=>{
     const level=mask[f.level];

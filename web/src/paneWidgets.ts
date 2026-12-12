@@ -78,17 +78,20 @@ function separator(kernel:Kernel, f:typeof development, host:Host, model:Host, u
 export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolean){
   const f=dev?development:production;
   const widgets:Host[]=host[f.widgets],separators:Host[]=host[f.separators];
-  const Credit=widgets[0][dev?'_private__attributionLogoWidget':'Wm']?.constructor;
-  let credited:Host|undefined,credit:Host|undefined;
+  const credit=document.createElement('a');
+  credit.id='tv-attr-logo';
+  credit.textContent='TradingView';
+  credit.title='Lightweight Charts by TradingView';
+  credit.href='https://www.tradingview.com/';
+  credit.target='_blank';credit.rel='noopener noreferrer';
+  Object.assign(credit.style,{position:'absolute',bottom:'5px',left:'8px',font:'600 11px sans-serif',
+    textDecoration:'none',zIndex:'3'});
   function updateCredit(){
-    const last=widgets.at(-1);
-    if(!Credit)return;
-    if(credited!==last){
-      credit?.[dev?'_internal_removeElement':'Xv']();
-      credited=last;
-      credit=last?new Credit(last[dev?'_private__paneCell':'tw'],host):undefined;
-    }
-    credit?.[f.update]();
+    const last=widgets.at(-1),layout=host[f.options].layout;
+    if(!last||!layout.attributionLogo){credit.remove();return}
+    const cell=last[dev?'_private__paneCell':'tw'];
+    credit.style.color=layout.textColor;
+    if(credit.parentElement!==cell)cell.append(credit);
   }
   const surface=paneSurface(host,model,kernel,dev);
   const painter=chartPainter(host,model,kernel,dev);
@@ -101,15 +104,6 @@ export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolea
     widget[f.doubleClick]()[f.subscribe](host[f.onDouble].bind(host,widget),host);
     return widget;
   }
-  widgets.forEach((old,index)=>{
-    const pane=old[f.state](),widget=create(pane);
-    old[f.element]().replaceWith(widget[f.element]());
-    pane[dev?'_internal_onDestroyed':'mu']()[f.unsubscribe](old);
-    old[dev?'_private__state':'Jm']=null;
-    old[f.destroy]();
-    widgets[index]=widget;
-  });
-  updateCredit();
   painter.time(host[f.time]);
   host[f.sync]=()=>{
     const panes:Host[]=model[f.panes](),table:HTMLElement=host[f.table],time=host[f.time];

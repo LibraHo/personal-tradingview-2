@@ -166,6 +166,4 @@ export function installChartModel(model:Host,kernel:ReturnType<typeof plotGeomet
   gradient.clear();
   for(const key of ['priceFormatter','percentageFormatter','timeFormatter'])options.localization[key]=undefined;
  };
- Object.setPrototypeOf(time,Object.prototype);
- Object.setPrototypeOf(model,Object.prototype);
 }

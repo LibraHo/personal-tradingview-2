@@ -27,3 +27,8 @@ export function seriesPreset<T extends 'candle'|'histogram'|'line'>(module:WebAs
  const {common}=presets;
  return Object.assign({},common,{priceFormat:{...common.priceFormat}},presets[name]);
 }
+
+export function commonSeriesOptions(module:WebAssembly.Module){
+ const {common}=readPresets(module);
+ return {...common,priceFormat:{...common.priceFormat}};
+}

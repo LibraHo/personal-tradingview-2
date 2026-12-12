@@ -1,0 +1,31 @@
+{
+ "chart":{
+  "width":0,"height":0,"autoSize":false,"addDefaultPane":true,"hoveredSeriesOnTop":true,
+  "defaultVisiblePriceScaleId":"right",
+  "layout":{
+   "background":{"type":"solid","color":"#FFFFFF"},"textColor":"#191919","fontSize":12,
+   "fontFamily":"-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
+   "panes":{"enableResize":true,"separatorColor":"#E0E3EB","separatorHoverColor":"rgba(178, 181, 189, 0.2)"},
+   "attributionLogo":true,"colorSpace":"srgb","colorParsers":[]
+  },
+  "localization":{"dateFormat":"dd MMM 'yy"},
+  "handleScroll":{"mouseWheel":true,"pressedMouseMove":true,"horzTouchDrag":true,"vertTouchDrag":true},
+  "handleScale":{"axisPressedMouseMove":{"time":true,"price":true},"axisDoubleClickReset":{"time":true,"price":true},"mouseWheel":true,"pinch":true},
+  "kineticScroll":{"mouse":false,"touch":true},"trackingMode":{"exitMode":1},
+  "timeScale":{
+   "rightOffset":0,"barSpacing":6,"minBarSpacing":0.5,"maxBarSpacing":0,
+   "fixLeftEdge":false,"fixRightEdge":false,"lockVisibleTimeRangeOnResize":false,"rightBarStaysOnScroll":false,
+   "borderVisible":true,"borderColor":"#2B2B43","visible":true,"ticksVisible":false,"minimumHeight":0,
+   "timeVisible":false,"secondsVisible":true,"uniformDistribution":false,"allowBoldLabels":true,
+   "ignoreWhitespaceIndices":false,"shiftVisibleRangeOnNewBar":true,"allowShiftVisibleRangeOnWhitespaceReplacement":false,
+   "enableConflation":false,"conflationThresholdFactor":1,"precomputeConflationOnInit":false,"precomputeConflationPriority":"background"
+  }
+ },
+ "price":{
+  "autoScale":true,"mode":0,"invertScale":false,"alignLabels":true,"borderVisible":true,"borderColor":"#2B2B43",
+  "entireTextOnly":false,"visible":false,"ticksVisible":false,"scaleMargins":{"bottom":0.1,"top":0.2},
+  "minimumWidth":0,"ensureEdgeTickMarksVisible":false,"tickMarkDensity":2.5
+ },
+ "grid":{"color":"#D6DCDE","style":0,"visible":true},
+ "cursor":{"color":"#9598A1","width":1,"style":3,"visible":true,"labelVisible":true,"labelBackgroundColor":"#131722"}
+}

@@ -1,4 +1,4 @@
-// Lightweight Charts supplies pane scales and user formatters. The chart kernel
+// The browser supplies pane scales and user formatters. The chart kernel
 // selects both price rows on the same revision of the series' sparse timeline.
 type Host=Record<string,any>;
 export type PriceValuesKernel={

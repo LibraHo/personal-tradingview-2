@@ -12,7 +12,7 @@ export function installTimeWidget(chart:IChartApi,behavior:IHorzScaleBehavior<Ti
  const slot=(name:string,min:string)=>dev?'_private__'+name:min;
  const host:Host=(chart as unknown as Host)[slot('chartWidget','hv')];
  const api=chart.timeScale() as unknown as Host,model=api[slot('model','sn')],time=api[slot('timeScale','ia')];
- const handle=slot('timeAxisWidget','vM'),previous=host[handle],settings=model[key('options','N')](),layout=settings.layout;
+ const handle=slot('timeAxisWidget','vM'),settings=model[key('options','N')](),layout=settings.layout;
  const size=slot('size','nm'),changed=slot('sizeChanged','Nw'),base=slot('canvasBinding','wm');
  const element=key('getElement','fv'),destroy=key('destroy','m'),bitmap=key('getBitmapSize','vv'),copy=key('drawBitmap','mv');
  const cell=slot('cell','uv'),sizing=slot('isSettingSize','lm'),mouse=slot('mouseEventHandler','sv');
@@ -23,7 +23,7 @@ export function installTimeWidget(chart:IChartApi,behavior:IHorzScaleBehavior<Ti
  Object.assign(container.style,{width:'100%',height:'100%',position:'relative',overflow:'hidden'});
  cells[1].append(container);
  const widget:Host={
-  [size]:{width:0,height:0},[sizing]:false,[cell]:cells[1],[config]:layout,[changed]:previous[changed],
+  [size]:{width:0,height:0},[sizing]:false,[cell]:cells[1],[config]:layout,[changed]:host[changed],
   [slot('horzScaleBehavior','Pu')]:behavior,[slot('widthCache','rm')]:createTextCache(dev,5),
   [element]:()=>row,[key('getSize','pv')]:()=>widget[size],[key('sizeChanged','qw')]:()=>widget[changed],
   [key('update','Pt')]:()=>time[key('marks','zl')](),
@@ -95,7 +95,6 @@ export function installTimeWidget(chart:IChartApi,behavior:IHorzScaleBehavior<Ti
  }
  for(const [field,read] of corners){widget[field]=null;widget[read]=()=>widget[field]}
  const unsubscribe=key('unsubscribeAll','u');
- signals[unsubscribe](previous);
  signals[key('subscribe','i')](syncCorners,widget);
  syncCorners();
 
@@ -130,7 +129,6 @@ export function installTimeWidget(chart:IChartApi,behavior:IHorzScaleBehavior<Ti
   row.remove();
  };
  row.style.display=settings.timeScale.visible?'':'none';
- previous[element]().replaceWith(row);
+ host[slot('tableElement','uM')].append(row);
  host[handle]=api[handle]=widget;
- previous[destroy]();
 }

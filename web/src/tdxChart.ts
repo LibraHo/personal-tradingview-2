@@ -1,9 +1,11 @@
 import {chartSignalMarkers} from './chartSignalMarkers';
 import {addMainCandles} from './mainCandleSeries';
 import {addIndicatorPlot} from './indicatorPlot';
-import {LineStyle,type IChartApi,type ISeriesApi,type SeriesMarker,type Time,type UTCTimestamp} from 'lightweight-charts';
+import {type IChartApi,type ISeriesApi,type SeriesMarker,type Time,type UTCTimestamp} from 'lightweight-charts';
 import {tdxCatalog} from './tdxIndicators';
 import type {Bar,Indicator} from './indicators';
+
+const LineStyle={Solid:0,Dotted:1,Dashed:2} as const;
 
 export const resonanceColors={below:'#269d87',neutral:'#8795a8',strong:'#d5a746',buy:'#ff5269'};
 

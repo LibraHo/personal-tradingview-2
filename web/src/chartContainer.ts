@@ -33,15 +33,14 @@ function measure(kernel:Kernel,width:number,height:number,oldWidth:number,oldHei
  return {action,width:w,height:h};
 }
 
-// The bootstrap model constructs its first pane in a detached node. Only the
-// V2 surface is mounted, and only its observer can schedule container resizes.
+// Use the parent dimensions until the first ResizeObserver notification.
 export function initialSurface(kernel:Kernel,parent:HTMLElement,options:Options){
  const rect=parent.getBoundingClientRect();
  const {width,height}=measure(kernel,options.width??0,options.height??0,rect.width,rect.height,Source.Mount);
  return {width,height,autoSize:false};
 }
 
-function normalize(options:Options){
+export function normalize(options:Options){
  const scale=options.handleScale,scroll=options.handleScroll;
  const pair=(enabled:boolean)=>({time:enabled,price:enabled});
  if(typeof scale==='boolean'){
@@ -61,12 +60,10 @@ function normalize(options:Options){
 export function installChartContainer(chart:IChartApi,parent:HTMLElement,kernel:Kernel,dev:boolean,initial:Options){
  const f=dev?development:production;
  const host:Host=(chart as unknown as Host)[f.widget],model:Host=host[f.model],options=host[f.options];
- const root=document.createElement('div'),table=document.createElement('table');
+ const root=document.createElement('div'),table:HTMLTableElement=host[f.table];
  root.className='market-chart-surface';
  Object.assign(root.style,{overflow:'hidden',direction:'ltr',userSelect:'none',webkitUserSelect:'none',webkitTapHighlightColor:'transparent'});
  table.cellSpacing='0';
- host[f.listener](false);
- table.append(...Array.from((host[f.table] as HTMLElement).childNodes));
  root.append(table);
  host[f.container]=parent;host[f.element]=root;host[f.table]=table;
  options.autoSize=initial.autoSize??false;
@@ -184,12 +181,6 @@ export function installChartContainer(chart:IChartApi,parent:HTMLElement,kernel:
   input[removeAll](host);
   input[subscribe](()=>model[f.full](),host);
  }
- const signals=[click,double,move].map(name=>{
-  const signal=host[name]();
-  host[name]=()=>signal;
-  return signal;
- });
- host[key('model','Qt')]=()=>model;
  host[f.getOptions]=()=>options;
  host[key('paneWidgets','lv')]=()=>host[f.panes];
  host[key('timeAxisWidget','bM')]=()=>host[f.time];
@@ -222,9 +213,7 @@ export function installChartContainer(chart:IChartApi,parent:HTMLElement,kernel:
   }
   host[f.panes].length=host[f.separators].length=0;
   host[f.time][destroy]();
-  for(const event of signals)event[destroy]();
  };
- Object.setPrototypeOf(host,Object.prototype);
  const release=chart.remove.bind(chart);
  chart.remove=()=>{
   if(disposed)return;
@@ -233,4 +222,6 @@ export function installChartContainer(chart:IChartApi,parent:HTMLElement,kernel:
  };
  if(options.autoSize)observe();
  syncSize();listen(wheels());parent.append(root);
+ if(model[key('panes','Gn')]().length)host[dev?'_private__syncGuiWithModel':'MM']();
+ model[f.full]();
 }

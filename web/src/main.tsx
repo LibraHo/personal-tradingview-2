@@ -34,8 +34,10 @@ import{drawingTimeAtX,moveTrendEndpoint,hitTestTrendEndpoint,type TimeSample}fro
 import type{PointerEvent as ReactPointerEvent}from'react';
 import {createChartFeed,mergeBars,sessionBars,chartPlan,openingUpdate,formulaRequests,alignFormula} from './chartFeed';
 import{backfillHistory,marketDateWindow}from'./historyTools';
-import{type SeriesMarker,CrosshairMode,TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
+import{type SeriesMarker,type TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
 import './analysis-tool.css';
+const CrosshairMode={Normal:0} as const;
+const dayTick:TickMarkType=2;
 import{Activity,BookOpen,Sparkles,Plus,Settings2,Trash2,Save,LayoutGrid,Wifi,WifiOff,RotateCw}from'lucide-react';
 import {inputIssue} from './indicatorInputs';
 import{type Bar,type Indicator,compute,indicatorPane}from'./indicators';
@@ -451,7 +453,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   },delay);
   return()=>{stopped=true;clearTimeout(timer);controller.abort()};
  },[key,loadedKey,pythonIndicators,pythonCodeKey,pythonFingerprint]);
- useEffect(()=>{if(!box.current)return;const chart=createMarketChart(box.current,chartEngine,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=TickMarkType.DayOfMonth?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const trackInteraction=()=>{historyInteraction.current=true};const unbindWheel=bindViewportWheel(chart,geometry,trackInteraction),unbindDrag=bindViewportDrag(chart,geometry,trackInteraction),unbindPinch=bindViewportPinch(chart,geometry,trackInteraction);const candle=addMainCandles(chart,chartEngine,candleStyle(appearance).options);candleRef.current=candle;const freeCrosshair=document.createElement('div');
+ useEffect(()=>{if(!box.current)return;const chart=createMarketChart(box.current,chartEngine,{autoSize:true,layout:{fontFamily:'Inter, system-ui, sans-serif',fontSize:11,panes:{enableResize:true}},localization:{timeFormatter:(time:Time)=>typeof time==='number'?displayTime.full.format(time*1000):String(time)},timeScale:{timeVisible:true,secondsVisible:false,tickMarkFormatter:(time:Time,kind:TickMarkType)=>typeof time==='number'?(kind<=dayTick?displayTime.day.format(time*1000):displayTime.clock.format(time*1000)):null},handleScroll:{vertTouchDrag:false},handleScale:true});chartRef.current=chart;const trackInteraction=()=>{historyInteraction.current=true};const unbindWheel=bindViewportWheel(chart,geometry,trackInteraction),unbindDrag=bindViewportDrag(chart,geometry,trackInteraction),unbindPinch=bindViewportPinch(chart,geometry,trackInteraction);const candle=addMainCandles(chart,chartEngine,candleStyle(appearance).options);candleRef.current=candle;const freeCrosshair=document.createElement('div');
   freeCrosshair.className='chart-free-crosshair';
   freeCrosshair.hidden=true;
   freeCrosshair.setAttribute('aria-hidden','true');
@@ -500,7 +502,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     if(typeof time!=='number')return null;
     const date=displayTime.day.format(time*1000),clock=displayTime.clock.format(time*1000);
     if(detailed)return date+' '+clock;
-    return kind<=TickMarkType.DayOfMonth?date:clock;
+    return kind<=dayTick?date:clock;
    }}});
  },[isUS,tile.period]);
  useEffect(()=>{

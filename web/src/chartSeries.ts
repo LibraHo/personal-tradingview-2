@@ -1,7 +1,8 @@
+import {commonSeriesOptions} from './seriesPresets';
 import {seriesSource,type SourceKernel} from './seriesSource';
 import {seriesLayers,type LayerKernel} from './seriesLayers';
 import {seriesInterface,type AutoRangeKernel} from './seriesApi';
-import {paneDefinition,candleSources,type PaneKernel} from './seriesPane';
+import {customDefinition,paneDefinition,candleSources,type PaneKernel} from './seriesPane';
 import {installSeriesStyles,type StyleKernel} from './seriesStyles';
 import {installSeriesPriceValues,type PriceValuesKernel} from './seriesPriceValues';
 import {installChartMouseEvents} from './chartMouseEvents';
@@ -55,7 +56,7 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  const sources=new WeakMap<Host,{id:number;dirty:boolean;refresh:()=>void}>();
  installChartMouseEvents(chart,kernel,dev,source=>sources.get(source));
  let sequence=0;
- function attach(source:Host,bootstrap?:Host){
+ function attach(source:Host){
   layers(source);
   const previous=(source[f.bars] as ()=>Host).call(source);
   if(source[f.data]!==previous)throw Error('Unsupported series data host');
@@ -138,7 +139,7 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
    [f.firstIndex]:()=>rows[0]?.[f.index]??null,[f.lastIndex]:()=>rows.at(-1)?.[f.index]??null,
    [f.indices]:()=>indices??=Array.from(new Float64Array(kernel.memory.buffer,kernel.series_indices(state.id),registeredCount)),
   };
-  const api=handles.bind(bootstrap,source,state.id,refresh);
+  const api=handles.bind(source,state.id,refresh);
   const publicRow=installSeriesInput(host,api,source,kernel,dev,chart.horzBehaviour());
   installSeriesStyles(source,kernel,dev,lookup,candleSources.has(source));
   installSeriesPriceValues(source,kernel,state.id,dev,()=>rows,refresh,lookup);
@@ -162,16 +163,13 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
   };
   return api;
  }
- const add=host[f.add] as (...args:unknown[])=>Host;
+
  const wrap=paneDefinition(module,kernel,dev,source=>sources.get(source));
  const create=seriesSource(host,kernel,dev);
  host[f.add]=(definition:Host,options:Host={},index=0)=>{
-  const wrapped=wrap(definition);
-  if(wrapped===definition||definition[dev?'_internal_createPaneView':'mb']||
-    options.lastPriceAnimation||chart.timeScale().options().enableConflation){
-   const bootstrap=add.call(host,wrapped,options,index);
-   return attach(bootstrap[f.source] as Host,bootstrap);
-  }
+  const wrapped={...wrap(definition)};
+  if(typeof wrapped[dev?'_internal_createPaneView':'mb']!=='function')throw Error('Missing series pane view for '+definition.type);
+  wrapped.defaultOptions={...commonSeriesOptions(module),...definition.defaultOptions as Host};
   if(!(index>=0))throw Error('Assertion failed: Index should be greater or equal to 0');
   const {source,add:mount}=create(wrapped,options);
   try{
@@ -186,6 +184,8 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
    throw error;
   }
  };
+ host.addCustomSeries=(view:Host,options?:Host,index?:number)=>
+  (host[f.add] as Function)(customDefinition(view),options,index);
  installSeriesCommit(host,kernel,dev,chart.horzBehaviour(),source=>sources.get(source));
  chart.removeSeries=api=>{
   const source=handles.remove(api);

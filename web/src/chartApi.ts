@@ -20,12 +20,8 @@ const production:typeof development={
  bars:'Ju',logical:'Qu',timeEvent:'nb',size:'Nw',subscribe:'i',unsubscribe:'_',unlink:'u',has:'v',fire:'p',destroy:'m',
 };
 
-// Take ownership before the first series or external listener is installed.
-// Existing event subscriptions must be detached before replacing the surfaces.
-export function chartApi(bootstrap:IChartApi,axis:IHorzScaleBehavior<Time>,kernel:ReturnType<typeof plotGeometry>,dev:boolean):IChartApi{
- const f=dev?development:production,initial=bootstrap as unknown as Host;
- const widget:Host=initial[f.widget],model:Host=widget[f.model],time:Host=model[f.time],timeWidget:Host=widget[f.timeWidget];
- for(const signal of [f.click,f.double,f.move])widget[signal]()[f.unlink](bootstrap);
+export function chartApi(widget:Host,axis:IHorzScaleBehavior<Time>,kernel:ReturnType<typeof plotGeometry>,dev:boolean):IChartApi{
+ const f=dev?development:production,model:Host=widget[f.model],time:Host=model[f.time];
  const channels:Host[]=[];
  function channel(){
   const event:Host=chartDelegate(kernel,dev);
@@ -33,16 +29,14 @@ export function chartApi(bootstrap:IChartApi,axis:IHorzScaleBehavior<Time>,kerne
   return event;
  }
  const timeApi:Host={
-  [f.model]:model,[f.time]:time,[f.timeWidget]:timeWidget,
+  [f.model]:model,[f.time]:time,
   [f.timeEvent]:channel(),[f.logical]:channel(),[f.size]:channel(),
  };
- // Bootstrap range callbacks are bound to the old time API. Replace their
- // private channels before transferring the range model to the WASM timeline.
  for(const [key,event,read] of [[f.bars,f.timeEvent,'getVisibleRange'],[f.logical,f.logical,'getVisibleLogicalRange']]){
   const input=time[key]=channel(),listeners=timeApi[event];
   input[f.subscribe](()=>{if(listeners[f.has]())listeners[f.fire](timeApi[read]())});
  }
- const size=timeWidget[f.size]=channel();
+ const size=widget[f.size]=channel();
  size[f.subscribe]((bounds:Host)=>timeApi[f.size][f.fire](bounds.width,bounds.height));
  const sources=new Map<Host,Host>(),apis=new Map<Host,Host>();
  const api:Host={
@@ -52,8 +46,6 @@ export function chartApi(bootstrap:IChartApi,axis:IHorzScaleBehavior<Time>,kerne
    if(!handle)throw Error('Value is undefined');
    return handle;
   },
-  // External custom definitions can still require the host's pane view factory.
-  [f.add]:initial[f.add],addCustomSeries:initial.addCustomSeries,
   addSeries:(definition:Host,options?:Host,index?:number)=>api[f.add](definition,options,index),
   timeScale:()=>timeApi,horzBehaviour:()=>axis,
   panes:()=>model[f.panes]().map((pane:Host)=>api[f.pane](pane)),

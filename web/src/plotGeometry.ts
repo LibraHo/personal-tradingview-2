@@ -1,5 +1,7 @@
 import type {FormatKernel} from './chartFormatters';
 type Engine=FormatKernel & {
+ chart_defaults():number;
+ chart_defaults_size():number;
  chart_resize(width:number,height:number,previousWidth:number,previousHeight:number,source:number,auto:boolean,force:boolean):number;
  chart_surface_actions(active:boolean,auto:number,sized:boolean,oldWheel:boolean,newWheel:boolean,panes:boolean):number;
  chart_wheel_unit(mode:number,windowsChrome:boolean,density:number):number;

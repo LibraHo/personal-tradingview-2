@@ -29,20 +29,19 @@ const production:typeof development = {
  request:'Ld',paneHeight:'$t',setStretch:'W_',update:'ka',
 };
 
-// Lightweight Charts 5.2.1 exposes the DOM and its text metrics through these widgets.
 type Host = Record<string,any>;
 export function installPaneLayout(chart:IChartApi,kernel:ReturnType<typeof plotGeometry>,dev:boolean){
  const f=dev?development:production;
  const host=(chart as unknown as Host)[f.widget], model=host[f.model];
- if(typeof host[f.adjust]!=='function'||typeof model[f.request]!=='function')throw Error('Unsupported chart pane layout host');
 
  installFrameUpdates(host,model,kernel,dev);
  installPaneModel(model,kernel,dev);
+ if(host[f.options].addDefaultPane)model[dev?'_private__addPane':'cf']()[f.setStretch](2);
 
  installPaneWidgets(host,model,kernel,dev);
  installChartCapture(host,kernel,dev);
 
- const bindScroll=paneScrollBinder(kernel,dev);
+ const bindScroll=paneScrollBinder(kernel,dev,model);
  (host[f.widgets] as Host[]).forEach(bindScroll);
  function resize(widget:Host|null,width:number,height:number,kind:'pane'|'price'|'time'|'corner'){
   if(!widget)return;

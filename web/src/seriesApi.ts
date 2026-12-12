@@ -39,7 +39,7 @@ export function seriesInterface(chart:Host,module:WebAssembly.Module,kernel:Auto
  function priceLine(line:Host){
   return {[f.line]:()=>line,options:()=>line[f.options](),applyOptions:(patch:Host)=>line[f.apply](patch)};
  }
- function bind(bootstrap:Host|undefined,source:Host,id:number,refresh:()=>void){
+ function bind(source:Host,id:number,refresh:()=>void){
   const model=source[f.model](),pane=()=>model[f.pane](source);
   const requestUpdate=()=>model[f.refresh]();
   const convert=(method:string,n:number)=>{
@@ -115,7 +115,6 @@ export function seriesInterface(chart:Host,module:WebAssembly.Module,kernel:Auto
    return {[f.range]:()=>range,[f.margins]:()=>margins,
     [f.raw]:()=>({priceRange:range===null?null:range[f.raw](),margins:margins||undefined})};
   };
-  if(bootstrap)sources.delete(bootstrap);
   sources.set(api,source);apis.set(source,api);
   return api;
  }
