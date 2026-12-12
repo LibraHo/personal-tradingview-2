@@ -79,31 +79,15 @@ async def login_reset_socket(path, prepare, finish_logout):
 
 async def quote_stream_socket(path, main):
     """Only the authenticated Rust listener owns the network WebSocket."""
-    class ProviderPipe:
-        def __init__(self, writer, fields):
-            self.writer = writer
-            self.query_params = dict(zip(('symbol', 'period', 'mode'), fields, strict=True))
-
-        async def accept(self):
-            self.writer.write(b'A\n')
-            await self.writer.drain()
-
-        async def send_json(self, message):
-            payload = json.dumps(message, ensure_ascii=False, separators=(',', ':'))
-            self.writer.write(b'M' + payload.encode('utf-8') + b'\n')
-            await self.writer.drain()
-
-        async def close(self, code):
-            self.writer.write(f'C{code}\n'.encode('ascii'))
-            await self.writer.drain()
+    from nasmarket_scan_native import ProviderPipe, worker_size
 
     async def receive(reader, writer):
         tasks = []
         try:
-            size = int.from_bytes(await reader.readexactly(4), 'big')
-            if size > 1_048_576:
+            size = worker_size(await reader.readexactly(4))
+            if size is None:
                 return
-            pipe = ProviderPipe(writer, json.loads(await reader.readexactly(size)))
+            pipe = ProviderPipe(writer, await reader.readexactly(size))
             # Cancel a pending queue read immediately when the public client leaves.
             tasks = [asyncio.create_task(main.run_chart_stream(pipe, '')),
                      asyncio.create_task(reader.read(1))]
@@ -123,24 +107,21 @@ async def quote_stream_socket(path, main):
 
 async def worker_socket(path, dispatch):
     from fastapi import HTTPException
-    from fastapi.encoders import jsonable_encoder
-    from starlette.responses import JSONResponse
+    from nasmarket_scan_native import worker_call, worker_reply, worker_size
 
     async def receive(reader, writer):
         try:
-            size = int.from_bytes(await reader.readexactly(4), 'big')
-            if size > 1_048_576:
+            size = worker_size(await reader.readexactly(4))
+            if size is None:
                 return
-            method, args = json.loads(await reader.readexactly(size))
+            request = await reader.readexactly(size)
             try:
-                value = await dispatch(method, args)
-                if isinstance(value, JSONResponse):
-                    status, payload = value.status_code, value.body
-                else:
-                    status, payload = 200, JSONResponse(jsonable_encoder(value)).body
+                value = await worker_call(dispatch, request)
             except HTTPException as exc:
-                status, payload = exc.status_code, JSONResponse({'detail': exc.detail}).body
-            writer.write(status.to_bytes(2, 'big') + payload)
+                frame = worker_reply(exc, True)
+            else:
+                frame = worker_reply(value, False)
+            writer.write(frame)
             await writer.drain()
         except (ConnectionError, asyncio.IncompleteReadError):
             pass

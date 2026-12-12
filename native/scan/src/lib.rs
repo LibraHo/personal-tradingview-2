@@ -199,6 +199,7 @@ mod vwap_store;
 mod watchlists;
 mod webhook;
 mod worker_dispatch;
+mod worker_transport;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -626,6 +627,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         scanner_dispatch::scanner_dispatch,
         module
     )?)?;
+    worker_transport::register(module)?;
     module.add_function(wrap_pyfunction!(worker_dispatch::market_dispatch, module)?)?;
     module.add_function(wrap_pyfunction!(
         worker_dispatch::broker_read_dispatch,

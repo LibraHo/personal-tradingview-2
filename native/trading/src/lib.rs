@@ -10,6 +10,7 @@ pub mod order;
 pub mod order_types;
 pub mod scopes;
 pub mod session_store;
+pub mod worker_protocol;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use pbkdf2::pbkdf2_hmac;
 use sha2::{Digest, Sha256};

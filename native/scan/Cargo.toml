@@ -8,6 +8,7 @@ name = "nasmarket_scan_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+serde_json = { version = "1", features = ["raw_value"] }
 nas-market-trading = { path = "../trading" }
 nas-market-opend = { path = "../opend", features = ["encryption", "sockets"] }
 nas-market-storage = { path = "../storage" }

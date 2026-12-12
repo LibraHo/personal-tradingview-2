@@ -365,7 +365,7 @@ impl Route {
             Ok(cmd) => cmd,
             Err(reply) => return Some(reject(reply)),
         };
-        if command.len() > 1_048_576 {
+        if command.len() > nas_market_trading::worker_protocol::MAX_REQUEST {
             return None;
         }
         // Once sent, even a lost reply may represent a committed write. Never proxy it again.

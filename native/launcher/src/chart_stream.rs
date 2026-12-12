@@ -37,6 +37,12 @@ async fn subscribe(socket: &Path, query: &str) -> io::Result<(Frames, Option<Str
     }
     let mut provider = UnixStream::connect(socket.with_file_name("quote-stream.sock")).await?;
     let request = serde_json::to_vec(&fields)?;
+    if request.len() > nas_market_trading::worker_protocol::MAX_REQUEST {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "subscription too large",
+        ));
+    }
     provider.write_u32(request.len() as u32).await?;
     provider.write_all(&request).await?;
     let mut frames = BufReader::new(provider).lines();

@@ -3,27 +3,7 @@ use indexmap::IndexMap;
 use rusqlite::types::Value;
 use serde_json::value::RawValue;
 
-// CPython's compact JSON encoder uses shortest round-trip digits and switches
-// to signed scientific notation below 1e-4 and at 1e16.
-pub(crate) fn float(value: f64) -> Option<String> {
-    if !value.is_finite() {
-        return None;
-    }
-    let mut buffer = ryu::Buffer::new();
-    let shortest = buffer.format_finite(value);
-    if let Some((mantissa, exponent)) = shortest.split_once('e') {
-        let exp = exponent.parse::<i32>().ok()?;
-        return Some(format!("{mantissa}e{exp:+03}"));
-    }
-    // Ryu also uses fixed notation for the -5 decade. Reuse its digits.
-    if let Some(digits) = shortest.trim_start_matches('-').strip_prefix("0.0000") {
-        let (first, tail) = digits.split_at(1);
-        let sign = if value.is_sign_negative() { "-" } else { "" };
-        let dot = if tail.is_empty() { "" } else { "." };
-        return Some(format!("{sign}{first}{dot}{tail}e-05"));
-    }
-    Some(shortest.to_owned())
-}
+pub(crate) use nas_market_trading::worker_protocol::float;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Encoding {

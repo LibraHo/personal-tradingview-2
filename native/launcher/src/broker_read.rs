@@ -121,7 +121,7 @@ pub async fn read(socket: &Path, path: &str, query: &str, cookie: &str) -> Optio
         }
     }
     let request = serde_json::to_vec(&(operation.method, args)).ok()?;
-    if request.len() > 1_048_576 {
+    if request.len() > nas_market_trading::worker_protocol::MAX_REQUEST {
         return None;
     }
     let Ok((status, bytes)) = exchange(&socket.with_file_name("broker-read.sock"), &request).await
