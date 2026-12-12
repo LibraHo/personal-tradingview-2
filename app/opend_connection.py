@@ -1,8 +1,39 @@
-"""Bind the SDK socket and context lock to the Rust OpenD transport."""
+"""Connect SDK context callbacks to the shared Rust OpenD socket reactor."""
+import atexit
+import threading
 import time
 from functools import lru_cache
 
-from nasmarket_scan_native import OpenDTransport, opend_connect_quote, opend_handshake_ready, opend_query, opend_receive
+from nasmarket_scan_native import OpenDSockets, OpenDTransport, opend_context_start, opend_connect_quote, opend_handshake_ready, opend_query, opend_receive
+
+
+_manager_lock = threading.Lock()
+_manager = None
+
+
+def _poll_sockets(manager, stopped):
+    while not stopped.is_set():
+        manager.poll()
+
+
+def _socket_manager():
+    global _manager
+    with _manager_lock:
+        if _manager is None:
+            from moomoo.common import network_manager
+            manager = OpenDSockets(network_manager)
+            stopped = threading.Event()
+            worker = threading.Thread(target=_poll_sockets, args=(manager, stopped),
+                                      name="opend-sockets", daemon=True)
+            worker.start()
+
+            def shutdown():
+                stopped.set()
+                worker.join()
+
+            atexit.register(shutdown)
+            _manager = manager
+        return _manager
 
 
 @lru_cache(maxsize=2)
@@ -10,7 +41,12 @@ def _receiver_class(factory):
     from moomoo.common import open_context_base
     from . import opend_handshake as handshake
 
-    class Context(factory):
+    class NativeBase(open_context_base.OpenContextBase):
+        def __init__(self, host, port, is_encrypt=None, is_async_connect=False, ai_type=0):
+            opend_context_start(self, open_context_base, _socket_manager, host, port,
+                                is_encrypt, is_async_connect, ai_type)
+
+    class Context(factory, NativeBase):
         def _send_init_connect_sync(self):
             config = open_context_base.SysConfig
             ret, msg, reply = self._query_sync(

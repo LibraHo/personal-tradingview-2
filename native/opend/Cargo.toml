@@ -4,9 +4,12 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
+sockets = ["dep:mio", "dep:socket2"]
 encryption = ["dep:openssl"]
 
 [dependencies]
+mio = { version = "1.2.6", features = ["net","os-poll"], optional = true }
+socket2 = { version = "0.6", optional = true }
 openssl = { version = "0.10", optional = true }
 md-5 = "0.10"
 prost = "0.14"

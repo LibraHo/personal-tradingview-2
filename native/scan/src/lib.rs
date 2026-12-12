@@ -81,6 +81,7 @@ mod opend_query;
 mod opend_quotes;
 mod opend_receive;
 mod opend_session;
+mod opend_socket;
 mod opend_streams;
 mod opend_trade_quote;
 mod opend_transport;
@@ -807,6 +808,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_packet::opend_pack_quote, module)?)?;
     module.add_function(wrap_pyfunction!(opend_receive::opend_receive, module)?)?;
     module.add_class::<opend_transport::OpenDTransport>()?;
+    module.add_class::<opend_socket::OpenDSockets>()?;
+    module.add_function(wrap_pyfunction!(opend_socket::opend_context_start, module)?)?;
     module.add_function(wrap_pyfunction!(opend_handshake::opend_init_body, module)?)?;
     module.add_function(wrap_pyfunction!(opend_handshake::opend_keep_body, module)?)?;
     module.add_function(wrap_pyfunction!(

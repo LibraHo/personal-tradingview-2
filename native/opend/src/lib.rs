@@ -58,3 +58,6 @@ pub mod trading_quote;
 #[cfg(feature = "encryption")]
 pub mod packet_cipher;
 pub mod handshake;
+
+#[cfg(feature = "sockets")]
+pub mod socket;
