@@ -4,7 +4,7 @@ use pyo3::{
     prelude::*,
     types::{PyDict, PyList},
 };
-use std::{collections::HashMap, fs, io, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf};
 
 #[pyfunction]
 pub fn initialize_history(
@@ -59,16 +59,7 @@ pub fn history_status<'py>(
     let (count, table) = py
         .allow_threads(|| lifecycle::status(&database, symbol, &scopes, &order))
         .map_err(|e| sqlite_error(database_error, e))?;
-    let mut wal = database.clone().into_os_string();
-    wal.push("-wal");
-    let mut bytes = 0;
-    for path in [database, PathBuf::from(wal)] {
-        match fs::metadata(path) {
-            Ok(info) => bytes += info.len(),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err.into()),
-        }
-    }
+    let bytes = lifecycle::database_bytes(&database)?;
     let rows = PyList::empty(py);
     for values in table.rows {
         let row = PyDict::new(py);

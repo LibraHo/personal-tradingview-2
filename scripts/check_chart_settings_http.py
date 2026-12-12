@@ -72,6 +72,12 @@ def check(reference):
                     for identity in ({}, trusted):
                         compare(route, identity)
 
+                for route in ('/api/cache/status', '/api/cache/status?symbol=', '/api/cache/status?symbol=US.SPY',
+                              '/api/cache/status?symbol=US.SPY&symbol=invalid', '/api/cache/status?symbol=invalid&symbol=us.spy',
+                              '/api/cache/status?symbol=US.ß', '/api/cache/status?other=value'):
+                    for identity in ({}, trusted):
+                        compare(route, identity)
+
                 for host in ('[::1]:8000', '[::1]', 'example.test:9443', 'EXAMPLE.TEST', '127.0.0.1:8000'):
                     for identity in ({}, trusted):
                         compare('/api/trading-config', {**identity, 'host':host})

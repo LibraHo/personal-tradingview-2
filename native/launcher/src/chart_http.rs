@@ -69,6 +69,7 @@ struct Config {
     #[serde(default)]
     watch_sources: crate::watchlists::Sources,
     scanner_feed: Option<String>,
+    cache_retention: Option<[i64; 3]>,
 }
 
 struct Chart {
@@ -289,11 +290,13 @@ impl Chart {
             && matches!(*req.method(), Method::GET | Method::HEAD)
             && self.config.schema.is_some();
         let entry = matches!(path, "/" | "/chart" | "/trade");
+        let cache_status = path == "/api/cache/status" && req.method() == Method::GET;
         let trading_config = path == "/api/trading-config" && req.method() == Method::GET;
         let scanner = scanner::Route::parse(req.method(), path)
             .filter(|route| !route.needs_body() || small_json(&req));
         if !req.headers().contains_key(UPGRADE)
             && (schema
+                || cache_status
                 || trading_config
                 || scanner.is_some()
                 || (setting.is_some() || entry)
@@ -313,6 +316,15 @@ impl Chart {
                         "application/json",
                         self.config.schema.as_ref().unwrap().clone(),
                     ));
+                }
+                (Some(Access::Allow), None) if cache_status => {
+                    if let Some(retention) = self.config.cache_retention {
+                        let chart = self.clone();
+                        let query = req.uri().query().unwrap_or("").to_owned();
+                        if let Ok(Some(res)) = tokio::task::spawn_blocking(move ||
+                            crate::cache_status::read(&chart.config.database, &query, retention)
+                        ).await { return Ok(res); }
+                    }
                 }
                 (Some(Access::Allow), None) if trading_config => {
                     if let Some(res) = self.trading_config(&req) { return Ok(res); }
@@ -585,6 +597,7 @@ mod tests {
             schema: Some(r#"{"info":"fixture"}"#.into()),
             js_mime: "text/javascript".into(),
             scanner_feed: Some("fixture-feed".into()),
+            cache_retention: Some([30, 1825, 3650]),
             watch_sources: [(
                 "US".into(),
                 [Some("disabled".into()), Some("disabled".into())],
@@ -634,8 +647,23 @@ mod tests {
             [],
         )
         .unwrap();
+        db.execute("CREATE TABLE bars (time INTEGER)", []).unwrap();
+        db.execute("INSERT INTO bars VALUES (1), (2), (3)", []).unwrap();
         let (mut client, _stop, _) = fixture(root.path()).await;
+        let req = Request::get("/api/cache/status").header("x-user", "operator")
+            .body(Full::new(Bytes::new())).unwrap();
+        let res = client.send_request(req).await.unwrap();
+        assert_eq!(res.status(), 200);
+        let totals: serde_json::Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(totals["total_bars"], 3);
+        assert!(totals["bytes"].as_u64().unwrap() > 0);
+        assert_eq!(totals["intraday_retention_days"], 30);
+        assert_eq!(totals["daily_retention_days"], 1825);
+        assert_eq!(totals["long_retention_days"], 3650);
+        assert_eq!(totals["series"], serde_json::json!([]));
         for (path, user, status, cache, content) in [
+            ("/api/cache/status", "", 401, "", r#"{"detail":"登录后访问"}"#),
+            ("/api/cache/status?symbol=bad", "operator", 400, "", r#"{"detail":"股票代码无效"}"#),
             ("/openapi.json", "", 401, "", r#"{"detail":"登录后访问"}"#),
             ("/openapi.json", "operator", 200, "", r#"{"info":"fixture"}"#),
             ("/assets/fixture.js", "", 401, "", r#"{"detail":"登录后访问"}"#),

@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 mod agent_settings;
 mod api_inventory;
 mod chart_http;
+mod cache_status;
 mod drawing_routes;
 mod drawing_value;
 mod drawing_workspace;

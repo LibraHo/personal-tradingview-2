@@ -135,9 +135,10 @@ async def serve(role, host, port):
                                          and ('http' not in getproxies() or proxy_bypass('127.0.0.1:8000')))
             config.update(credential_root=str(ROOT.resolve()), database=os.getenv('DB_PATH', '/data/market.sqlite3'), index=str(Path(__file__).resolve().parent / 'static' / 'index.html'))
         else:
-            from .main import DB, STATIC, market_data
+            from .main import DB, STATIC, market_data, RETENTION_DAYS, DAILY_RETENTION_DAYS, LONG_RETENTION_DAYS
             config.update(index=str(STATIC.resolve() / 'index.html'),database=str(Path(DB).resolve()),
                           lan_origin=https_origin('TRADING_URL'),
+                          cache_retention=[RETENTION_DAYS, DAILY_RETENTION_DAYS, LONG_RETENTION_DAYS],
                           watch_sources=watchlist_sources(market_data),
                           scanner_feed=scanner_feed_identity(market_data))
         options['uds'].with_suffix('.json').write_text(json.dumps(config), encoding='utf-8')

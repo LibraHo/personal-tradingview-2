@@ -447,6 +447,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nas-market-history"
+version = "0.1.0"
+dependencies = [
+ "nas-market-storage",
+ "rusqlite",
+]
+
+[[package]]
 name = "nas-market-run"
 version = "0.1.0"
 dependencies = [
@@ -461,6 +469,7 @@ dependencies = [
  "indexmap",
  "libc",
  "md-5",
+ "nas-market-history",
  "nas-market-settings",
  "nas-market-storage",
  "nas-market-trading",

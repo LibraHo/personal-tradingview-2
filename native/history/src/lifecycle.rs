@@ -105,3 +105,19 @@ pub fn status(
     }
     Ok((total, Table { columns, rows }))
 }
+
+/// On-disk size after the read transaction closes, including any remaining WAL.
+pub fn database_bytes(database: &Path) -> std::io::Result<u64> {
+    use std::{fs, io, path::PathBuf};
+    let mut wal = database.as_os_str().to_owned();
+    wal.push("-wal");
+    let mut bytes = 0;
+    for path in [database.to_path_buf(), PathBuf::from(wal)] {
+        match fs::metadata(path) {
+            Ok(info) => bytes += info.len(),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(bytes)
+}
