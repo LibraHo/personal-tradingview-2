@@ -36,6 +36,22 @@ fn checked_keys<'py>(
 }
 
 #[pyfunction]
+pub fn load_provider<'py>(setting: &str, opend: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    if setting == "opend" {
+        return Ok(opend.clone());
+    }
+    let (module, factory) = setting.split_once(':').ok_or_else(|| {
+        PyValueError::new_err("MARKET_DATA_PROVIDER 须为 opend 或 module:factory")
+    })?;
+    opend
+        .py()
+        .import("importlib")?
+        .call_method1("import_module", (module,))?
+        .getattr(factory)?
+        .call0()
+}
+
+#[pyfunction]
 pub fn market_of(value: &Bound<'_, PyAny>) -> PyResult<&'static str> {
     let upper = value.call_method0("upper")?.extract::<String>()?;
     if upper == "US" || upper.starts_with("US.") {

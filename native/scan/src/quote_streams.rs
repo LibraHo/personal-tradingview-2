@@ -158,3 +158,144 @@ fn emit_quotes<'py>(
     )?;
     publish.call1((key, bars))
 }
+
+// Vendor callbacks may run inline while the subscription is being installed.
+// Keep both locks reentrant and acquire the router before the provider.
+use crate::python_db::with_manager;
+type Obj<'py> = Bound<'py, PyAny>;
+
+#[pyclass]
+pub struct ProviderStreams {
+    #[pyo3(get)]
+    market: Py<PyAny>,
+    #[pyo3(get)]
+    publish: Py<PyAny>,
+    #[pyo3(get)]
+    listeners: Py<PyAny>,
+    #[pyo3(get, set)]
+    limit: Py<PyAny>,
+    #[pyo3(get)]
+    active: Py<PyDict>,
+    #[pyo3(get)]
+    lock: Py<PyAny>,
+}
+
+impl ProviderStreams {
+    fn release(slf: &Bound<'_, Self>, close: bool) -> PyResult<()> {
+        with_manager(&slf.getattr("lock")?, |_| {
+            let clock = slf.py().import("time")?.getattr("monotonic")?;
+            release_provider(slf.as_any(), &clock, close)
+        })
+    }
+}
+#[pymethods]
+impl ProviderStreams {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        market: Py<PyAny>,
+        publish: Py<PyAny>,
+        listeners: Py<PyAny>,
+        limit: Py<PyAny>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            market,
+            publish,
+            listeners,
+            limit,
+            active: PyDict::new(py).unbind(),
+            lock: py.import("threading")?.call_method0("RLock")?.unbind(),
+        })
+    }
+    fn subscribe(slf: &Bound<'_, Self>, key: &Obj<'_>) -> PyResult<()> {
+        with_manager(&slf.getattr("lock")?, |_| {
+            let clock = slf.py().import("time")?.getattr("monotonic")?;
+            subscribe_provider(slf.as_any(), key, &clock)
+        })
+    }
+    fn unsubscribe_unused(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::release(slf, false)
+    }
+    fn close(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::release(slf, true)
+    }
+}
+
+#[pyclass]
+pub struct RoutedStreams {
+    #[pyo3(get)]
+    routes: Py<PyAny>,
+    #[pyo3(get, set)]
+    limit: Py<PyAny>,
+    #[pyo3(get)]
+    managers: Py<PyDict>,
+    #[pyo3(get)]
+    lock: Py<PyAny>,
+    #[pyo3(get, set)]
+    last_error: Py<PyAny>,
+}
+
+impl RoutedStreams {
+    fn release(&self, py: Python<'_>, method: &str) -> PyResult<()> {
+        with_manager(self.lock.bind(py), |_| {
+            for (_, manager) in self.managers.bind(py) {
+                manager.call_method0(method)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[pymethods]
+impl RoutedStreams {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        routes: Py<PyAny>,
+        publish: Py<PyAny>,
+        listeners: Py<PyAny>,
+        limit: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let managers = PyDict::new(py);
+        for market in ["US", "CN"] {
+            let feed = routes.call_method1(py, "for_market", (market, "live"))?;
+            let manager = ProviderStreams::new(
+                py,
+                feed,
+                publish.clone_ref(py),
+                listeners.clone_ref(py),
+                limit.clone_ref(py),
+            )?;
+            managers.set_item(market, Bound::new(py, manager)?)?;
+        }
+        Ok(Self {
+            routes,
+            limit,
+            managers: managers.unbind(),
+            lock: py.import("threading")?.call_method0("RLock")?.unbind(),
+            last_error: py.None(),
+        })
+    }
+    #[getter]
+    fn active<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PySet>> {
+        with_manager(self.lock.bind(py), |_| {
+            routed_active(py, self.managers.bind(py))
+        })
+    }
+    fn connected<'py>(&self, py: Python<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>> {
+        with_manager(self.lock.bind(py), |_| {
+            routed_connected(py, self.managers.bind(py), key)
+        })
+    }
+    fn subscribe(slf: &Bound<'_, Self>, key: &Obj<'_>) -> PyResult<()> {
+        with_manager(&slf.getattr("lock")?, |_| {
+            routed_subscribe(slf.as_any(), key)
+        })
+    }
+    fn unsubscribe_unused(&self, py: Python<'_>) -> PyResult<()> {
+        self.release(py, "unsubscribe_unused")
+    }
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        self.release(py, "close")
+    }
+}

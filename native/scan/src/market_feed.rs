@@ -1,5 +1,5 @@
 //! Business rules for both a single provider and the per-capability route table.
-//! Host subclasses keep the plugin loader and the task-local adjustment context.
+//! Each capability owns its own task-local price basis, including during nested reads.
 use crate::{
     market_data::{fetch_quote_history, normalize_snapshots, quote_bars},
     market_routes::*,
@@ -7,7 +7,7 @@ use crate::{
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
-    types::{PyDict, PyList, PySet, PyTuple},
+    types::{PyDict, PyList, PySet},
 };
 
 type Obj<'py> = Bound<'py, PyAny>;
@@ -20,7 +20,51 @@ fn labels(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 }
 
 #[pyclass(subclass)]
-pub struct MarketFeed;
+pub struct MarketFeed {
+    #[pyo3(get, set)]
+    provider: Py<PyAny>,
+    #[pyo3(get)]
+    _adjustment: Py<PyAny>,
+    #[pyo3(get, set)]
+    save: Py<PyAny>,
+}
+
+#[pyclass]
+struct PriceBasis {
+    feed: Py<MarketFeed>,
+    basis: Py<PyAny>,
+    token: Option<Py<PyAny>>,
+}
+
+#[pymethods]
+impl PriceBasis {
+    fn __enter__(&mut self, py: Python<'_>) -> PyResult<()> {
+        if self.token.is_some() {
+            return Err(PyValueError::new_err("price context already entered"));
+        }
+        self.token = Some(
+            self.feed
+                .call_method1(py, "_select_basis", (&self.basis,))?,
+        );
+        Ok(())
+    }
+
+    fn __exit__(
+        &mut self,
+        py: Python<'_>,
+        _kind: &Obj<'_>,
+        _value: &Obj<'_>,
+        _trace: &Obj<'_>,
+    ) -> PyResult<()> {
+        if let Some(token) = self.token.take() {
+            self.feed
+                .bind(py)
+                .getattr("_adjustment")?
+                .call_method1("reset", (token,))?;
+        }
+        Ok(())
+    }
+}
 
 #[pymethods]
 impl MarketFeed {
@@ -32,7 +76,7 @@ impl MarketFeed {
         save: &Obj<'_>,
         history: bool,
     ) -> PyResult<Self> {
-        let _ = save;
+        let py = provider.py();
         let source = provider.getattr("source_id")?.extract::<String>()?;
         if !(1..=64).contains(&source.len())
             || !source
@@ -53,7 +97,26 @@ impl MarketFeed {
                 adjustment.str()?
             )));
         }
-        Ok(Self)
+        let options = PyDict::new(py);
+        options.set_item("default", adjustment)?;
+        let basis = py.import("contextvars")?.call_method(
+            "ContextVar",
+            ("price_adjustment",),
+            Some(&options),
+        )?;
+        Ok(Self {
+            provider: provider.clone().unbind(),
+            _adjustment: basis.unbind(),
+            save: save.clone().unbind(),
+        })
+    }
+
+    fn using_adjustment(slf: Py<Self>, basis: Py<PyAny>) -> PriceBasis {
+        PriceBasis {
+            feed: slf,
+            basis,
+            token: None,
+        }
     }
 
     #[getter]
@@ -216,13 +279,36 @@ impl MarketFeed {
 }
 
 #[pyclass(subclass)]
-pub struct MarketRouter;
+pub struct MarketRouter {
+    #[pyo3(get, set)]
+    routes: Py<PyDict>,
+}
 #[pymethods]
 impl MarketRouter {
     #[new]
-    #[pyo3(signature=(*_args,**_kwargs))]
-    fn new(_args: &Bound<'_, PyTuple>, _kwargs: Option<&Bound<'_, PyDict>>) -> Self {
-        Self
+    fn new<'py>(
+        py: Python<'py>,
+        default: &Obj<'py>,
+        basis: &Obj<'py>,
+        config: &Obj<'py>,
+        builtins: &Bound<'py, PyDict>,
+        save: &Obj<'py>,
+    ) -> PyResult<Self> {
+        let module = py.import("app.market_data")?;
+        let routes = market_route_table(
+            py,
+            default,
+            basis,
+            config,
+            builtins,
+            save,
+            module.getattr("CAPABILITIES")?.extract()?,
+            &module.getattr("MarketData")?,
+            &module.getattr("load_provider")?,
+        )?;
+        Ok(Self {
+            routes: routes.unbind(),
+        })
     }
 
     #[pyo3(signature=(symbol_or_market,capability="history"))]

@@ -1453,6 +1453,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         market_manifest::watchlist_sources,
         module
     )?)?;
+    module.add_class::<quote_streams::ProviderStreams>()?;
+    module.add_class::<quote_streams::RoutedStreams>()?;
+    module.add_function(wrap_pyfunction!(market_routes::load_provider, module)?)?;
     module.add_class::<market_feed::MarketFeed>()?;
     module.add_class::<market_feed::MarketRouter>()?;
     module.add_function(wrap_pyfunction!(market_routes::market_of, module)?)?;

@@ -1,13 +1,9 @@
 """Canonical market-data contract. Adapters translate vendor symbols, times and units."""
-import threading
 import time
-from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import date
-from importlib import import_module
 from typing import Protocol
-from nasmarket_scan_native import (MarketFeed, MarketRouter, market_of, market_route_table,
-                                   subscribe_provider, release_provider, routed_active, routed_connected, routed_subscribe)
+from nasmarket_scan_native import (MarketFeed, MarketRouter, market_of, load_provider,
+                                   ProviderStreams, RoutedStreams)
 
 from nasmarket_scan_native import (normalize_bar as _native_bar, normalize_snapshots as _native_snapshots,
                                    chip_levels as _native_chips, historical_chip_fields, finite_number, optional_number)
@@ -45,27 +41,8 @@ def normalize_bar(row, key=None, adjustment=None):
 
 
 class MarketData(MarketFeed):
-    def __init__(self, provider: MarketDataProvider, adjustment, save, *, history=True):
-        self.provider = provider
-        self._adjustment = ContextVar('price_adjustment', default=adjustment)
-        self.save = save
+    """Native feed with an overridable Python provider interface."""
 
-    @contextmanager
-    def using_adjustment(self, basis):
-        token = self._select_basis(basis)
-        try:
-            yield
-        finally:
-            self._adjustment.reset(token)
-
-
-def load_provider(setting, opend):
-    if setting == 'opend':
-        return opend
-    module, sep, factory = setting.partition(':')
-    if not sep:
-        raise ValueError('MARKET_DATA_PROVIDER 须为 opend 或 module:factory')
-    return getattr(import_module(module), factory)()
 
 CAPABILITIES = ('history', 'live', 'snapshots', 'search_symbols', 'names', 'depth', 'ticks',
                 'option_profile', 'catalog', 'members', 'heatmap', 'emotion', 'trading_days',
@@ -80,58 +57,3 @@ class DisabledFeed:
 
 class MarketRoutes(MarketRouter):
     """Resolve each read before crossing a vendor boundary, including mixed-market batches."""
-    def __init__(self, default, basis, config, builtins, save):
-        self.routes = market_route_table(default, basis, config, builtins, save, CAPABILITIES, MarketData, load_provider)
-
-
-class ProviderStreams:
-    """One vendor subscription per logical series, shared by all chart listeners."""
-    def __init__(self, market, publish, listeners, limit):
-        self.market, self.publish = market, publish
-        self.listeners, self.limit = listeners, limit
-        self.active = {}
-        self.lock = threading.RLock()
-
-    def subscribe(self, key):
-        with self.lock:
-            subscribe_provider(self, key, time.monotonic)
-
-    def unsubscribe_unused(self):
-        with self.lock:
-            release_provider(self, time.monotonic, False)
-
-    def close(self):
-        with self.lock:
-            release_provider(self, time.monotonic, True)
-
-
-class RoutedStreams:
-    def __init__(self, routes, publish, listeners, limit):
-        self.routes, self.limit = routes, limit
-        self.lock = threading.RLock()
-        self.last_error = None
-        self.managers = {market:ProviderStreams(routes.for_market(market,'live'), publish, listeners, limit)
-                         for market in ('US','CN')}
-
-    @property
-    def active(self):
-        with self.lock:
-            return routed_active(self.managers)
-
-    def connected(self, key):
-        with self.lock:
-            return routed_connected(self.managers, key)
-
-    def subscribe(self, key):
-        with self.lock:
-            routed_subscribe(self, key)
-
-    def unsubscribe_unused(self):
-        with self.lock:
-            for manager in self.managers.values():
-                manager.unsubscribe_unused()
-
-    def close(self):
-        with self.lock:
-            for manager in self.managers.values():
-                manager.close()
