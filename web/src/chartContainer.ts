@@ -176,6 +176,55 @@ export function installChartContainer(chart:IChartApi,parent:HTMLElement,kernel:
    return canvas;
   }finally{if(!crosshair)model[f.apply]({crosshair:{mode:original}})}
  };
+ const key=(name:string,min:string)=>dev?'_internal_'+name:min;
+ const removeAll=key('unsubscribeAll','u'),subscribe=key('subscribe','i'),destroy=key('destroy','m');
+ const click=key('clicked','mw'),double=key('dblClicked','ww'),move=key('crosshairMoved','Bd');
+ const inputs=[model[key('timeScale','Et')]()[key('optionsApplied','Jc')](),model[key('priceScalesOptionsChanged','N_')]()];
+ for(const input of inputs){
+  input[removeAll](host);
+  input[subscribe](()=>model[f.full](),host);
+ }
+ const signals=[click,double,move].map(name=>{
+  const signal=host[name]();
+  host[name]=()=>signal;
+  return signal;
+ });
+ host[key('model','Qt')]=()=>model;
+ host[f.getOptions]=()=>options;
+ host[key('paneWidgets','lv')]=()=>host[f.panes];
+ host[key('timeAxisWidget','bM')]=()=>host[f.time];
+ host[key('element','Mv')]=chart.chartElement;
+ host[key('paneSize','AM')]=chart.paneSize;
+ host[key('takeScreenshot','TM')]=(top=false)=>chart.takeScreenshot(top,true);
+ let cursor:string|undefined;
+ host[key('getCursorOverrideStyle','EM')]=()=>cursor;
+ host[key('setCursorStyle','BM')]=(value?:string)=>{
+  cursor=value;
+  if(value)root.style.cursor=value;
+  else root.style.removeProperty('cursor');
+ };
+ host[destroy]=()=>{
+  if(host[f.raf])cancelAnimationFrame(host[f.raf]);
+  host[f.raf]=0;host[f.pending]=null;host[f.planned]=false;
+  model[dev?'_private__invalidateHandler':'gd']=null;
+  for(const input of inputs)input[removeAll](host);
+  model[move]()[removeAll](host);
+  model[destroy]();
+  for(const pane of host[f.panes]){
+   pane[click]()[removeAll](host);
+   pane[double]()[removeAll](host);
+   pane[f.getElement]().remove();
+   pane[destroy]();
+  }
+  for(const divider of host[f.separators]){
+   divider[f.getElement]().remove();
+   divider[destroy]();
+  }
+  host[f.panes].length=host[f.separators].length=0;
+  host[f.time][destroy]();
+  for(const event of signals)event[destroy]();
+ };
+ Object.setPrototypeOf(host,Object.prototype);
  const release=chart.remove.bind(chart);
  chart.remove=()=>{
   if(disposed)return;

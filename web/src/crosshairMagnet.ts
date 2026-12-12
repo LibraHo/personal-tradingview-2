@@ -1,4 +1,4 @@
-import {version,type IChartApi} from 'lightweight-charts';
+import type {IChartApi} from 'lightweight-charts';
 import {plotGeometry} from './plotGeometry';
 
 type SeriesKind = 'candles'|'histogram';
@@ -37,8 +37,8 @@ export function installMagnet(chart:IChartApi,module:WebAssembly.Module) {
  const f=development.model in timeScale?development:production;
  type Magnet=Record<string,Align|{mode:number}>;
  const model=(timeScale as unknown as Record<string,Record<string,Magnet>>)[f.model];
- const magnet=model[f.magnet];
- if(version()!=='5.2.1'||typeof magnet?.[f.align]!=='function')throw Error('Unsupported crosshair magnet host '+version());
+ const magnet:Magnet={[f.options]:model[f.options].crosshair};
+ model[f.magnet]=magnet;
  const kernel=plotGeometry(module);
  magnet[f.align]=(price,index,pane)=>{
   const mode=(magnet[f.options] as {mode:number}).mode;

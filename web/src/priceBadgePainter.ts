@@ -75,7 +75,7 @@ export function installPriceBadges(axis:Host,kernel:ReturnType<typeof plotGeomet
   for(const view of views){
    if(!cursor&&!call<boolean>(view,f.isVisible))continue;
    const renderer=call<Host>(view,f.renderer,axis[f.scale]);
-   if(typeof renderer[f.geometry]==='function')badge(renderer,target,opts,axis[f.cache] as Cache,align);
+   if(cursor||typeof renderer[f.geometry]==='function')badge(renderer,target,opts,axis[f.cache] as Cache,align);
    else call(renderer,f.draw,target,opts,axis[f.cache],align); // External plugin renderer.
   }
  }

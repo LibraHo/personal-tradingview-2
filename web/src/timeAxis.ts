@@ -1,3 +1,4 @@
+import {installChartModel} from './chartModel';
 import {initialSurface,installChartContainer} from './chartContainer';
 import {chartCalendar} from './chartCalendar';
 import {chartApi} from './chartApi';
@@ -42,6 +43,7 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
  installChartSeries(chart,module,dev);
  installTickSelection(chart,module,axis);
  installMagnet(chart,module);
+ installChartModel((chart.timeScale() as unknown as Record<string,any>)[dev?'_private__model':'sn'],kernel,dev);
  installTimeScaleApi(chart,axis,dev);
  installChartContainer(chart,element,kernel,dev,options);
  return chart;

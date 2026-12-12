@@ -98,3 +98,28 @@ pub extern "C" fn cursor_side(
         -1
     }
 }
+
+/// Line visibility and label visibility are independent. For a secondary
+/// price axis the same pixel must be converted using that axis's first value.
+#[no_mangle]
+pub extern "C" fn cursor_badge(mode: u32, label: bool, owner: bool, secondary: bool) -> u32 {
+    STATE.with_borrow(|state| {
+        if state.slots[VISIBLE] == 0. || mode == 2 || !label || !owner {
+            return 0;
+        }
+        if secondary {
+            2
+        } else {
+            1
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn price_axis_padding(font: f64, side: u32) -> f64 {
+    match side {
+        0 => font * (2.5 / 12.),
+        1 => font / 12. * 5.,
+        _ => font * (2. / 12.),
+    }
+}

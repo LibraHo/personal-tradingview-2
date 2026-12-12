@@ -39,13 +39,47 @@ export function installFrameUpdates(host:Host,model:Host,kernel:ReturnType<typeo
         return kind===0||kind===4?{[f.kind]:kind}:{[f.kind]:kind,[f.value]:item[f.value]};
       });
     }
-    this[f.level]=Math.max(this[f.level],incoming[f.level]);
-    const panes:Map<number,Host>=this[f.panes];
-    incoming[f.panes].forEach((pane:Host,i:number)=>{
-      const old=panes.get(i);
-      panes.set(i,old?{[f.paneLevel]:Math.max(old[f.paneLevel],pane[f.paneLevel]),[f.auto]:old[f.auto]||pane[f.auto]}:pane);
-    });
+    this[f.level]=kernel.frame_pane_level(this[f.level],incoming[f.level]);
+    incoming[f.panes].forEach((pane:Host,i:number)=>notify.call(this,i,pane));
   }
+  function notify(this:Host,index:number,pane:Host){
+    const panes:Map<number,Host>=this[f.panes],old=panes.get(index);
+    panes.set(index,old?{
+      [f.paneLevel]:kernel.frame_pane_level(old[f.paneLevel],pane[f.paneLevel]),
+      [f.auto]:old[f.auto]||pane[f.auto],
+    }:pane);
+  }
+  const dirty=dev?'_internal_invalidatePane':'es',invalidate=dev?'_private__invalidate':'kd';
+  const paneFrame=dev?'_private__paneInvalidationMask':'Nd',sourceFrame=dev?'_private__invalidationMaskForSource':'Td';
+  class Frame {
+    [key:string]:any;
+    constructor(level:number){
+      this[f.panes]=new Map();
+      this[f.level]=level;
+      this[f.times]=[];
+      this[f.merge]=merge;
+      this[dirty]=notify;
+    }
+  }
+  model[paneFrame]=(pane:Host|null,level:number)=>{
+    const frame=new Frame(level);
+    if(pane!==null)frame[dirty](model[f.modelPanes]().indexOf(pane),{[f.paneLevel]:level});
+    return frame;
+  };
+  model[sourceFrame]=(source:Host,level=2)=>model[paneFrame](model[dev?'_internal_paneForSource':'Ks'](source),level);
+  model[dev?'_internal_updateSource':'Ta']=(source:Host)=>model[invalidate](model[sourceFrame](source));
+  const updates=dev?['_internal_cursorUpdate','_internal_lightUpdate','_internal_fullUpdate']:['Ya','mr','ka'];
+  updates.forEach((name,i)=>{model[name]=()=>model[invalidate](new Frame(i+1))});
+  const requests=[f.fit,dev?'_internal_setTargetLogicalRange':'sf',f.spacing,f.offset,
+    dev?'_internal_resetTimeScale':'ws',f.animate,dev?'_internal_stopTimeScaleAnimation':'cs'];
+  requests.forEach((name,kind)=>{
+    model[name]=(value?:unknown)=>{
+      const spec=kernel.chart_frame_request(kind),frame=new Frame(spec&15);
+      if(spec&32)frame[f.times].push({[f.kind]:6});
+      frame[f.times].push(spec&16?{[f.kind]:kind,[f.value]:value}:{[f.kind]:kind});
+      model[invalidate](frame);
+    };
+  });
   function resumeAnimation(mask:Host,time:number){
     const queue:Host[]=mask[f.times];
     if(!queue.length)return;
@@ -124,7 +158,17 @@ export function installFrameUpdates(host:Host,model:Host,kernel:ReturnType<typeo
       },
     });
   };
-  if(host[f.pending])host[f.pending][f.merge]=merge;
+  // The detached canvas may already have scheduled its first frame. Transfer
+  // that work before it can run against the new queue and options handlers.
+  if(host[f.pending]){
+    const initial=host[f.pending],frame=new Frame(initial[f.level]);
+    frame[f.panes]=initial[f.panes];
+    frame[f.times]=initial[f.times];
+    if(host[f.raf])cancelAnimationFrame(host[f.raf]);
+    host[f.raf]=0;host[f.planned]=false;host[f.pending]=null;
+    model[f.handler](frame);
+  }
+  host[f.sync]=()=>host[dev?'_private__syncGuiWithModel':'MM']();
   host[f.draw]=(mask:Host,time:number)=>{
     const level=mask[f.level];
     let stage=0;

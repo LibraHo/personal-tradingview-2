@@ -117,3 +117,49 @@ pub extern "C" fn frame_next_animation(start: usize) -> i32 {
             .map_or(-1, |(index, _)| index as i32)
     })
 }
+
+/// Price interactions request a pane redraw after movement or release. Only
+/// active movement resamples the cursor. Automatic axes cannot be dragged.
+#[no_mangle]
+pub extern "C" fn chart_price_action(action: u32, automatic: bool) -> u32 {
+    match action {
+        3..=5 if automatic => 0,
+        0 | 3 => 1,
+        1 | 4 => 7,
+        2 | 5 | 6 => 5,
+        _ => 0,
+    }
+}
+
+/// Low nibble is the requested redraw level. Higher bits select the payload
+/// and whether the new time-axis command must first interrupt a running scroll.
+#[no_mangle]
+pub extern "C" fn chart_frame_request(action: u32) -> u32 {
+    match action {
+        0 | 4 | 6 => 2,
+        1 | 5 => 2 | 16,
+        2 | 3 => 2 | 16 | 32,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn chart_hover_change(same: bool, details_equal: bool, old: bool, new: bool) -> u32 {
+    if same && details_equal {
+        return 0;
+    }
+    1 | (u32::from(old) << 1) | (u32::from(new && !same) << 2)
+}
+
+#[no_mangle]
+pub extern "C" fn chart_gradient_step(value: f64) -> f64 {
+    (value * 100. + 0.5).floor().clamp(0., 100.)
+}
+
+#[no_mangle]
+pub extern "C" fn chart_zoom_anchor(x: f64, width: f64) -> f64 {
+    if x.is_nan() || width.is_nan() {
+        return f64::NAN;
+    }
+    x.min(width).max(1.)
+}

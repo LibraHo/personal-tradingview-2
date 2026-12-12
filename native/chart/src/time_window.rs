@@ -112,3 +112,14 @@ pub extern "C" fn time_conflation_factor(spacing: f64, ratio: f64, threshold: f6
     }
     factor
 }
+
+/// Count supported powers of two including the ungrouped series. At the
+/// exact threshold there is no smaller spacing available for the next level.
+#[no_mangle]
+pub extern "C" fn time_conflation_levels(min_spacing: f64, ratio: f64) -> u32 {
+    let mut count = 1;
+    while count < 10 && min_spacing < (1. / ratio) / (1u32 << count) as f64 {
+        count += 1;
+    }
+    count
+}

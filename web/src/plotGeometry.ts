@@ -47,6 +47,12 @@ type Engine=FormatKernel & {
  paint_split(normal:boolean,enabled:boolean,member:boolean):boolean;
  paint_corner(level:number,dirty:boolean,width:number,height:number):boolean;
  paint_border(thickness:number,ratio:number,minimum:boolean):number;
+ price_axis_padding(font:number,side:number):number;
+ chart_price_action(action:number,automatic:boolean):number;
+ chart_frame_request(action:number):number;
+ chart_hover_change(same:boolean,detailsEqual:boolean,old:boolean,next:boolean):number;
+ chart_gradient_step(value:number):number;
+ chart_zoom_anchor(x:number,width:number):number;
  frame_enqueue(pending:boolean,scheduled:boolean):number;
  frame_pane_level(global:number,local:number):number;
  frame_scroll_progress(time:number,start:number,duration:number):number;

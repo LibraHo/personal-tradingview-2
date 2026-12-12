@@ -47,6 +47,8 @@ export function installTimeWindow(scale:Host,engine:WindowEngine,dev:boolean){
   [f.logicalRange](){return this[f.value]}
   [f.strictRange](){return this[f.value]===null?null:new Range(this.strictLeft,this.strictRight)}
  }
+ scale[dev?'_private__visibleRange':'Zu']=new Visible(null,0,0);
+ scale[f.invalid]=true;
  scale[f.update]=()=>{
   if(!scale[f.invalid])return;
   scale[f.invalid]=false;

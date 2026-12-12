@@ -7,6 +7,7 @@ export type TimeModelKernel={
  time_window_reanchor(offset:number,before:number,after:number):number;
  time_pixel_offset(offset:number,old:number,next:number):number;
  time_window_fix_left(offset:number,left:number):number;
+ time_conflation_levels(spacing:number,ratio:number):number;
  time_conflation_factor(spacing:number,ratio:number,threshold:number):number;
 };
 const development={
@@ -117,6 +118,10 @@ export function installTimeScaleModel(time:Host,engine:TimeModelKernel,dev:boole
  }
  time[f.setBase]=(base:number|null)=>{
   time[f.origin]=base;invalidate();time[f.adjust]();fixLeft();
+ };
+ time[dev?'_internal_possibleConflationFactors':'Sl']=()=>{
+  const length=engine.time_conflation_levels(options.minBarSpacing,window.devicePixelRatio||1);
+  return Array.from({length},(_,i)=>1<<i);
  };
  time[f.factor]=()=>options.enableConflation?
   engine.time_conflation_factor(time[f.spacing],window.devicePixelRatio||1,options.conflationThresholdFactor??1):1;

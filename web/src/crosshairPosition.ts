@@ -1,6 +1,8 @@
 import type {IChartApi} from 'lightweight-charts';
 
 export type CursorEngine={
+ cursor_badge(mode:number,label:boolean,owner:boolean,secondary:boolean):number;
+ price_axis_padding(font:number,side:number):number;
  cursor_assign(slot:number,value:number):void;cursor_value(slot:number):number;
  cursor_origin(x:number,y:number):void;cursor_show():void;cursor_clear(last:number):void;
  cursor_changed(x:number,y:number,index:number,price:number,samePane:boolean):boolean;
@@ -26,12 +28,53 @@ const production:typeof development={
 
 export function installCrosshairPosition(chart:IChartApi,engine:CursorEngine,dev:boolean){
  const f=dev?development:production;
- const model=(chart.timeScale() as unknown as Host)[f.model],cursor=model[f.cross]();
- if(typeof cursor[f.position]!=='function'||typeof cursor[f.snap]!=='function')throw Error('Unsupported chart crosshair host');
- // Existing price/time label callbacks capture these fields. Expose the same
- // properties while keeping the authoritative state in the chart's WASM instance.
+ const model=(chart.timeScale() as unknown as Host)[f.model];
+ const key=(name:string,min:string)=>dev?'_internal_'+name:min;
+ const settings=key('options','N'),time=model[f.time]();
+ const opts=model[settings]().crosshair;
+ const cursor:Host=model[dev?'_private__crosshair':'Ct']={[f.pane]:null,[f.options]:opts};
+ const get=[
+  ['appliedX','ni',f.x],['appliedY','si',f.y],['appliedIndex','Bt',f.index],
+  ['originCoordX','Bn',f.ox],['originCoordY','En',f.oy],['visible','It',f.visible],
+  ['options','N',f.options],['pane','Kn',f.pane],
+ ];
+ for(const [name,min,slot] of get)cursor[key(name,min)]=()=>cursor[slot];
+ // The chart has a separate WASM instance for the timeline and cursor.
+ // Both axis labels read live state, so no cached views need invalidation.
+ cursor[f.update]=()=>{};
+ const background=key('background','Z'),text=key('text','ri'),coordinate=key('coordinate','Ei');
+ const render=key('renderer','Tt'),data=dev?'_private__data':'qt',common=dev?'_private__commonData':'ei';
+ const width=key('width','nn'),shown=key('visible','It'),tick=key('tickVisible','pi'),color=key('color','R');
+ const colors=(line:Host)=>model[key('colorParser','Xi')]()[key('generateContrastColors','G')](line.labelBackgroundColor);
+ const ink=key('foreground','X');
+ cursor[key('timeAxisViews','dn')]=()=>{
+  const line=opts.vertLine;
+  if(!engine.cursor_badge(opts.mode,line.labelVisible,true,false)||time[f.empty]()||!Number.isFinite(cursor[f.x]))return [];
+  const point=time[key('indexToTimeScalePoint','en')](cursor[f.index]);
+  if(!point)return [];
+  const palette=colors(line);
+  const label={
+   [background]:palette[background],[color]:palette[ink],[text]:time[key('formatDateTime','rn')](point),
+   [width]:time[width](),[shown]:true,[coordinate]:cursor[f.x],[tick]:time[settings]().ticksVisible,
+  };
+  return [{[render]:()=>({[data]:label})}];
+ };
+ cursor[key('priceAxisViews','qn')]=(pane:Host,axis:Host)=>{
+  const line=opts.horzLine;
+  const action=engine.cursor_badge(opts.mode,line.labelVisible,pane===cursor[f.pane],axis!==pane[f.scale]());
+  if(!action||axis[f.empty]())return [];
+  const base=axis[f.first]();
+  if(base===null)return [];
+  const y=cursor[f.y],price=action===1?cursor[f.price]:axis[key('coordinateToPrice','Tn')](y,base);
+  const palette=colors(line),padding=engine.price_axis_padding(model[settings]().layout.fontSize,2);
+  const label={
+   [data]:{[shown]:true,[color]:palette[ink],[text]:axis[key('formatPrice','Ji')](price,base),[tick]:axis[settings]().ticksVisible},
+   [common]:{[background]:palette[background],[coordinate]:y,
+    [key('additionalPaddingTop','Ti')]:padding,[key('additionalPaddingBottom','Ri')]:padding},
+  };
+  return [{[render]:()=>label}];
+ };
  [f.x,f.y,f.price,f.index,f.ox,f.oy,f.visible,f.subscribed].forEach((key,slot)=>{
-  engine.cursor_assign(slot,Number(cursor[key]));
   Object.defineProperty(cursor,key,{enumerable:true,configurable:true,
    get:slot<6?()=>engine.cursor_value(slot):()=>!!engine.cursor_value(slot),
    set:(v:number|boolean)=>engine.cursor_assign(slot,Number(v))});
