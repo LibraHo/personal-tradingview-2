@@ -135,13 +135,11 @@ pub fn ledger_embedded_executions<'py>(
     let py = db.py();
     let none = py.None().into_bound(py);
     let loads = host.getattr("json")?.getattr("loads")?;
-    let classify = host.getattr("classify_execution")?;
     let mut inserted = 0usize;
     let mut updated = 0usize;
     let mut unchanged = 0usize;
     for raw in fills.try_iter()? {
-        let (id, status, broker): (Obj<'py>, String, Obj<'py>) =
-            classify.call1((raw?,))?.extract()?;
+        let (id, status, broker) = crate::ledger_batch::classify(host, &raw?)?;
         let cancelled = status == "CANCELLED";
         if cancelled {
             db.call_method1("execute", (sql::CANCEL, (account, &id)))?;

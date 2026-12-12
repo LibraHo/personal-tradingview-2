@@ -17,7 +17,7 @@ from nasmarket_scan_native import (
     ledger_broker_source as broker_source, ledger_candidate_pair as candidate_pair,
     ledger_condition, ledger_condition_ids, ledger_levels, ledger_quantity,
     ledger_embedded_book, ledger_embedded_plan, ledger_embedded_delete, ledger_embedded_link,
-    ledger_embedded_positions, ledger_embedded_executions,
+    LedgerRequests, ledger_embedded_positions, ledger_import_positions, ledger_ingest_broker,
     ledger_embedded_review, ledger_embedded_reconcile,
     ledger_new_fill, ledger_embedded_manual, ledger_receipt, ledger_remember,
     ledger_schema, ledger_validate_symbol as validate_symbol, ledger_check_instrument,
@@ -350,62 +350,13 @@ def snapshot_fingerprint(as_of, complete, source, rows):
     return None if broker_source(source) else digest([as_of, complete, source, rows])
 
 
-def classify_execution(raw):
-    if raw.get('broker_status') == 'CANCELLED':
-        return Cancelled(broker_id=raw.get('broker_id')).broker_id, 'CANCELLED', None
-    item = BrokerFill.model_validate(raw)
-    item.check('US')
-    return item.broker_id, item.broker_status, item
-
-
-def archive_snapshot(path, db, market, body, source, prepared, fills, allocate):
-    from .native_cache import database_error
-    as_of, account, rows = prepared
-    fingerprint = snapshot_fingerprint(as_of, body.complete, source, rows)
-    timeout = db.execute('PRAGMA busy_timeout').fetchone()[0]
-    entries = [(code, row['symbol'], dump(row)) for code, row in rows.items()]
-
-    status, raw = _native_archive(path, market, account, as_of, body.complete, source, entries, fingerprint,
-        timeout, fills, classify_execution, lambda broker: dump(trade_fields(broker)), allocate, canonical_json, database_error)
-    if status == 200:
-        return json.loads(raw)
-    if status:
-        fail(raw, status)
-    return None
-
-
 def ingest_opend(connect_db, account, as_of, rows, fills):
     return ingest_broker(connect_db, account, as_of, rows, fills, provider='opend')
 
 
 def ingest_broker(connect_db, account, as_of, rows, fills, *, provider, database_path=None):
-    source = 'opend' if provider == 'opend' else 'broker:' + provider
-    snapshot = Snapshot(account=account, as_of=as_of, complete=True, rows=rows)
-    with connect_db() as db:
-        schema(db)
-        path = storage_path(db, database_path()) if database_path else None
-        prepared = None
-        allocate = uuid.uuid4
-        if path is not None and type(fills) is list and account == snapshot.account:
-            prepared = snapshot_rows('US', snapshot, source)
-            identifiers = []
-
-            def reserve():
-                ident = uuid.uuid4()
-                identifiers.append(ident)
-                return ident
-
-            result = archive_snapshot(path, db, 'US', snapshot, source, prepared, fills, reserve)
-            if result is not None:
-                return result
-            reserved = iter(identifiers)
-
-            def allocate():
-                return next(reserved, None) or uuid.uuid4()
-
-        db.execute('BEGIN IMMEDIATE')
-        positions = save_snapshot(db, 'US', snapshot, source, prepared)
-        return ledger_embedded_executions(_host, db, account, source, positions, fills, allocate)
+    from .native_cache import database_error
+    return ledger_ingest_broker(_host, connect_db, account, as_of, rows, fills, provider, database_path, database_error)
 
 
 def get_book(db, market, symbol=None, limit=None, offset=0, kind=None):
@@ -447,146 +398,64 @@ def install(app, agent, connect_db, read_path=None):
             return handler
         return register
 
+    from .native_cache import database_error
     from .plan_autofill import install as install_autofill
+    requests = LedgerRequests(_host, connect_db, read_path, database_error)
     install_autofill(route, connect_db, read_path)
 
     @route('book', 'GET', '按标的查询交易计划、成交及持仓')
     def book(market: Market, symbol: str | None = None, limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),
              kind: Literal['stock', 'option'] | None = None):
-        with connect_db() as db:
-            schema(db)
-            path = read_path(db) if read_path else None
-            if path is not None and offset <= 2**63-1:
-                if symbol:
-                    validate_symbol(symbol, market)
-                result = native_book(path, market, symbol=symbol, kind=kind, limit=limit, offset=offset)
-                if result is not None:
-                    return result
-            db.execute('BEGIN')
-            return get_book(db, market, symbol, limit, offset, kind)
-
-    def change_plan(market, ident, body=None):
-        from .native_cache import database_error
-        with connect_db() as db:
-            schema(db)
-            path = read_path(db) if read_path else None
-            fields = plan_fields(market, body) if body is not None else None
-            revision = getattr(body, 'revision', 0)
-            if path is not None and revision < 2**63-1:
-                if body is None:
-                    status, result = _native_delete_plan(path, market, ident, database_error)
-                else:
-                    request_data = {**fields, 'revision': revision, 'id': ident} if ident else fields
-                    fingerprint = digest(request_data) if body.request_id else ''
-                    status, result = _native_save_plan(path, market, ident, revision, body.request_id,
-                        fingerprint, dump(fields), uuid.uuid4, now, canonical_json, database_error)
-                if status == 200:
-                    return json.loads(result)
-                if status:
-                    fail(result, status)
-            db.execute('BEGIN IMMEDIATE')
-            return delete_plan(db, market, ident) if body is None else save_plan(db, market, ident, body, fields)
+        return requests.book(market, symbol, limit, offset, kind)
 
     @route('plans', 'POST', '创建事前交易计划')
     def create_plan(market: Market, body: NewPlan):
-        return change_plan(market, None, body)
+        return requests.plan(market, None, body)
 
     @route('plans/{ident}', 'PUT', '保存交易计划的新版本')
     def edit_plan(market: Market, ident: str, body: UpdatePlan):
-        return change_plan(market, ident, body)
-
-    def detail(market, ident, kind, **params):
-        with connect_db() as db:
-            schema(db)
-            return read_record(db, read_path(db) if read_path else None, market, ident, kind, **params)
+        return requests.plan(market, ident, body)
 
     @route('plans/{ident}', 'GET', '读取计划历次版本与关联成交')
     def get_plan(market: Market, ident: str):
-        return detail(market, ident, 'plan')
+        return requests.detail(market, ident, 'plan')
 
     @route('plans/{ident}/bars', 'GET', '按所选周期读取已收盘的点位记录和失败状态')
     def get_bar_history(market: Market, ident: str, before: int | None = Query(None, gt=0), limit: int = Query(30,ge=1,le=365)):
-        return detail(market, ident, 'bars', before_bar=before or 2**62, limit=limit)
+        return requests.detail(market, ident, 'bars', before_bar=before or 2**62, limit=limit)
 
     @route('plans/{ident}/daily', 'GET', '查询收盘跟随点位及止损止盈触及历史')
     def get_daily(market: Market, ident: str, before: date | None = None, limit: int = Query(30, ge=1, le=365)):
-        return detail(market, ident, 'daily', before_day=str(before or date.max), limit=limit)
+        return requests.detail(market, ident, 'daily', before_day=str(before or date.max), limit=limit)
 
     @route('plans/{ident}', 'DELETE', '删除未被成交或复盘引用的交易计划')
     def remove_plan(market: Market, ident: str):
-        return change_plan(market, ident)
-
-    def fill_operation(native, args, fallback):
-        from .native_cache import database_error
-        with connect_db() as db:
-            schema(db)
-            path = read_path(db) if read_path else None
-            if path is not None and native is not None:
-                status, raw = native(path, *args, canonical_json, database_error)
-                if status == 200:
-                    return json.loads(raw)
-                if status:
-                    fail(raw, status)
-            db.execute('BEGIN IMMEDIATE')
-            return fallback(db)
-
-    def change_link(market, ident, fill_id, body, unlink=False):
-        native = _native_link_fill if body.revision < 2**63-1 else None
-        return fill_operation(native, (market, ident, fill_id, body.revision, unlink),
-                              lambda db: link_plan_fill(db, market, ident, fill_id, body, unlink))
+        return requests.plan(market, ident, None)
 
     @route('plans/{ident}/fills/{fill_id}', 'PUT', '关联已有成交与事前交易计划')
     def attach_fill(market: Market, ident: str, fill_id: str, body: PlanFillLink):
-        return change_link(market, ident, fill_id, body)
+        return requests.link(market, ident, fill_id, body, False)
 
     @route('plans/{ident}/fills/{fill_id}', 'DELETE', '解除成交与交易计划关联')
     def detach_fill(market: Market, ident: str, fill_id: str, body: PlanFillLink):
-        return change_link(market, ident, fill_id, body, True)
+        return requests.link(market, ident, fill_id, body, True)
 
     @route('fills', 'POST', '手动添加或导入截图中的成交')
     def create_fill(market: Market, body: Fill):
-        fields, payload = manual_fields(market, body)
-        ident = None
-
-        def allocate():
-            nonlocal ident
-            if ident is None:
-                ident = uuid.uuid4()
-            return ident
-
-        args = (market, dump(fields), body.account, body.broker_id, body.plan_id, body.source,
-                body.request_id, digest(payload), allocate)
-        return fill_operation(_native_manual_fill, args,
-            lambda db: fill_view(db, save_manual(db, market, body, (fields, payload), allocate)))
+        return requests.manual(market, body)
 
     @route('fills/{ident}', 'GET', '读取成交、事前计划版本及复盘')
     def get_fill(market: Market, ident: str):
-        return detail(market, ident, 'fill')
+        return requests.detail(market, ident, 'fill')
 
     @route('positions', 'POST', '同步完整或局部账户持仓截图')
     def positions(market: Market, body: Snapshot):
-        with connect_db() as db:
-            schema(db)
-            path = read_path(db) if read_path else None
-            prepared = None
-            if path is not None:
-                prepared = snapshot_rows(market, body, body.source)
-                result = archive_snapshot(path, db, market, body, body.source, prepared, [], uuid.uuid4)
-                if result is not None:
-                    return result
-            db.execute('BEGIN IMMEDIATE')
-            return save_snapshot(db, market, body, body.source, prepared)
+        return ledger_import_positions(_host, connect_db, market, body, read_path, database_error)
 
     @route('fills/{ident}/review', 'PUT', '保存逐笔或分组成交复盘')
     def review_fill(market: Market, ident: str, body: TradeReview):
-        data = body.model_dump()
-        for optional in ('group_ids', 'plan_id'):
-            if optional not in body.model_fields_set:
-                data.pop(optional)
-        return fill_operation(_native_group_review, (market, ident, dump(data)),
-                              lambda db: save_review(db, market, ident, body))
+        return requests.review(market, ident, body)
 
     @route('reconcile', 'POST', '核对手工补录与券商成交并保留原引用')
     def reconcile_fills(market: Market, body: Reconcile):
-        return fill_operation(_native_reconcile, (market, body.manual_id, body.broker_fill_id),
-                              lambda db: reconcile(db, market, body))
+        return requests.reconcile(market, body)

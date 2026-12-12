@@ -50,11 +50,13 @@ mod hour_bars;
 mod indicator_input;
 mod indicator_worker;
 mod job_store;
+mod ledger_batch;
 mod ledger_conditions;
 mod ledger_embedded;
 mod ledger_import;
 mod ledger_input;
 mod ledger_records;
+mod ledger_requests;
 mod limit_feedback;
 mod limit_ladder;
 mod limit_pool;
@@ -1183,6 +1185,15 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(ledger_input::ledger_plan_fields, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_batch::ledger_import_positions,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_batch::ledger_ingest_broker,
+        module
+    )?)?;
+    module.add_class::<ledger_requests::LedgerRequests>()?;
     ledger_embedded::register(module)?;
     review_embedded::register(module)?;
     module.add_function(wrap_pyfunction!(
