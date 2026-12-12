@@ -34,7 +34,7 @@ from .entry_urls import https_origin
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
 from nasmarket_scan_native import (
-    quote_feature, quote_search, quote_chip_summary, quote_codes, quote_snapshot_result,
+    quote_status, quote_retry, QuoteNames, quote_feature, quote_search, quote_chip_summary, quote_codes, quote_snapshot_result,
     OpeningSession, ChartStrategy, chart_indicator_bars, chart_indicator_result, chart_formula,
     formula_validation, formula_message as python_validation_error,
 )
@@ -423,34 +423,12 @@ async def auth(request: Request, call_next):
 
 @app.get('/api/status')
 def status(market: str = 'US'):
-    if market not in ('US', 'CN'):
-        raise HTTPException(400,'市场须为 US 或 CN')
-    selected = market_data.for_market(market)
-    methods = {'history':'fetch_bars', 'live':'subscribe_bars'}
-    capabilities = {}
-    for capability in CAPABILITIES:
-        provider = market_data.for_market(market, capability).provider
-        capabilities[capability] = callable(getattr(provider, methods.get(capability, capability), None))
-    meta = market_data.metadata(market)
-    capabilities['live'] = meta['live_supported']
-    return {**meta, 'capabilities':capabilities, 'routes':market_data.route_identities(),
-            'opend_configured': bridge in market_data.configured_providers() or broker_config().source_id == 'opend',
-            'opend_connected': bridge.ctx is not None, 'last_error': streams.last_error or getattr(selected.provider,'last_error',None),
-            'active_streams': len(streams.active), 'max_streams': MAX_STREAMS,
-            'permission_errors': {k:v for k,v in bridge.permission_errors.items()
-                                  if v['until'] > time.time() and market_data.for_market(k).provider is bridge}}
+    return quote_status(sys.modules[__name__], market)
 
 
 @app.post('/api/quote/retry')
 def retry_quote(symbol: str):
-    if not SYMBOL_RE.fullmatch(symbol.upper()):
-        raise HTTPException(400, '股票代码无效')
-    for cap in ('history','live','snapshots'):
-        provider = market_data.for_market(symbol.upper(),cap).provider
-        retry = getattr(provider,'retry',None)
-        if retry:
-            retry(symbol.upper())
-    return {'ok': True}
+    return quote_retry(sys.modules[__name__], symbol)
 
 
 @app.get('/api/cache/status')
@@ -507,19 +485,12 @@ def search_symbols(q: str = '', market: str = 'CN', limit: int = 12):
 @app.get('/api/symbols/names')
 async def symbol_names(symbols: str, prefer_cache: bool = False):
     codes = quote_codes(sys.modules[__name__], symbols, True)
-    names = {}
-    missing = []
+    request = QuoteNames(prefer_cache)
     for feed, group in market_data.batches(codes, 'names'):
-        cached = getattr(feed.provider, 'cached_names', None)
-        if prefer_cache and cached:
-            found, absent = await asyncio.to_thread(cached, group)
-        else:
-            reader = getattr(feed.provider, 'names', None)
-            found = await asyncio.to_thread(reader, group) if reader else {}
-            absent = [symbol for symbol in group if symbol not in found]
-        names.update(found)
-        missing.extend(absent)
-    return {'names':names, 'missing':missing} if prefer_cache or missing else {'names':names}
+        cached, reader = request.reader(feed)
+        result = await asyncio.to_thread(reader, group) if reader else {}
+        request.collect(group, result, cached)
+    return request.result()
 
 
 @app.get('/api/chips/summary')

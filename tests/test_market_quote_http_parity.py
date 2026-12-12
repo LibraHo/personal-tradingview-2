@@ -71,3 +71,60 @@ class QuoteEndpoints(unittest.TestCase):
                 self.assertEqual(old_calls,new_calls)
                 for index, (expected,actual) in enumerate(zip(old,new,strict=True)):
                     self.assertEqual(expected,actual,index)
+
+    def test_status_retry_and_name_batches(self):
+        def run(module, cached_result, configured, retry_error):
+            events = []
+
+            def route(symbol, cap='history'):
+                events.append(('route', symbol, cap))
+                provider = bridge if symbol in ('US', 'US.SPY') and cap != 'live' else secondary
+                return SimpleNamespace(provider=provider)
+
+            def retry(symbol):
+                events.append(('retry', symbol))
+                if retry_error:
+                    raise ConnectionError('retry interrupted')
+
+            def names(group):
+                events.append(('names', group[:]))
+                return {group[-1]: '尾项'}
+
+            def cached(group):
+                events.append(('cache', group[:]))
+                return cached_result
+
+            def batches(codes, capability):
+                events.append(('batches', capability, codes[:]))
+                return [(SimpleNamespace(provider=provider), group) for provider, group in
+                        [(bridge, codes[::2]),(secondary, codes[1::2])] if group]
+
+            bridge = SimpleNamespace(ctx=None if retry_error else object(), retry=retry, cached_names=cached,
+                                     fetch_bars=names, permission_errors={k:{'until': t} for k,t in
+                                     [('US',21),('CN',22),('expired',20),('older',19)]})
+            secondary = SimpleNamespace(names=names, retry=None, last_error='feed', snapshots=1)
+            data = SimpleNamespace(for_market=route, batches=batches, configured_providers=lambda: [bridge] if configured else [],
+                                   metadata=lambda m: {'live_supported': False,'market':m},
+                                   route_identities=lambda: {'US':'bridge','CN':'other'})
+            replies = []
+            with ExitStack() as stack:
+                for name, value in (('bridge',bridge),('streams',SimpleNamespace(active=[1,2],last_error='stream' if configured else '')),
+                                    ('market_data',data),('broker_config',lambda:SimpleNamespace(source_id='opend' if retry_error else 'disabled')),
+                                    ('time',SimpleNamespace(time=lambda:20))):
+                    stack.enter_context(patch.object(module,name,value))
+                for market in ('CN','US','HK'):
+                    replies.append(outcome(module.status,market))
+                for code in ('us.spy','sH.600000','ABC','US.ß'):
+                    replies.append(outcome(module.retry_quote,code))
+                for codes in ('us.spy,sh.600000,us.spy,us.aapl,sz.000001','US.SPY','bad'):
+                    for prefer in (True,False):
+                        replies.append(outcome(asyncio.run,module.symbol_names(codes,prefer)))
+            return replies, events
+
+        original = old_market()
+        for cached in [({'US.SPY':'fixture'},['US.AAPL']), ({},[]), (1,), (1,2,3), None]:
+            for configured in (True,False):
+                for failure in (False,True):
+                    args = cached, configured, failure
+                    with self.subTest(cached=cached,configured=configured,failure=failure):
+                        self.assertEqual(run(original,*args),run(main,*args))

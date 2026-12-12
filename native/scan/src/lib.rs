@@ -91,6 +91,7 @@ mod plan_schedule;
 mod protection;
 mod python_db;
 mod quote_http;
+mod quote_status;
 mod quote_streams;
 mod radar;
 mod review;
@@ -534,6 +535,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(broker_archive::archive_time, module)?)?;
+    module.add_function(wrap_pyfunction!(quote_status::quote_status, module)?)?;
+    module.add_function(wrap_pyfunction!(quote_status::quote_retry, module)?)?;
+    module.add_class::<quote_status::QuoteNames>()?;
     module.add_function(wrap_pyfunction!(quote_http::quote_feature, module)?)?;
     module.add_function(wrap_pyfunction!(quote_http::quote_search, module)?)?;
     module.add_function(wrap_pyfunction!(quote_http::quote_chip_summary, module)?)?;
