@@ -265,3 +265,60 @@ where
     }
     Ok(tx.commit()?)
 }
+
+/// Delivery budgets reset at midnight in Shanghai, regardless of the host zone.
+pub fn budget_day(now: f64) -> Option<String> {
+    if !now.is_finite() {
+        return None;
+    }
+    let time =
+        chrono::DateTime::from_timestamp_micros((now * 1_000_000.).round_ties_even() as i64)?;
+    Some(
+        time.with_timezone(&chrono_tz::Asia::Shanghai)
+            .date_naive()
+            .to_string(),
+    )
+}
+
+fn form_field(out: &mut String, text: &str) {
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    for byte in text.bytes() {
+        match byte {
+            b' ' => out.push('+'),
+            b'-' | b'.' | b'_' | b'~' => out.push(byte as char),
+            b if b.is_ascii_alphanumeric() => out.push(b as char),
+            _ => {
+                out.push('%');
+                out.push(HEX[(byte >> 4) as usize] as char);
+                out.push(HEX[(byte & 15) as usize] as char);
+            }
+        }
+    }
+}
+
+/// Keep the operator's field order, including the original position of any
+/// extra field overridden by the generated title or body.
+pub fn webhook_payload(fields: &[(String, String)], form: bool) -> serde_json::Result<Vec<u8>> {
+    let mut out = String::new();
+    if !form {
+        out.push('{');
+    }
+    for (index, (key, value)) in fields.iter().enumerate() {
+        if index != 0 {
+            out.push_str(if form { "&" } else { ", " });
+        }
+        if form {
+            form_field(&mut out, key);
+            out.push('=');
+            form_field(&mut out, value);
+        } else {
+            out.push_str(&serde_json::to_string(key)?);
+            out.push_str(": ");
+            out.push_str(&serde_json::to_string(value)?);
+        }
+    }
+    if !form {
+        out.push('}');
+    }
+    Ok(out.into_bytes())
+}

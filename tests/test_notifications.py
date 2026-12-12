@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os
 import json
@@ -83,6 +84,30 @@ class NotificationTests(unittest.TestCase):
         body = send.call_args.args[1]['body']
         self.assertIn('https://market.example.test:10443/chart?symbol=US.AAPL&period=1d',body)
         self.assertNotIn('192.168',body)
+
+    def test_worker_retries_collection_and_stops_on_cancellation(self):
+        timeline = []
+
+        def collect():
+            timeline.append('collect')
+            if len(timeline) == 1:
+                raise sqlite3.OperationalError('busy')
+
+        async def delay(seconds):
+            timeline.append(seconds)
+            if timeline.count(2) == 2:
+                raise asyncio.CancelledError
+
+        with patch.object(self.service, 'init') as init, \
+                patch.object(self.service, 'collect', side_effect=collect), \
+                patch.object(self.service, 'deliver_one', side_effect=lambda: timeline.append('send')), \
+                patch('app.notifications.asyncio.sleep', side_effect=delay), \
+                patch('app.notifications.logging.error') as log:
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(self.service.run())
+        init.assert_called_once_with(True)
+        log.assert_called_once()
+        self.assertEqual(timeline, ['collect', 2, 'collect', 'send', 2])
 
     def test_future_events_only_and_restart_deduplicates(self):
         self.event('old')

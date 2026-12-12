@@ -1,9 +1,12 @@
 """Durable, channel-independent delivery of scanner events. No market subscriptions."""
+import sys
 import asyncio
+from .scan_io import drive
 from .entry_urls import event_chart_url
 from nasmarket_scan_native import (
     notification_collect as _native_collect, notification_deliver as _native_deliver,
-    notification_recover as _native_recover, notification_collect_db, notification_deliver_db, notification_recover_db,
+    notification_recover as _native_recover, notification_init, notification_worker, notification_enqueue,
+    notification_prepare, notification_dispatch, notification_poll, notification_attempt,
     monitor_start_message, notification_message, notification_send_webhook, operator_webhook_url,
     notification_legacy_route as legacy_route, notification_subscribed as subscribed,
     notification_monitor_routes, notification_channel_configs as channel_configs, notification_queue_signal, notification_set_routes,
@@ -17,9 +20,10 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime
-from zoneinfo import ZoneInfo
 from .monitor_sessions import scope_markets
+
+
+_host = sys.modules[__name__]
 
 
 class Rejected(Exception):
@@ -42,16 +46,7 @@ def send_webhook(credentials, message, config):
 
 
 def dispatch(secret, config, stored_message, event):
-    try:
-        message = format_event(json.loads(event)) if event else json.loads(stored_message)
-        send_webhook(json.loads(secret), message, json.loads(config))
-    except Rejected as error:
-        return 'rejected', str(error)
-    except urllib.error.HTTPError as error:
-        return 'http', error.code
-    except Exception:
-        return 'unknown', None
-    return 'accepted', None
+    return notification_dispatch(_host, secret, config, stored_message, event)
 
 
 def format_event(event):
@@ -66,9 +61,7 @@ def queue_scan_signal(db, event, cursor):
 
 
 def prepare_notice(event):
-    message = format_event(json.loads(event))
-    now = time.time()
-    return uuid.uuid4().hex, now, json.dumps(message, ensure_ascii=False)
+    return notification_prepare(_host, event)
 
 
 def start_message(monitor):
@@ -91,13 +84,7 @@ class Notifications:
         self.path = path
 
     def init(self, recover=False):
-        with self.db() as db:
-            db.execute(ROUTES_SCHEMA)
-            db.executescript(CHANNEL_SCHEMA)
-            if recover and self.path is None:
-                notification_recover_db(db, time.time())
-        if recover and self.path is not None:
-            _native_recover(self.path, time.time(), sqlite3.DatabaseError)
+        notification_init(_host, self, recover)
 
     @staticmethod
     def public(row):
@@ -216,11 +203,7 @@ class Notifications:
 
     @staticmethod
     def enqueue(db, channel, event_id, message):
-        now = time.time()
-        ident = uuid.uuid4().hex
-        db.execute("INSERT OR IGNORE INTO notification_outbox(id,channel_id,event_id,message,status,created,updated) VALUES(?,?,?,?,'pending',?,?)",
-                   (ident,channel,event_id,json.dumps(message,ensure_ascii=False),now,now))
-        return ident
+        return notification_enqueue(_host, db, channel, event_id, message)
 
     def test(self, ident):
         with self.db() as db:
@@ -234,17 +217,10 @@ class Notifications:
                                 {'title':'NAS Market · 通知测试','body':'这是你在 NAS Market 设置页发起的测试消息。收到后即可启用所选监控的通知。'})
 
     def collect(self):
-        if self.path is not None:
-            return _native_collect(self.path, prepare_notice, sqlite3.DatabaseError)
-        with self.db() as db:
-            notification_collect_db(db, prepare_notice)
+        notification_poll(_host, self)
 
     def deliver_one(self):
-        now = time.time()
-        day = datetime.fromtimestamp(now, ZoneInfo('Asia/Shanghai')).date().isoformat()
-        if self.path is not None:
-            return _native_deliver(self.path, now, day, dispatch, time.time, sqlite3.DatabaseError)
-        return notification_deliver_db(self.db, now, day, dispatch, time.time)
+        notification_attempt(_host, self)
 
     def records(self):
         with self.db() as db:
@@ -252,13 +228,4 @@ class Notifications:
                     for r in db.execute('SELECT * FROM notification_outbox ORDER BY created DESC LIMIT 100')]
 
     async def run(self):
-        self.init(recover=True)
-        while True:
-            try:
-                await asyncio.to_thread(self.collect)
-                await asyncio.to_thread(self.deliver_one)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logging.error('Notification worker cycle failed; will retry')
-            await asyncio.sleep(2)
+        await drive(notification_worker(_host, self))

@@ -73,21 +73,32 @@ pub fn notification_send_webhook(
     for (field, key) in [("title_field", "title"), ("body_field", "body")] {
         payload.set_item(config.get_item(field)?, message.get_item(key)?)?;
     }
-    let (encoded, content_type) = if config.get_item("format")?.eq("form")? {
-        (
-            py.import("urllib.parse")?
-                .call_method1("urlencode", (payload,))?,
-            "application/x-www-form-urlencoded; charset=utf-8",
-        )
+    let form = config.get_item("format")?.eq("form")?;
+    let content_type = if form {
+        "application/x-www-form-urlencoded; charset=utf-8"
     } else {
-        let kwargs = PyDict::new(py);
-        kwargs.set_item("ensure_ascii", false)?;
-        (
-            json.getattr("dumps")?.call((payload,), Some(&kwargs))?,
-            "application/json; charset=utf-8",
-        )
+        "application/json; charset=utf-8"
     };
-    let data = encoded.call_method0("encode")?;
+    let fields = payload
+        .iter()
+        .map(|(k, v)| Ok((k.extract::<String>()?, v.extract::<String>()?)))
+        .collect::<PyResult<Vec<_>>>();
+    let data = if let Ok(fields) = fields {
+        let bytes = nas_market_storage::notifications::webhook_payload(&fields, form)
+            .map_err(|_| PyValueError::new_err("通知消息编码失败"))?;
+        PyBytes::new(py, &bytes).into_any()
+    } else {
+        // Old custom destinations may have stored non-string extension fields.
+        let encoded = if form {
+            py.import("urllib.parse")?
+                .call_method1("urlencode", (payload,))?
+        } else {
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("ensure_ascii", false)?;
+            json.getattr("dumps")?.call((payload,), Some(&kwargs))?
+        };
+        encoded.call_method0("encode")?
+    };
     let url = credentials.get_item("url")?;
     let headers = credentials
         .get_item("headers")?
