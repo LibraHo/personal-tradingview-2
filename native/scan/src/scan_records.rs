@@ -34,10 +34,7 @@ fn record_queries(kind: &str) -> PyResult<(&'static str, &'static str)> {
             "SELECT payload FROM scan_plans WHERE id=?",
             "SELECT payload FROM scan_plans ORDER BY updated DESC",
         )),
-        "monitors" => Ok((
-            store::MONITOR,
-            "SELECT payload FROM scan_monitors ORDER BY updated DESC",
-        )),
+        "monitors" => Ok((store::MONITOR, nas_market_storage::scan_schedule::MONITORS)),
         _ => Err(PyValueError::new_err("未知扫描记录类型")),
     }
 }

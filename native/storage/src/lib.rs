@@ -5,6 +5,7 @@ use std::{path::Path, time::Duration};
 pub mod archive_status;
 pub mod jobs;
 pub mod scan_submit;
+pub mod scan_schedule;
 pub mod scan_scope;
 pub mod restart;
 

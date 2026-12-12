@@ -6,7 +6,7 @@ use pyo3::{
 };
 type Obj<'py> = Bound<'py, PyAny>;
 
-fn markets<'py>(targets: &Obj<'py>) -> PyResult<Bound<'py, PySet>> {
+pub(crate) fn markets<'py>(targets: &Obj<'py>) -> PyResult<Bound<'py, PySet>> {
     let result = PySet::empty(targets.py())?;
     for target in targets.try_iter()? {
         result.add(monitor_symbol_market(&target?.get_item("symbol")?)?)?;

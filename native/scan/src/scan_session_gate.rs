@@ -19,6 +19,7 @@ pub struct ScanSessionGate {
     boundary: bool,
     active: Py<PyAny>,
     fixed_now: Py<PyAny>,
+    pass: usize,
 }
 #[pymethods]
 impl ScanSessionGate {
@@ -43,6 +44,7 @@ impl ScanSessionGate {
             boundary: fixed && market == "US" && (local.hour(), local.minute()) == (20, 0),
             active,
             fixed_now,
+            pass: 0,
         })
     }
     fn passes(&self) -> Vec<bool> {
@@ -52,8 +54,58 @@ impl ScanSessionGate {
             vec![false]
         }
     }
-    fn day(&self, py: Python<'_>, previous: bool) -> PyResult<Option<String>> {
-        self.day_for(py, previous, false)
+    /// A missing calendar suspends just this pass. At the US 20:00 boundary
+    /// the prior session has priority over the next trading day's overnight window.
+    fn probe<'py>(
+        &mut self,
+        service: &Bound<'py, PyAny>,
+    ) -> PyResult<(
+        Option<Bound<'py, PyAny>>,
+        Option<(Bound<'py, PyTuple>, &'static str)>,
+    )> {
+        let py = service.py();
+        let passes = self.passes();
+        while let Some(&previous) = passes.get(self.pass) {
+            let Some(day) = self.day_for(py, previous, false)? else {
+                self.pass += 1;
+                continue;
+            };
+            let key =
+                (&self.market, service.call_method0("feed_identity")?, &day).into_pyobject(py)?;
+            let Some(cached) = self.cached(service, key.as_any())? else {
+                let symbol = if self.market == "US" {
+                    "US.SPY"
+                } else {
+                    "SH.600000"
+                };
+                return Ok((None, Some((key, symbol))));
+            };
+            self.pass += 1;
+            if let Some(window) = self.resolve(py, &cached, &day, previous)? {
+                return Ok((Some(window), None));
+            }
+        }
+        Ok((None, None))
+    }
+    fn received<'py>(
+        &mut self,
+        service: &Bound<'py, PyAny>,
+        key: &Bound<'py, PyAny>,
+        days: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let py = service.py();
+        let entry = self.remember(service, key, days, &py.None().into_bound(py))?;
+        let previous = *self
+            .passes()
+            .get(self.pass)
+            .ok_or_else(|| PyValueError::new_err("calendar request already completed"))?;
+        self.pass += 1;
+        self.resolve(
+            py,
+            entry.as_any(),
+            &key.get_item(2)?.extract::<String>()?,
+            previous,
+        )
     }
     fn resolve<'py>(
         &self,

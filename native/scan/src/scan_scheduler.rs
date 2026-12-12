@@ -1,5 +1,17 @@
 //! One scheduler tick. Hold no SQLite transaction across a market-calendar await.
-use crate::{monitor_settings::validity_status, python_db::with_connection};
+use crate::{
+    history::bind_sqlite,
+    history_write::{sqlite_error, value},
+    job_store::cell,
+    monitor_settings::validity_status,
+    python_db::with_connection,
+    scan_audit::scan_scope_snapshot,
+    scan_execution_scope::markets,
+    session_compat::{monitor_scope_markets, monitor_symbol_market},
+};
+use nas_market_storage::{scan_schedule as schedule, scan_submit::WORKSPACE};
+use std::path::PathBuf;
+type Obj<'py> = Bound<'py, PyAny>;
 use pyo3::{
     prelude::*,
     types::{PyDict, PyIterator, PyList, PySet},
@@ -14,26 +26,96 @@ pub struct ScanScheduleTick {
 #[pymethods]
 impl ScanScheduleTick {
     #[new]
-    fn new(service: &Bound<'_, PyAny>, clock: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let py = service.py();
-        let active = with_connection(&service.getattr("db")?, |db| {
-            let now = clock.call0()?;
-            db.call_method1("execute",("UPDATE scan_monitors SET payload=json_set(payload,'$.enabled',json('false'),'$.next_run',0,'$.force_run',json('false'),'$.updated',?),updated=? WHERE json_extract(payload,'$.enabled') AND json_extract(payload,'$.validity.mode')='until' AND json_extract(payload,'$.validity.expires_at')<=?",(&now,&now,&now)))?;
-            let active = PySet::empty(py)?;
-            let rows=db.call_method1("execute",("SELECT json_extract(payload,'$.monitor_id') FROM scan_jobs WHERE json_extract(payload,'$.status') IN ('running','queued','pausing','paused','cancelling')",))?;
-            for row in rows.try_iter()? {
-                active.add(row?.get_item(0)?)?
+    fn new<'py>(
+        db: &Obj<'py>,
+        path: &Obj<'py>,
+        error: &Obj<'py>,
+        clock: &Obj<'py>,
+    ) -> PyResult<Self> {
+        let py = db.py();
+        let now = clock.call0()?;
+        let active = PySet::empty(py)?;
+        let monitors = PyList::empty(py);
+        let loads = py.import("json")?.getattr("loads")?;
+        if let (Some(file), Some(at)) = (path.extract::<Option<PathBuf>>()?, value(&now)) {
+            bind_sqlite(py)?;
+            let timeout = db
+                .call_method1("execute", ("PRAGMA busy_timeout",))?
+                .call_method0("fetchone")?
+                .get_item(0)?
+                .extract()?;
+            let snapshot = py
+                .allow_threads(|| schedule::snapshot(&file, timeout, at))
+                .map_err(|e| sqlite_error(error, e))?;
+            for owner in snapshot.active {
+                active.add(cell(py, owner)?)?;
             }
-            Ok(active)
-        })?;
-        Ok(Self {
-            monitors: service
-                .call_method1("list", ("monitors",))?
+            for raw in snapshot.monitors {
+                monitors.append(loads.call1((cell(py, raw)?,))?)?;
+            }
+        } else {
+            db.call_method1("execute", (schedule::EXPIRE, (&now, &now, &now)))?;
+            for row in db
+                .call_method1("execute", (schedule::OWNERS,))?
                 .try_iter()?
-                .unbind(),
+            {
+                active.add(row?.get_item(0)?)?;
+            }
+            for row in db
+                .call_method1("execute", (schedule::MONITORS,))?
+                .try_iter()?
+            {
+                monitors.append(loads.call1((row?.get_item(0)?,))?)?;
+            }
+        }
+        Ok(Self {
+            monitors: monitors.as_any().try_iter()?.unbind(),
             active: active.unbind(),
             clock: clock.clone().unbind(),
         })
+    }
+    #[staticmethod]
+    fn due<'py>(
+        service: &Obj<'py>,
+        monitor: &Obj<'py>,
+        now: &Obj<'py>,
+    ) -> PyResult<Option<(Obj<'py>, Option<i64>)>> {
+        if validity_status(monitor, now)? != "active" {
+            return Ok(None);
+        }
+        let slot = if monitor.call_method1("get", ("schedule",))?.is_truthy()? {
+            let slot = (now.extract::<f64>()? / 60.).floor() as i64 * 60;
+            if monitor
+                .call_method1("get", ("last_schedule_slot", 0))?
+                .ge(slot)?
+            {
+                return Ok(None);
+            }
+            Some(slot)
+        } else {
+            None
+        };
+        Ok(Some((
+            service.call_method1("monitor_markets", (monitor,))?,
+            slot,
+        )))
+    }
+    #[staticmethod]
+    fn submit<'py>(
+        service: &Obj<'py>,
+        monitor: &Obj<'py>,
+        due: &Obj<'py>,
+    ) -> PyResult<Option<Obj<'py>>> {
+        if !due.get_item(0)?.is_truthy()? {
+            return Ok(None);
+        }
+        let options = PyDict::new(service.py());
+        options.set_item("schedule_update", Self::changes(&due.get_item(1)?)?)?;
+        Ok(Some(service.call_method(
+            "submit",
+            (monitor.get_item("plan")?, monitor),
+            Some(&options),
+        )?))
     }
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
@@ -169,4 +251,58 @@ pub fn scan_updated_monitor<'py>(
     next.update(changes.as_mapping())?;
     next.set_item("updated", &now)?;
     Ok(Some((dump.call1((next,))?, now)))
+}
+
+/// Frozen targets keep their original markets even if the underlying groups change.
+/// Live group monitors and the read-only list share the submission scope resolver.
+#[pyfunction]
+pub fn scan_monitor_markets<'py>(
+    service: &Obj<'py>,
+    monitor: &Obj<'py>,
+    workspace: &Obj<'py>,
+    zones: &Obj<'py>,
+    clock: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    let py = monitor.py();
+    let scope = monitor
+        .get_item("plan")?
+        .call_method1("get", ("scope", PyDict::new(py)))?;
+    if !monitor
+        .call_method1("get", ("follow_watchlists", true))?
+        .is_truthy()?
+    {
+        let targets = monitor.call_method1("get", ("targets",))?;
+        if !targets.is_none() {
+            return Ok(markets(&targets)?.into_any());
+        }
+    }
+    let kind = scope.call_method1("get", ("kind",))?;
+    if scope.call_method1("get", ("market",))?.is_truthy()?
+        || kind.eq("symbols")?
+        || kind.eq("members")?
+    {
+        return monitor_scope_markets(&scope, zones);
+    }
+    let saved = if workspace.is_none() {
+        let row = with_connection(&service.getattr("db")?, |db| {
+            db.call_method1("execute", (WORKSPACE,))?
+                .call_method0("fetchone")
+        })?;
+        if row.is_none() {
+            PyDict::new(py).into_any()
+        } else {
+            py.import("json")?
+                .call_method1("loads", (row.get_item(0)?,))?
+        }
+    } else {
+        workspace.clone()
+    };
+    let snapshot = scan_scope_snapshot(&scope, &saved, &py.None().into_bound(py), clock)?;
+    let selected = PySet::empty(py)?;
+    for group in snapshot.get_item("selected_groups")?.try_iter()? {
+        for symbol in group?.get_item("symbols")?.try_iter()? {
+            selected.add(monitor_symbol_market(&symbol?)?)?;
+        }
+    }
+    Ok(selected.into_any())
 }

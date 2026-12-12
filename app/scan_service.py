@@ -14,7 +14,7 @@ from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
     scan_execution_window, scan_execution_deadline, scan_job_summary_row, scan_hydrate_job, scan_push_audit,
-    scan_visible_job, scan_runner, scan_control, scan_halt, scan_read_job, scan_get_record,
+    scan_monitor_markets, scan_visible_job, scan_runner, scan_control, scan_halt, scan_read_job, scan_get_record,
     scan_list_records, scan_monitor_deleted, scan_store_summary, scan_put_record, scan_progress, scan_write_progress,
     ScanExecution, ScanWork, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
     scan_market_sources, ScanLoadPlan, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
@@ -25,10 +25,10 @@ from .scan_history import ScanBars
 from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
 from .radar import SYMBOL, BOARD, save_labels, select_feed
-from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows
+from .monitor_sessions import ZONES, active_session, fixed_now, market_of, validate_windows
 from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_timing_version
 from .ledger import storage_path
-from .scan_audit import execution_plan, scope_snapshot
+from .scan_audit import execution_plan
 
 
 from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch, scan_job_start, scan_job_abort
@@ -439,63 +439,50 @@ class ScanService:
     async def monitor_session(self, monitor, market, now, fixed=False, valid_at=None):
         current = now if valid_at is None else valid_at
         gate = ScanSessionGate(monitor, market, now, bool(fixed), current, active_session, fixed_now)
-        for previous in gate.passes():
-            day = gate.day(previous)
-            if day is None:
-                continue
-            key = (market, self.feed_identity(), day)
-            cached = gate.cached(self, key)
-            if cached is None:
-                symbol = 'US.SPY' if market == 'US' else 'SH.600000'
-                try:
-                    days = await asyncio.to_thread(self.calendar.days, symbol)
-                except Exception as exc:
-                    gate.remember(self, key, None, str(exc))
-                    raise
-                cached = gate.remember(self, key, days, None)
-            window = gate.resolve(cached, day, previous)
+        while True:
+            window, lookup = gate.probe(self)
+            if lookup is None:
+                return window
+            key, symbol = lookup
+            try:
+                days = await asyncio.to_thread(self.calendar.days, symbol)
+            except Exception as exc:
+                gate.remember(self, key, None, str(exc))
+                raise
+            window = gate.received(self, key, days)
             if window is not None:
                 return window
-        return None
 
     def monitor_markets(self, monitor, workspace=None):
-        scope = monitor['plan'].get('scope',{})
-        if not monitor.get('follow_watchlists',True) and monitor.get('targets') is not None:
-            return {market_of(t['symbol']) for t in monitor['targets']}
-        if scope.get('market') or scope.get('kind') in ('symbols','members'):
-            return scope_markets(scope)
-        if workspace is None:
-            with self.db() as db:
-                row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
-            workspace = json.loads(row[0]) if row else {}
-        snapshot = scope_snapshot(scope,workspace)
-        return {market_of(code) for group in snapshot['selected_groups'] for code in group['symbols']}
+        return scan_monitor_markets(self, monitor, workspace, ZONES, time.time)
 
     def schedule_state(self, monitor, now, workspace):
         """A read-only projection: rendering a list must never subscribe to a feed."""
         return scan_schedule_state(self, monitor, now, workspace, active_session, fixed_now)
 
     async def monitor_due(self, monitor, now):
-        if validity_status(monitor, now) != 'active':
-            return False,None
-        fixed = bool(monitor.get('schedule'))
-        slot = int(now//60)*60 if fixed else None
-        if fixed and slot<=monitor.get('last_schedule_slot',0):
-            return False,None
-        markets = self.monitor_markets(monitor)
-        for market in markets:
-            if await self.monitor_session(monitor,market,now,fixed):
-                return True,slot
-        return False,None
+        candidate = ScanScheduleTick.due(self, monitor, now)
+        if candidate is not None:
+            markets, slot = candidate
+            for market in markets:
+                if await self.monitor_session(monitor, market, now, slot is not None):
+                    return True, slot
+        return False, None
+
+    def schedule_tick(self):
+        with self.db() as db:
+            path = storage_path(db, self.native_database) if native_cache.job_submit is not None else None
+            return ScanScheduleTick(db, path, native_cache.database_error, time.time)
 
     async def schedule(self):
         while True:
             try:
-                for monitor, now in ScanScheduleTick(self, time.time):
+                for monitor, now in self.schedule_tick():
                     try:
-                        due, slot = await self.monitor_due(monitor, now)
-                        if due:
-                            await self.submit(monitor['plan'], monitor, schedule_update=ScanScheduleTick.changes(slot))
+                        due = await self.monitor_due(monitor, now)
+                        pending = ScanScheduleTick.submit(self, monitor, due)
+                        if pending is not None:
+                            await pending
                     except Exception as error:
                         ScanScheduleTick.failure(self, monitor, now, error, uid, time.time, dump)
             except asyncio.CancelledError:
