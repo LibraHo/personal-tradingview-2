@@ -17,7 +17,7 @@ jobs:
           revision=638e823526446c0ac1e405d64b156e8ae9edac7173ea5ea57a0c799ca5779d73
           git fetch --no-tags --depth=1 origin "$revision"
           mkdir -p "$RUNNER_TEMP/trade-reference"
-          git archive "$revision" app web/src/OptionsPanel.tsx | tar -x -C "$RUNNER_TEMP/trade-reference"
+          git archive "$revision" app web/src/OptionsPanel.tsx web/src/monitorSessions.ts web/src/monitorTaskStatus.ts | tar -x -C "$RUNNER_TEMP/trade-reference"
           cd "$RUNNER_TEMP/trade-reference"
           echo 'a339a8d0748b0dd207a7639dcf1227c1488f4ec6d1ca997d53572400f07252be  app/trading.py' | sha256sum -c -
           echo '1e631793ce600ff6c00fc4223c2d922ea1bab0d11ae98186360ca01b05ccc980  app/trade_api.py' | sha256sum -c -

@@ -1,3 +1,4 @@
+import {monitorTiming} from './monitorTimingModel';
 export type Market='CN'|'US';
 export type MonitorMarket=Market|'mixed';
 export const beijingZone='Asia/Shanghai';
@@ -20,9 +21,7 @@ export const zoneFor=(market:Market)=>market==='US'?'America/New_York':'Asia/Sha
 export const marketsFor=(market:MonitorMarket):Market[]=>market==='mixed'?['CN','US']:[market];
 export const closeFor=(market:Market)=>market==='US'?'16:00':'15:00';
 export const windowsFor=(timing:Timing,market:Market)=>timing.session_windows?.[market]??sessionPresets[market][0].windows;
-const timePattern=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const minute=(value:string)=>Number(value.slice(0,2))*60+Number(value.slice(3));
-const dayNames=['一','二','三','四','五','六','日'];
 const offsetFormats=new Map<string,Intl.DateTimeFormat>();
 function beijingShift(zone:string,now:Date){
  if(zone===beijingZone)return 0;
@@ -47,24 +46,11 @@ export function beijingWindows(market:Market,windows:SessionWindow[],now=new Dat
  });
 }
 export function beijingScheduleGroups(schedule:DailySchedule,now=new Date()){
- const groups=new Map<string,{weekdays:number[];times:string[]}>();
- const offset=beijingShift(schedule.timezone,now);
- for(const time of schedule.times){
-  if(!timePattern.test(time))continue;
-  const shifted=shiftClock(time,offset);
-  const weekdays=schedule.weekdays.map(d=>(d+shifted.day+7)%7).sort();
-  const key=weekdays.join(',');
-  const group=groups.get(key)||{weekdays,times:[]};
-  group.times.push(shifted.time);groups.set(key,group);
- }
- return [...groups.values()];
+ const groups=monitorTiming<{weekdays:number[];times:string[]}[]>('groups',schedule,beijingShift(schedule.timezone,now));
+ return groups.map(({weekdays,times})=>({weekdays,times}));
 }
 export function scheduleLabel(schedule:DailySchedule,now=new Date()){
- return beijingScheduleGroups(schedule,now).map(({weekdays,times})=>{
-  const consecutive=weekdays.length>2&&weekdays.every((day,i)=>day===weekdays[0]+i);
-  const days=weekdays.length===7?'每天':consecutive?'周'+dayNames[weekdays[0]]+'至周'+dayNames[weekdays[weekdays.length-1]]:'周'+weekdays.map(i=>dayNames[i]).join('、');
-  return days+' '+times.join('、');
- }).join('；');
+ return monitorTiming<string>('scheduleLabel',schedule,beijingShift(schedule.timezone,now));
 }
 export function beijingInput(stamp?:number){
  return stamp&&Number.isFinite(stamp)?new Date((stamp+8*3600)*1000).toISOString().slice(0,16):'';
@@ -80,55 +66,28 @@ export function validityLabel(validity?:Validity){
  return '一直有效';
 }
 export function sessionLabel(windows:SessionWindow[]){
- return windows.map(({start,end,basis})=>(basis==='close'?'盘后复查 ':'')+start+'–'+(start>end?'次日 ':'')+end).join('、');
+ return monitorTiming<string>('sessionLabel',windows);
 }
 
 export function windowIssue(windows:SessionWindow[],market:Market){
- if(!windows.length||windows.length>8)return '每个市场可设置 1–8 个检查时段。';
- const spans:{start:number;end:number;review:boolean}[]=[];
- for(const {start,end,basis} of windows){
-  if(!timePattern.test(start)||!timePattern.test(end))return '请填写每个时段的起止时间。';
-  if(start===end)return '起止时间须不同。';
-  if(basis==='close'){
-   if(market!=='CN'||start<'15:00'||end<=start)return '盘后复查须在 15:00 或以后开始，并在当天结束。';
-  }else if(market==='CN'&&!(start<end&&[morning,afternoon].some(r=>start<r.end&&end>r.start)))return 'A 股时段不能跨日，盘中须覆盖上午或下午的交易时间。收盘后请选择「盘后复查」。';
-  const review=basis==='close';
-  if(end<start){
-   spans.push({start:minute(start),end:1440,review});
-   if(end!=='00:00')spans.push({start:0,end:minute(end),review});
-  }
-  else spans.push({start:minute(start),end:minute(end),review});
- }
- spans.sort((a,b)=>Number(a.review)-Number(b.review)||a.start-b.start);
- if(spans.some((r,i)=>i>0&&r.review===spans[i-1].review&&r.start<spans[i-1].end))return '检查时段有重叠，请调整起止时间。';
- return '';
+ return monitorTiming<string>('windowIssue',windows,market);
 }
 
+function timingInput(value:Timing){
+ const {interval_seconds,schedule,session_windows,validity}=value;
+ return {interval_seconds,schedule,session_windows,validity};
+}
 export function timingForEditor(value:Timing,market:MonitorMarket):Timing{
  const windows:SessionWindows={...value.session_windows};
- let schedule=value.schedule??null;
- for(const m of marketsFor(market)){
-  if(!value.session_windows&&schedule?.timezone===zoneFor(m)){
-   const oldClose=m==='US'?'16:05':'15:05';
-   schedule={...schedule,times:[...new Set(schedule.times.map(t=>t===oldClose?closeFor(m):t))]};
-  }
-  windows[m]=windowsFor(value,m).map(r=>({...r}));
- }
+ const times=monitorTiming<string[]|null>('editorTimes',timingInput(value),market);
+ const schedule=times&&value.schedule?{...value.schedule,times}:value.schedule??null;
+ for(const m of marketsFor(market))windows[m]=windowsFor(value,m).map(row=>({...row}));
  return {interval_seconds:value.interval_seconds,schedule,session_windows:windows,validity:value.validity||{mode:'always'}};
 }
-
 export function timingIssue(value:Timing,market:MonitorMarket){
- if(value.validity?.mode==='until'&&!(Number(value.validity.expires_at)>Date.now()/1000))return '请选择晚于当前时间的北京时间截止时刻。';
- if(value.schedule){
-  const {times,weekdays}=value.schedule;
-  if(!times.length||times.length>24||!times.every(t=>timePattern.test(t)))return '固定时刻请填写 1–24 个 HH:MM 时间。';
-  if(!weekdays.length)return '请至少选择一个执行星期。';
- }else if(!Number.isInteger(value.interval_seconds)||value.interval_seconds<30||value.interval_seconds>86400){
-  return '检查间隔须为 30–86400 秒。';
- }
- return marketsFor(market).map(m=>windowIssue(windowsFor(value,m),m)).find(Boolean)||'';
+ const validUntil=value.validity?.mode!=='until'||Number(value.validity.expires_at)>Date.now()/1000;
+ return monitorTiming<string>('timingIssue',timingInput(value),market,validUntil);
 }
-
 const clocks={
  CN:new Intl.DateTimeFormat('en-GB',{timeZone:zoneFor('CN'),hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),
  US:new Intl.DateTimeFormat('en-GB',{timeZone:zoneFor('US'),hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),
@@ -137,24 +96,14 @@ export function marketClocks(now:Date){
  return {CN:clocks.CN.format(now),US:clocks.US.format(now)};
 }
 export function clockInWindows(time:string,windows:SessionWindow[],includeEnd:boolean){
- return windows.some(({start,end})=>time===end?includeEnd:start<end?time>=start&&time<end:time>=start||time<end);
+ return monitorTiming<boolean>('contains',time,windows,includeEnd);
 }
 export function effectiveWindows(value:Timing,market:Market):SessionWindow[]{
- const windows=windowsFor(value,market);
- if(market==='US')return windows;
- return windows.flatMap(w=>w.basis==='close'?[w]:[morning,afternoon].map(session=>({
-  start:w.start>session.start?w.start:session.start,end:w.end<session.end?w.end:session.end,
- })).filter(r=>r.start<r.end));
+ const rows=windowsFor(value,market);
+ if(market==='US')return rows;
+ const parts=monitorTiming<(number|[string,string])[]>('mainlandParts',rows);
+ return parts.map(part=>typeof part==='number'?rows[part]:{start:part[0],end:part[1]});
 }
 export function sessionState(value:Timing,enabled:boolean,market:MonitorMarket,clocks:Record<Market,string>){
- if(!enabled)return '已暂停';
- const within=marketsFor(market).some(m=>{
-  const schedule=value.schedule;
-  const clockMarket=(['CN','US'] as const).find(z=>zoneFor(z)===schedule?.timezone);
-  const includeEnd=!!schedule&&(!clockMarket||schedule.times.includes(clocks[clockMarket])||
-    (!value.session_windows&&clockMarket===m&&clocks[m]===closeFor(m)&&schedule.times.includes(m==='US'?'16:05':'15:05')));
-  const windows=effectiveWindows(value,m);
-  return clockInWindows(windows[0]?.timezone===beijingZone?clocks.CN:clocks[m],windows,includeEnd);
- });
- return within?'已启用':'时段外等待';
+ return monitorTiming<string>('sessionState',timingInput(value),enabled,market,clocks);
 }

@@ -10,7 +10,7 @@ struct Buffer {
 }
 thread_local! {static BUFFER:RefCell<Buffer>=RefCell::default();}
 
-fn text(v: &Value) -> String {
+pub(super) fn text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
@@ -19,7 +19,7 @@ fn text(v: &Value) -> String {
         _ => String::new(),
     }
 }
-fn truth(v: &Value) -> bool {
+pub(super) fn truth(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,

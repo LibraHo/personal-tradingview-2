@@ -143,6 +143,8 @@ mod guide;
 mod entry;
 mod guide_text;
 mod js_text;
+mod monitor_status;
+mod monitor_timing;
 mod operator_login;
 mod scan_history;
 mod security_search;
