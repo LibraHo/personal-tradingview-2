@@ -112,6 +112,7 @@ mod scan_scheduler;
 mod scan_scope;
 mod scan_session_gate;
 mod scan_signals;
+mod scan_tail;
 mod scoped_api;
 mod session_compat;
 mod settings;
@@ -669,6 +670,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_class::<scan_cache_coverage::ScanCacheCoverage>()?;
+    module.add_class::<scan_tail::ScanTail>()?;
+    module.add_function(wrap_pyfunction!(scan_tail::scan_check_tail, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::us_segments, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::extended_bars, module)?)?;
     module.add_function(wrap_pyfunction!(extended_session::session_values, module)?)?;

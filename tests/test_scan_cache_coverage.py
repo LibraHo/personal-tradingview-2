@@ -85,3 +85,51 @@ class ScanCacheCoverageTests(unittest.IsolatedAsyncioTestCase):
                                               observed=observed,cache=len(cache),tail=len(tail)):
                                 self.assertEqual(await self.replay(scan_service,*args),
                                                  await self.replay(self.prior,*args))
+
+    async def test_tail_read_window_and_retry_contract(self):
+        # Capture both storage and provider arguments. An empty provider response
+        # also compares the exchange-local close timestamp in the final error.
+        async def run(module, period, latest, retention, replies, legacy):
+            now = datetime(2026, 11, 30, 16, 5, tzinfo=ZoneInfo('America/New_York')).timestamp()
+            days = {'2026-11-25': 'WHOLE', '2026-11-27': 'MORNING', '2026-11-30': 'WHOLE'}
+            calls = []
+
+            def read(key, window, limit):
+                calls.append(('read', key, window, limit))
+                return []
+
+            async def fetch(*args):
+                calls.append(('tail', *args))
+                reply = next(pages)
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+
+            async def sleep(delay):
+                calls.append(('sleep', delay))
+
+            pages = iter(replies)
+            source = SimpleNamespace(read_bars=read, sync_state=lambda key: (43, now, latest),
+                                     retention_days=lambda *_: retention, scope_for=lambda *_: 'forward')
+            setattr(source, 'bars' if legacy else 'scan_tail', fetch)
+            service = SimpleNamespace(main=source, calendar=SimpleNamespace(days=lambda _: days))
+            with patch('time.time', return_value=now), patch('asyncio.sleep', sleep):
+                try:
+                    rows = await module.ScanService.load(service, 'US.TEST', period)
+                    return calls, list(rows)
+                except (ValueError, ConnectionError) as error:
+                    return calls, type(error).__name__, str(error)
+
+        replies = [
+            ({'bars': []}, {'bars': []}),
+            ({'stale': True, 'history_notice': 'delay'}, {'stale': True, 'error': 'feed'}),
+            ({'series_revision': 'changed'}, {'stale': True}),
+            (ConnectionError('first'), ConnectionError('second')),
+        ]
+        for period in ('5m', '1d', '1w', '1mo'):
+            for latest, retention in ((None, 8), (1790000000, 5), (1796036400, 1024)):
+                for sequence in replies:
+                    for legacy in (False, True):
+                        args = period, latest, retention, sequence, legacy
+                        with self.subTest(period=period, latest=latest, replies=sequence, legacy=legacy):
+                            self.assertEqual(await run(scan_service, *args), await run(self.prior, *args))

@@ -13,18 +13,17 @@ from contextvars import ContextVar
 from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
-from datetime import datetime
 from nasmarket_scan_native import (
-    ScanCacheCoverage, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
+    ScanCacheCoverage, ScanTail, scan_check_tail, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
 from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars, scan_history_limits
 from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
-from .scan_session_data import session_values, us_segments
+from .scan_session_data import session_values
 from .radar import SYMBOL, BOARD, save_labels, select_feed
-from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows, market_segments
+from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows
 from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
 from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot, job_summary
@@ -627,19 +626,12 @@ class ScanService:
         key=(symbol,source_period,mode)
         now=time.time()
         rows.valid_until, required, native_due = scan_history_limits(days, symbol, period, source_period, mode, now, live)
-        zone=ZONES[market_of(symbol)]
-        now_local=datetime.fromtimestamp(now,zone)
-        # Catch up the tail across weekends, holidays and disconnections. Older
-        # indicator history is obtained independently via adjacent, dated pages.
         known,success,latest=await asyncio.to_thread(self.main.sync_state,key) if hasattr(self.main,'sync_state') else (0,0,None)
-        anchor=min(t for t in (latest,native_due,now) if t is not None)
-        tail_days=max(2,(now_local.date()-datetime.fromtimestamp(anchor,zone).date()).days+2)
-        if period in ('1w','1mo'):
-            tail_days+=7 if period=='1w' else 31  # period-start labels
-        if hasattr(self.main,'retention_days'):
-            tail_days=min(tail_days,self.main.retention_days(source_period,symbol))
-        if hasattr(self.main,'read_bars'):
-            cached=await asyncio.to_thread(getattr(self.main,'read_scan_bars',self.main.read_bars),key,max(known,tail_days) if latest is None or now-latest<=tail_days*86400 else tail_days,10000)
+        retention = self.main.retention_days(source_period, symbol) if hasattr(self.main, 'retention_days') else None
+        tail = ScanTail(symbol, period, now, required, native_due, latest, retention)
+        if hasattr(self.main, 'read_bars'):
+            reader = getattr(self.main, 'read_scan_bars', self.main.read_bars)
+            cached = await asyncio.to_thread(reader, key, tail.read_days(known, latest), 10000)
             await rows.merge(cached)
 
         coverage = ScanCacheCoverage(days, symbol, period, mode, now, live, bool(aggregate), required, native_due)
@@ -647,29 +639,18 @@ class ScanService:
         def current():
             return coverage.current(rows, rows.native, hasattr(self.main, 'read_scan_bars'), time.time)
 
-        freshness=native_due or required or now
-        # A live preview within a session can change before the next close.
-        minute=now_local.hour*60+now_local.minute
-        segments=us_segments(days,mode) if mode!='regular' else {}
-        if mode=='regular':
-            intraday_open=any(a<=minute<b and kind=='regular' for a,b,kind in
-                              market_segments(market_of(symbol),days.get(str(now_local.date()))))
-        else:
-            intraday_open=any(a<=now<b for segments_on_day in segments.values() for a,b,_ in segments_on_day)
-        if current() and success>=freshness and (not live or not intraday_open or now-success<=getattr(self.main,'REFRESH',120)):
+        intraday_open = tail.session_open(days, mode)
+        if current() and tail.reusable(success, live and intraday_open, self.main):
             return rows
 
         for attempt in range(2):
             rows.check()
             try:
                 if hasattr(self.main,'scan_tail'):
-                    payload=await self.main.scan_tail(symbol,source_period,mode,tail_days)
+                    payload=await self.main.scan_tail(symbol,source_period,mode,tail.tail_days)
                 else:
-                    payload=await self.main.bars(symbol,source_period,mode,tail_days,10000,bool(attempt or rows))
-                if payload.get('stale'):
-                    raise ValueError('行情过期，收盘后刷新失败：'+str(payload.get('history_notice') or payload.get('error') or '数据源返回过期行情'))
-                if rows.scope and payload.get('series_revision',rows.scope)!=rows.scope:
-                    raise ValueError('行情复权口径已变更')
+                    payload=await self.main.bars(symbol,source_period,mode,tail.tail_days,10000,bool(attempt or rows))
+                scan_check_tail(payload, rows.scope)
             except Exception:
                 if attempt:raise
                 await asyncio.sleep(3.2)
@@ -678,10 +659,9 @@ class ScanService:
             if rows.native:
                 rows.cursor=min(rows.native)
             _,success,_=await asyncio.to_thread(self.main.sync_state,key) if hasattr(self.main,'sync_state') else (0,0,None)
-            if current() and success>=freshness:
+            if current() and tail.reusable(success, False, self.main):
                 return rows
-        label=datetime.fromtimestamp(required,zone).isoformat(timespec='minutes') if required else '交易日历内无已收线'
-        raise ValueError(f'重新读取后仍未覆盖应有的收盘行情 {label}（{period} K 线缺失或延迟）')
+        tail.exhausted(required, period)
 
     async def evaluate_history(self,data,plan,period,monitor,symbol):
         request = ScanHistoryEvaluation(self, sys.modules[__name__], data, plan, period, monitor, symbol)
