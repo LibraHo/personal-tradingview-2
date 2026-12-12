@@ -20,6 +20,8 @@ mod calendar;
 mod capital;
 mod chart_gateway;
 mod chart_grid;
+mod chart_indicators;
+mod chart_strategy;
 mod chart_stream;
 mod depth;
 mod drawing_api;
@@ -72,6 +74,7 @@ mod opend_quotes;
 mod opend_streams;
 mod opend_trade_quote;
 mod opening_range;
+mod opening_session;
 mod order_commit;
 mod order_normalize;
 mod order_numbers;
@@ -952,6 +955,24 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<tdx::TdxGraph>()?;
     module.add_class::<trade_sessions::TradingSessions>()?;
     module.add_function(wrap_pyfunction!(trade_sessions::trading_owner, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        chart_indicators::chart_indicator_bars,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        chart_indicators::chart_indicator_result,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        chart_indicators::formula_validation,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(chart_indicators::chart_formula, module)?)?;
+    module.add_class::<chart_strategy::ChartStrategy>()?;
+    module.add_function(wrap_pyfunction!(chart_indicators::formula_message, module)?)?;
+    module.add_class::<opening_session::OpeningSession>()?;
+    module.add_function(wrap_pyfunction!(opening_range::opening_day_fields, module)?)?;
+    module.add_function(wrap_pyfunction!(opening_range::opening_select, module)?)?;
     module.add_function(wrap_pyfunction!(opening_range::opening_times, module)?)?;
     module.add_function(wrap_pyfunction!(opening_range::opening_bar, module)?)?;
     module.add_function(wrap_pyfunction!(

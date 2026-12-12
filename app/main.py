@@ -33,6 +33,10 @@ from . import drawing_api, native_cache, scan_calendar
 from .entry_urls import https_origin
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
+from nasmarket_scan_native import (
+    OpeningSession, ChartStrategy, chart_indicator_bars, chart_indicator_result, chart_formula,
+    formula_validation, formula_message as python_validation_error,
+)
 from .capital_flow import CapitalFlowService
 
 ET = ZoneInfo('America/New_York')
@@ -187,20 +191,8 @@ def read_bars_before(key, before, limit):
 
 
 def run_python_indicator(code, bars, inputs=None):
-    import ast
-    if any(isinstance(node, ast.Name) and node.id == 'V' for node in ast.walk(validate_code(code))):
-        check_inputs(bars, 'Python 指标', ['volume'])
-    payload = {'code': code, 'inputs': validate_inputs(inputs if inputs is not None else {}), 'bars': [{field: bar[field] for field in
-        ('time', 'open', 'high', 'low', 'close', 'volume', 'session', 'trade_date')} for bar in bars]}
     worker = Path(__file__).with_name('python_indicator_worker.py')
-    result = indicator_worker(sys.executable, worker, json.dumps(payload).encode('ascii'))
-    try:
-        data = json.loads(result.decode('utf-8'))
-    except json.JSONDecodeError as exc:
-        raise ValueError('Python 指标未返回有效结果') from exc
-    if 'error' in data:
-        raise ValueError(data['error'])
-    return data
+    return chart_formula(sys.modules[__name__], code, bars, inputs, worker)
 
 
 def stream_error(key, message):
@@ -713,50 +705,26 @@ async def older_history_page(symbol,period,mode,before,limit, *, scan=False, exp
 
 @app.get('/api/indicators')
 async def indicators(symbol: str, period: str, mode: str, name: str, params: str = '{}', reset: str = 'session', days: int | None = None):
-    adjustment = 'none' if name.upper() in ('CHIEF_RESONANCE', 'CHIEF_RESONANCE_PANE') else None
-    response = await bars(symbol, period, mode, days, adjustment=adjustment)
-    try:
-        check_inputs(response['bars'], name.upper())
-        values = calculate(response['bars'], name.upper(), json.loads(params), reset)
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(400, str(exc))
-    return {'time': [b['time'] for b in response['bars']], 'values': values, 'stale': response['stale']}
+    service = sys.modules[__name__]
+    response = await chart_indicator_bars(service, symbol, period, mode, days, name)
+    return chart_indicator_result(service, response, name, params, reset)
 
 
 @app.get('/api/opening-range')
 @scoped
 async def opening_range(symbol: str, date: str | None = None):
-    try:
-        symbol=validate(symbol,'5m','regular')[0]
-        zone=ET if symbol.startswith('US.') else CN_TZ
-        today=datetime.fromtimestamp(time.time(),zone).date()
-        day=date or str(today)
-        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',day):raise ValueError('日期格式应为 YYYY-MM-DD')
-        times=range_times(symbol,day)
-        if times['open_at']>time.time()+86400 or times['open_at']<time.time()-HISTORY_LOOKBACK_DAYS*86400:
-            raise ValueError('日期超出可查询范围')
-    except ValueError as exc:raise HTTPException(400,str(exc))
-    if time.time()<times['confirmed_at']+2:
-        return {**times,'symbol':symbol,'status':'forming','message':'等待常规开盘后5分钟收线'}
-    cache_key=f'opening-range.{scope_for(symbol)}.{symbol}.{day}'
-    async with fetch_locks.setdefault((symbol,'opening-range',day),asyncio.Lock()):
-        saved = public_setting(cache_key)
-        cached = json.loads(saved) if saved is not None else None
-        label=getattr(market_data.for_market(symbol).provider,'bar_label',os.getenv('OPENING_RANGE_BAR_LABEL','end'))
-        ttl=30 if cached and cached.get('status')=='missing' and day==str(today) else 900
-        if cached and cached.get('label')==label and time.time()-cached.get('checked',0)<ttl:
-            return {**cached,'source':'nas_cache','stale':False}
+    session = OpeningSession(sys.modules[__name__], symbol, date)
+    if (pending := session.forming()) is not None:
+        return pending
+    async with session.lock():
+        if (cached := session.cached()) is not None:
+            return cached
         try:
-            rows=await asyncio.to_thread(market_data.opening_five,symbol,day)
-            result=select_opening_range(rows,symbol,times,label)
+            rows = await asyncio.to_thread(market_data.opening_five, session.symbol, session.day)
+            result = session.select(rows)
         except Exception as exc:
-            if cached and cached.get('status')=='ready' and cached.get('label')==label:
-                return {**cached,'source':'nas_cache','stale':True,'error':str(exc)}
-            raise HTTPException(503,f'开盘5分钟行情暂不可用：{exc}')
-        result=result or {**times,'symbol':symbol,'status':'missing','message':'当天尚未取得开盘5分钟行情，休市日不画线'}
-        result.update(checked=time.time(),label=label)
-        public_setting(cache_key, json.dumps(result))
-        return {**result,'source':market_data.for_market(symbol).provider.source_id,'stale':False}
+            return session.failed(exc)
+        return session.finish(result)
 
 
 class PythonIndicatorRequest(BaseModel):
@@ -768,28 +736,14 @@ class PythonIndicatorRequest(BaseModel):
     inputs: dict = Field(default_factory=dict)
 
 
-def python_validation_error(exc):
-    return f'第 {exc.lineno} 行：{exc.msg}' if isinstance(exc, SyntaxError) else str(exc)
-
-
 @app.post('/api/python-indicator/validate')
 def validate_python_indicator(request: PythonIndicatorRequest):
-    try:
-        validate_code(request.code)
-        validate_inputs(request.inputs)
-    except (SyntaxError, ValueError) as exc:
-        raise HTTPException(400, python_validation_error(exc))
-    return {'ok': True}
+    return formula_validation(sys.modules[__name__], request, False)
 
 
 @app.post('/api/python-indicator')
 async def python_indicator(request: PythonIndicatorRequest):
-    try:
-        key = validate(request.symbol, request.period, request.mode)
-        validate_code(request.code)
-        validate_inputs(request.inputs)
-    except (SyntaxError, ValueError) as exc:
-        raise HTTPException(400, python_validation_error(exc))
+    key = formula_validation(sys.modules[__name__], request, True)
     days = default_history_days(key[1], key[0])
     with chart_prices(key[0], request.adjustment):
         bars_data = await asyncio.to_thread(read_bars, key, days, 5000)
@@ -815,42 +769,25 @@ class StrategyEvaluation(BaseModel):
 
 @app.post('/api/strategy/evaluate')
 async def strategy_evaluate(request: StrategyEvaluation):
-    from .strategy_rules import validate_strategy, evaluate
+    from . import strategy_rules
     try:
-        config=validate_strategy(request.config)
-        key=validate(config['symbol'],config['period'],config['mode'])
-        metadata = market_data.metadata(*key[:2])
-        if request.lease and metadata['live_supported']:
-            if key not in strategy_leases and len(strategy_leases)>=8:
-                raise ValueError('策略行情最多使用 8 组股票/周期订阅')
-            q=strategy_leases.get(key,(asyncio.Queue(maxsize=1),0))[0]
-            listeners.setdefault(key,set()).add(q)
-            strategy_leases[key]=(q,time.monotonic()+75)
+        run = ChartStrategy(sys.modules[__name__], request, strategy_rules)
+        if (queue := run.lease()) is not None:
             try:
-                await asyncio.to_thread(streams.subscribe,key)
+                await asyncio.to_thread(streams.subscribe, run.key)
             except Exception:
-                listeners.get(key,set()).discard(q);strategy_leases.pop(key,None)
+                run.release(queue)
                 raise
-        response=await bars(key[0],key[1],key[2],RETENTION_DAYS,limit=5000)
-        def compute():
-            return evaluate(config,response['bars'],python_runner=run_python_indicator)
+        response = await run.bars()
         async with python_slots:
-            result=await asyncio.to_thread(compute)
-        result['stale']=response['stale']
-        result['evaluated_at']=time.time()
-        result['live']=stream_connected(key)
-        result.update(metadata)
-        if request.lease and (result['buy'] or result['sell']) and metadata['adjustment'] != 'none':
-            result['execution_close'] = None
-            if 'none' in market_data.for_market(key[0]).provider.adjustments:
-                try:
-                    actual = await actual_price_bars(*key, days=3, limit=100)
-                except HTTPException as exc:
-                    result['execution_issue'] = str(exc.detail)
-                else:
-                    if not actual['stale']:
-                        result['execution_close'] = next((b['close'] for b in reversed(actual['bars'])
-                                                          if b['time'] == result['bar_time']), None)
+            result = await asyncio.to_thread(run.evaluate, response)
+        if (quote := run.quote(result, response)) is not None:
+            try:
+                raw = await quote
+            except HTTPException as exc:
+                result['execution_issue'] = str(exc.detail)
+            else:
+                run.raw_close(result, raw)
         return result
     except (ValueError,SyntaxError,TypeError) as exc:
         raise HTTPException(400,python_validation_error(exc))
