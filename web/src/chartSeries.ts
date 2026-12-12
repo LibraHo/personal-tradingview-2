@@ -1,8 +1,9 @@
+import {seriesLayers,type LayerKernel} from './seriesLayers';
 import {seriesInterface,type AutoRangeKernel} from './seriesApi';
 import {paneDefinition,candleSources,type PaneKernel} from './seriesPane';
 import {installSeriesStyles,type StyleKernel} from './seriesStyles';
 import {installSeriesPriceValues,type PriceValuesKernel} from './seriesPriceValues';
-import {installHorizontalPriceLines,type PriceLineKernel} from './horizontalPriceLine';
+import {installHorizontalPriceLines} from './horizontalPriceLine';
 import {installChartMouseEvents} from './chartMouseEvents';
 import {installPaneApi} from './paneApi';
 import {installPriceScaleApi} from './priceScaleApi';
@@ -14,7 +15,7 @@ import type {IChartApi} from 'lightweight-charts';
 
 type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
-type Kernel=AutoRangeKernel & PaneKernel & FormatKernel & CommitKernel & PriceLineKernel & PriceValuesKernel & StyleKernel & {
+type Kernel=LayerKernel & AutoRangeKernel & PaneKernel & FormatKernel & CommitKernel & PriceValuesKernel & StyleKernel & {
  memory:WebAssembly.Memory;
  series_color_fields(kind:number):number;
  series_valid_input(value:number):boolean;
@@ -48,11 +49,13 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  const scaleApi=installPriceScaleApi(host,kernel,dev);
  installPaneApi(host,kernel,dev,scaleApi);
  const handles=seriesInterface(host,module,kernel,dev);
+ const layers=seriesLayers(kernel,dev);
  const sources=new WeakMap<Host,{id:number;dirty:boolean;refresh:()=>void}>();
  let sequence=0;
  function attach(bootstrap:Host){
   const source=bootstrap[f.source] as Host;
   installHorizontalPriceLines(source,kernel,dev);
+  layers(source);
   const previous=(source[f.bars] as ()=>Host).call(source);
   if(source[f.data]!==previous)throw Error('Unsupported series data host');
   const state={id:++sequence,dirty:true,refresh};sources.set(source,state);

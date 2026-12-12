@@ -26,7 +26,20 @@ try{
  base.removePriceLine(price);
  check(!base.priceLines().length,'price line removal');
  let seen,detached=false,range;
+ const layers=[];
+ const views=['top','normal','bottom'].map(order=>({
+  zOrder:()=>order,
+  renderer:()=>({
+   drawBackground(){layers.push(order+'-back')},
+   draw(_target,utils){
+    const pattern=utils.setLineStyle({lineWidth:2,setLineDash(){}},4);
+    check(pattern.join(',')==='2,8','overlay dash pattern');
+    layers.push(order);
+   }
+  })
+ }));
  const overlay={
+  paneViews:()=>views,
   attached({series}){seen=series},
   detached(){detached=true},
   autoscaleInfo(){return {priceRange:{minValue:-10,maxValue:35},margins:{above:3,below:7}}}
@@ -36,7 +49,8 @@ try{
  const line=addIndicatorPlot(chart,engine,false,{},1);
  line.setData(data.map(({time,close})=>({time,value:close})));
  chart.timeScale().fitContent();
- chart.takeScreenshot();
+ chart.takeScreenshot(true);
+ check(layers.join(',').includes('bottom-back,bottom,normal-back,normal,top-back,top'),'overlay order '+layers);
  check(seen===base&&base.getPane().getSeries()[0]===base,'public handle identity');
  check(range?.priceRange.minValue===-10&&range.priceRange.maxValue===35&&range.margins.below===7,'overlay bounds');
  check(Math.abs(base.coordinateToPrice(base.priceToCoordinate(12))-12)<1e-8,'price projection');
@@ -44,9 +58,10 @@ try{
  check(line.priceScale().width()>=0,'scale handle');
  const options=base.options();options.priceFormat.precision=9;
  check(base.options().priceFormat.precision!==9,'options copy');
- base.detachPrimitive(overlay);line.moveToPane(0);line.setSeriesOrder(0);
+ base.detachPrimitive(overlay);layers.length=0;line.moveToPane(0);line.setSeriesOrder(0);
  chart.takeScreenshot();
  check(range.priceRange.minValue===6&&range.priceRange.maxValue===19,'candle bounds');
+ check(!layers.length,'detached renderer');
  check(detached&&line.seriesOrder()===0&&line.getPane()===base.getPane(),'pane move');
  chart.removeSeries(line);chart.removeSeries(base);chart.remove();
  document.body.dataset.result='1';

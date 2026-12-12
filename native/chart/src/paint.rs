@@ -109,3 +109,41 @@ mod tests {
         assert!(!paint_split(false, true, true));
     }
 }
+
+// Ordered commands per series pass, packed low nibble first. Returning the plan
+// by value keeps it valid when an overlay mutates the chart during a callback.
+#[repr(u32)]
+#[derive(Clone, Copy)]
+enum SeriesView {
+    Baseline = 1,
+    Data,
+    LastPrice,
+    Levels,
+    Overlay,
+    NormalData,
+    RaisedData,
+    PriceLabel,
+    LevelLabels,
+    Animation,
+}
+
+#[no_mangle]
+pub extern "C" fn series_layers(pass: u32, separate_scale: bool) -> u32 {
+    use SeriesView::*;
+    let views: &[SeriesView] = match pass {
+        0 => &[Overlay],
+        1 => &[Baseline, Data, LastPrice, Levels, Overlay],
+        2 => &[Overlay, Animation],
+        3 => &[Baseline, NormalData, Overlay],
+        4 => &[RaisedData, LastPrice, Levels],
+        5 => &[PriceLabel, LevelLabels],
+        _ => &[],
+    };
+    views.iter().rev().fold(0, |plan, &view| {
+        if separate_scale && matches!(view, Baseline) {
+            plan
+        } else {
+            (plan << 4) | view as u32
+        }
+    })
+}
