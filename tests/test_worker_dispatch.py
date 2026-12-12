@@ -1,0 +1,44 @@
+import unittest
+from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from fastapi import HTTPException
+from pydantic import TypeAdapter
+from nasmarket_scan_native import broker_read_dispatch, broker_write_dispatch, market_dispatch
+
+
+class WorkerDispatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_broker_channels(self):
+        calls = []
+
+        async def rpc(*args):
+            calls.append(args)
+
+        strategies = SimpleNamespace(disarm_all=lambda: calls.append(('disarmed',)))
+        prices = TypeAdapter(float)
+        for fn, channel, method, args in (
+            (broker_read_dispatch, ({}, prices), 'commit', [1, 2, 3]),
+            (broker_write_dispatch, (strategies, {}), 'accounts', []),
+            (broker_write_dispatch, (strategies, {}), 'unlock', ['bad']),
+        ):
+            with self.assertRaises(HTTPException) as error:
+                await fn(rpc, *channel, method, args)
+            self.assertEqual(error.exception.status_code, 422)
+        self.assertFalse(calls)
+        await broker_write_dispatch(rpc, strategies, {}, 'lock', [])
+        await broker_write_dispatch(rpc, strategies, {}, 'reconcile', [42])
+        fields = [1, 'SIMULATE', 'US.X', 'BUY', 'NORMAL', '2.5']
+        await broker_read_dispatch(rpc, {}, prices, 'option_size', fields)
+        self.assertEqual(calls, [('disarmed',), ('lock',), ('reconcile', '42'),
+                                 ('option_size', *fields[:-1], 2.5)])
+        self.assertEqual(fields[-1], '2.5')
+
+    async def test_market_handlers(self):
+        state = SimpleNamespace(time_grid=AsyncMock(), scanner_dispatch=AsyncMock())
+        host = SimpleNamespace(status=lambda: 'ok', app=SimpleNamespace(state=state))
+        self.assertEqual(await market_dispatch(host, 'status', []), 'ok')
+        await market_dispatch(host, 'time_grid', ['US.X', '1m', 'all', '2025-09-05', 5])
+        state.time_grid.assert_awaited_once_with('US.X', '1m', 'all', date(2025, 9, 5), 5)
+        await market_dispatch(host, 'monitors', ['a'])
+        state.scanner_dispatch.assert_awaited_once_with('monitors', ['a'])

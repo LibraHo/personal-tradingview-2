@@ -1,11 +1,12 @@
 """Small bounded monitor scheduler inside the TLS trading gateway."""
 import asyncio
 import os
+import sys
 import time
+from .scan_io import drive
 from fastapi import HTTPException, Request
 from nasmarket_scan_native import (
-    StrategyCommands, strategy_market_evaluate, strategy_poll_failure,
-    strategy_poll_signal, strategy_poll_receipt,
+    StrategyCommands, strategy_market_evaluate, strategy_monitor,
 )
 from .strategy_rules import validate_strategy, PERIOD_SECONDS
 from .strategy_store import StrategyStore
@@ -31,22 +32,11 @@ def register_strategy_api(app,root,sessions,rpc):
 
     @app.post('/api/trade/strategies/test')
     async def test(body:dict):
-        cfg = commands.checked(body)
-        try:
-            return await market_evaluate(cfg)
-        except ValueError as exc:
-            raise HTTPException(400,str(exc))
+        return await drive(commands.evaluate(body, app.state, sys.modules[__name__], False))
 
     @app.post('/api/trade/strategies/start')
     async def start(body:dict):
-        ticket, value = commands.begin_start(body, app.state)
-        if ticket is None:
-            return value
-        try:
-            baseline = await market_evaluate(value, True)
-        except ValueError as exc:
-            raise HTTPException(400,str(exc))
-        return commands.finish_start(ticket, baseline, app.state)
+        return await drive(commands.evaluate(body, app.state, sys.modules[__name__], True))
 
     @app.post('/api/trade/strategies/delete')
     async def delete(body:dict):
@@ -61,9 +51,7 @@ def register_strategy_api(app,root,sessions,rpc):
         return await authorize(body, request.state.owner)
 
     async def authorize(body, owner):
-        ticket, account, env = commands.begin_arm(body)
-        grant = await rpc('strategy_authorize', owner, account, env)
-        return commands.finish_arm(ticket, owner, grant, time.time)
+        return await drive(commands.authorize(body, owner, rpc, time.time))
 
     @app.post('/api/trade/strategies/disarm')
     async def disarm(body:dict):
@@ -77,22 +65,11 @@ def register_strategy_api(app,root,sessions,rpc):
     }
 
     async def poll_once():
-        for item_value in store.list():
-            if not item_value['enabled']:continue
-            sid=item_value['id'];cfg=item_value['config']
-            try:
-                result=await market_evaluate(cfg,True)
-                pending = strategy_poll_signal(store, sessions, item_value, result, PERIOD_SECONDS, time.time)
-                if pending is None:
-                    continue
-                side, arm_value, stamp = pending
-                operation = await rpc('strategy_execute', arm_value['owner'], cfg, side, result, arm_value)
-                strategy_poll_receipt(store, sid, cfg, arm_value, stamp, operation)
-            except Exception as exc:
-                strategy_poll_failure(store, sid, exc, HTTPException)
-    app.state.strategy_poll_once=poll_once
+        await drive(strategy_monitor(sys.modules[__name__], store, sessions, rpc, True))
+
+    app.state.strategy_poll_once = poll_once
+
     async def poll():
-        while True:
-            await poll_once()
-            await asyncio.sleep(15)
+        await drive(strategy_monitor(sys.modules[__name__], store, sessions, rpc, False))
+
     return poll

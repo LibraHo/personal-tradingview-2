@@ -231,4 +231,75 @@ impl StrategyCommands {
             .map_err(|e| self.map_value(py, e, 400))?;
         store.call_method1("get", (&sid,))
     }
+
+    fn evaluate(
+        slf: Py<Self>,
+        body: Py<PyAny>,
+        state: Py<PyAny>,
+        host: Py<PyAny>,
+        start: bool,
+    ) -> crate::scan_io::ScanRequest {
+        crate::scan_io::ScanRequest::new(move |io| async move {
+            let (ticket, value) = Python::with_gil(|py| -> PyResult<_> {
+                if start {
+                    let (ticket, value) = slf.get().begin_start(body.bind(py), state.bind(py))?;
+                    Ok((ticket.map(Bound::unbind), value.unbind()))
+                } else {
+                    Ok((None, slf.get().checked(body.bind(py))?.unbind()))
+                }
+            })?;
+            if start && ticket.is_none() {
+                return Ok(value);
+            }
+            let pending = Python::with_gil(|py| {
+                let callback = host.bind(py).getattr("market_evaluate")?;
+                if start {
+                    callback.call1((value, true))
+                } else {
+                    callback.call1((value,))
+                }
+                .map(Bound::unbind)
+            })?;
+            let baseline = io
+                .wait(pending)
+                .await
+                .map_err(|e| Python::with_gil(|py| slf.get().map_value(py, e, 400)))?;
+            if let Some(ticket) = ticket {
+                Python::with_gil(|py| {
+                    slf.get()
+                        .finish_start(ticket.bind(py), baseline.bind(py), state.bind(py))
+                        .map(Bound::unbind)
+                })
+            } else {
+                Ok(baseline)
+            }
+        })
+    }
+
+    fn authorize(
+        slf: Py<Self>,
+        body: Py<PyAny>,
+        owner: Py<PyAny>,
+        rpc: Py<PyAny>,
+        clock: Py<PyAny>,
+    ) -> crate::scan_io::ScanRequest {
+        crate::scan_io::ScanRequest::new(move |io| async move {
+            let (ticket, pending) = Python::with_gil(|py| -> PyResult<_> {
+                let (ticket, account, env) = slf.get().begin_arm(body.bind(py))?;
+                let request = rpc.call1(py, ("strategy_authorize", &owner, account, env))?;
+                Ok((ticket.unbind(), request))
+            })?;
+            let grant = io.wait(pending).await?;
+            Python::with_gil(|py| {
+                slf.get()
+                    .finish_arm(
+                        ticket.bind(py),
+                        owner.bind(py),
+                        grant.bind(py),
+                        clock.bind(py),
+                    )
+                    .map(Bound::unbind)
+            })
+        })
+    }
 }

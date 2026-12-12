@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from nasmarket_scan_native import BrokerRpc
 from .broker_provider import broker_config
+from .scan_io import drive
 from .trading import TradeEngine, TradeError
 from .trade_sessions import TradingSessions, trading_owner
 from .operator_credentials import OperatorCredentials
@@ -58,27 +59,10 @@ def create_app(data_dir=None, broker=None, session_directory=None):
     dispatch = BrokerRpc(gate, executor, engine, config, TradeError)
 
     async def rpc(method, *args):
-        try:
-            await dispatch.admission(method)
-        except asyncio.TimeoutError:
-            raise dispatch.busy()
-        future = dispatch.submit(method, args, app.state)
-        try:
-            return await dispatch.waiting(future)
-        except Exception as error:
-            raise dispatch.failure(error) from error
-        finally:
-            dispatch.finish(future)
+        return await drive(dispatch.request(method, args, app.state))
 
     async def maintenance():
-        while True:
-            await asyncio.sleep(5)
-            if 'trading' in config.capabilities:
-                try:
-                    await rpc('tick')
-                except HTTPException:
-                    pass
-            sessions.expire(time.time())
+        await drive(dispatch.maintenance(rpc, sessions))
 
     @asynccontextmanager
     async def lifespan(app):
@@ -173,9 +157,7 @@ def create_app(data_dir=None, broker=None, session_directory=None):
             return login_response()
 
     async def prepare_login():
-        # Release the previous operator's broker grant before replacing the session.
-        await rpc('lock')
-        app.state.strategies.disarm_all()
+        await drive(dispatch.reset_operator(rpc, app.state, False))
 
     app.state.prepare_login = prepare_login
 
@@ -190,12 +172,7 @@ def create_app(data_dir=None, broker=None, session_directory=None):
             return login_response()
 
     async def finish_logout():
-        app.state.strategies.disarm_all()
-        try:
-            await rpc('lock')
-            return '已退出并锁定交易'
-        except HTTPException:
-            return '已退出平台；券商锁定尚未确认，请在券商端检查'
+        return await drive(dispatch.reset_operator(rpc, app.state, True))
 
     app.state.finish_logout = finish_logout
 

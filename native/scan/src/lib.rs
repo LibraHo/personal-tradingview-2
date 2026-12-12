@@ -181,6 +181,7 @@ mod trading_presets;
 mod vwap_store;
 mod watchlists;
 mod webhook;
+mod worker_dispatch;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyList};
@@ -653,6 +654,19 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_names::opend_names, module)?)?;
     module.add_function(wrap_pyfunction!(opend_session::opend_watchlists, module)?)?;
     module.add_class::<broker_rpc::BrokerRpc>()?;
+    module.add_function(wrap_pyfunction!(
+        strategy_monitor::strategy_monitor,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(worker_dispatch::market_dispatch, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        worker_dispatch::broker_read_dispatch,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        worker_dispatch::broker_write_dispatch,
+        module
+    )?)?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;
     module.add_function(wrap_pyfunction!(scan_scheduler::scan_schedule_run, module)?)?;
     module.add_function(wrap_pyfunction!(scan_scheduler::scan_monitor_due, module)?)?;

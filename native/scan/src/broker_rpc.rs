@@ -1,5 +1,5 @@
 //! Admission, deadlines and failure semantics of the serialized broker connection.
-use crate::settings::http_error;
+use crate::{scan_io::ScanRequest, settings::http_error};
 use pyo3::{
     exceptions::PyTimeoutError,
     prelude::*,
@@ -53,10 +53,6 @@ impl BrokerRpc {
         let acquire = self.gate.bind(py).call_method0("acquire")?;
         py.import("asyncio")?
             .call_method1("wait_for", (acquire, 0.2))
-    }
-
-    fn busy(&self, py: Python<'_>) -> PyErr {
-        http_error(py, 503, Some(BUSY))
     }
 
     fn submit<'py>(
@@ -119,18 +115,114 @@ impl BrokerRpc {
         )
     }
 
-    fn finish(slf: Bound<'_, Self>, future: &Bound<'_, PyAny>) -> PyResult<()> {
-        if future.call_method0("done")?.is_truthy()? {
-            slf.get().gate.bind(slf.py()).call_method0("release")?;
-        } else {
-            // Client disconnects and RPC timeouts must not admit another operation
-            // while the worker is still using the broker connection.
-            future.call_method1(
-                "add_done_callback",
-                (slf.getattr("release_after_completion")?,),
-            )?;
-        }
-        Ok(())
+    fn request(slf: Py<Self>, method: String, args: Py<PyTuple>, state: Py<PyAny>) -> ScanRequest {
+        ScanRequest::new(move |io| async move {
+            let admission =
+                Python::with_gil(|py| slf.get().admission(py, &method).map(Bound::unbind))?;
+            if let Err(err) = io.wait(admission).await {
+                return Python::with_gil(|py| {
+                    if err.is_instance_of::<PyTimeoutError>(py)
+                        || err.is_instance(py, &py.import("asyncio")?.getattr("TimeoutError")?)
+                    {
+                        Err(http_error(py, 503, Some(BUSY)))
+                    } else {
+                        Err(err)
+                    }
+                });
+            }
+            let pending = Python::with_gil(|py| {
+                let broker = slf.get();
+                let future = broker.submit(py, &method, args.bind(py), state.bind(py))?;
+                // Attach release to the actual worker before yielding. The caller
+                // can be cancelled at any await without losing the completion hook.
+                future.call_method1(
+                    "add_done_callback",
+                    (slf.getattr(py, "release_after_completion")?,),
+                )?;
+                broker.waiting(py, &future).map(Bound::unbind)
+            })?;
+            match io.wait(pending).await {
+                Ok(result) => Ok(result),
+                Err(err) => Python::with_gil(|py| {
+                    let mapped = slf.get().failure(py, err.value(py).as_any())?;
+                    mapped.set_cause(py, Some(err));
+                    Err(mapped)
+                }),
+            }
+        })
+    }
+
+    fn maintenance(slf: Py<Self>, rpc: Py<PyAny>, sessions: Py<PyAny>) -> ScanRequest {
+        ScanRequest::new(move |io| async move {
+            loop {
+                let sleep = Python::with_gil(|py| {
+                    py.import("asyncio")?
+                        .call_method1("sleep", (5,))
+                        .map(Bound::unbind)
+                })?;
+                io.wait(sleep).await?;
+                let enabled = Python::with_gil(|py| {
+                    slf.get()
+                        .config
+                        .bind(py)
+                        .getattr("capabilities")?
+                        .contains("trading")
+                })?;
+                if enabled {
+                    let task = Python::with_gil(|py| rpc.call1(py, ("tick",)))?;
+                    if let Err(e) = io.wait(task).await {
+                        Python::with_gil(|py| -> PyResult<()> {
+                            if e.is_instance(py, &py.import("fastapi")?.getattr("HTTPException")?) {
+                                Ok(())
+                            } else {
+                                Err(e)
+                            }
+                        })?;
+                    }
+                }
+                Python::with_gil(|py| {
+                    sessions.call_method1(py, "expire", (py.import("time")?.call_method0("time")?,))
+                })?;
+            }
+        })
+    }
+
+    fn reset_operator(&self, rpc: Py<PyAny>, state: Py<PyAny>, logout: bool) -> ScanRequest {
+        ScanRequest::new(move |io| async move {
+            let disarm = || {
+                Python::with_gil(|py| {
+                    state
+                        .bind(py)
+                        .getattr("strategies")?
+                        .call_method0("disarm_all")
+                        .map(|_| ())
+                })
+            };
+            // Logout has already revoked the session. For a replacement login,
+            // keep the old session until the broker lock succeeds.
+            if logout {
+                disarm()?;
+            }
+            let request = Python::with_gil(|py| rpc.call1(py, ("lock",)))?;
+            let result = io.wait(request).await;
+            if !logout {
+                result?;
+                disarm()?;
+                return Ok(Python::with_gil(|py| py.None()));
+            }
+            Python::with_gil(|py| {
+                let message = match result {
+                    Ok(_) => "已退出并锁定交易",
+                    Err(e)
+                        if e.is_instance(py, &py.import("fastapi")?.getattr("HTTPException")?) =>
+                    {
+                        "已退出平台；券商锁定尚未确认，请在券商端检查"
+                    }
+                    Err(e) => return Err(e),
+                };
+                Ok(pyo3::types::PyString::new(py, message).into_any().unbind())
+            })
+        })
     }
 
     fn release_after_completion(&self, py: Python<'_>, future: &Bound<'_, PyAny>) -> PyResult<()> {

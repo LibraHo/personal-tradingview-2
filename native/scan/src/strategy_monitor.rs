@@ -165,3 +165,133 @@ pub fn strategy_poll_failure(
         result => result,
     }
 }
+
+// Evaluate each enabled strategy sequentially against its captured revision.
+// Never retry a failed or uncertain submission. The receipt/error paths update
+// the same store as the command API, so disarming during a read takes effect.
+struct Monitor {
+    host: Py<PyAny>,
+    store: Py<PyAny>,
+    sessions: Py<PyAny>,
+    rpc: Py<PyAny>,
+}
+impl Monitor {
+    async fn evaluate(
+        &self,
+        io: &crate::scan_io::Io,
+        item: &Py<PyAny>,
+        id: &Py<PyAny>,
+        cfg: &Py<PyAny>,
+    ) -> PyResult<()> {
+        let pending =
+            Python::with_gil(|py| self.host.call_method1(py, "market_evaluate", (cfg, true)))?;
+        let result = io.wait(pending).await?;
+        let signal = Python::with_gil(|py| -> PyResult<_> {
+            let host = self.host.bind(py);
+            let Some((side, arm, stamp)) = strategy_poll_signal(
+                self.store.bind(py),
+                self.sessions.bind(py),
+                item.bind(py),
+                result.bind(py),
+                &host.getattr("PERIOD_SECONDS")?,
+                &host.getattr("time")?.getattr("time")?,
+            )?
+            else {
+                return Ok(None);
+            };
+            let work = self.rpc.call1(
+                py,
+                (
+                    "strategy_execute",
+                    arm.get_item("owner")?,
+                    cfg,
+                    side,
+                    &result,
+                    &arm,
+                ),
+            )?;
+            Ok(Some((work, arm.unbind(), stamp.unbind())))
+        })?;
+        if let Some((request, arm, stamp)) = signal {
+            let receipt = io.wait(request).await?;
+            Python::with_gil(|py| {
+                strategy_poll_receipt(
+                    py,
+                    self.store.bind(py),
+                    id.bind(py),
+                    cfg.bind(py),
+                    arm.bind(py),
+                    stamp.bind(py),
+                    receipt.bind(py),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    async fn sweep(&self, io: &crate::scan_io::Io) -> PyResult<()> {
+        let rows = Python::with_gil(|py| {
+            self.store
+                .bind(py)
+                .call_method0("list")?
+                .extract::<Vec<Py<PyAny>>>()
+        })?;
+        for item in rows {
+            let plan = Python::with_gil(|py| -> PyResult<_> {
+                let row = item.bind(py);
+                if !row.get_item("enabled")?.is_truthy()? {
+                    return Ok(None);
+                }
+                Ok(Some((
+                    row.get_item("id")?.unbind(),
+                    row.get_item("config")?.unbind(),
+                )))
+            })?;
+            let Some((id, cfg)) = plan else { continue };
+            if let Err(err) = self.evaluate(io, &item, &id, &cfg).await {
+                Python::with_gil(|py| {
+                    if !err.is_instance_of::<pyo3::exceptions::PyException>(py) {
+                        return Err(err);
+                    }
+                    strategy_poll_failure(
+                        self.store.bind(py),
+                        id.bind(py),
+                        err.value(py).as_any(),
+                        &self.host.bind(py).getattr("HTTPException")?,
+                    )
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[pyfunction]
+pub fn strategy_monitor(
+    host: Py<PyAny>,
+    store: Py<PyAny>,
+    sessions: Py<PyAny>,
+    rpc: Py<PyAny>,
+    once: bool,
+) -> crate::scan_io::ScanRequest {
+    crate::scan_io::ScanRequest::new(move |io| async move {
+        let monitor = Monitor {
+            host,
+            store,
+            sessions,
+            rpc,
+        };
+        loop {
+            monitor.sweep(&io).await?;
+            if once {
+                return Ok(Python::with_gil(|py| py.None()));
+            }
+            let timer = Python::with_gil(|py| {
+                py.import("asyncio")?
+                    .call_method1("sleep", (15,))
+                    .map(Bound::unbind)
+            })?;
+            io.wait(timer).await?;
+        }
+    })
+}

@@ -195,79 +195,22 @@ async def worker_socket(path, dispatch):
 
 
 def market_worker(main):
-    """Bind only the methods accepted by the public Rust market listener."""
-    from datetime import date
-    sync = {name: getattr(main, name) for name in (
-        'status', 'retry_quote', 'depth', 'order_flow', 'capital_flow', 'classified_vwap',
-        'option_volume_profile', 'search_symbols', 'chip_summary',
-    )}
-    asynchronous = {name: getattr(main, name) for name in (
-        'quotes', 'bars_response', 'bars_window', 'older_bars', 'indicators', 'opening_range', 'import_watchlists',
-    )}
-
-    async def dispatch(method, args):
-        if method in sync:
-            return await asyncio.to_thread(sync[method], *args)
-        if method in asynchronous:
-            return await asynchronous[method](*args)
-        if method == 'strategy_evaluate':
-            return await main.strategy_evaluate(main.StrategyEvaluation.model_validate(args[0]))
-        if method in ('python_indicator', 'validate_python_indicator'):
-            request = main.PythonIndicatorRequest.model_validate(args[0])
-            if method == 'validate_python_indicator':
-                return await asyncio.to_thread(main.validate_python_indicator, request)
-            return await main.python_indicator(request)
-        if method == 'time_grid':
-            symbol, period, mode, day, label = args
-            return await main.app.state.time_grid(symbol, period, mode, date.fromisoformat(day), label)
-        return await main.app.state.scanner_dispatch(method, args)
-    return dispatch
+    from functools import partial
+    from nasmarket_scan_native import market_dispatch
+    return partial(market_dispatch, main)
 
 
 async def broker_read_socket(path, rpc, strategy_reads):
-    from fastapi import HTTPException
-    from pydantic import TypeAdapter, ValidationError
-    price_type = TypeAdapter(float)
-    arguments = {'strategy_list': 0, 'strategy_events': 1, 'state': 1, 'accounts': 0, 'preferences': 0, 'journal': 2,
-                 'snapshot': 2, 'quote': 1, 'option_chain': 2, 'nearest_option': 3, 'option_size': 6}
-
-    async def dispatch(method, args):
-        if not isinstance(args, list) or arguments.get(method) != len(args):
-            raise HTTPException(422, '请求字段或格式不正确')
-        if method in strategy_reads:
-            return await strategy_reads[method](*args)
-        if method in ('option_chain', 'nearest_option', 'option_size'):
-            index = 2 if method == 'option_size' else 0
-            if not args[index].isascii():
-                args[index] = args[index].upper()
-        if method == 'option_size' and isinstance(args[-1], str):
-            try:
-                args[-1] = price_type.validate_python(args[-1])
-            except ValidationError:
-                raise HTTPException(422, '请求字段或格式不正确')
-        return await rpc(method, *args)
-
-    return await worker_socket(path, dispatch)
+    from functools import partial
+    from pydantic import TypeAdapter
+    from nasmarket_scan_native import broker_read_dispatch
+    return await worker_socket(path, partial(broker_read_dispatch, rpc, strategy_reads, TypeAdapter(float)))
 
 
 async def broker_command_socket(path, rpc, strategies, strategy_writes):
-    from fastapi import HTTPException
-    arguments = {name: 2 if name == 'strategy_arm' else 1 for name in strategy_writes}
-    arguments.update({'unlock': 3, 'lock': 0, 'preview': 2, 'commit': 3, 'reconcile': 1,
-                 'acknowledge_unknown': 2, 'resume_protection': 2, 'preferences': 1})
-
-    async def dispatch(method, args):
-        if not isinstance(args, list) or arguments.get(method) != len(args):
-            raise HTTPException(422, '请求字段或格式不正确')
-        if method in strategy_writes:
-            return await strategy_writes[method](*args)
-        if method == 'lock':
-            strategies.disarm_all()
-        if method in ('reconcile', 'acknowledge_unknown', 'resume_protection'):
-            args = [value if isinstance(value, str) else str(value) for value in args]
-        return await rpc(method, *args)
-
-    return await worker_socket(path, dispatch)
+    from functools import partial
+    from nasmarket_scan_native import broker_write_dispatch
+    return await worker_socket(path, partial(broker_write_dispatch, rpc, strategies, strategy_writes))
 
 
 async def serve(role, host, port):
