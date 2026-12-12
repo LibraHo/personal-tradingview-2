@@ -208,11 +208,8 @@ export const planPrice = (value: number) => Number(value.toFixed(8));
 
 // Keep sub-tick values distinguishable while shortening calculated prices on screen.
 export function displayPlanPrice(value: number | null | undefined): string {
-  if (value == null) return '—';
-  const magnitude = Math.abs(value);
-  const digits = magnitude > 0 && magnitude < 0.0001 ? Math.min(8, -Math.floor(Math.log10(magnitude)) + 1) : 4;
-  const text = value.toFixed(digits).replace(/\.?0+$/, '');
-  return text === '-0' ? '0' : text;
+  if(value!=null&&!Number.isFinite(value))return String(value);
+  return planDraftModel<string>('price_text',{value});
 }
 
 export const structureLabels = {
