@@ -1607,6 +1607,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(market_data::normalize_snapshots, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::chip_levels, module)?)?;
     module.add_function(wrap_pyfunction!(market_flow::ticker_rows, module)?)?;
+    module.add_function(wrap_pyfunction!(depth::depth_channel, module)?)?;
+    module.add_function(wrap_pyfunction!(depth::depth_read, module)?)?;
+    module.add_function(wrap_pyfunction!(depth::depth_release, module)?)?;
     module.add_function(wrap_pyfunction!(depth::depth_levels, module)?)?;
     module.add_function(wrap_pyfunction!(depth::depth_subscribe, module)?)?;
     module.add_function(wrap_pyfunction!(depth::depth_idle, module)?)?;
