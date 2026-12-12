@@ -76,6 +76,10 @@ fn web_url(raw: &str, query_allowed: bool) -> bool {
         && authority(rest.split('/').next().unwrap_or(""))
 }
 
+pub fn validate_webhook(url: &str) -> Result<(), &'static str> {
+    webhook(url).then_some(()).ok_or(INVALID_WEBHOOK)
+}
+
 pub fn webhook(url: &str) -> bool {
     url.len() <= 4096 && url.bytes().all(|c| (33..=126).contains(&c)) && web_url(url, true)
 }
@@ -148,6 +152,7 @@ mod tests {
     }
 }
 
-pub const PUBLIC: &str = "SELECT provider,url,agent,length(token)>0 AS has_token FROM plan_fill_settings WHERE id=1";
+pub const PUBLIC: &str =
+    "SELECT provider,url,agent,length(token)>0 AS has_token FROM plan_fill_settings WHERE id=1";
 pub const PREVIOUS: &str = "SELECT url,token,agent FROM plan_fill_settings WHERE id=1";
 pub const SAVE: &str = "INSERT OR REPLACE INTO plan_fill_settings VALUES(1,?,?,?,?)";

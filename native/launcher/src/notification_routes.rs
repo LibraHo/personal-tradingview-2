@@ -10,7 +10,7 @@ use rusqlite::{params, types::Value as Sql, Connection, TransactionBehavior};
 use std::path::Path;
 
 const SCHEMA: &str = include_str!("../../../app/notification_schema.sql");
-const TEST_MESSAGE: &str = r#"{"title": "NAS Market · 通知测试", "body": "这是你在 NAS Market 设置页发起的测试消息。收到后即可启用所选监控的通知。"}"#;
+use nas_market_storage::notification_profile as profile;
 
 fn object(cell: Sql) -> Option<Object> {
     let bytes = json_bytes(cell)?;
@@ -96,10 +96,7 @@ fn records(db: &Connection) -> rusqlite::Result<Option<Value>> {
         "updated",
         "error",
     ];
-    let mut statement = db.prepare(
-        "SELECT id,channel_id,event_id,status,attempts,created,updated,error
-        FROM notification_outbox ORDER BY created DESC LIMIT 100",
-    )?;
+    let mut statement = db.prepare(profile::RECORDS)?;
     let mut records = Vec::new();
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
@@ -198,25 +195,25 @@ impl Action {
                 origin,
             )?,
             Self::Delete(id) => {
-                if tx.execute("DELETE FROM notification_channels WHERE id=?", [&id])? == 0 {
+                if tx.execute(profile::DELETE, [&id])? == 0 {
                     Some(missing())
                 } else {
-                    tx.execute("UPDATE notification_outbox SET status='cancelled',updated=? WHERE channel_id=? AND status IN ('pending','retry')", params![crate::trade_http::now(),id])?;
+                    tx.execute(profile::CANCEL, params![crate::trade_http::now(), id])?;
                     reply([("ok", Value::Bool(true))])
                 }
             }
             Self::Test(id) => {
-                let exists: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM notification_channels WHERE id=?)",
-                    [&id],
-                    |r| r.get(0),
-                )?;
+                let exists: bool = tx.query_row(profile::EXISTS, [&id], |r| r.get(0))?;
                 if !exists {
                     Some(missing())
                 } else {
-                    let recent:bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM notification_outbox WHERE channel_id=? AND event_id LIKE 'test:%' AND (created>? OR status IN ('pending','retry','sending')))",params![id,crate::trade_http::now()-30.],|r|r.get(0))?;
+                    let recent: bool = tx.query_row(
+                        profile::RECENT_TEST,
+                        params![id, crate::trade_http::now() - profile::TEST_DELAY],
+                        |r| r.get(0),
+                    )?;
                     if recent {
-                        Some(Reply::detail(422, "测试已排队或刚刚发送，请稍后查看记录"))
+                        Some(Reply::detail(422, profile::TEST_WAIT))
                     } else {
                         let fresh_id = || {
                             nas_market_trading::uuid_hex()
@@ -225,7 +222,10 @@ impl Action {
                         let event = format!("test:{}", fresh_id()?);
                         let ident = fresh_id()?;
                         let now = crate::trade_http::now();
-                        tx.execute("INSERT OR IGNORE INTO notification_outbox(id,channel_id,event_id,message,status,created,updated) VALUES(?,?,?,?,'pending',?,?)",params![ident,id,event,TEST_MESSAGE,now,now])?;
+                        tx.execute(
+                            nas_market_storage::notifications::ENQUEUE,
+                            params![ident, id, event, profile::TEST_MESSAGE, now],
+                        )?;
                         reply([
                             ("id", Value::String(ident)),
                             ("status", Value::string("pending")),

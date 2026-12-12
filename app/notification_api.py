@@ -47,8 +47,7 @@ def install(app, connect_db):
     @app.get(path+'/profiles', tags=['Notifications'], summary='读取推送方案和投递记录')
     def profiles():
         s = ready()
-        return {'channels':[{k:v for k,v in item.items() if k not in ('monitor_ids','all_monitors','confirmation')}
-                            for item in s.channels()], 'records':s.records()}
+        return {'channels':s.profiles(), 'records':s.records()}
 
     def save(body, ident=None):
         data = body.model_dump(exclude={'url','headers'})

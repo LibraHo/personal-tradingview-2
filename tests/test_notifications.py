@@ -169,6 +169,24 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual({row['event_id']:row['status'] for row in self.service.records()},
                          {key:'pending' for key in ['queued','awaiting_collection','after_subscription']})
 
+    def test_profile_only_update_keeps_routes_and_delete_cancels_queue(self):
+        channel = self.channel()
+        ident = channel['id']
+        self.assertEqual(self.service.profile_choices(), [
+            {'id':ident, 'name':channel['name'], 'enabled':True}])
+        profile, = self.service.profiles()
+        self.assertTrue({'monitor_ids','all_monitors','confirmation','url','headers',
+                         'routing_revision'}.isdisjoint(profile))
+        updated = self.service.save({**profile,'name':'新名称'}, ident)
+        self.assertEqual(updated['monitor_ids'], ['m1'])
+        self.assertTrue(updated['has_headers'])
+        self.service.test(ident)
+        self.service.delete(ident)
+        self.assertEqual(self.service.records()[0]['status'], 'cancelled')
+        self.assertEqual(self.service.channels(), [])
+        with self.assertRaises(KeyError):
+            self.service.delete(ident)
+
     def test_disable_cancels_pending_and_keeps_secret_when_omitted(self):
         c = self.channel()
         self.event()

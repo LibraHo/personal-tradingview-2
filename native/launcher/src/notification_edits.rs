@@ -3,109 +3,15 @@ use crate::{
     http_reply::Reply,
     legacy_json::{self, Encoding},
 };
-use indexmap::IndexMap;
+use nas_market_storage::notification_profile::{self as profile, Input};
+pub(super) use profile::parse;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
 
-type Fields = IndexMap<String, String>;
-
-// Optional routing fields preserve the existing task bindings on update.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Input {
-    name: String,
-    #[serde(default)]
-    enabled: bool,
-    url: Option<String>,
-    headers: Option<Fields>,
-    monitor_ids: Option<Vec<String>>,
-    all_monitors: Option<bool>,
-    confirmation: Option<String>,
-    daily_limit: Option<i64>,
-    format: Option<String>,
-    title_field: Option<String>,
-    body_field: Option<String>,
-    success_field: Option<String>,
-    success_value: Option<String>,
-    extra_fields: Option<Fields>,
-}
-
-#[derive(Serialize, Deserialize, Default)]
-struct Secret {
-    url: String,
-    headers: Fields,
-}
-
-#[derive(Serialize)]
-struct Config {
-    id: String,
-    name: String,
-    enabled: bool,
-    monitor_ids: Vec<String>,
-    all_monitors: bool,
-    confirmation: String,
-    daily_limit: i64,
-    format: String,
-    title_field: String,
-    body_field: String,
-    success_field: String,
-    success_value: String,
-    extra_fields: Fields,
-}
-
-#[derive(Deserialize, Default)]
-struct Previous {
-    enabled: bool,
-    monitor_ids: Vec<String>,
-    #[serde(default)]
-    all_monitors: bool,
-    confirmation: String,
-    #[serde(default)]
-    routing_revision: i64,
-}
-
-fn database_json(v: &impl Serialize) -> Option<String> {
-    let raw = serde_json::value::to_raw_value(v).ok()?;
+fn database_json(v: &str) -> Option<String> {
+    let raw = serde_json::from_str(v).ok()?;
     let mut json = String::new();
-    legacy_json::encode(&raw, &mut json, 0, Encoding::Database)?;
+    legacy_json::encode(raw, &mut json, 0, Encoding::Database)?;
     Some(json)
-}
-fn field_name(s: &str) -> bool {
-    (1..=64).contains(&s.len())
-        && s.bytes()
-            .next()
-            .is_some_and(|c| c == b'_' || c.is_ascii_alphabetic())
-        && s.bytes().all(|c| c == b'_' || c.is_ascii_alphanumeric())
-}
-
-pub(super) fn parse(bytes: &[u8]) -> Option<Input> {
-    let fields: IndexMap<String, &serde_json::value::RawValue> =
-        serde_json::from_slice(bytes).ok()?;
-    if fields
-        .iter()
-        .any(|(k, v)| v.get() == "null" && !matches!(k.as_str(), "url" | "headers"))
-    {
-        return None;
-    }
-    let input: Input = serde_json::from_slice(bytes).ok()?;
-    let size = |s: &Option<String>| s.as_deref().map_or(0, |s| s.chars().count());
-    if !(1..=80).contains(&input.name.chars().count())
-        || size(&input.url) > 4096
-        || size(&input.title_field) > 64
-        || size(&input.body_field) > 64
-        || size(&input.success_field) > 100
-        || size(&input.success_value) > 100
-        || !matches!(input.format.as_deref(), None | Some("json" | "form"))
-        || !matches!(
-            input.confirmation.as_deref(),
-            None | Some("confirmed" | "preview" | "all")
-        )
-        || !matches!(input.daily_limit, None | Some(1..=1000))
-        || input.monitor_ids.as_ref().is_some_and(|v| v.len() > 100)
-    {
-        return None;
-    }
-    Some(input)
 }
 
 pub(super) fn save(
@@ -114,217 +20,77 @@ pub(super) fn save(
     input: Input,
     origin: &str,
 ) -> rusqlite::Result<Option<Reply>> {
-    let invalid = |message| Ok(Some(Reply::detail(422, message)));
-    let name = input
-        .name
-        .trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
-        .to_owned();
-    if name.is_empty() {
-        return invalid("通知配置无效");
-    }
-    let title_field = input.title_field.unwrap_or_else(|| "title".into());
-    let body_field = input.body_field.unwrap_or_else(|| "body".into());
-    let success_field = input.success_field.unwrap_or_default();
-    let extra_fields = input.extra_fields.unwrap_or_default();
-    if !field_name(&title_field)
-        || !field_name(&body_field)
-        || title_field == body_field
-        || (!success_field.is_empty()
-            && success_field.split('.').any(|p| {
-                p.is_empty() || !p.bytes().all(|c| c == b'_' || c.is_ascii_alphanumeric())
-            }))
-        || extra_fields.len() > 20
-        || extra_fields
-            .iter()
-            .any(|(k, v)| k.chars().count() > 64 || v.chars().count() > 2000)
-    {
-        return invalid("请求格式、消息字段或成功条件无效");
-    }
-
-    let (old_secret, old, cursor) = if let Some(id) = id {
+    let previous = if let Some(id) = id {
         let record = db
-            .query_row(
-                "SELECT secret,payload,cursor FROM notification_channels WHERE id=?",
-                [id],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                    ))
-                },
-            )
+            .query_row(profile::FETCH, [id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
             .optional()?;
-        let Some((secret, payload, cursor)) = record else {
+        if record.is_none() {
             return Ok(Some(Reply::detail(404, "通知渠道不存在")));
-        };
-        let (Ok(secret), Ok(previous)) = (
-            serde_json::from_str(&secret),
-            serde_json::from_str(&payload),
-        ) else {
-            return Ok(None);
-        };
-        (secret, previous, cursor)
-    } else {
-        (
-            Secret::default(),
-            Previous {
-                confirmation: "confirmed".into(),
-                ..Default::default()
-            },
-            0,
-        )
-    };
-    let url = input
-        .url
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| old_secret.url.clone());
-    if !nas_market_trading::destination::webhook(&url) {
-        return invalid(nas_market_trading::destination::INVALID_WEBHOOK);
-    }
-    let explicit_headers = input.headers.is_some();
-    let headers = input.headers.unwrap_or(old_secret.headers);
-    if headers.len() > 20
-        || headers.iter().any(|(k, v)| {
-            !(1..=80).contains(&k.len())
-                || !k.bytes().all(|c| c == b'-' || c.is_ascii_alphanumeric())
-                || matches!(
-                    k.to_ascii_lowercase().as_str(),
-                    "host" | "content-length" | "connection" | "transfer-encoding"
-                )
-                || v.len() > 4096
-                || !v.bytes().all(|c| (32..=126).contains(&c))
-        })
-    {
-        return invalid("请求头格式无效");
-    }
-    if !explicit_headers
-        && !headers.is_empty()
-        && !old_secret.url.is_empty()
-        && old_secret.url != url
-    {
-        return invalid("修改地址时请重新填写请求头，或填 {} 清空");
-    }
-    let mut monitors = if let Some(ids) = input.monitor_ids {
-        let missing: bool = !ids.is_empty()
-            && db.query_row(
-                "SELECT EXISTS(SELECT value FROM json_each(?) EXCEPT SELECT id FROM scan_monitors)",
-                [serde_json::to_string(&ids).expect("string list is JSON")],
-                |r| r.get(0),
-            )?;
-        if missing {
-            return invalid("所选监控已不存在，请重新读取");
         }
-        ids
+        record
     } else {
-        old.monitor_ids.clone()
+        None
     };
-    let mut seen = std::collections::HashSet::new();
-    monitors.retain(|s| seen.insert(s.clone()));
-    let all_monitors = input.all_monitors.unwrap_or(old.all_monitors);
-    let confirmation = input
-        .confirmation
-        .unwrap_or_else(|| old.confirmation.clone());
-    let changed = id.is_some()
-        && (old.enabled != input.enabled
-            || monitors != old.monitor_ids
-            || confirmation != old.confirmation
-            || all_monitors != old.all_monitors);
-    let expanded = changed
-        && old.enabled
-        && input.enabled
-        && (confirmation == "all" || confirmation == old.confirmation)
-        && (all_monitors || !old.all_monitors && old.monitor_ids.iter().all(|s| seen.contains(s)));
-    let latest: i64 = db.query_row("SELECT COALESCE(MAX(cursor),0) FROM scan_events", [], |r| {
-        r.get(0)
-    })?;
-    if expanded
-        && !crate::notification_backlog::enqueue(
-            db,
-            id.expect("existing profile"),
-            cursor,
-            latest,
-            origin,
-        )?
-    {
-        return Ok(None);
-    }
+    let cursor = previous.as_ref().map_or(0, |v| v.2);
     let ident = match id {
         Some(id) => id.to_owned(),
         None => nas_market_trading::uuid_hex()
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
     };
-    let value = Config {
-        id: ident,
-        name,
-        enabled: input.enabled,
-        monitor_ids: monitors,
-        all_monitors,
-        confirmation,
-        daily_limit: input.daily_limit.unwrap_or(100),
-        format: input.format.unwrap_or_else(|| "json".into()),
-        title_field,
-        body_field,
-        success_field,
-        success_value: input.success_value.unwrap_or_default(),
-        extra_fields,
+
+    let edit = match profile::prepare(
+        input,
+        &ident,
+        previous
+            .as_ref()
+            .map(|(secret, payload, _)| (secret.as_str(), payload.as_str())),
+        nas_market_trading::destination::validate_webhook,
+    ) {
+        Ok(edit) => edit,
+        Err(message) => return Ok(Some(Reply::detail(422, message))),
     };
-    #[derive(Serialize)]
-    struct Stored<'a> {
-        #[serde(flatten)]
-        value: &'a Config,
-        routing_revision: i64,
+    if let Some(ids) = &edit.check_monitors {
+        if db.query_row(profile::MISSING, [ids], |r| r.get::<_, bool>(0))? {
+            return Ok(Some(Reply::detail(422, profile::UNAVAILABLE)));
+        }
     }
-    #[derive(Serialize)]
-    struct Public<'a> {
-        #[serde(flatten)]
-        value: &'a Config,
-        has_url: bool,
-        has_headers: bool,
+    let latest: i64 = db.query_row(profile::LATEST, [], |r| r.get(0))?;
+    if edit.expanded && !crate::notification_backlog::enqueue(db, &ident, cursor, latest, origin)? {
+        return Ok(None);
     }
-    let Some(revision) = old
-        .routing_revision
-        .checked_add(i64::from(changed && !expanded))
-    else {
+    let (Some(payload), Some(credentials)) = (
+        database_json(&edit.payload),
+        database_json(&edit.credentials),
+    ) else {
         return Ok(None);
     };
-    let secret = Secret { url, headers };
-    let Some(payload) = database_json(&Stored {
-        value: &value,
-        routing_revision: revision,
-    }) else {
+    let cancel = edit.cancel_pending();
+    let Some(json) = legacy_json::stored(rusqlite::types::Value::Text(edit.response), true) else {
         return Ok(None);
     };
-    let Some(credentials) = database_json(&secret) else {
-        return Ok(None);
-    };
-    let response = serde_json::to_string(&Public {
-        value: &value,
-        has_url: true,
-        has_headers: !secret.headers.is_empty(),
-    })
-    .expect("public config is JSON");
-    let Some(json) = legacy_json::stored(rusqlite::types::Value::Text(response), true) else {
-        return Ok(None);
-    };
-    if let Some(id) = id {
+    if id.is_some() {
         db.execute(
-            "UPDATE notification_channels SET payload=?,secret=?,cursor=? WHERE id=?",
+            profile::UPDATE,
             params![
                 payload,
                 credentials,
-                if changed { latest } else { cursor },
-                id
+                if edit.changed { latest } else { cursor },
+                ident
             ],
         )?;
-        if changed && !expanded {
-            db.execute("UPDATE notification_outbox SET status='cancelled',updated=? WHERE channel_id=? AND status IN ('pending','retry')",
-                params![crate::trade_http::now(),id])?;
+        if cancel {
+            db.execute(profile::CANCEL, params![crate::trade_http::now(), ident])?;
         }
     } else {
         db.execute(
-            "INSERT INTO notification_channels(id,payload,secret,cursor) VALUES(?,?,?,?)",
-            params![value.id, payload, credentials, latest],
+            profile::INSERT,
+            params![ident, payload, credentials, latest],
         )?;
     }
     Ok(Some(Reply { code: 200, json }))

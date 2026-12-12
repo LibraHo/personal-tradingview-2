@@ -87,8 +87,7 @@ pub fn enqueue(
     let Ok(config) = serde_json::from_str(&raw) else {
         return Ok(false);
     };
-    let mut events=db.prepare("SELECT e.cursor,e.payload,r.bindings FROM scan_events e
-        LEFT JOIN monitor_push_routes r ON r.monitor_id=e.monitor_id WHERE e.cursor>? AND e.cursor<=? ORDER BY e.cursor")?;
+    let mut events = db.prepare(nas_market_storage::notification_profile::BACKLOG)?;
     let mut rows = events.query(params![cursor, through])?;
     let mut insert=db.prepare("INSERT OR IGNORE INTO notification_outbox(id,channel_id,event_id,message,status,created,updated)
         VALUES(?1,?2,?3,?4,'pending',?5,?5)")?;

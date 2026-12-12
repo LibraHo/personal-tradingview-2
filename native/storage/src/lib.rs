@@ -144,4 +144,5 @@ pub mod review;
 pub mod review_write;
 
 pub mod notification_message;
+pub mod notification_profile;
 pub mod notifications;

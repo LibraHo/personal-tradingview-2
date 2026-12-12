@@ -70,6 +70,7 @@ mod monitor_views;
 mod msigm8_numeric;
 mod notification_bindings;
 mod notification_embedded;
+mod notification_profile;
 mod notification_worker;
 mod notifications;
 mod opend_accounts;
@@ -896,6 +897,26 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<scan_execution::work::ScanWork>()?;
     module.add_function(wrap_pyfunction!(scan_execution::needs_raw_prices, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
+    module.add_function(wrap_pyfunction!(
+        notification_profile::notification_profile_save,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_profile::notification_profile_delete,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_profile::notification_profile_test,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_profile::notification_public,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        notification_profile::notification_list,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         notification_worker::notification_enqueue,
         module

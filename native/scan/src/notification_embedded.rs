@@ -13,7 +13,12 @@ fn decode<'py>(raw: &Obj<'py>) -> PyResult<Obj<'py>> {
     raw.py().import("json")?.call_method1("loads", (raw,))
 }
 
-fn eligible(config: &Obj<'_>, event: &Obj<'_>, raw: &Obj<'_>, cursor: &Obj<'_>) -> PyResult<bool> {
+pub(super) fn eligible(
+    config: &Obj<'_>,
+    event: &Obj<'_>,
+    raw: &Obj<'_>,
+    cursor: &Obj<'_>,
+) -> PyResult<bool> {
     let routes = if raw.is_truthy()? {
         Some(decode(raw)?)
     } else {
