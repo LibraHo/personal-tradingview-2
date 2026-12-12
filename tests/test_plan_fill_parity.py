@@ -108,13 +108,19 @@ class FormParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             expected=self.replay(old,Path(root)/'old.sqlite')
             actual=self.replay(ledger,Path(root)/'new.sqlite')
-            self.assertEqual(expected,actual)
+            # Keep failures readable even when an agent note is thousands of characters long.
+            for name, left, right in zip(('responses and receipts','provider calls'), expected, actual):
+                self.assertEqual(len(left), len(right), name)
+                for index, (before, after) in enumerate(zip(left, right)):
+                    with self.subTest(section=name, index=index):
+                        self.assertEqual(before, after)
 
     def test_only_requested_fields_are_returned(self):
         with patch.object(plan_autofill, 'complete', return_value='```JSON\n{"title":"保留原文","risk_note":"核实"}\n```') as complete:
             self.assertEqual(plan_autofill.agent_text('', '', 'default', {}, ['risk_note']), {'risk_note':'核实'})
             self.assertEqual(complete.call_args.args[-1], {'facts':{}, 'blanks':['risk_note']})
-            for complete.return_value in ['{}', '错误', '{"title":"无关字段"}']:
+            for invalid in ['{}', '错误', '{"title":"无关字段"}']:
+                complete.return_value = invalid
                 with self.assertRaises(HTTPException) as error:
                     plan_autofill.agent_text('', '', 'default', {}, ['risk_note'])
                 self.assertEqual(error.exception.status_code, 502)

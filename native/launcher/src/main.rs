@@ -19,6 +19,7 @@ mod drawing_workspace;
 mod health;
 mod http_reply;
 mod ledger_edits;
+mod ledger_autofill;
 mod ledger_import;
 mod ledger_routes;
 mod legacy_json;

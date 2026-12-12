@@ -275,3 +275,42 @@ pub fn fields(input: &Object) -> Option<Value> {
     }
     Some(Value::Object(out))
 }
+
+/// Normalize the unsaved editor form separately from a persisted plan.
+pub fn autofill(input: &Object) -> Option<Value> {
+    let mut out = shape(
+        input,
+        json!({
+            "request_id":null,"symbol":null,"period":null,"side":null,
+            "details":null,"size":"","stop":null,"last_close":null
+        }),
+    )?;
+    if input.contains_key("request_id") {
+        text(&mut out, "request_id", 32, 32)?;
+        if !out["request_id"]
+            .as_str()?
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return None;
+        }
+    } else {
+        out.insert(
+            "request_id".into(),
+            json!(nas_market_trading::uuid_hex().ok()?),
+        );
+    }
+    text(&mut out, "symbol", 0, 32)?;
+    choice(&out["period"], PERIODS)?;
+    choice(&out["side"], &["BUY", "SELL"])?;
+    text(&mut out, "size", 0, 2000)?;
+    numeric(&mut out, "stop", true)?;
+    numeric(&mut out, "last_close", true)?;
+    let mut normalized = details(out["details"].as_object()?)?;
+    // Saved plans preserve omitted defaults for their digest. A live form needs the effective strategy.
+    if normalized.get("strategy").is_none() {
+        normalized["strategy"] = json!("indicator");
+    }
+    out.insert("details".into(), normalized);
+    Some(Value::Object(out))
+}

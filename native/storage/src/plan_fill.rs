@@ -22,6 +22,7 @@ pub fn claim<E>(
     market: &str,
     symbol: &str,
     id: &str,
+    local_only: bool,
     server: impl FnOnce() -> std::result::Result<[String; 4], E>,
     now: impl FnOnce() -> std::result::Result<String, E>,
 ) -> Result<std::result::Result<Claim, E>> {
@@ -54,6 +55,10 @@ pub fn claim<E>(
             Err(e) => return Ok(Err(e)),
         },
     };
+    // The direct listener must leave remote requests unclaimed for the gateway worker.
+    if local_only && config[0] != "local" {
+        return Ok(Ok(Claim::Legacy));
+    }
     let started = match now() {
         Ok(t) => t,
         Err(e) => return Ok(Err(e)),

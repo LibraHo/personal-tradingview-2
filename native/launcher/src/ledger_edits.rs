@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 pub enum Edit {
+    Autofill,
     Plan(Option<String>),
     ManualFill,
     Positions,
@@ -36,6 +37,7 @@ impl Edit {
             return None;
         }
         match (method, parts.as_slice()) {
+            (&Method::POST, ["autofill"]) => Some(Self::Autofill),
             (&Method::POST, ["fills"]) => Some(Self::ManualFill),
             (&Method::POST, ["positions"]) => Some(Self::Positions),
             (&Method::POST, ["plans"]) => Some(Self::Plan(None)),
@@ -218,6 +220,7 @@ impl Edit {
             return save_plan(path, db, market, id.as_deref(), data);
         }
         match self {
+            Self::Autofill => return crate::ledger_autofill::run(path, db, market, data),
             Self::ManualFill => return crate::ledger_import::manual(path, db, market, data),
             Self::Positions => return crate::ledger_import::positions(path, db, market, data),
             _ => (),
