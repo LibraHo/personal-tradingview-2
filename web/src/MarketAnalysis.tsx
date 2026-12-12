@@ -1,8 +1,9 @@
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ChartNoAxesCombined, History, LoaderCircle, PencilRuler, Sparkles, X} from 'lucide-react';
 import {analysisPath} from './marketAnalysisClient';
 import AnalysisDrawings, {type AnalysisDrawingBatch} from './AnalysisDrawings';
+import {analysisForm,type AnalysisOptions} from './analysisFormHost';
 import {mountReportHistory} from './reportHistoryHost';
 import type {OpenReport} from './useBackgroundReport';
 import {periodNames, type PlanPeriod} from './tradeBookClient';
@@ -10,8 +11,42 @@ import './market-analysis.css';
 
 type Mode = 'regular' | 'extended' | 'all';
 export type AnalysisChart = {symbol:string; period:PlanPeriod; mode:Mode; adjustment?:'none'};
-type Options = {enabled:boolean; higher:PlanPeriod[]; defaults:PlanPeriod[];indicators:Record<string,string>};
-const stamp = (value:string)=>new Date(value).toLocaleString('zh-CN',{hour12:false});
+type Form = ReturnType<typeof analysisForm>;
+
+function ReportChoices({form,busy,onPeriodChange}:{form:Form;busy:boolean;onPeriodChange:()=>void}){
+  const root=useRef<HTMLDivElement>(null),hint=useRef<HTMLParagraphElement>(null);
+  const markup=form.choices();
+  useLayoutEffect(()=>{root.current!.innerHTML=markup},[markup]);
+  useLayoutEffect(()=>{
+    const fields=root.current!,note=hint.current!;
+    form.sync(fields,note,busy);
+    function change(event:Event){
+      const input=event.target;
+      if(!(input instanceof HTMLInputElement))return;
+      form.toggle(input);
+      form.sync(fields,note,busy);
+      if(input.dataset.indicator==='0')onPeriodChange();
+    }
+    fields.addEventListener('change',change);
+    return ()=>fields.removeEventListener('change',change);
+  });
+  return <>
+    <div style={{display:'contents'}} ref={root}/>
+    <p ref={hint}/>
+  </>;
+}
+
+function ReportResult({html}:{html:string}){
+  const ref=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    const root=ref.current!;
+    const open=root.querySelector('details')?.open??false;
+    root.innerHTML=html;
+    const details=root.querySelector('details');
+    if(details)details.open=open;
+  },[html]);
+  return <section ref={ref} className="analysis-card" aria-label="分析结果"/>;
+}
 
 function ReportHistory({onOpen}:{onOpen:(item:OpenReport)=>void}) {
   const root=useRef<HTMLElement>(null),open=useRef(onOpen);
@@ -39,16 +74,14 @@ export default function MarketAnalysis({chart,onClose,onSettings,onApply,busy,on
   const [view,setView] = useState<'analysis'|'drawings'|'history'>('analysis');
   const dialog = useRef<HTMLDialogElement>(null);
 
-  const [options,setOptions] = useState<Options|null>(null);
-  const [refs,setRefs] = useState<PlanPeriod[]>([]);
-  const [indicators,setIndicators]=useState<string[]>([]);
+  const [options,setOptions] = useState<AnalysisOptions|null>(null);
+  const [form]=useState(analysisForm);
   const [attempt,setAttempt] = useState(0);
 
   const [error,setError] = useState('');
   const result=opened?.result;
   useEffect(()=>{if(opened)setView('analysis')},[opened]);
   const us = chart.symbol.startsWith('US.');
-  const time = new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',dateStyle:'short',timeStyle:'short'});
   useEffect(()=>{
     const element=dialog.current;
     element?.showModal();
@@ -58,7 +91,7 @@ export default function MarketAnalysis({chart,onClose,onSettings,onApply,busy,on
     const controller=new AbortController();
     setError('');
     fetch(analysisPath+'?'+new URLSearchParams({symbol:chart.symbol,period:chart.period}),{signal:controller.signal})
-      .then(read<Options>).then(data=>{if(!controller.signal.aborted){setOptions(data);setRefs(data.defaults)} })
+      .then(read<AnalysisOptions>).then(data=>{if(!controller.signal.aborted){form.configure(data);setOptions(data)} })
       .catch(e=>{if(!controller.signal.aborted)setError(e.message)});
     return ()=>controller.abort();
   },[chart.symbol,chart.period,attempt]);
@@ -78,18 +111,9 @@ export default function MarketAnalysis({chart,onClose,onSettings,onApply,busy,on
       {options && (options.enabled ? <>
       <div hidden={view!=='drawings'}><AnalysisDrawings key={chart.symbol+chart.period+chart.mode} chart={chart} onApply={onApply}/></div>
       {view==='analysis'&&<div className="analysis-card">
-      {options.higher.length>0 && <fieldset className="analysis-choices" disabled={busy}><legend>参考周期 <small>最多 3 个</small></legend>
-        {options.higher.map(p=><label key={p}><input type="checkbox" checked={refs.includes(p)}
-          disabled={!refs.includes(p)&&refs.length>=3} onChange={e=>{
-            setRefs(e.target.checked?[...refs,p]:refs.filter(x=>x!==p));setError('');
-          }}/>{periodNames[p]}</label>)}</fieldset>}
-      <fieldset className="analysis-choices" disabled={busy}><legend>参考指标</legend>
-        {Object.entries(options.indicators||{}).map(([key,label])=><label key={key}><input type="checkbox" checked={indicators.includes(key)}
-          onChange={e=>setIndicators(values=>e.target.checked?[...values,key]:values.filter(x=>x!==key))}/>{label}</label>)}
-      </fieldset>
-      <p>分析顶底形态、旗形和趋势线。主周期最多 80 根{refs.length>0?'，每个参考周期最多 40 根':''}。</p>
+      <ReportChoices form={form} busy={busy} onPeriodChange={()=>setError('')}/>
       <div className="analysis-actions">
-        <button type="button" className="analysis-run" disabled={busy} onClick={()=>onStart(refs,indicators)}>
+        <button type="button" className="analysis-run" disabled={busy} onClick={()=>onStart(...form.selection())}>
           {busy?<LoaderCircle className="analysis-spinner" size={15} aria-hidden="true"/>:<Sparkles size={15} aria-hidden="true"/>}
           {busy?'正在分析…':result?'重新分析':'开始分析'}
         </button>
@@ -99,14 +123,7 @@ export default function MarketAnalysis({chart,onClose,onSettings,onApply,busy,on
       </div>}
     </> : view!=='history'&&<p>启用 AI 助手后即可分析当前图表。 <button onClick={onSettings}>打开 AI 助手设置</button></p>)}
     {view==='analysis' && (error||opened?.error) && <p role="alert">{error||opened?.error} {!options && <button onClick={()=>setAttempt(a=>a+1)}>重试</button>}</p>}
-    {view==='analysis' && result && <section className="analysis-card" aria-label="分析结果">
-      <h3>盘面解读</h3><p className="report-time">开始 {stamp(result.started)} · 完成 {stamp(result.completed)}</p>
-      {Boolean(result.indicators?.length)&&<p>参考指标 · {result.indicators?.map(key=>options?.indicators?.[key]||key).join('、')}</p>}
-      <div className="analysis-text">{result.analysis}</div>
-      <details className="analysis-samples"><summary>行情样本 <small>{us?'美东时间':'北京时间'}</small></summary>
-      <ul>{result.coverage.map(f=><li key={f.period}><strong>{periodNames[f.period]}</strong> · {sessions[f.mode]} · {f.count} 根
-        {f.last!==null && ' · '+time.format(f.last*1000)} {f.stale && <b>缓存未同步</b>} {f.issue}</li>)}</ul></details>
-    </section>}
+    {view==='analysis' && result && <ReportResult html={form.report(result,us)}/>}
     </div>
   </dialog>,document.body);
 }

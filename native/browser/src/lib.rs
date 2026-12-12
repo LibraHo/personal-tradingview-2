@@ -165,6 +165,7 @@ mod notification_panel;
 mod opend_panel;
 #[cfg(target_arch = "wasm32")]
 mod radar_catalog;
+mod analysis_form;
 mod report_archive;
 mod candle_settings;
 mod main_marks;

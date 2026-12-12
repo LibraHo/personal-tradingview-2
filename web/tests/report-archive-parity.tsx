@@ -64,6 +64,51 @@ async function run(Component:typeof Current){
  }
  return states;
 }
+async function formReplay(Component:typeof Current){
+ const root=createRoot(document.getElementById('panel')!);
+ const requests:{url:string;signal?:AbortSignal|null;reply:(data:unknown,status?:number)=>void}[]=[];
+ const starts:unknown[]=[],states:unknown[]=[],before=window.fetch;
+ window.fetch=(url,init)=>new Promise(resolve=>requests.push({url:String(url),signal:init?.signal,reply:(data,status=200)=>resolve(Response.json(data,{status}))}));
+ const options={enabled:true,higher:['5m','15m','60m','120m'],defaults:['15m','60m'],indicators:{Z:'价差 <Z>',A:'换手 & 流量'}};
+ let props:Parameters<typeof Current>[0]={chart,busy:false,opened:null,onOpen(){},onClose(){},onSettings(){},onApply(){},onStart:(...args)=>starts.push(args)};
+ function render(patch:Partial<typeof props>={}){
+  props={...props,...patch};flushSync(()=>root.render(<Component {...props}/>));
+ }
+ const card=()=>Array.from(document.querySelectorAll<HTMLElement>('.analysis-card')).find(el=>el.querySelector('.analysis-actions') && !el.closest('[hidden]'));
+ const choices=()=>Array.from(card()?.querySelectorAll<HTMLInputElement>('fieldset.analysis-choices input')??[]);
+ const button=(word:string)=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent?.trim()===word)!;
+ async function state(name:string){
+  await settle();
+  const result=document.querySelector<HTMLElement>('section[aria-label="分析结果"]');
+  const text=(el:Element|null)=>el?.textContent?.replace(/\s+/g,' ').trim()??null;
+  states.push([name,choices().map(el=>[text(el.parentElement),el.checked,el.disabled,el.matches(':disabled')]),
+    text(card()?.querySelector('.analysis-actions')?.previousElementSibling??null),text(card()?.querySelector('.analysis-run')??null),
+    Boolean(card()?.querySelector<HTMLButtonElement>('.analysis-run')?.disabled),text(document.querySelector('[role=alert]')),
+    text(result),result?.querySelector('details')?.open??null,result?.querySelectorAll('li').length??null,
+    document.activeElement?.tagName==='INPUT'?choices().indexOf(document.activeElement as HTMLInputElement):null,
+    [...starts],requests.map(r=>[r.url,r.signal?.aborted])]);
+ }
+ try{
+  render();await state('read options');requests.at(-1)!.reply({detail:'bad'},503);await state('initial error');
+  button('重试').click();await state('retrying');requests.at(-1)!.reply(options);await state('default selections');
+  for(const i of [3,0,1,0,5,4,5]){
+   const el=choices()[i];el.focus();el.click();await state('toggle '+i);
+  }
+  card()?.querySelector<HTMLButtonElement>('.analysis-run')!.click();await state('start with selection');
+  render({busy:true});await state('running');render({busy:false});await state('idle');
+  button('AI 画线').click();await state('drawings');button('盘面解读').click();await state('back to selection');
+  const result={analysis:'测试 <img src=x> & 多行\n行情',started:'2026-04-15T00:11:00Z',completed:'2026-04-15T00:12:00Z',
+    indicators:['A','Z','unknown'],coverage:[{period:'5m',mode:'extended',count:13,stale:true,last:1776210600,issue:'延迟 <x>'},
+    {period:'1d',mode:'regular',count:0,stale:false,last:null,issue:null}]} as const;
+  render({opened:{chart,result:JSON.parse(JSON.stringify(result))}});await state('report');
+  document.querySelector<HTMLDetailsElement>('.analysis-samples')!.open=true;
+  render({busy:true});await state('expanded during rerender');
+  render({chart:{...chart,symbol:'SH.600000'}});await state('switch market and time zone');
+  requests.at(-1)!.reply({...options,defaults:[],higher:[],indicators:{A:'新名称'}});await state('new defaults and labels');
+  render({busy:false});card()?.querySelector<HTMLButtonElement>('.analysis-run')!.click();await state('retained indicators');
+ }finally{flushSync(()=>root.unmount());window.fetch=before}
+ return states;
+}
 async function polling(wait:typeof currentPoll){
  const fetchBefore=window.fetch,timerBefore=window.setTimeout, outcomes:unknown[]=[];
  window.setTimeout=((cb:TimerHandler,ms?:number,...args:unknown[])=>timerBefore(cb,ms===1200?0:ms,...args)) as typeof window.setTimeout;
@@ -101,5 +146,7 @@ try{
   throw Error('archive '+JSON.stringify(old[i])+' != '+JSON.stringify(current[i]));
  const before=await polling(previousPoll),after=await polling(currentPoll);
  for(let i=0;i<before.length;i++)if(JSON.stringify(before[i])!==JSON.stringify(after[i]))throw Error('poll '+JSON.stringify(before[i])+' != '+JSON.stringify(after[i]));
- document.body.dataset.result=String(old.length+before.length);
+ const a=await formReplay(Original),b=await formReplay(Current);
+ for(let i=0;i<a.length;i++)if(JSON.stringify(a[i])!==JSON.stringify(b[i]))throw Error('form '+JSON.stringify(a[i])+' != '+JSON.stringify(b[i]));
+ document.body.dataset.result=String(old.length+before.length+a.length);
 }catch(e){document.body.dataset.error=String(e)}
