@@ -187,6 +187,7 @@ mod extremes;
 mod opening;
 
 mod drawing;
+mod trend_paint;
 
 #[cfg(target_arch = "wasm32")]
 mod histogram;

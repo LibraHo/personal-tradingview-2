@@ -16,6 +16,8 @@ export type DrawingGeometry={
  endpoint_hit(x:number,y:number,ax:number,ay:number,bx:number,by:number):number;
  nearer_drawing(distance:number,best:number):boolean;
  level_distance(y:number,level:number):number;
+ trend_commands(x1:number,y1:number,x2:number,y2:number,width:number,height:number,left:boolean,right:boolean,selected:boolean,lineWidth:number,lineStyle:number):number;
+ trend_command_buffer():number;
  ray_y(x:number,ax:number,ay:number,bx:number,by:number):number;
  ray_distance(x:number,y:number,ax:number,ay:number,bx:number,by:number,left:boolean,right:boolean):number;
  measure_distance(x:number,y:number,ax:number,ay:number,bx:number,by:number):number;
