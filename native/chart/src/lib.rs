@@ -301,6 +301,7 @@ mod pane_layout;
 mod pane_scroll;
 mod pane_tracking;
 mod pane_widgets;
+mod paint;
 mod screenshot;
 
 mod hover;

@@ -61,7 +61,8 @@ pub extern "C" fn price_axis_text(left: bool, width: f64, length: f64, padding: 
 
 thread_local! {static BADGE: RefCell<[f64;16]> = const {RefCell::new([0.;16])};}
 
-// Bitmap rectangle, tick and separator followed by the media-space text rectangle.
+// Emit the filled body and its corner radii, a signed tick, an optional
+// separator and the media-space text anchor. The browser only executes them.
 #[no_mangle]
 pub extern "C" fn price_badge(
     right: bool,
@@ -71,8 +72,11 @@ pub extern "C" fn price_badge(
     ry: f64,
     y: f64,
     border: f64,
-    separator: f64,
-    tick: f64,
+    show_separator: bool,
+    show_tick: bool,
+    move_text: bool,
+    show_border: bool,
+    tick_length: f64,
     inner: f64,
     outer: f64,
     font: f64,
@@ -81,6 +85,12 @@ pub extern "C" fn price_badge(
     measured: f64,
     correction: f64,
 ) -> *const f64 {
+    let separator = if show_separator { border } else { 0. };
+    let tick = if show_tick || !move_text {
+        tick_length
+    } else {
+        0.
+    };
     let height = font + top + bottom;
     let width = border + inner + outer + measured.ceil() + tick;
     let tick_height = ry.floor().max(1.);
@@ -111,22 +121,22 @@ pub extern "C" fn price_badge(
     };
     BADGE.with_borrow_mut(|f| {
         *f = [
+            if right { outside } else { inside },
             y1,
-            mid,
-            y2,
             w,
             h,
-            2. * rx,
-            edge,
-            outside,
+            if right { 2. * rx } else { 0. },
+            if right { 0. } else { 2. * rx },
             inside,
-            tick_x,
+            mid,
+            if show_tick { tick_x - inside } else { 0. },
             tick_height,
-            bitmap_width,
-            y1 / ry,
-            y2 / ry,
+            if right { bitmap_width - edge } else { 0. },
+            y1,
+            if show_border { edge } else { 0. },
+            y2 - y1,
             text_x,
-            correction,
+            (y1 / ry + y2 / ry) / 2. + correction,
         ];
         f.as_ptr()
     })

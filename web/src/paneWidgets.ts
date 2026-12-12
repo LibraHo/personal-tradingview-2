@@ -1,3 +1,4 @@
+import {chartPainter} from './chartPainter';
 import type {plotGeometry} from './plotGeometry';
 
 type Host=Record<string,any>;
@@ -77,6 +78,9 @@ export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolea
   const f=dev?development:production;
   const widgets:Host[]=host[f.widgets],separators:Host[]=host[f.separators];
   const Widget=widgets[0].constructor as new(host:Host,pane:Host)=>Host;
+  const painter=chartPainter(host,model,kernel,dev);
+  widgets.forEach(painter.pane);
+  painter.time(host[f.time]);
   host[f.sync]=()=>{
     const panes:Host[]=model[f.panes](),table:HTMLElement=host[f.table],time=host[f.time];
     const start=kernel.pane_widget_plan(widgets.length,panes.length);
@@ -97,6 +101,7 @@ export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolea
         }
         case 2:{
           const widget=new Widget(host,panes[i]);
+          painter.pane(widget);
           widget[f.click]()[f.subscribe](host[f.onClick].bind(host,widget),host);
           widget[f.doubleClick]()[f.subscribe](host[f.onDouble].bind(host,widget),host);
           widgets.push(widget);break;

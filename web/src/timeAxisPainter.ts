@@ -11,7 +11,7 @@ type Target = {
 };
 type Host = Record<string,unknown>;
 const development = {
- labels:'_private__drawLabels',views:'_internal_timeAxisViews',renderer:'_internal_renderer',data:'_private__data',
+ optimal:'_internal_optimalHeight',offset:'_internal_labelBottomOffset',labels:'_private__drawLabels',views:'_internal_timeAxisViews',renderer:'_internal_renderer',data:'_private__data',
  visible:'_internal_visible',label:'_internal_text',coord:'_internal_coordinate',width:'_internal_width',
  ink:'_internal_color',background:'_internal_background',tickVisible:'_internal_tickVisible',
  face:'_internal_font',margin:'_internal_paddingHorizontal',bottom:'_internal_paddingBottom',
@@ -23,14 +23,14 @@ const development = {
  font:'_private__baseFont', bold:'_private__baseBoldFont', text:'_private__textColor', line:'_private__lineColor',
 };
 const production:typeof development = {
- labels:'Jw',views:'dn',renderer:'Tt',data:'qt',visible:'It',label:'ri',coord:'Ei',width:'nn',
+ optimal:'Kw',offset:'Zw',labels:'Jw',views:'dn',renderer:'Tt',data:'qt',visible:'It',label:'ri',coord:'Ei',width:'nn',
  ink:'R',background:'Z',tickVisible:'pi',face:'k',margin:'tn',bottom:'I',glyphs:'Qi',correction:'Di',
  widget:'vM', scale:'ia', behavior:'Pu', marks:'zl', draw:'Em', options:'Gw',
  border:'S', length:'C', padding:'A', fontSize:'P', cache:'rm', measure:'Ii',
  font:'ym', bold:'iM', text:'H', line:'Qw',
 };
 
-// LWC 5.2.1 owns Canvas targets, localized labels and glyph measurement.
+// The host provides localized labels and glyph measurement.
 // Rust supplies pixel-aligned tick geometry and the text baseline/edge positions.
 export function installTimeAxisPainter(chart:IChartApi,kernel:Kernel,dev:boolean) {
  const f=dev?development:production;
@@ -46,6 +46,10 @@ export function installTimeAxisPainter(chart:IChartApi,kernel:Kernel,dev:boolean
   return options;
  };
  const option=(key:string)=>(widget[key] as ()=>string).call(widget);
+ widget[f.optimal]=()=>{
+  const sizes=(widget[f.options] as ()=>Record<string,number>).call(widget);
+  return kernel.time_axis_height(sizes[f.border],sizes[f.length],sizes[f.fontSize],sizes[f.padding],sizes[f.bottom],sizes[f.offset]);
+ };
  widget[f.labels]=(sources:Host[],target:Target)=>{
   const sizes=(widget[f.options] as ()=>Host).call(widget);
   for(const source of sources){

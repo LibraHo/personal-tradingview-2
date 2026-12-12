@@ -38,6 +38,11 @@ type Engine=FormatKernel & {
  axis_project(price:number,base:number,mode:number,raw:boolean,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
  axis_unproject(y:number,min:number,span:number,inner:number,bottom:number,height:number,invert:boolean):number;
  axis_absolute(logical:number,base:number,mode:number):number;
+ paint_layers(surface:number,level:number):number;
+ paint_sources(step:number,split:boolean):number;
+ paint_split(normal:boolean,enabled:boolean,member:boolean):boolean;
+ paint_corner(level:number,dirty:boolean,width:number,height:number):boolean;
+ paint_border(thickness:number,ratio:number,minimum:boolean):number;
  frame_enqueue(pending:boolean,scheduled:boolean):number;
  frame_pane_level(global:number,local:number):number;
  frame_scroll_progress(time:number,start:number,duration:number):number;
@@ -90,12 +95,19 @@ type Engine=FormatKernel & {
  pane_layout_buffer(length:number):number;
  pane_layout(width:number,height:number,separators:number,totalStretch:number,ratio:number):void;
  pane_request_height(target:number,height:number):void;
+ axis_cursor_probe(top:number,bottom:number,upper:boolean):number;
+ axis_cursor_width(mode:number,line:boolean,label:boolean):boolean;
+ axis_width_buffer(count:number):number;
+ price_axis_width(border:number,tick:number,inner:number,outer:number):number;
+ time_axis_height(border:number,tick:number,font:number,top:number,bottom:number,offset:number):number;
+ axis_label_action(visible:boolean,fixed:boolean,first:boolean,center:boolean):number;
  axis_labels(count:number):number;
  align_price_labels(center:number,height:number):void;
  signal_labels(count:number):number;
  select_signal_labels(width:number,focus:number):number;
  price_badge(right:boolean,mediaWidth:number,bitmapWidth:number,rx:number,ry:number,y:number,border:number,
-  separator:number,tick:number,inner:number,outer:number,font:number,top:number,bottom:number,measured:number,correction:number):number;
+  separator:boolean,showTick:boolean,moveText:boolean,showBorder:boolean,tick:number,inner:number,outer:number,
+  font:number,top:number,bottom:number,measured:number,correction:number):number;
  price_axis_frame(count:number):number;
  price_axis_border(left:boolean,width:number,size:number,ratio:number):void;
  price_axis_strokes(left:boolean,width:number,length:number,rx:number,ry:number):void;

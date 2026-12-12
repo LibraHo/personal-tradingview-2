@@ -98,3 +98,62 @@ pub extern "C" fn axis_labels(count: usize) -> *mut f64 {
 pub extern "C" fn align_price_labels(center: f64, height: f64) {
     LABELS.with_borrow_mut(|labels| layout(labels, center, height));
 }
+
+// The extreme cursor prices may require an extra digit even when no tick
+// currently shows it. Probe the formatted range in either axis direction.
+#[no_mangle]
+pub extern "C" fn axis_cursor_probe(top: f64, bottom: f64, upper: bool) -> f64 {
+    if top.is_nan() || bottom.is_nan() {
+        return f64::NAN;
+    }
+    const FRACTION: f64 = 0.11111111111111;
+    if upper {
+        top.max(bottom).ceil() - FRACTION
+    } else {
+        top.min(bottom).floor() + FRACTION
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn axis_cursor_width(mode: u32, line: bool, label: bool) -> bool {
+    mode != 2 && line && label
+}
+
+#[no_mangle]
+pub extern "C" fn axis_width_buffer(count: usize) -> *mut f64 {
+    WIDTHS.with_borrow_mut(|v| {
+        v.resize(count, 0.);
+        v.as_mut_ptr()
+    })
+}
+
+thread_local! { static WIDTHS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }; }
+
+#[no_mangle]
+pub extern "C" fn price_axis_width(border: f64, tick: f64, inner: f64, outer: f64) -> f64 {
+    WIDTHS.with_borrow(|v| {
+        let measured = v.iter().copied().fold(0.0_f64, f64::max);
+        let text = if measured > 0. { measured } else { 34. };
+        let width = (border + tick + inner + outer + 5. + text).ceil();
+        width + width % 2.
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn time_axis_height(
+    border: f64,
+    tick: f64,
+    font: f64,
+    top: f64,
+    bottom: f64,
+    offset: f64,
+) -> f64 {
+    (border + tick + font + top + bottom + offset).ceil()
+}
+
+// Eligible labels must be reset even when collision avoidance is disabled.
+// Fixed labels, including a selected drawing, stay under the owner's control.
+#[no_mangle]
+pub extern "C" fn axis_label_action(visible: bool, fixed: bool, first: bool, center: bool) -> u32 {
+    u32::from(visible && !fixed) | (u32::from(first && center) << 1)
+}
