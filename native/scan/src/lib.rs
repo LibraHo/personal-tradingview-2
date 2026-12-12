@@ -135,6 +135,7 @@ mod settings;
 mod sixpulse;
 mod sixpulse_numeric;
 mod strategy;
+mod strategy_commands;
 mod strategy_config;
 mod strategy_monitor;
 mod strategy_order;
@@ -1168,6 +1169,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<history_request::BarsRequest>()?;
     module.add_class::<symbol_search::SymbolDirectory>()?;
     module.add_class::<strategy_store::StrategyDatabase>()?;
+    module.add_class::<strategy_commands::StrategyCommands>()?;
     module.add_class::<job_store::ScanJobSession>()?;
     module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_control_state, module)?)?;
