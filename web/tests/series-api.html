@@ -128,9 +128,17 @@ try{
  line.applyOptions({visible:true,priceScaleId:'right'});
  base.applyOptions({autoscaleInfoProvider:undefined});
  check(base.options().autoscaleInfoProvider===undefined,'reset autoscale provider');
+ const circles=[],arc=context.arc;
+ context.arc=function(x,y,r,...rest){circles.push([this.fillStyle,x,y,r]);return arc.call(this,x,y,r,...rest)};
+ line.applyOptions({crosshairMarkerVisible:true,crosshairMarkerRadius:4,crosshairMarkerBackgroundColor:'#ab3210'});
  chart.setCrosshairPosition(15,data[1].time,line);
- chart.takeScreenshot(true);
+ chart.takeScreenshot(true,true);
+ check(circles.some(([ink,x,y,r])=>ink==='#ab3210'&&x>0&&y>0&&r===4.5),'crosshair marker');
+ circles.length=0;
  chart.clearCrosshairPosition();
+ chart.takeScreenshot(true,true);
+ check(!circles.some(([ink])=>ink==='#ab3210'),'cleared crosshair marker');
+ context.arc=arc;
  chart.removeSeries(volume);chart.removeSeries(line);
  const axis=chart.timeScale(),ranges=[];
  const listen=range=>ranges.push(range);

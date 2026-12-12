@@ -8,6 +8,7 @@ struct Lines {
     // width, dash lengths, along-axis start/end, then perpendicular positions
     stroke: Vec<f64>,
     price_stroke: [f64; 3],
+    cursor_marks: Vec<f64>,
 }
 
 fn line_dash(style: u8, width: f64) -> (f64, f64) {
@@ -134,4 +135,49 @@ pub extern "C" fn price_line_stroke(y: f64, width: f64, style: f64) -> *const f6
         lines.price_stroke = [y + if width % 2. != 0. { 0.5 } else { 0. }, dash, gap];
         lines.price_stroke.as_ptr()
     })
+}
+
+/// The vertical guide and indicator dots follow the same time on all panes.
+/// The horizontal guide belongs to the pane holding the pointer.
+#[no_mangle]
+pub extern "C" fn cursor_layers(
+    visible: bool,
+    hidden: bool,
+    selected: bool,
+    vertical: bool,
+    horizontal: bool,
+) -> u32 {
+    if !visible || hidden {
+        return 0;
+    }
+    u32::from(vertical) | (u32::from(selected && horizontal) << 1) | 4
+}
+
+/// Marker inputs are ordinate, radius and border thickness in CSS pixels.
+/// Output records overwrite each input with device Y, inner and outer radii.
+#[no_mangle]
+pub extern "C" fn cursor_mark_input(count: usize) -> *mut f64 {
+    LINES.with_borrow_mut(|lines| {
+        lines.cursor_marks.resize(count * 3, 0.);
+        lines.cursor_marks.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cursor_mark_layout(x: f64, ratio_x: f64, ratio_y: f64) -> f64 {
+    let correction = ratio_x.floor().max(1.) % 2. / 2.;
+    LINES.with_borrow_mut(|lines| {
+        for point in lines.cursor_marks.chunks_exact_mut(3) {
+            let radius = point[1];
+            let border = point[2];
+            point[0] *= ratio_y;
+            point[1] = radius * ratio_y + correction;
+            point[2] = if border > 0. {
+                (radius + border) * ratio_y + correction
+            } else {
+                0.
+            };
+        }
+    });
+    (x * ratio_x + 0.5).floor() + correction
 }

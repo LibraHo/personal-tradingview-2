@@ -143,6 +143,9 @@ type Engine=FormatKernel & {
  price_edge_collisions(first:number,last:number,top:number,bottom:number,spanPx:number):number;
  magnet_positions(count:number):number;
  magnet_nearest(y:number):number;
+ cursor_layers(visible:boolean,hidden:boolean,selected:boolean,vertical:boolean,horizontal:boolean):number;
+ cursor_mark_input(count:number):number;
+ cursor_mark_layout(x:number,ratioX:number,ratioY:number):number;
  pane_line_positions(count:number):number;
  pane_line_stroke(grid:boolean,scale:number,width:number,previousWidth:number,length:number,style:number):number;
  pane_line_count():number;

@@ -9,7 +9,6 @@ import {installPriceLabelLayout} from './priceLabelLayout';
 import {installTimeAxisPainter} from './timeAxisPainter';
 import {installMagnet} from './crosshairMagnet';
 import {version,createChartEx,type IHorzScaleBehavior,type ChartOptions,type DeepPartial,type IChartApi,type Time,type TickMarkWeightValue} from 'lightweight-charts';
-import {installPaneLines} from './paneLines';
 import {plotGeometry} from './plotGeometry';
 
 export function marketTimeAxis(module:WebAssembly.Module):IHorzScaleBehavior<Time>{
@@ -41,7 +40,6 @@ export function createMarketChart(element:HTMLElement,module:WebAssembly.Module,
  installTimeline(chart,module,axis,(time:Parameters<typeof axis.key>[0])=>Number(axis.key(time)),'_private__timeScale' in chart.timeScale());
  installChartSeries(chart,module,'_private__timeScale' in chart.timeScale());
  installTickSelection(chart,module,axis);
- installPaneLines(chart,module);
  installMagnet(chart,module);
  installTimeScaleApi(chart,axis,'_private__timeScale' in chart.timeScale());
  installChartContainer(chart,element,kernel,'_private__timeScale' in chart.timeScale(),options);

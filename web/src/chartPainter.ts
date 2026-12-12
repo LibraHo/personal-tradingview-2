@@ -1,3 +1,4 @@
+import {paneLines} from './paneLines';
 import {tryCreateCanvasRenderingTarget2D, type CanvasRenderingTarget2D as Target,
  type BitmapCoordinatesRenderingScope as Bitmap} from 'fancy-canvas';
 import type {plotGeometry} from './plotGeometry';
@@ -17,7 +18,7 @@ const development={
  ordered:'_internal_orderedSources',render:'_internal_orderedSourcesForRendering',primitives:'_internal_primitives',
  hovered:'_internal_hoveredSource',source:'_internal_source',object:'_internal_object',hit:'_internal_hitTestData',
  split:'_internal_paneViewsForHoveredSourceOnTop',regular:'_internal_normalPaneViews',cursor:'_internal_crosshairSource',
- grid:'_internal_grid',view:'_internal_paneView',series:'_internal_serieses',topColor:'_internal_backgroundTopColor',
+ series:'_internal_serieses',topColor:'_internal_backgroundTopColor',
  bottomColor:'_internal_backgroundBottomColor',scales:'_internal_recalculatePriceScales',
  leftCorner:'_private__leftStub',rightCorner:'_private__rightStub',dirty:'_private__invalidated',isLeft:'_private__isLeft',
  borderVisible:'_private__borderVisible',cornerColor:'_private__bottomColor',provider:'_private__rendererOptionsProvider',
@@ -29,7 +30,7 @@ const production:typeof development={
  bottom:'Xa',normal:'jn',top:'qa',labels:'cn',priceBottom:'vm',priceNormal:'fm',priceTop:'pm',
  timeViews:'tl',renderer:'Tt',background:'qh',draw:'st',ordered:'Dt',render:'_u',primitives:'Mu',
  hovered:'cu',source:'uu',object:'bu',hit:'ie',split:'Ga',regular:'Za',cursor:'Vd',
- grid:'wu',view:'wr',series:'Jn',topColor:'$',bottomColor:'af',scales:'bw',
+ series:'Jn',topColor:'$',bottomColor:'af',scales:'bw',
  leftCorner:'Lw',rightCorner:'zw',dirty:'xt',isLeft:'dm',borderVisible:'Ew',cornerColor:'Aw',provider:'bd',
  getOptions:'N',borderSize:'S',metrics:'Gw',line:'Qw',
 };
@@ -55,6 +56,7 @@ function clear({context:ctx,bitmapSize:{width,height}}:Bitmap,top:string,bottom:
 // Cache only immutable instructions. A renderer may enter another chart or grow WASM memory.
 export function chartPainter(chart:Host,model:Host,kernel:Kernel,dev:boolean){
  const f=dev?development:production;
+ const lines=paneLines(model,kernel,dev);
  const programs=new Map<number,Paint[]>();
  function program(surface:Surface,level:number){
   const ptr=kernel.paint_layers(surface,level);
@@ -169,7 +171,7 @@ export function chartPainter(chart:Host,model:Host,kernel:Kernel,dev:boolean){
      });
      break;
     case Paint.Bottom:if(target)sources(surface,widget,target,pane,'bottom');break;
-    case Paint.Grid:if(target)pane![f.grid]()[f.view]()[f.renderer](pane)?.[f.draw](target,false);break;
+    case Paint.Grid:if(target)lines.grid(pane!,target);break;
     case Paint.Sources:if(target)sources(surface,widget,target,pane,'normal');break;
     case Paint.Labels:
      if(!target)break;
@@ -184,7 +186,7 @@ export function chartPainter(chart:Host,model:Host,kernel:Kernel,dev:boolean){
      if(!target)break;
      if(surface===Surface.Price)widget[f.cursorLabel](target);
      else if(surface===Surface.Time)widget[f.timeLabels]([...model[f.series](),model[f.cursor]()],target);
-     else draw(target,pane,model[f.cursor](),(source,state)=>source[f.normal]?.(state),false);
+     else lines.cursor(pane!,target);
      break;
     case Paint.Top:if(target)sources(surface,widget,target,pane,'top');break;
     case Paint.Ticks:if(target)widget[f.ticks](target);break;

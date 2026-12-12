@@ -62,6 +62,8 @@ export function installFrameUpdates(host:Host,model:Host,kernel:ReturnType<typeo
       start=index+1;
     }
   }
+  // Grid marks are read from the current frame, so no per-pane view cache needs invalidation.
+  model[dev?'_private__invalidate':'kd']=(mask:Host)=>model[f.handler]?.(mask);
   model[f.handler]=(mask:Host)=>{
     mask[f.merge]=merge;
     const action=kernel.frame_enqueue(host[f.pending]!==null,Boolean(host[f.planned]));

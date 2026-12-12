@@ -1,5 +1,4 @@
 import {priceScaleFactory} from './priceScaleModel';
-import {installPaneGrid} from './paneLines';
 import {chartDelegate} from './chartListeners';
 import {mergeChartOptions} from './chartOptions';
 import {bindPaneSources} from './paneSources';
@@ -138,7 +137,6 @@ export function paneFactory(model:Host,time:Host,first:Host,kernel:Kernel,dev:bo
    pane[action]=(axis:Host,y:number)=>{axis[method](y);if(redraw)pane[f.refresh]()};
   }
   bindSources(pane,id);
-  installPaneGrid(pane,model,kernel,dev);
   pane[f.add]=(source:Host,name:string,keep=false)=>{
    let entry=axes.get(name);
    if(!entry){
