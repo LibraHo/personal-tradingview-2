@@ -29,6 +29,7 @@ pub(crate) fn float(value: f64) -> Option<String> {
 pub(crate) enum Encoding {
     SettingResponse,
     ThemeResponse,
+    Compact,
     Database,
     Workspace,
     Fingerprint,

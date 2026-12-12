@@ -15,6 +15,7 @@ import time
 import httpx
 from fastapi.testclient import TestClient
 from check_combined_launch import certificate
+from archive_http_fixtures import OWNER, seed_reports, archive_requests
 
 
 def compare_operator_tokens(client, database, origin, cookie, csrf):
@@ -278,6 +279,15 @@ def replay(client, volume, database):
     request('drawing-token',method='GET',headers={'Host':'desk.example:8443'})
     outputs.extend(compare_operator_tokens(client,database,origin,cookie,csrf))
     outputs.extend(compare_notifications(client,database,origin,cookie,csrf))
+    archive = '/api/trade/market-analysis/archive'
+    archive_headers = {'Cookie':cookie,'Origin':origin}
+    first = client.get(archive,headers={**archive_headers,'X-Analysis-Archive':OWNER})
+    assert first.status_code == 200, (first.status_code,first.text)
+    seed_reports(database)
+    for suffix, owner in archive_requests():
+        res = client.get(archive+suffix,headers={**archive_headers,**owner})
+        outputs.append((archive+suffix,res.status_code,res.text,res.headers.get('cache-control')))
+
     outputs.extend(compare_agent_configuration(client,database,origin,cookie,csrf))
     request('setup',{'password':password,'setup_code':code})
     request('login',{'password':'x'*257})

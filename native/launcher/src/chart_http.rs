@@ -290,12 +290,14 @@ impl Chart {
             && matches!(*req.method(), Method::GET | Method::HEAD)
             && self.config.schema.is_some();
         let entry = matches!(path, "/" | "/chart" | "/trade");
+        let report = crate::report_archive::Read::parse(&req,"/api/market-analysis/archive");
         let cache_status = path == "/api/cache/status" && req.method() == Method::GET;
         let trading_config = path == "/api/trading-config" && req.method() == Method::GET;
         let scanner = scanner::Route::parse(req.method(), path)
             .filter(|route| !route.needs_body() || small_json(&req));
         if !req.headers().contains_key(UPGRADE)
             && (schema
+                || report.is_some()
                 || cache_status
                 || trading_config
                 || scanner.is_some()
@@ -316,6 +318,12 @@ impl Chart {
                         "application/json",
                         self.config.schema.as_ref().unwrap().clone(),
                     ));
+                }
+                (Some(Access::Allow), None) if report.is_some() => {
+                    let chart=self.clone();
+                    if let Ok(Some(res))=tokio::task::spawn_blocking(move || report?.read(&chart.config.database,true)).await {
+                        return Ok(res);
+                    }
                 }
                 (Some(Access::Allow), None) if cache_status => {
                     if let Some(retention) = self.config.cache_retention {
@@ -681,6 +689,12 @@ mod tests {
             assert_eq!(res.headers().get(CACHE_CONTROL).map_or("", |v| v.to_str().unwrap()),cache);
             assert_eq!(res.collect().await.unwrap().to_bytes(),content);
         }
+        let req = Request::get("/api/market-analysis/archive").header("x-user","operator")
+            .header("x-analysis-archive","a".repeat(64)).body(Full::new(Bytes::new())).unwrap();
+        let res = client.send_request(req).await.unwrap();
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()[CACHE_CONTROL], "private, no-store");
+        assert_eq!(res.into_body().collect().await.unwrap().to_bytes(), r#"{"reports":[],"next":null}"#);
         for (host, url) in [("EXAMPLE.test:7443", Some("https://example.test/trade")), ("other.test", None)] {
             let req = Request::get("/api/trading-config").header("host",host).header("x-user","operator")
                 .body(Full::new(Bytes::new())).unwrap();

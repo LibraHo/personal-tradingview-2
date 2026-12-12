@@ -17,6 +17,7 @@ import time
 
 import httpx
 from fastapi.testclient import TestClient
+from archive_http_fixtures import OWNER, seed_reports, archive_requests
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +78,13 @@ def check(reference):
                               '/api/cache/status?symbol=US.ß', '/api/cache/status?other=value'):
                     for identity in ({}, trusted):
                         compare(route, identity)
+
+                archive = '/api/market-analysis/archive'
+                compare(archive, {**trusted,'X-Analysis-Archive':OWNER})
+                seed_reports(db_path)
+                for suffix, owner in archive_requests():
+                    compare(archive+suffix, {**trusted, **owner})
+                    compare(archive+suffix, owner)
 
                 for host in ('[::1]:8000', '[::1]', 'example.test:9443', 'EXAMPLE.TEST', '127.0.0.1:8000'):
                     for identity in ({}, trusted):
