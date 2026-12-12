@@ -6,6 +6,7 @@ type Book={active:boolean;levels:DepthLevel[]};
 type Core={
  memory:WebAssembly.Memory;
  depth_panel_input(bytes:number):number;
+ depth_poll_event():number;
  depth_panel_render(shell:boolean):number;
  depth_panel_size():number;
  depth_settings_event(flags:number,event:number):number;
@@ -51,4 +52,26 @@ export function depthPanelHtml(payload?:unknown){
  }
  const ptr=wasm.depth_panel_render(payload===undefined);
  return decoder.decode(new Uint8Array(wasm.memory.buffer,ptr,wasm.depth_panel_size()));
+}
+
+type ReadPlan={id:number;url:string;noStore:boolean;timeout:number};
+type Outcome={error:string;delay:number};
+type Reply={symbol?:string;levels?:unknown;detail?:string};
+
+export function createDepthPoll(){
+ const wasm=browserInstance() as unknown as Core;
+ function event<T>(fields:object):T{
+  const bytes=encoder.encode(JSON.stringify(fields)),ptr=wasm.depth_panel_input(bytes.length);
+  new Uint8Array(wasm.memory.buffer,ptr,bytes.length).set(bytes);
+  const out=wasm.depth_poll_event();
+  return JSON.parse(decoder.decode(new Uint8Array(wasm.memory.buffer,out,wasm.depth_panel_size())));
+ }
+ return {
+  begin:(symbol:string,trade:boolean,enabled:boolean,hidden:boolean)=>
+   event<ReadPlan|{error:string}|null>({action:'begin',symbol,encoded:encodeURIComponent(symbol),trade,enabled,hidden}),
+  finish:(id:number,ok:boolean,reply:Reply|null,aborted=false,message?:string)=>
+   event<Outcome|null>({action:'finish',id,ok,aborted,symbol:reply?.symbol,levels:Array.isArray(reply?.levels),
+    message:message??reply?.detail}),
+  cancel:()=>event<null>({action:'cancel'}),
+ };
 }

@@ -1,5 +1,6 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef} from 'react';
 import {createPortal} from 'react-dom';
+import {useDepthBook} from './useDepthBook';
 import {useDepthSettings} from './depthSettings';
 
 import {chartDepthLines,depthPanelHtml,type DepthLevel} from './depthPanelModel';
@@ -48,18 +49,7 @@ function DepthControls({symbol,settings,ready,saved,patch,html}:Preferences & {s
 
 export default function DepthPanel({symbol,onLines,settingsHost}:{symbol:string;onLines?:(lines:DepthLevel[])=>void;settingsHost:HTMLDivElement|null}){
  const {settings,ready,saved,patch}=useDepthSettings(symbol);
- const [data,setData]=useState<MarketDepth|null>(null),[error,setError]=useState('');
- const [hidden,setHidden]=useState(document.hidden);
- useEffect(()=>{const change=()=>setHidden(document.hidden);document.addEventListener('visibilitychange',change);return()=>document.removeEventListener('visibilitychange',change)},[]);
- useEffect(()=>{
-  setData(null);setError('');if(!ready||!settings.enabled||hidden)return;
-  let stopped=false,timer:ReturnType<typeof setTimeout>,controller:AbortController;
-  const read=async()=>{controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),12000);
-   try{const response=await fetch('/api/depth?symbol='+encodeURIComponent(symbol),{signal:controller.signal});const result=await response.json();if(!response.ok)throw Error(result.detail||'盘口读取失败');if(!stopped){setData(result);setError('')}}
-   catch(e){if(!stopped){setData(null);setError(e instanceof Error?e.message:String(e))}}
-   finally{clearTimeout(timeout);if(!stopped)timer=setTimeout(read,2000)}
-  };void read();return()=>{stopped=true;clearTimeout(timer);controller?.abort()};
- },[symbol,settings.enabled,hidden,ready]);
+ const {book:data,error,hidden}=useDepthBook<MarketDepth>(symbol,ready&&settings.enabled,false);
  const chosen=chartDepthLines(settings,hidden,data);
  const signature=JSON.stringify(chosen);
  useEffect(()=>{onLines?.(JSON.parse(signature));return()=>onLines?.([])},[signature,onLines]);

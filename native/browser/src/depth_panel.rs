@@ -115,6 +115,7 @@ pub extern "C" fn depth_lines_index(i: usize) -> u32 {
 mod view {
     use crate::{analytics_view::number, limit_board::escape};
     use serde::Deserialize;
+    use serde_json::{json, Value};
     use std::{cell::RefCell, fmt::Write};
 
     #[derive(Deserialize)]
@@ -153,6 +154,89 @@ mod view {
             buf.as_mut_ptr()
         })
     }
+    /// One owner per mounted chart or trading ticket. A cancellation invalidates
+    /// the read even when aborting the underlying fetch races with JSON decoding.
+    #[derive(Default)]
+    struct Poll {
+        generation: u32,
+        pending: bool,
+        trade: bool,
+        symbol: String,
+    }
+    thread_local! {static POLL:RefCell<Poll>=RefCell::default();}
+
+    fn stock(symbol: &str) -> bool {
+        let Some(code) = symbol.strip_prefix("US.") else {
+            return false;
+        };
+        (1..=12).contains(&code.len())
+            && code.as_bytes()[0].is_ascii_uppercase()
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'.')
+    }
+
+    impl Poll {
+        fn event(&mut self, e: &Value) -> Value {
+            match e["action"].as_str() {
+                Some("cancel") => {
+                    self.pending = false;
+                    Value::Null
+                }
+                Some("begin") => {
+                    self.pending = false;
+                    if e["enabled"] != true || e["hidden"] == true {
+                        return Value::Null;
+                    }
+                    let symbol = e["symbol"].as_str().unwrap_or_default();
+                    self.trade = e["trade"] == true;
+                    if self.trade && !stock(symbol) {
+                        return json!({"error":"请输入完整的 US.股票代码"});
+                    }
+                    self.generation = self.generation.wrapping_add(1).max(1);
+                    self.pending = true;
+                    self.symbol = symbol.to_owned();
+                    let endpoint = if self.trade {
+                        "/api/market/depth"
+                    } else {
+                        "/api/depth"
+                    };
+                    json!({"id":self.generation,"url":format!("{endpoint}?symbol={}",e["encoded"].as_str().unwrap_or_default()),
+                        "timeout":if self.trade {5000} else {12000},"noStore":self.trade})
+                }
+                Some("finish") if self.pending && e["id"] == self.generation => {
+                    self.pending = false;
+                    let error = if self.trade && e["aborted"] == true {
+                        "盘口读取超时"
+                    } else if e["ok"] != true {
+                        e["message"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("盘口读取失败")
+                    } else if e["levels"] != true
+                        || ((self.trade || !e["symbol"].is_null()) && e["symbol"] != self.symbol)
+                    {
+                        "盘口数据不完整"
+                    } else {
+                        ""
+                    };
+                    json!({"error":error,"delay":2000})
+                }
+                _ => Value::Null,
+            }
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn depth_poll_event() -> *const u8 {
+        let event: Value = INPUT.with_borrow(|buf| serde_json::from_slice(buf).unwrap_or_default());
+        let result = POLL.with_borrow_mut(|p| p.event(&event));
+        HTML.with_borrow_mut(|out| {
+            *out = result.to_string();
+            out.as_ptr()
+        })
+    }
+
     fn render(panel: &Panel) -> String {
         let note = if !panel.enabled {
             "已关闭，可先调整阈值。".to_owned()

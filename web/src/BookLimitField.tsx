@@ -1,46 +1,8 @@
-import {useEffect, useState} from 'react';
+import {useDepthBook} from './useDepthBook';
 import type {LimitSelection, LimitSource, TradingBook} from './bookLimit';
 
 export function useTradingBook(symbol: string, enabled: boolean) {
-  const [data, setData] = useState<{book: TradingBook | null; error: string}>({book: null, error: ''});
-  const [visible, setVisible] = useState(!document.hidden);
-  useEffect(() => {
-    const change = () => setVisible(!document.hidden);
-    document.addEventListener('visibilitychange', change);
-    return () => document.removeEventListener('visibilitychange', change);
-  }, []);
-  useEffect(() => {
-    setData({book: null, error: ''});
-    if (!enabled || !visible) return;
-    if (!/^US\.[A-Z][A-Z0-9.]{0,11}$/.test(symbol)) {
-      setData({book: null, error: '请输入完整的 US.股票代码'});
-      return;
-    }
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let controller: AbortController;
-    const read = async () => {
-      controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-      try {
-        const response = await fetch(new URL('/api/market/depth?symbol=' + encodeURIComponent(symbol), location.origin), {
-          credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
-        });
-        const book = await response.json();
-        if (!response.ok) throw Error(book.detail || '盘口读取失败');
-        if (book.symbol !== symbol || !Array.isArray(book.levels)) throw Error('盘口数据不完整');
-        if (!stopped) setData({book, error: ''});
-      } catch (error) {
-        if (!stopped) setData({book: null, error: controller.signal.aborted ? '盘口读取超时' : String(error instanceof Error ? error.message : error)});
-      } finally {
-        clearTimeout(timeout);
-        if (!stopped) timer = setTimeout(read, 2000);
-      }
-    };
-    void read();
-    return () => { stopped = true; clearTimeout(timer); controller.abort(); };
-  }, [enabled, symbol, visible]);
-  return visible && enabled ? data : {book: null, error: ''};
+  return useDepthBook<TradingBook>(symbol,enabled,true);
 }
 
 export function BookLimitField({selection, onChange, message, readAt, disabled}: {
