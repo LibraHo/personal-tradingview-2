@@ -2,6 +2,7 @@
 pub mod advanced;
 pub mod averages;
 pub mod bollinger;
+pub mod comparison;
 pub mod directional;
 pub mod extra;
 #[cfg(target_arch = "wasm32")]
@@ -11,6 +12,8 @@ pub mod formula;
 mod formula_browser;
 #[cfg(target_arch = "wasm32")]
 mod kdj_adhesion;
+#[cfg(target_arch = "wasm32")]
+mod local_scan;
 mod main_marks;
 pub mod macd_events;
 pub mod msigm8;

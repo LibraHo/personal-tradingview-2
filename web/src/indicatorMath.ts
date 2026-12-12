@@ -4,6 +4,11 @@ import wasm from './wasm/indicators.wasm?url&inline';
 type Series = (number | null)[];
 interface Engine {
   memory: WebAssembly.Memory;
+  local_scan_input(size:number):number;
+  local_scan_prepare(count:number):number;
+  local_scan_column(index:number):number;
+  local_scan_search(all:boolean,lookback:number,live:boolean):number;
+  local_scan_size():number;
   kdj_cross(previousK: number, previousD: number, k: number, d: number): number;
   mark_rows(count: number, width: number): number;
   mark_scan(kind: number, below: number, above: number, limits: number): number;

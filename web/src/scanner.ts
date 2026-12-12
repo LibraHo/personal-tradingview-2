@@ -1,4 +1,5 @@
 import {compute, type Bar} from './indicators';
+import {indicatorEngine} from './indicatorMath';
 import {macdStructure,macdDivergences} from './macdStructure';
 import {tdxCatalog} from './tdxIndicators';
 
@@ -29,52 +30,41 @@ Object.assign(catalog,Object.fromEntries(Object.entries(tdxCatalog).map(([name,i
 export const operators:Record<string,string>={gt:'大于',gte:'大于等于',lt:'小于',lte:'小于等于',eq:'等于',cross_above:'刚大于（上穿）',cross_below:'刚小于（下穿）',reach:'刚达到或超过',fall:'刚降至或低于',enter_eq:'刚等于（任一方向）',rise_eq:'刚从下方升至等于',fall_eq:'刚从上方降至等于'};
 export function operand(name:string):Operand{return {name,line:catalog[name].lines[0]||'',params:{...catalog[name].params},value:6}}
 export function defaultRule():Rule{return {left:operand('SIXPULSE'),op:'reach',right:operand('NUMBER')}}
+type Source={name:string;line:string;params:Record<string,number>;side?:'top'|'bottom';state?:string};
+type Point={ok:boolean;valid:boolean;left:number|null;right:number|null};
+
+function indicatorValues(bars:Bar[],source:Source){
+  const {name,line,params,side,state}=source;
+  if(name==='PRICE')return bars.map(bar=>Number(bar[line as keyof Bar]));
+  const result=compute(bars,name,JSON.stringify(params));
+  if(result[line])return result[line];
+  if(name!=='MACD')throw Error('指标输出不存在');
+  const hits=bars.map(()=>0);
+  const events=state==='divergence'?macdDivergences(bars,result.macd):macdStructure(bars,result.macd,result.hist);
+  for(const event of events)if(event.side===side&&event.state===state)hits[event.index]=1;
+  return hits;
+}
+
 export function scanBars(bars:Bar[],rules:Rule[],join:string,lookback:number,live:boolean){
-  if(!rules.length)throw Error('请添加条件');
-  const cache=new Map<string,(number|null)[]>();
-  const series=(o:Operand)=>{
-    const key=JSON.stringify(o);
-    if(cache.has(key))return cache.get(key)!;
-    if(!catalog[o.name]||Object.entries(o.params).some(([key,n])=>!Number.isFinite(n)||n<=0||n>500||(key!=='stddev'&&!Number.isInteger(n))))throw Error('周期参数须为 1–500 的整数，标准差倍数须为正数');
-    let values:(number|null)[];
-    if(o.name==='NUMBER'){
-      if(!Number.isFinite(o.value))throw Error('比较数值无效');
-      values=bars.map(()=>o.value);
-    }else if(o.name==='PRICE')values=bars.map(b=>Number(b[o.line as keyof Bar]));
-    else{
-      const result=compute(bars,o.name,JSON.stringify(o.params));
-      if(o.name==='MACD'&&!result[o.line]){
-        const hits=bars.map(()=>0);
-        if(o.line==='顶背离'||o.line==='底背离'){
-          for(const e of macdDivergences(bars,result.macd))if(o.line===(e.side==='top'?'顶背离':'底背离'))hits[e.index]=1;
-        }else for(const event of macdStructure(bars,result.macd,result.hist)){
-          const line=(event.side==='top'?'顶部':'底部')+({dull:'钝化',formed:'结构',cleared:'钝化消失'}[event.state]);
-          if(line===o.line)hits[event.index]=1;
-        }
-        result[o.line]=hits;
-      }
-      values=o.name==='SIXPULSE'&&['REDS','GREENS'].includes(o.line)?result.SCORE.map(v=>v===null?null:o.line==='REDS'?v:6-v):result[o.line];
-      if(!values)throw Error('指标输出不存在');
-    }
-    cache.set(key,values);return values;
-  };
-  const sources=rules.map(r=>({rule:r,a:series(r.left),b:series(r.right)}));
-  // A following candle confirms completion, including daily/weekly sessions.
-  const end=bars.length-(live?1:2);
-  if(end<1)throw Error('完整 K 线不足');
-  let available=false;
-  for(let i=end;i>=Math.max(1,end-lookback+1);i--){
-    const checks=sources.map(({rule,a,b})=>{
-      const x=a[i],y=b[i],px=a[i-1],py=b[i-1];
-      const crossing=['cross_above','cross_below','reach','fall','enter_eq','rise_eq','fall_eq'].includes(rule.op);
-      if(x==null||y==null||!Number.isFinite(x)||!Number.isFinite(y)||(crossing&&(px==null||py==null)))return {ok:false,valid:false,left:x,right:y};
-      const matches:Record<string,boolean>={gt:x>y,gte:x>=y,lt:x<y,lte:x<=y,eq:x===y,cross_above:px!<=py!&&x>y,cross_below:px!>=py!&&x<y,reach:px!<py!&&x>=y,fall:px!>py!&&x<=y,enter_eq:px!==py&&x===y,rise_eq:px!<py!&&x===y,fall_eq:px!>py!&&x===y};
-      return {ok:matches[rule.op]===true,valid:true,left:x,right:y};
-    });
-    const valid=join==='all'?checks.every(c=>c.valid):checks.some(c=>c.valid);
-    available ||= valid;
-    if(valid&&(join==='all'?checks.every(c=>c.ok):checks.some(c=>c.ok)))return {match:true,time:bars[i].time,checks};
+  const engine=indicatorEngine();
+  function read<T>(ptr:number):T{
+    const bytes=new Uint8Array(engine.memory.buffer,ptr,engine.local_scan_size());
+    const response=JSON.parse(new TextDecoder().decode(bytes));
+    if(response.error)throw Error(response.error);
+    return response;
   }
-  if(!available)throw Error('指标预热数据不足');
-  return {match:false,time:bars[end].time,checks:[]};
+  const input=new TextEncoder().encode(JSON.stringify({rules,catalog:Object.keys(catalog)}));
+  const ptr=engine.local_scan_input(input.length);
+  new Uint8Array(engine.memory.buffer,ptr,input.length).set(input);
+  const {sources}=read<{sources:Source[]}>(engine.local_scan_prepare(bars.length));
+  sources.forEach((source,index)=>{
+    // Indicator computation can grow WebAssembly memory. Bind the destination afterwards.
+    const values=indicatorValues(bars,source);
+    const offset=engine.local_scan_column(index);
+    const column=new Float64Array(engine.memory.buffer,offset,bars.length);
+    for(let i=0;i<column.length;i++)column[i]=values[i]??NaN;
+  });
+  const result=read<{match:boolean;index:number;checks:Point[]}>(
+    engine.local_scan_search(join==='all',Math.max(0,Math.min(bars.length,lookback)),live));
+  return {match:result.match,time:bars[result.index].time,checks:result.checks};
 }

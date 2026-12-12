@@ -363,63 +363,10 @@ fn sma(
     Some(result)
 }
 
-enum Comparison {
-    Greater,
-    GreaterOrEqual,
-    Less,
-    LessOrEqual,
-    Equal,
-    CrossAbove,
-    CrossBelow,
-    Reach,
-    Fall,
-    EnterEqual,
-    RiseEqual,
-    FallEqual,
-}
+use nas_market_indicators::comparison::Comparison;
 
-impl Comparison {
-    fn parse(operator: &str) -> PyResult<Self> {
-        Ok(match operator {
-            "gt" => Self::Greater,
-            "gte" => Self::GreaterOrEqual,
-            "lt" => Self::Less,
-            "lte" => Self::LessOrEqual,
-            "eq" => Self::Equal,
-            "cross_above" => Self::CrossAbove,
-            "cross_below" => Self::CrossBelow,
-            "reach" => Self::Reach,
-            "fall" => Self::Fall,
-            "enter_eq" => Self::EnterEqual,
-            "rise_eq" => Self::RiseEqual,
-            "fall_eq" => Self::FallEqual,
-            _ => return Err(PyValueError::new_err("unknown scan comparison")),
-        })
-    }
-
-    fn evaluate(&self, current: Option<(f64, f64)>, previous: Option<(f64, f64)>) -> Option<bool> {
-        let (left, right) = current?;
-        Some(match self {
-            Self::Greater => left > right,
-            Self::GreaterOrEqual => left >= right,
-            Self::Less => left < right,
-            Self::LessOrEqual => left <= right,
-            Self::Equal => left == right,
-            transition => {
-                let (prior_left, prior_right) = previous?;
-                match transition {
-                    Self::CrossAbove => prior_left <= prior_right && left > right,
-                    Self::CrossBelow => prior_left >= prior_right && left < right,
-                    Self::Reach => prior_left < prior_right && left >= right,
-                    Self::Fall => prior_left > prior_right && left <= right,
-                    Self::EnterEqual => prior_left != prior_right && left == right,
-                    Self::RiseEqual => prior_left < prior_right && left == right,
-                    Self::FallEqual => prior_left > prior_right && left == right,
-                    _ => unreachable!("level comparisons do not need a previous pair"),
-                }
-            }
-        })
-    }
+fn comparison(operator: &str) -> PyResult<Comparison> {
+    Comparison::parse(operator).ok_or_else(|| PyValueError::new_err("unknown scan comparison"))
 }
 
 fn comparison_number(value: &Bound<'_, PyAny>) -> Option<f64> {
@@ -467,7 +414,7 @@ fn compare_series(
     right: &Bound<'_, PyList>,
     operator: &str,
 ) -> PyResult<Option<Vec<Option<bool>>>> {
-    let operator = Comparison::parse(operator)?;
+    let operator = comparison(operator)?;
     let Some(left) = comparison_values(left) else {
         return Ok(None);
     };

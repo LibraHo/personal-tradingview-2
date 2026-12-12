@@ -108,7 +108,7 @@ impl<'py> Signals<'_, 'py> {
         }
         if let Some(current) = pair {
             let comparison = match op.as_str() {
-                "gt" | "gte" | "lt" | "lte" | "eq" => Comparison::parse(&op)?,
+                "gt" | "gte" | "lt" | "lte" | "eq" => crate::comparison(&op)?,
                 _ => return Err(PyKeyError::new_err(op)),
             };
             return Ok(comparison.evaluate(Some(current), None) == Some(true));
