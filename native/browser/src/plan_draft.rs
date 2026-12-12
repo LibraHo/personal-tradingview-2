@@ -68,6 +68,10 @@ pub extern "C" fn plan_draft_output()->*const u8{
             return output.as_ptr();
         }
         let value=match data[0].as_str(){
+            Some("formula")=>crate::plan_analysis::formula(&data[1]),
+            Some("pulse")=>crate::plan_analysis::pulse(&data[1]),
+            Some("references")=>crate::plan_analysis::references(),
+            Some("reference_prices")=>crate::plan_analysis::reference_prices(&data[1]),
             Some("defaults")=>defaults(data[1]["source"].as_str().unwrap_or(""),data[1]["exit"]==true),
             Some("label")=>Value::String(label(&data[1])),
             Some("import"|"symbol")=>crate::plan_import::dispatch(data[0].as_str().unwrap(),&data[1]),

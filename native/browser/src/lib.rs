@@ -147,6 +147,7 @@ mod js_text;
 mod monitor_list;
 mod monitor_status;
 mod monitor_timing;
+mod plan_analysis;
 mod plan_draft;
 mod plan_autofill;
 mod plan_editor;

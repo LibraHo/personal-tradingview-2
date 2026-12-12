@@ -2,7 +2,7 @@ import {planAnchors,planDraftModel} from './planDraftModel';
 import { compute, type Bar, type Indicator } from './indicators';
 import { indicatorEngine } from './indicatorMath';
 import { advancedParams } from './advancedCatalog';
-import { prepareSixPulsePrice, sixPulsePriceLevels } from './sixpulseLevels';
+import { prepareSixPulsePrice } from './sixpulseLevels';
 import { sixPulseRows } from './sixpulse';
 import { periodNames, requestId, type PlanPeriod } from './tradeBookClient';
 
@@ -155,38 +155,13 @@ function loadPlanBars(bars: Bar[], reset?: unknown) {
   return engine;
 }
 
-// Keep the chart's JSON parameter and line-name contract at the browser boundary.
-function estimateFormula(condition: PlanCondition): {kind: number; periods: number[]; scale?: number; reset?: unknown} | null {
-  if (condition.source === 'PRICE') return {kind: 0, periods: []};
-  const params = JSON.parse(JSON.stringify(condition.params));
-  if (!params || typeof params !== 'object' || Array.isArray(params)) throw Error('指标参数 JSON 无效');
-  const period = Math.max(1, Number(params.period) || 14);
-  switch (condition.source) {
-    case 'SMA':
-    case 'EMA': {
-      const kind = condition.source === 'SMA' ? 1 : 2;
-      const prefix = kind === 1 ? 'MA' : 'EMA';
-      if (params.periods === undefined && params.period === undefined) params.periods = [5,10,20];
-      if (params.periods === undefined) return condition.line === 'main' ? {kind, periods:[period]} : null;
-      if (!Array.isArray(params.periods) || !params.periods.length || params.periods.length > 12 ||
-          params.periods.some((p: number) => !Number.isInteger(p) || p < 1 || p > 2000))
-        throw Error('均线周期须为 1–2000 的整数，最多 12 条');
-      const selected = params.periods.find((p: number) => prefix + p === condition.line);
-      return selected === undefined ? null : {kind, periods:[selected]};
-    }
-    case 'BBI': {
-      const periods = (params.periods || [3,6,12,24]).map((p: number) => Math.max(1,p));
-      return condition.line === 'main' ? {kind:3, periods} : null;
-    }
-    case 'BOLL': {
-      const kind = {mid:4, upper:5, lower:6, main:0}[condition.line];
-      return kind ? {kind, periods:[period], scale:Number(params.stddev) || 2} : null;
-    }
-    case 'MACD': return {kind:7, periods:[Number(params.fast)||12, Number(params.slow)||26, Number(params.signal)||9]};
-    case 'RSI': return condition.line === 'main' ? {kind:8, periods:[period]} : null;
-    case 'VWAP': return condition.line === 'main' ? {kind:9, periods:[], reset:params.reset} : null;
-    default: return null;
-  }
+type Formula={kind:number;periods:number[];above:boolean;scale?:number;reset?:unknown;error?:string};
+function estimateFormula({source,line,signal,params}: PlanCondition) {
+  const numbers=Object.fromEntries(['period','fast','slow','signal','stddev'].map(key=>[key,Number(params?.[key])]));
+  const recipe=planDraftModel<Formula|null>('formula',{source,line,signal,params,
+    numbers:{...numbers,periods:Array.isArray(params?.periods)?params.periods.map(Number):undefined}});
+  if(recipe?.error)throw Error(recipe.error);
+  return recipe;
 }
 
 export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tick = 0.01): PlanEstimate {
@@ -207,26 +182,18 @@ export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tic
     const params = advancedParams('SIXPULSE', condition.params)!;
     const prepared = prepareSixPulsePrice(bars, params);
     if (!prepared) return empty;
-    const red = condition.signal === 'reds',
-      votes = prepared.evaluate(last.close).votes;
-    if (sixPulseRows.some((name) => votes[name] === null)) return empty;
-    const value = sixPulseRows.filter((name) => votes[name] === Number(red)).length;
-    const levels = sixPulsePriceLevels(bars, params, tick, [[red, condition.threshold, '条件']]);
-    return {
-      price: levels.find((level) => level.emphasis.includes('条件'))?.price ?? null,
-      value,
-      met: value >= condition.threshold,
-      bar_time: last.time,
-      note: '当前 K 线转色试算',
-    };
+    const red = condition.signal === 'reds', votes = prepared.evaluate(last.close).votes;
+    const levels = Number.isFinite(tick)&&tick>0 ? prepared.levels(tick,[[red,condition.threshold,'条件']]) : [];
+    return planDraftModel<PlanEstimate|null>('pulse',{
+      red,threshold:condition.threshold,time:last.time,votes:sixPulseRows.map(name=>votes[name]),levels,
+    })??empty;
   }
   const formula = estimateFormula(condition);
   if (!formula) return empty;
   const engine = loadPlanBars(bars, formula.reset);
   const params = engine.plan_periods(formula.periods.length);
   new Float64Array(engine.memory.buffer, params, formula.periods.length).set(formula.periods);
-  const above = condition.signal === 'above' || condition.signal === 'bullish';
-  const ptr = engine.plan_estimate(formula.kind, formula.scale ?? 0, tick, condition.threshold, above);
+  const ptr = engine.plan_estimate(formula.kind, formula.scale ?? 0, tick, condition.threshold, formula.above);
   if (!ptr) return empty;
   const [price, value, met] = new Float64Array(engine.memory.buffer, ptr, 3);
   return {
@@ -272,35 +239,32 @@ export function planReferencePrices(
 ): (PlanReference & { condition?: PlanCondition })[] {
   const last = bars.at(-1);
   if (!last) return [];
-  const rows: (PlanReference & {condition?: PlanCondition})[] = [];
-  const add = (label: string, price: number | null, condition?: PlanCondition) => {
-    if (price !== null && Number.isFinite(price) && price > 0)
-      rows.push({ label, price: planPrice(price), period, bar_time: last.time, ...(condition && {condition}) });
-  };
-  for (const [red, required, label] of [
-    [true, 6, '六脉六红 · 试算价'],
-    [false, 3, '六脉三绿 · 试算价'],
-    [false, 6, '六脉六绿 · 试算价'],
-  ] as const) {
-    const condition = newPlanCondition('SIXPULSE', period, !red, indicators);
-    condition.threshold = required;
-    add(label, estimatePlanCondition(bars, condition).price, condition);
+  type ReferenceSpec=
+    | {source:'SIXPULSE';exit:boolean;threshold:number;label:string}
+    | {source:Exclude<PlanSource,'SIXPULSE'>;lines:[PlanCondition['line'],string][];period?:boolean};
+  const rows:{label:string;price:number|null;condition:PlanCondition;line?:boolean;suffix?:string}[]=[];
+  for(const spec of planDraftModel<ReferenceSpec[]>('references')){
+    if(spec.source==='SIXPULSE'){
+      const condition=newPlanCondition(spec.source,period,spec.exit,indicators);
+      condition.threshold=spec.threshold;
+      rows.push({label:spec.label,price:estimatePlanCondition(bars,condition).price,condition});
+    }else{
+      const condition=newPlanCondition(spec.source,period,false,indicators);
+      const series=compute(bars,spec.source,JSON.stringify(condition.params));
+      for(const [line,label] of spec.lines){
+        rows.push({label,line:true,suffix:spec.period?String(condition.params.period):'',
+          price:latestValue(series,line),condition:{...condition,line}});
+      }
+    }
   }
-  const boll = newPlanCondition('BOLL', period, false, indicators);
-  const band = compute(bars, 'BOLL', JSON.stringify(boll.params));
-  for (const [line, label] of [['upper', '布林上轨'], ['mid', '布林中轨'], ['lower', '布林下轨']] as const)
-    add(label + ' · 当前线位', latestValue(band, line), {...boll, line});
-  for (const source of ['SMA', 'EMA', 'BBI', 'VWAP'] as const) {
-    const condition = newPlanCondition(source, period, false, indicators);
-    const label = planSources[source] + (['SMA', 'EMA'].includes(source) ? condition.params.period : '');
-    add(label + ' · 当前线位', latestValue(compute(bars, source, JSON.stringify(condition.params)), 'main'), condition);
-  }
-  if (bars.length >= 21) add('前 20 根低点', Math.min(...bars.slice(-21, -1).map((bar) => bar.low)));
-  if (bars.length >= 14) {
-    const atr = latestValue(compute(bars, 'ATR', '{"period":14}'), 'main');
-    if (atr !== null) add('入场参考 − 2×ATR14', (entry ?? last.close) - 2 * atr);
-  }
-  return rows;
+  const prices=planDraftModel<[string,number,number|null][]>('reference_prices',{
+    rows:rows.map(({condition,...row})=>row),entry:entry??last.close,
+    lows:bars.slice(-21,-1).map(bar=>bar.low),
+    atr:bars.length>=14?latestValue(compute(bars,'ATR','{"period":14}'),'main'):null,
+  });
+  return prices.map(([label,price,index])=>({
+    label,price:planPrice(price),period,bar_time:last.time,...(index===null?{}:{condition:rows[index].condition}),
+  }));
 }
 
 export function followedDefense(bars: Bar[], rule: NonNullable<PlanRisk['defense_reference']>, entry: number | null) {
