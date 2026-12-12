@@ -134,12 +134,15 @@ mod scan_history_rows;
 mod scan_load;
 mod scan_operand;
 mod scan_plan;
+mod scan_queue;
+mod scan_records;
 mod scan_restart;
 mod scan_results;
 mod scan_scheduler;
 mod scan_scope;
 mod scan_session_gate;
 mod scan_signals;
+mod scan_submission;
 mod scan_tail;
 mod scoped_api;
 mod session_compat;
@@ -1344,7 +1347,31 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(job_store::job_queue_rows, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_control_state, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_command, module)?)?;
-    module.add_function(wrap_pyfunction!(job_store::job_submit, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_queue::scan_visible_job, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_queue::scan_runner, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_queue::scan_control, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_queue::scan_halt, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_records::scan_read_job, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_records::scan_get_record, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_records::scan_list_records, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_records::scan_monitor_deleted,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(scan_records::scan_store_summary, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_records::scan_put_record, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_records::scan_progress, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_records::scan_write_progress, module)?)?;
+    module.add_class::<scan_submission::ScanSubmission>()?;
+    module.add_function(wrap_pyfunction!(scan_submission::job_submit, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_submission::scan_job_fingerprint,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_submission::scan_retry_request,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::job_checkpoint, module)?)?;
     module.add_function(wrap_pyfunction!(job_store::save_job_progress, module)?)?;

@@ -1,7 +1,6 @@
 """Durable scan jobs, versioned plans, monitoring and incremental signal events."""
 import sys
 import asyncio
-import hashlib
 import json
 import sqlite3
 from . import monitor_sessions, native_cache
@@ -15,8 +14,9 @@ from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
     scan_execution_window, scan_execution_deadline, scan_job_summary_row, scan_hydrate_job, scan_push_audit,
-    SCAN_PROGRESS_FIELDS as PROGRESS_FIELDS,
-    ScanExecution, needs_raw_prices, scan_job_summaries, scan_plan_results,
+    scan_visible_job, scan_runner, scan_control, scan_halt, scan_read_job, scan_get_record,
+    scan_list_records, scan_monitor_deleted, scan_store_summary, scan_put_record, scan_progress, scan_write_progress,
+    ScanExecution, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
     scan_market_sources, ScanLoadPlan, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
@@ -26,12 +26,12 @@ from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows
-from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
+from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_timing_version
 from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot
 
 
-from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
+from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
 
 
 def dump(value): return json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -74,25 +74,14 @@ class ScanService:
 
     @staticmethod
     def store_job_summary(db, job):
-        db.execute('INSERT OR REPLACE INTO scan_job_history VALUES(?,?,?,?,?,?,?)', ScanService.job_summary_row(job))
+        scan_store_summary(db, job, time.time, dump)
 
     def list(self, kind):
         with self.db() as db:
-            if kind == 'jobs':
-                db.execute('BEGIN')
-                return [self.read_job(db, r[0]) for r in db.execute(
-                    "SELECT id FROM scan_job_history ORDER BY json_extract(payload,'$.updated') DESC")]
-            return [json.loads(r[0]) for r in db.execute('SELECT payload FROM scan_'+kind+' ORDER BY updated DESC')]
+            return scan_list_records(db, kind)
 
-    @staticmethod
-    def read_job(db, ident):
-        row = db.execute('''SELECT j.payload,h.payload FROM scan_jobs j LEFT JOIN scan_job_history h ON h.id=j.id
-                            WHERE j.id=?''', (ident,)).fetchone()
-        if not row:
-            raise KeyError(ident)
-        pending = db.execute('SELECT payload FROM scan_job_pending_results WHERE job_id=? ORDER BY position', (ident,))
-        return ScanService.hydrate_job(row[0], row[1], (r[0] for r in pending))
-
+    read_job = staticmethod(scan_read_job)
+    monitor_deleted = staticmethod(scan_monitor_deleted)
     hydrate_job = staticmethod(scan_hydrate_job)
 
     @property
@@ -122,12 +111,7 @@ class ScanService:
                     raise KeyError(ident)
                 return self.hydrate_job(*checkpoint)
         with self.db() as db:
-            if kind == 'jobs':
-                db.execute('BEGIN')
-                return self.read_job(db, ident)
-            row=db.execute('SELECT payload FROM scan_'+kind+' WHERE id=?',(ident,)).fetchone()
-        if not row: raise KeyError(ident)
-        return json.loads(row[0])
+            return scan_get_record(db, kind, ident)
 
     def put(self, kind, value):
         value['updated']=time.time()
@@ -152,26 +136,10 @@ class ScanService:
                     if result is not NotImplemented:
                         return self.hydrate_job(*result)
         with self.db() as db:
-            monitor_id = value['id'] if kind=='monitors' else value.get('monitor_id') if kind=='jobs' else None
-            if monitor_id:
-                db.execute('BEGIN IMMEDIATE')
-                if self.monitor_deleted(db,monitor_id):
-                    if kind=='monitors':
-                        raise KeyError(monitor_id)
-                    return self.read_job(db,value['id'])
-            if kind=='plans':
-                db.execute('INSERT OR REPLACE INTO scan_plans VALUES(?,?,?,?)',(value['id'],value['version'],dump(value),value['updated']))
-            else: db.execute('INSERT OR REPLACE INTO scan_'+kind+' VALUES(?,?,?)',(value['id'],dump(value),value['updated']))
-            if kind=='jobs':
-                # A lifecycle transition checkpoints the full job, including pending results.
-                db.execute('DELETE FROM scan_job_pending_results WHERE job_id=?', (value['id'],))
-                self.store_job_summary(db, value)
-        return value
+            return scan_put_record(db, kind, value, time.time, dump)
 
     def save_progress(self, job, result=None):
-        job['updated'] = time.time()
-        progress = {key: job[key] for key in PROGRESS_FIELDS}
-        progress['failure_count'] = len(job['failures'])
+        progress = scan_progress(job, time.time)
         path = self.native_database if native_cache.save_job_progress is not None else None
         monitor = job.get('monitor_id') or None
         if (path is not None and type(job['id']) is str and (monitor is None or type(monitor) is str)
@@ -188,15 +156,7 @@ class ScanService:
                                                native_cache.database_error, self.job_connection.get())
                 return
         with self.db() as db:
-            if job.get('monitor_id'):
-                db.execute('BEGIN IMMEDIATE')
-                if self.monitor_deleted(db,job['monitor_id']):
-                    return
-            if result is not None:
-                db.execute('INSERT INTO scan_job_pending_results VALUES(?,?,?)',
-                           (job['id'], job['done'], dump(result)))
-            db.execute("UPDATE scan_job_history SET payload=json_patch(payload, ?) WHERE id=? AND status='running'",
-                       (dump(progress), job['id']))
+            scan_write_progress(db, job, result, progress, dump)
 
     @contextmanager
     def scan_phase(self, job, phase, symbol, period):
@@ -264,28 +224,10 @@ class ScanService:
         return scan_timing_version(plan, STRUCTURE_LINES)
 
     def fingerprint(self, plan, *, legacy_timing=False, version=None):
-        scope = json.loads(dump(plan.get('scope', {'kind': 'all'})))
-        workspace = None
-        if scope.get('kind', 'all') in ('all', 'groups', 'favorites'):
-            with self.db() as db:
-                row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
-            workspace = json.loads(row[0]) if row else {}
-        timing = self.timing_version(plan) if version is None else version
-        content = scan_fingerprint(plan, scope, workspace, self.feed_identity(), timing, legacy_timing)
-        return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        return scan_job_fingerprint(self, plan, legacy_timing, version, dump)
 
     def job_view(self, job, reused=False, reuse_reason=None, queue_positions=None):
-        value = scan_job_view(self.get('jobs', job) if isinstance(job, str) else dict(job),
-                              reused, reuse_reason, time.time)
-        if value['status'] == 'queued':
-            if queue_positions is None:
-                queued = self.native_queue_rows('positions')
-                if queued is None:
-                    with self.db() as db:
-                        queued = db.execute("SELECT id FROM scan_job_history WHERE status='queued' ORDER BY queued,id").fetchall()
-                queue_positions = {row[0]: index + 1 for index, row in enumerate(queued)}
-            value['queue_position'] = queue_positions.get(value['id'])
-        return value
+        return scan_visible_job(self, job, reused, reuse_reason, queue_positions, time.time)
 
     def push_audit(self, job):
         return scan_push_audit(job, self.db)
@@ -297,151 +239,37 @@ class ScanService:
         return scan_plan_results(self, plan, max_age_seconds, time.time)
 
     def queue_job(self, ident, monitor=None):
-        previous = self.runners.get(ident)
-        if previous and not previous.done():
+        task = scan_runner(self, ident, monitor)
+        if task is None:
             return
-        job = self.get('jobs', ident)
-        task = self.launch(self.execute(job, None, job.get('monitor_snapshot') or monitor))
-        self.runners[ident] = task
         def finished(completed):
             if self.runners.get(ident) is completed:
                 self.runners.pop(ident, None)
         task.add_done_callback(finished)
 
     async def retry(self, ident, source):
-        parent = self.get('jobs', ident)
-        if parent['status'] not in ('failed', 'partial'):
-            raise JobConflict('仅执行失败或部分完成的任务可以重试')
-        monitor = self.get('monitors',parent['monitor_id']) if parent.get('monitor_id') else None
-        if monitor and validity_status(monitor, time.time()) != 'active':
-            raise JobConflict('此监控已失效，无法重试')
+        parent, monitor = scan_retry_request(self, ident, sys.modules[__name__])
         return await self.submit(parent['plan'], monitor=monitor, source=source, force=True, parent=parent)
-
-    @staticmethod
-    def updated_monitor(raw, snapshot, changes):
-        return scan_updated_monitor(raw, snapshot, changes, time.time, dump)
-
-    @staticmethod
-    def update_due_monitor(db, snapshot, changes):
-        row = db.execute('SELECT payload FROM scan_monitors WHERE id=?', (snapshot['id'],)).fetchone()
-        update = ScanService.updated_monitor(row[0], snapshot, changes) if row else None
-        if update is None:
-            return False
-        db.execute('UPDATE scan_monitors SET payload=?,updated=? WHERE id=?', (*update, snapshot['id']))
-        return True
 
     async def submit(self, p, monitor=None, request_id=None, force=False, reuse_seconds=86400, source='api', parent=None,
                      *, schedule_update=None):
-        validate_plan(p)
-        fingerprint = self.fingerprint(p) if not parent else 'retry:' + parent['id']
-        if parent and parent.get('market_feed', '') != self.feed_identity():
-            raise JobConflict('行情源或复权口径已变更，请发起新扫描')
-        if parent and parent.get('timing_version', 1) != self.timing_version(p):
-            raise JobConflict('K 线时间口径已更新，请发起新扫描')
-        if parent:
-            request_id = 'retry:' + parent['id']
-        monitor_id = monitor['id'] if monitor else None
-        now = time.time()
-        if request_id is not None and (not isinstance(request_id, str) or not 1 <= len(request_id) <= 128):
-            raise ValueError('request_id 长度须为 1–128')
-
-        def new_job(ident, workspace_row):
-            workspace = json.loads(workspace_row[0]) if workspace_row else {}
-            snapshot = scope_snapshot(p.get('scope', {'kind':'all'}), workspace, monitor if monitor and not monitor.get('follow_watchlists', True) else None)
-            return scan_queued_job(ident, json.loads(dump(p)), json.loads(dump(monitor)) if monitor else None,
-                parent, schedule_update, fingerprint, now, source, snapshot, execution_plan(p),
-                self.timing_version(p), self.feed_identity(), self.market_sources(p.get('scope', {}).get('market'), needs_raw_prices(p)))
-
-        def serialized(ident, workspace_row):
-            job = new_job(ident, workspace_row)
-            return dump(job), self.job_summary_row(job)
-
-        def compatible(previous, timing):
-            return not parent and previous in (self.fingerprint(p,version=timing), self.fingerprint(p,legacy_timing=True))
-
-        def scheduled(raw, ident):
-            return self.updated_monitor(raw, monitor, {**schedule_update, 'last_job':ident})
-
-        def submitted(ident, reason):
-            if reason is None:
-                self.queue_job(ident, monitor)
-            return self.job_view(ident, reason is not None, reason)
-
+        submission = ScanSubmission(self, p, monitor, request_id, force, reuse_seconds, source, parent,
+                                    schedule_update, sys.modules[__name__])
         with self.db() as db:
             path = storage_path(db, self.native_database) if native_cache.job_submit is not None else None
-            plan_id = p.get('id')
-            sqlite_plan_id = (plan_id is None or type(plan_id) in (str, float)
-                              or type(plan_id) is int and -(2**63) <= plan_id < 2**63)
-            if (path is not None and sqlite_plan_id and (monitor_id is None or type(monitor_id) is str)
+            if (path is not None and submission.file_compatible()
                     and not any((t, sqlite3.PrepareProtocol) in sqlite3.adapters for t in (bytes, type(None)))):
                 timeout = db.execute('PRAGMA busy_timeout').fetchone()[0]
-                fresh_since = now - reuse_seconds if not force and not monitor and reuse_seconds > 0 else None
-                result = native_cache.job_submit(path, timeout, fingerprint, monitor_id, request_id, now, fresh_since,
-                    schedule_update is not None, uid, compatible, scheduled, serialized, JobConflict, native_cache.database_error)
-                return submitted(*result) if result is not None else None
-            db.execute('BEGIN IMMEDIATE')
-            if monitor_id and self.monitor_deleted(db,monitor_id):
-                if schedule_update is not None:
-                    return None
-                raise JobConflict('此监控已删除')
-            row = db.execute('SELECT fingerprint,job_id FROM scan_requests WHERE request_id=?', (request_id,)).fetchone() if request_id else None
-            if row:
-                if row[0] != fingerprint:
-                    stored = db.execute("SELECT coalesce(json_extract(payload,'$.timing_version'),1) FROM scan_jobs WHERE id=?", (row[1],)).fetchone()
-                    if not stored or not compatible(row[0], stored[0]):
-                        raise JobConflict('同一 request_id 已用于不同扫描参数')
-                return self.job_view(row[1], True, 'request_id')
-            row = db.execute("""SELECT id FROM scan_jobs WHERE json_extract(payload,'$.fingerprint')=?
-                AND json_extract(payload,'$.monitor_id') IS ?
-                AND json_extract(payload,'$.status') IN ('queued','running','pausing','paused','cancelling')
-                ORDER BY json_extract(payload,'$.created') LIMIT 1""", (fingerprint, monitor_id)).fetchone()
-            reason = 'active_job'
-            if not row and not force and not monitor and reuse_seconds > 0:
-                row = db.execute("""SELECT id FROM scan_jobs WHERE json_extract(payload,'$.fingerprint')=?
-                    AND json_extract(payload,'$.status')='completed'
-                    AND json_extract(payload,'$.reuse_before')>? AND json_extract(payload,'$.monitor_id') IS NULL
-                    AND json_extract(payload,'$.finished')>=? ORDER BY json_extract(payload,'$.finished') DESC LIMIT 1""",
-                    (fingerprint, now, now - reuse_seconds)).fetchone()
-                reason = 'fresh_result'
-            ident = row[0] if row else uid()
-            if schedule_update is not None and not self.update_due_monitor(db, monitor, {**schedule_update, 'last_job': ident}):
-                return None
-            if row:
-                if request_id:
-                    db.execute('INSERT INTO scan_requests VALUES(?,?,?,?)', (request_id, fingerprint, ident, now))
-                reused = True
+                result = native_cache.job_submit(path, timeout, submission, native_cache.database_error)
             else:
-                workspace_row = db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()
-                job = new_job(ident, workspace_row)
-                db.execute('INSERT INTO scan_jobs(id,payload,updated) VALUES(?,?,?)', (ident, dump(job), now))
-                self.store_job_summary(db, job)
-                if request_id:
-                    db.execute('INSERT INTO scan_requests VALUES(?,?,?,?)', (request_id, fingerprint, ident, now))
-                reused = False
-        return submitted(ident, reason if reused else None)
+                result = submission.claim(db)
+        return submission.finish(result)
 
     async def control(self, ident, action):
-        job = self.get('jobs', ident)
-        state = job['status']
-        now = time.time()
-        if action not in ('pause', 'resume', 'cancel'):
-            raise ValueError('操作须为 pause、resume 或 cancel')
-        if action == 'resume' and job.get('monitor_id') and validity_status(self.get('monitors', job['monitor_id']), now) != 'active':
-            raise JobConflict('此监控已失效，无法继续')
-        if not native_cache.job_command(job, state, action, now, JobConflict):
-            return self.job_view(job)
-        job.setdefault('controls', []).append({'action': action, 'time': now})
-        self.put('jobs', job)
-        if job['status'] == 'cancelled' and job.get('monitor_id'):
-            self.finish_monitor(job)
-        task = self.runners.get(ident)
-        if job['status'] in ('paused', 'cancelled') and task and not task.done():
-            task.cancel()
+        value, task = scan_control(self, ident, action, time.time, JobConflict)
+        if task is not None:
             await asyncio.gather(task, return_exceptions=True)
-        if action == 'resume' and job['status'] == 'queued':
-            monitor = self.get('monitors', job['monitor_id']) if job.get('monitor_id') else None
-            self.queue_job(ident, monitor)
-        return self.job_view(ident)
+        return self.job_view(value)
 
     def halt_requested(self, job):
         ident = job['id']
@@ -452,22 +280,7 @@ class ScanService:
                 row = native_cache.job_control_state(path, ident, native_cache.database_error, self.job_connection.get())
             except sqlite3.DatabaseError:
                 pass
-        if row is NotImplemented:
-            with self.db() as db:
-                row = db.execute("SELECT status,json_extract(payload,'$.controls') FROM scan_job_history WHERE id=?",
-                                 (ident,)).fetchone()
-        state, controls = row
-        job['controls'] = json.loads(controls) if controls else []
-        if state in ('paused', 'cancelled', 'interrupted'):
-            return True
-        if state == 'pausing':
-            job.update(status='paused', phase='paused', paused_at=time.time())
-        elif state == 'cancelling':
-            job.update(status='cancelled', phase='cancelled', finished=time.time())
-        else:
-            return False
-        self.put('jobs', job)
-        return True
+        return scan_halt(self, job, row, time.time)
 
     async def load(self, symbol, period, live=False, mode='regular', session_end=None, review_close=None):
         plan = ScanLoadPlan(self.main, symbol, period, live, mode, session_end, select_feed, time.time)
@@ -646,10 +459,6 @@ class ScanService:
     def create_stock_watch(self, body):
         with self.db() as db:
             return scan_monitor_create(db, body, True, uid, time.time, dump, set_monitor_routes, validate_plan, JobConflict)
-
-    @staticmethod
-    def monitor_deleted(db, ident):
-        return db.execute('SELECT 1 FROM scan_deleted_monitors WHERE id=?',(ident,)).fetchone() is not None
 
     def set_monitor_flags(self,ident,**changes):
         with self.db() as db:

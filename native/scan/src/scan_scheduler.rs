@@ -94,12 +94,25 @@ impl ScanScheduleTick {
                 finished.add(monitor.get_item("interval_seconds")?)?,
             )?;
             changes.set_item("schedule_retry_after", finished.add(30)?)?;
-            if !service
-                .call_method1("update_due_monitor", (db, monitor, changes))?
-                .is_truthy()?
-            {
+            use nas_market_storage::scan_submit::{MONITOR, UPDATE_MONITOR};
+            let monitor_id = monitor.get_item("id")?;
+            let row = db
+                .call_method1("execute", (MONITOR, (&monitor_id,)))?
+                .call_method0("fetchone")?;
+            if row.is_none() {
                 return Ok(());
             }
+            let Some((payload, updated)) = scan_updated_monitor(
+                &row.get_item(0)?,
+                monitor.downcast()?,
+                &changes,
+                clock,
+                dump,
+            )?
+            else {
+                return Ok(());
+            };
+            db.call_method1("execute", (UPDATE_MONITOR, (payload, updated, monitor_id)))?;
             let job = PyDict::new(py);
             job.set_item("id", &id)?;
             job.set_item("plan", monitor.get_item("plan")?)?;

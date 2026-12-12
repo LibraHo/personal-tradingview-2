@@ -9,6 +9,15 @@ use rusqlite::{
 pub const SCHEMA: &str = include_str!("scan_schema.sql");
 pub const QUEUE_SCHEMA: &str = include_str!("scan_queue_schema.sql");
 
+pub const CHECKPOINT: &str = "SELECT j.payload,h.payload FROM scan_jobs j
+         LEFT JOIN scan_job_history h ON h.id=j.id WHERE j.id=?";
+pub const PENDING: &str = "SELECT payload FROM scan_job_pending_results WHERE job_id=? ORDER BY position";
+pub const APPEND: &str = "INSERT INTO scan_job_pending_results VALUES(?,?,?)";
+pub const PATCH: &str = "UPDATE scan_job_history SET payload=json_patch(payload,?) WHERE id=? AND status='running'";
+pub const UPSERT: &str = "INSERT OR REPLACE INTO scan_jobs VALUES(?,?,?)";
+pub const CLEAR: &str = "DELETE FROM scan_job_pending_results WHERE job_id=?";
+pub const CONTROL: &str = "SELECT status,json_extract(payload,'$.controls') FROM scan_job_history WHERE id=?";
+
 pub const QUEUED_IDS: &str = "SELECT id FROM scan_job_history WHERE status='queued' ORDER BY queued,id";
 pub const LATEST_PLAN_JOB: &str =
     "SELECT id FROM scan_jobs WHERE json_extract(payload,'$.fingerprint')=? OR (
@@ -89,8 +98,7 @@ pub fn read(conn: &mut Connection, id: &str) -> Result<Option<Checkpoint>> {
 pub fn read_checkpoint(conn: &Connection, id: &str) -> Result<Option<Checkpoint>> {
     let found = conn
         .query_row(
-            "SELECT j.payload,h.payload FROM scan_jobs j
-         LEFT JOIN scan_job_history h ON h.id=j.id WHERE j.id=?",
+            CHECKPOINT,
             [id],
             |r| Ok((payload(r, 0)?, payload(r, 1)?)),
         )
@@ -99,7 +107,7 @@ pub fn read_checkpoint(conn: &Connection, id: &str) -> Result<Option<Checkpoint>
         return Ok(None);
     };
     let mut stmt = conn
-        .prepare("SELECT payload FROM scan_job_pending_results WHERE job_id=? ORDER BY position")?;
+        .prepare(PENDING)?;
     let pending = stmt
         .query_map([id], |r| payload(r, 0))?
         .collect::<Result<_>>()?;
@@ -123,12 +131,12 @@ pub fn save_progress(
     }
     if let Some((position, payload)) = result {
         tx.execute(
-            "INSERT INTO scan_job_pending_results VALUES(?,?,?)",
+            APPEND,
             params![id, position, payload],
         )?;
     }
     tx.execute(
-        "UPDATE scan_job_history SET payload=json_patch(payload,?) WHERE id=? AND status='running'",
+        PATCH,
         params![progress, id],
     )?;
     tx.commit()
@@ -145,7 +153,7 @@ fn behavior(monitor: Option<&str>) -> TransactionBehavior {
 fn monitor_deleted(db: &Connection, monitor: Option<&str>) -> Result<bool> {
     let Some(id) = monitor else { return Ok(false) };
     db.query_row(
-        "SELECT 1 FROM scan_deleted_monitors WHERE id=?",
+        crate::scan_submit::DELETED,
         [id],
         |_| Ok(()),
     )
@@ -172,12 +180,12 @@ pub fn save_checkpoint(
         return Ok(SaveOutcome::Deleted(read_checkpoint(&tx, id)?));
     }
     tx.execute(
-        "INSERT OR REPLACE INTO scan_jobs VALUES(?,?,?)",
+        UPSERT,
         params![id, job, updated],
     )?;
-    tx.execute("DELETE FROM scan_job_pending_results WHERE job_id=?", [id])?;
+    tx.execute(CLEAR, [id])?;
     tx.execute(
-        "INSERT OR REPLACE INTO scan_job_history VALUES(?,?,?,?,?,?,?)",
+        crate::scan_submit::HISTORY,
         rusqlite::params_from_iter(history),
     )?;
     tx.commit()?;
@@ -187,7 +195,7 @@ pub fn save_checkpoint(
 /// A runner polls only the compact summary between units of work.
 pub fn control_state(db: &Connection, id: &str) -> Result<Option<(Value, Value)>> {
     db.prepare_cached(
-        "SELECT status,json_extract(payload,'$.controls') FROM scan_job_history WHERE id=?",
+        CONTROL,
     )?
     .query_row([id], |r| Ok((payload(r, 0)?, payload(r, 1)?)))
     .optional()
