@@ -618,6 +618,7 @@ mod tests {
             js_mime: "text/javascript".into(),
             cache_retention: Some([30, 1825, 3650]),
             scanner: scanner::Sources {
+                archive_provider: Some(crate::archive_status::Provider { source: "opend".into(), enabled: true, interval_seconds: 300 }),
                 scanner_feed: Some("fixture-feed".into()),
                 scanner_market_menu: Some(r#"{"markets":["CN","US"]}"#.into()),
                 watch_sources: [("US".into(), [Some("disabled".into()), Some("disabled".into())])].into(),
@@ -1006,6 +1007,38 @@ mod tests {
             }
             if code == 200 && path.contains("rules") {
                 assert_eq!(body["items"].as_array().unwrap().len(), 6)
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn archive_status_migrates_legacy_rows_only_after_authorization_without_a_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("market.db")).unwrap();
+        db.execute_batch("CREATE TABLE scan_tokens(id TEXT PRIMARY KEY, digest TEXT, scopes TEXT, revoked INTEGER);
+            CREATE TABLE ledger_opend_sync(singleton,state,message,last_success,range_start,range_end);
+            CREATE TABLE ledger_opend_accounts(account,through,as_of);
+            INSERT INTO ledger_opend_sync VALUES(1,'running','fixture','before',NULL,NULL);
+            INSERT INTO ledger_opend_accounts VALUES('B',NULL,'y'),('A','old','x');").unwrap();
+        let (mut client, _stop, _) = fixture(dir.path()).await;
+        for (path, header, value, code) in [
+            ("/api/v1/review/ledger/opend", "authorization", "Bearer unseen", 401),
+            ("/api/review/ledger/broker?market=CN", "x-user", "user", 422),
+            ("/api/review/ledger/opend", "x-user", "user", 200),
+            ("/api/review/ledger/broker", "x-user", "user", 200),
+        ] {
+            let req = Request::get(path).header(header, value).body(Full::new(Bytes::new())).unwrap();
+            let res = client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), code, "{path}");
+            let data: serde_json::Value = serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+            if code == 200 {
+                assert_eq!(data["state"], "running");
+                assert_eq!(data["last_success"], "before");
+                assert_eq!(data["interval_seconds"], 300);
+                assert_eq!(data["accounts"], serde_json::json!([{"account":"A","through":"old","as_of":"x"},
+                    {"account":"B","through":null,"as_of":"y"}]));
+            } else {
+                assert!(!nas_market_storage::archive_status::initialized(&db,"opend").unwrap());
             }
         }
     }

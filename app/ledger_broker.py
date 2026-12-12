@@ -130,6 +130,7 @@ async def run(connect_db, database_path=None):
 
 def install(app, agent, connect_db):
     worker = service(connect_db)
+    app.state.archive_provider = dict(source=worker.provider, enabled=worker.enabled, interval_seconds=INTERVAL)
 
     @agent.get('/ledger/opend', include_in_schema=False)
     @agent.get('/ledger/broker', summary='读取美股持仓和成交自动同步状态')

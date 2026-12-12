@@ -1,5 +1,6 @@
 //! The provider-specific journal shares the caller's SQLite transaction. Reads of
 //! initialized status rows do not acquire a writer lock.
+use nas_market_storage::archive_status as journal;
 use pyo3::{
     prelude::*,
     types::{PyDict, PyList, PyString},
@@ -39,28 +40,13 @@ pub fn archive_schema(db: &Bound<'_, PyAny>, provider: &str) -> PyResult<()> {
     if !db.getattr("in_transaction")?.is_truthy()? {
         begin(db)?;
     }
-    db.call_method1(
-        "execute",
-        ("CREATE TABLE IF NOT EXISTS ledger_broker_sync(
-        provider TEXT PRIMARY KEY, state TEXT NOT NULL, message TEXT NOT NULL,
-        last_success TEXT, range_start TEXT, range_end TEXT)",),
-    )?;
-    db.call_method1(
-        "execute",
-        ("CREATE TABLE IF NOT EXISTS ledger_broker_accounts(
-        provider TEXT NOT NULL, account TEXT NOT NULL, through TEXT, as_of TEXT NOT NULL,
-        PRIMARY KEY(provider,account))",),
-    )?;
+    db.call_method1("execute", (journal::CREATE_SYNC,))?;
+    db.call_method1("execute", (journal::CREATE_ACCOUNTS,))?;
     if provider == "opend" && table(db, "ledger_opend_sync")? {
-        db.call_method1("execute", ("INSERT OR IGNORE INTO ledger_broker_sync
-            SELECT 'opend',state,message,last_success,range_start,range_end FROM ledger_opend_sync WHERE singleton=1",))?;
-        db.call_method1(
-            "execute",
-            ("INSERT OR IGNORE INTO ledger_broker_accounts
-            SELECT 'opend',account,through,as_of FROM ledger_opend_accounts",),
-        )?;
+        db.call_method1("execute", (journal::IMPORT_SYNC,))?;
+        db.call_method1("execute", (journal::IMPORT_ACCOUNTS,))?;
     }
-    db.call_method1("execute", ("INSERT OR IGNORE INTO ledger_broker_sync(provider,state,message) VALUES(?,'idle','等待券商同步')", (provider,)))?;
+    db.call_method1("execute", (journal::INIT_SYNC, (provider,)))?;
     Ok(())
 }
 
@@ -72,16 +58,12 @@ pub fn archive_status<'py>(
     interval: i64,
 ) -> PyResult<Bound<'py, PyDict>> {
     archive_schema(db, provider)?;
-    let row = one(
-        db,
-        "SELECT state,message,last_success FROM ledger_broker_sync WHERE provider=?",
-        provider,
-    )?;
+    let row = one(db, journal::READ_SYNC, provider)?;
     let out = PyDict::new(py);
     for key in ["state", "message", "last_success"] {
         out.set_item(key, row.get_item(key)?)?;
     }
-    let rows = db.call_method1("execute", ("SELECT account,through,as_of FROM ledger_broker_accounts WHERE provider=? ORDER BY account", (provider,)))?;
+    let rows = db.call_method1("execute", (journal::READ_ACCOUNTS, (provider,)))?;
     let accounts = PyList::empty(py);
     for row in rows.try_iter()? {
         accounts.append(py.get_type::<PyDict>().call1((row?,))?)?;

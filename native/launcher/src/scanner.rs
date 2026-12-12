@@ -16,10 +16,12 @@ pub struct Sources {
     pub watch_sources: crate::watchlists::Sources,
     pub scanner_feed: Option<String>,
     pub scanner_market_menu: Option<String>,
+    pub archive_provider: Option<crate::archive_status::Provider>,
 }
 
 enum Operation {
     Markets,
+    ArchiveStatus,
     Review(crate::review_routes::Route),
     ReviewEdit(crate::review_edits::Edit),
     PlanEdit(crate::scanner_plans::Edit),
@@ -55,7 +57,11 @@ impl Route {
                 .decode_utf8()
                 .ok()?;
             let operation = if method == Method::GET {
-                Operation::Review(crate::review_routes::Route::parse(&suffix, agent)?)
+                if matches!(suffix.as_ref(), "ledger/broker" | "ledger/opend") {
+                    Operation::ArchiveStatus
+                } else {
+                    Operation::Review(crate::review_routes::Route::parse(&suffix, agent)?)
+                }
             } else {
                 Operation::ReviewEdit(crate::review_edits::Edit::parse(method, &suffix, agent)?)
             };
@@ -159,7 +165,13 @@ impl Route {
         let result = (|| -> rusqlite::Result<Option<Reply>> {
             let mut db = nas_market_storage::open_wal(path)?;
             // A deletion and its scope check see the same row state.
-            let behavior = if self.writes() {
+            let mut initialize_archive = false;
+            if matches!(self.operation, Operation::ArchiveStatus) {
+                let Some(provider) = &configuration.archive_provider else { return Ok(None) };
+                db.busy_timeout(std::time::Duration::from_secs(30))?;
+                initialize_archive = provider.needs_init(&db)?;
+            }
+            let behavior = if self.writes() || initialize_archive {
                 rusqlite::TransactionBehavior::Immediate
             } else {
                 rusqlite::TransactionBehavior::Deferred
@@ -173,6 +185,10 @@ impl Route {
                 }
             }
             let reply = match &self.operation {
+                Operation::ArchiveStatus => {
+                    let Some(provider) = &configuration.archive_provider else { return Ok(None) };
+                    Some(provider.status(&tx, query)?)
+                }
                 Operation::Markets => configuration.scanner_market_menu.as_ref().map(|json| Reply {code: 200, json: json.clone()}),
                 Operation::ReviewEdit(edit) => {
                     tx.commit()?;

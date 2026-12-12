@@ -113,6 +113,7 @@ async def serve(role, host, port):
                            ssl_protocol_min=SSLProtocols.tls12)
     else:
         from .main import app
+        archive_provider = app.state.archive_provider
     if socket:
         from starlette.responses import JSONResponse
         # Capture the routes installed for this provider configuration before wrapping ASGI.
@@ -139,6 +140,7 @@ async def serve(role, host, port):
             config.update(index=str(STATIC.resolve() / 'index.html'),database=str(Path(DB).resolve()),
                           lan_origin=https_origin('TRADING_URL'),
                           cache_retention=[RETENTION_DAYS, DAILY_RETENTION_DAYS, LONG_RETENTION_DAYS],
+                          archive_provider=archive_provider,
                           watch_sources=watchlist_sources(market_data),
                           scanner_feed=scanner_feed_identity(market_data))
             if config['scanner_feed'] is not None:

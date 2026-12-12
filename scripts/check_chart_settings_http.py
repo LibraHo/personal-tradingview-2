@@ -616,6 +616,11 @@ def compare_ledger(old,new,legacy,database,trusted):
         for key in ('content-type','cache-control','www-authenticate'):
             assert a.headers.get(key)==b.headers.get(key)
         count+=1
+    for base,headers in [('/api/review/ledger/',trusted),('/api/v1/review/ledger/',reader)]:
+        for path in ('opend','broker'):
+            for query in ('','?market=US','?market=CN','?market=','?market=CN&market=US'):
+                check(base+path+query,headers)
+            check(base+path, {})
     check('/api/review/ledger/book?market=US',trusted)
     for path in (legacy,database):
         with sqlite3.connect(path) as db:
