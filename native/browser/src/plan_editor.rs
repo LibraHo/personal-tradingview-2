@@ -1,4 +1,5 @@
 //! Draft recovery, quote requirements and reference snapshots used for save and autofill.
+use crate::scan_panel::string;
 use crate::{chart_feed::long_period, plan_autofill::merge};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -73,10 +74,26 @@ fn quotes(input: &Value) -> Value {
         } else {
             details["mode"].as_str().unwrap_or("regular")
         };
-        requests.push(json!({"period":period,"mode":mode,"reuse":reuse}));
+        let refresh = if input["refresh"].as_u64().unwrap_or(0) > 0 {
+            "&refresh=true"
+        } else {
+            ""
+        };
+        let url = format!(
+            "/api/bars?symbol={}&period={period}&mode={mode}{refresh}",
+            string(&input["encoded"])
+        );
+        requests.push(json!({"period":period,"mode":mode,"reuse":reuse,"url":url}));
     }
     let periods = periods.into_iter().collect::<Vec<_>>().join(",");
-    json!({"requests":requests,"periods":periods})
+    let key = [
+        string(&input["canonical"]),
+        string(&input["period"]),
+        string(&details["mode"]),
+        &periods,
+    ]
+    .join(":");
+    json!({"requests":requests,"periods":periods,"key":key})
 }
 
 fn snapshot(input: &Value) -> Value {
@@ -142,8 +159,65 @@ fn guidance(input: &Value) -> Value {
     json!(format!("请帮我完善{market} {symbol} 的交易计划，保留我已写的理由，补充入场、出场和风险考虑。{hint}请返回 JSON 草稿，字段沿用下面的 details、size、stop，供我粘贴到交易计划编辑器。数值与指标来源请写在 notes 中。"))
 }
 
+fn storage_key(d: &Value) -> Value {
+    let id = string(&d["id"]);
+    let suffix = if id.is_empty() {
+        format!(
+            "{}:{}{}",
+            string(&d["symbol"]),
+            string(&d["period"]),
+            if d["limitUp"] == true {
+                ":limit-up"
+            } else {
+                ""
+            }
+        )
+    } else {
+        id.to_owned()
+    };
+    json!(format!(
+        "market-plan-draft-v1:{}:{suffix}",
+        string(&d["market"])
+    ))
+}
+
+fn cache(d: &Value) -> Value {
+    json!({"version":1,"revision":d["revision"].as_u64().unwrap_or(0),"request_id":d["id"],"value":d["draft"]})
+}
+
+fn quote_state(d: &Value) -> Value {
+    let matches = d["key"] == d["current"];
+    let loading = d["loading"] == true || !matches;
+    let available = matches && d["count"].as_u64().unwrap_or(0) > 0;
+    let auto = d["auto"] == true || d["following"] == true;
+    let can_fill = !loading && !string(&d["symbol"]).is_empty();
+    json!({"hasBars":available,"canFill":can_fill,"canSave":!auto||!loading,
+        "lastClose":if available&&can_fill&&d["issue"].is_null(){d["last"].clone()}else{Value::Null}})
+}
+
+fn defense(d: &Value) -> Value {
+    let mut risk = d["risk"].clone();
+    risk["defense_reference"] = d["track"].clone();
+    risk["defense_source"] = match string(&d["kind"]) {
+        "manual" => json!("手动填写"),
+        "fixed" => json!("固定价"),
+        _ => d["label"].clone(),
+    };
+    let price = if d["kind"] == "fixed" && d["price"].is_null() {
+        &d["previous"]
+    } else {
+        &d["price"]
+    };
+    json!({"risk":risk,"stop":price})
+}
+
 pub fn dispatch(action: &str, input: &Value) -> Value {
     match action {
+        "storage_key" => storage_key(input),
+        "cache" => cache(input),
+        "clear_cache" => json!(input["stored"] == cache(input)),
+        "quote_state" => quote_state(input),
+        "defense" => defense(input),
         "initial" => initial(input),
         "quotes" => quotes(input),
         "snapshot" => snapshot(input),

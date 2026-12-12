@@ -68,6 +68,7 @@ pub extern "C" fn plan_draft_output()->*const u8{
             return output.as_ptr();
         }
         let value=match data[0].as_str(){
+            Some(action @ ("condition_controls"|"condition_change"|"condition_periods"|"trend_choices"))=>crate::plan_controls::dispatch(action,&data[1]),
             Some("formula")=>crate::plan_analysis::formula(&data[1]),
             Some("pulse")=>crate::plan_analysis::pulse(&data[1]),
             Some("references")=>crate::plan_analysis::references(),

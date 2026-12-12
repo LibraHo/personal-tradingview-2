@@ -1,3 +1,4 @@
+import {planDraftModel} from './planDraftModel';
 import { Plus, Trash2 } from 'lucide-react';
 import type { Indicator } from './indicators';
 import { periodNames, type PlanPeriod } from './tradeBookClient';
@@ -13,6 +14,16 @@ import {
   type PlanEstimate,
   type PlanSource,
 } from './tradePlanAnalysis';
+
+type Controls={
+  add:string;priceAction:string;full:boolean;
+  rows:{
+    name:string;signals:[string,string][];parameters:'none'|'periods'|'reset'|'pulse'|'numbers';
+    threshold:null|{min:number;max?:number};band:boolean;trend:boolean;
+    fields:{key:string;label:string;min:number;max:number;step:string}[];
+    status:string;hint:boolean;note:string;
+  }[];
+};
 
 type Props = {
   market: ReviewMarket;
@@ -38,11 +49,11 @@ export default function PlanConditionsEditor({
   onChange,
   onPrice,
 }: Props) {
-  const patch = (id: string, values: Partial<PlanCondition>) =>
-    onChange({
-      ...group,
-      items: group.items.map((item) => (item.id === id ? { ...item, ...values } : item)),
-    });
+  const controls=planDraftModel<Controls>('condition_controls',{
+    group,exit,label,estimates,keys:group.items.map(c=>Object.keys(c.params)),
+  });
+  const change=(event:object)=>onChange(planDraftModel<PlanConditions>('condition_change',{group,...event}));
+  const patch=(id:string,patch:Partial<PlanCondition>)=>change({id,patch});
   return (
     <section className="plan-section">
       <div className="plan-section-heading">
@@ -50,7 +61,7 @@ export default function PlanConditionsEditor({
         <select
           aria-label={label + '组合方式'}
           value={group.join}
-          onChange={(e) => onChange({ ...group, join: e.target.value as 'all' | 'any' })}
+          onChange={e=>change({join:e.target.value})}
         >
           <option value="all">全部满足</option>
           <option value="any">任一满足</option>
@@ -58,8 +69,8 @@ export default function PlanConditionsEditor({
       </div>
       {group.items.map((condition, index) => {
         const estimate = estimates[condition.id];
-        const name = `${label}条件 ${index + 1}`;
-        const priceBased = !['SIXPULSE', 'MACD', 'RSI', 'PRICE'].includes(condition.source);
+        const row=controls.rows[index];
+        const {name}=row;
         return (
           <div className="plan-condition-row" key={condition.id}>
             <div className="plan-condition-fields">
@@ -69,10 +80,7 @@ export default function PlanConditionsEditor({
                   aria-label={name + '指标'}
                   value={condition.source}
                   onChange={(e) =>
-                    patch(condition.id, {
-                      ...newPlanCondition(e.target.value as PlanSource, condition.period, exit, indicators),
-                      id: condition.id,
-                    })
+                    patch(condition.id,newPlanCondition(e.target.value as PlanSource,condition.period,exit,indicators))
                   }
                 >
                   {Object.entries(planSources).map(([key, title]) => (
@@ -87,8 +95,7 @@ export default function PlanConditionsEditor({
                 <select
                   aria-label={name + '周期'}
                   value={condition.period}
-                  onChange={(e) => patch(condition.id, { period: e.target.value as PlanPeriod,
-                    ...(condition.source === 'TREND' ? {params:{}} : {}) })}
+                  onChange={(e)=>patch(condition.id,{period:e.target.value as PlanPeriod})}
                 >
                   {Object.entries(periodNames).map(([key, title]) => (
                     <option key={key} value={key}>
@@ -104,22 +111,7 @@ export default function PlanConditionsEditor({
                   value={condition.signal}
                   onChange={(e) => patch(condition.id, { signal: e.target.value as PlanCondition['signal'] })}
                 >
-                  {condition.source === 'SIXPULSE' ? (
-                    <>
-                      <option value="reds">红数至少</option>
-                      <option value="greens">绿数至少</option>
-                    </>
-                  ) : condition.source === 'MACD' ? (
-                    <>
-                      <option value="bullish">DIF ≥ DEA</option>
-                      <option value="bearish">DIF ≤ DEA</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="above">{condition.source === 'TREND' ? '突破趋势线' : priceBased ? '站上' : '大于等于'}</option>
-                      <option value="below">{condition.source === 'TREND' ? '跌破趋势线' : priceBased ? '跌破' : '小于等于'}</option>
-                    </>
-                  )}
+                  {row.signals.map(([value,title])=><option key={value} value={value}>{title}</option>)}
                 </select>
               </label>
               <button
@@ -127,12 +119,12 @@ export default function PlanConditionsEditor({
                 className="plan-remove"
                 aria-label={'删除' + name}
                 onClick={() =>
-                  onChange({ ...group, items: group.items.filter((item) => item.id !== condition.id) })
+                  change({id:condition.id,remove:true})
                 }
               >
                 <Trash2 size={15} />
               </button>
-              {condition.source === 'SIXPULSE' && (
+              {row.parameters === 'pulse' && (
                 <label>
                   数量
                   <select
@@ -148,22 +140,21 @@ export default function PlanConditionsEditor({
                   </select>
                 </label>
               )}
-              {['RSI', 'PRICE'].includes(condition.source) && (
+              {row.threshold && (
                 <label>
                   阈值
                   <input
                     aria-label={name + '阈值'}
                     type="number"
                     required
-                    min={condition.source === 'RSI' ? 0.01 : 0.00000001}
-                    max={condition.source === 'RSI' ? 99.99 : undefined}
+                    min={row.threshold.min} max={row.threshold.max}
                     step="any"
                     value={condition.threshold || ''}
                     onChange={(e) => patch(condition.id, { threshold: Number(e.target.value) })}
                   />
                 </label>
               )}
-              {condition.source === 'BOLL' && (
+              {row.band && (
                 <label>
                   轨道
                   <select
@@ -189,37 +180,29 @@ export default function PlanConditionsEditor({
                 </select>
               </label>
             </div>
-            {condition.source === 'TREND' && <PlanTrendPicker market={market} symbol={symbol} condition={condition}
+            {row.trend && <PlanTrendPicker market={market} symbol={symbol} condition={condition}
               name={name} onChange={params=>patch(condition.id,{params})}/>}
             <div className="plan-condition-result">
-              <span>
-                {estimate
-                  ? estimate.met === null
-                    ? estimate.note
-                    : estimate.met
-                      ? '当前试算满足'
-                      : '当前试算未满足'
-                  : '等待行情'}
-              </span>
+              <span>{row.status}</span>
               {estimate?.price != null && (
                 <button type="button" onClick={() => onPrice(estimate.price!, conditionLabel(condition))}>
-                  {exit ? '设为防守位' : '设为入场参考'} {estimate.price.toFixed(2)}
+                  {controls.priceAction} {estimate.price.toFixed(2)}
                 </button>
               )}
-              {condition.source === 'TREND' && estimate?.met != null && condition.confirmation === 'close' &&
+              {row.hint &&
                 <small>使用最新 K 线试算，收线后确认。</small>}
-              {estimate && estimate.met !== null && estimate.price === null && <small>{estimate.note}</small>}
+              {row.note && <small>{row.note}</small>}
             </div>
-            {condition.source !== 'PRICE' && condition.source !== 'TREND' && (
+            {row.parameters !== 'none' && (
               <details className="plan-condition-parameters">
                 <summary>计算参数</summary>
-                {condition.source === 'SIXPULSE' ? (
+                {row.parameters === 'pulse' ? (
                   <AdvancedParameters
                     name="SIXPULSE"
                     params={JSON.stringify(condition.params)}
                     onChange={(value) => patch(condition.id, { params: JSON.parse(value) })}
                   />
-                ) : condition.source === 'BBI' ? (
+                ) : row.parameters === 'periods' ? (
                   <label>
                     BBI 周期
                     <input
@@ -230,17 +213,13 @@ export default function PlanConditionsEditor({
                           .split(/[,，\s]+/)
                           .filter(Boolean)
                           .map(Number);
-                        if (
-                          periods.length &&
-                          periods.length <= 12 &&
-                          periods.every((value) => Number.isInteger(value) && value > 0 && value <= 2000)
-                        )
-                          patch(condition.id, { params: { periods } });
+                        const params=planDraftModel<{periods:number[]}|null>('condition_periods',{values:periods});
+                        if(params)patch(condition.id,{params});
                         else e.target.value = (condition.params.periods as number[]).join(',');
                       }}
                     />
                   </label>
-                ) : condition.source === 'VWAP' ? (
+                ) : row.parameters === 'reset' ? (
                   <label>
                     重置
                     <select
@@ -254,19 +233,15 @@ export default function PlanConditionsEditor({
                   </label>
                 ) : (
                   <div className="plan-parameter-fields">
-                    {Object.entries(condition.params).map(([key, value]) => (
+                    {row.fields.map(({key,label,min,max,step}) => (
                       <label key={key}>
-                        {{ period: '周期', stddev: '标准差倍数', fast: '快线', slow: '慢线', signal: '信号' }[
-                          key
-                        ] || key}
+                        {label}
                         <input
                           aria-label={name + '参数' + key}
                           type="number"
                           required
-                          min={key === 'stddev' ? 0.01 : 1}
-                          max={2000}
-                          step={key === 'stddev' ? 'any' : 1}
-                          value={Number(value) || ''}
+                          min={min} max={max} step={step}
+                          value={Number(condition.params[key]) || ''}
                           onChange={(e) =>
                             patch(condition.id, {
                               params: { ...condition.params, [key]: Number(e.target.value) },
@@ -285,16 +260,11 @@ export default function PlanConditionsEditor({
       <button
         type="button"
         className="plan-add"
-        disabled={group.items.length >= 12}
-        onClick={() =>
-          onChange({
-            ...group,
-            items: [...group.items, newPlanCondition('SIXPULSE', period, exit, indicators)],
-          })
-        }
+        disabled={controls.full}
+        onClick={()=>change({add:newPlanCondition('SIXPULSE',period,exit,indicators)})}
       >
         <Plus size={14} />
-        添加{label.includes('入场') ? '入场' : '出场'}条件
+        {controls.add}
       </button>
     </section>
   );

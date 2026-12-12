@@ -1,3 +1,4 @@
+import {sessionBars} from './chartFeed';
 import { planDraftModel } from './planDraftModel';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ChartNoAxesCombined, Check, Copy, Newspaper, Pencil, RefreshCw, Save, WandSparkles, Zap } from 'lucide-react';
@@ -96,7 +97,8 @@ export default function TradingPlanEditor({
   onBusyChange,
   onContextChange,
 }: Props) {
-  const keyFor = (code:string, frame:PlanPeriod) => `market-plan-draft-v1:${market}:${plan?.id || code + ':' + frame + (limitUp ? ':limit-up' : '')}`;
+  const keyFor = (symbol:string,period:PlanPeriod) =>
+    planDraftModel<string>('storage_key',{market,id:plan?.id,symbol,period,limitUp});
   const [initial] = useState(() => {
     const code = plan?.symbol || symbol;
     const frame = plan?.period || period;
@@ -168,13 +170,17 @@ export default function TradingPlanEditor({
   } catch {
     /* A partially typed symbol is not a request. */
   }
-  type QuoteRequest = {period: PlanPeriod; mode: PlanDetails['mode']; reuse: boolean};
+  type QuoteRequest = {period: PlanPeriod; mode: PlanDetails['mode']; reuse: boolean; url:string};
   const context = initialContext.current;
-  const quotes = planDraftModel<{periods: string; requests: QuoteRequest[]}>('quotes', {
-    details, period: draft.period, reference: referencePeriod, canonical, refresh,
+  const quotes = planDraftModel<{key:string;periods: string; requests: QuoteRequest[]}>('quotes', {
+    details, period: draft.period, reference: referencePeriod, canonical, encoded:encodeURIComponent(canonical), refresh,
     context: {symbol: context.symbol, period: context.period, mode: context.mode, available: !!context.bars.length},
   });
-  const dataKey = [canonical, draft.period, details.mode, quotes.periods].join(':');
+  const dataKey=quotes.key;
+  const quoteState=planDraftModel<{canFill:boolean;canSave:boolean;lastClose:number|null;hasBars:boolean}>('quote_state',{
+    key:data.key,current:dataKey,symbol:canonical,loading:data.loading,auto:autoStructure,following:!!following,
+    count:data.bars[draft.period]?.length,last:data.bars[draft.period]?.at(-1)?.close,issue:data.issues[draft.period],
+  });
   // Keep the effect stable across text edits that do not change the requested bars.
   const requests = JSON.stringify(quotes.requests);
 
@@ -183,7 +189,7 @@ export default function TradingPlanEditor({
     try {
       localStorage.setItem(
         storageKey,
-        JSON.stringify({ version: 1, revision: plan?.revision || 0, request_id: initial.key, value: draft }),
+        JSON.stringify(planDraftModel('cache',{revision:plan?.revision,id:initial.key,draft})),
       );
     } catch {
       setNotice('本地草稿暂时无法保存，请使用下方按钮保存到 NAS。');
@@ -203,21 +209,16 @@ export default function TradingPlanEditor({
       const bars: Partial<Record<PlanPeriod, Bar[]>> = {},
         issues: Partial<Record<PlanPeriod, string>> = {};
       await Promise.all(
-        (JSON.parse(requests) as QuoteRequest[]).map(async ({period: selected, mode: selectedMode, reuse}) => {
+        (JSON.parse(requests) as QuoteRequest[]).map(async ({period: selected, mode: selectedMode, reuse, url}) => {
           if (reuse) {
             bars[selected] = initialContext.current.bars;
             return;
           }
           try {
-            const response = await fetch(
-              `/api/bars?symbol=${encodeURIComponent(canonical)}&period=${selected}&mode=${selectedMode}${refresh > 0 ? '&refresh=true' : ''}`,
-              { signal: controller.signal },
-            );
+            const response = await fetch(url,{signal:controller.signal});
             const result = await response.json();
             if (!response.ok) throw Error(result.detail || '行情读取失败');
-            bars[selected] = (result.bars as Bar[])
-              .filter((bar) => selectedMode === 'all' || bar.session !== 'overnight')
-              .filter((bar) => selectedMode !== 'regular' || bar.session === 'regular');
+            bars[selected] = sessionBars(result.bars as Bar[],selectedMode);
             if (result.stale) issues[selected] = '使用缓存行情';
           } catch (cause) {
             if (!controller.signal.aborted) issues[selected] = (cause as Error).message;
@@ -279,8 +280,14 @@ export default function TradingPlanEditor({
   }, [data, dataKey, following, details.risk.entry_price]);
   const stop = following ? followedPrice : draft.stop == null ? null : planPrice(draft.stop);
   const risk = planRiskValues(details.risk.entry_price, stop, details.risk.qty, details.risk.budget);
+  function changeDefense(kind:'manual'|'fixed'|'reference',price:number|null,label?:string,track?:PlanRisk['defense_reference']){
+    const edit=planDraftModel<{risk:PlanRisk;stop:number|null}>('defense',{
+      kind,price,label,track,previous:draft.stop,risk:details.risk,
+    });
+    patch({stop:edit.stop,details:{...details,risk:edit.risk}});
+  }
   const useDefense = (price: number, label: string, track?: PlanRisk['defense_reference']) =>
-    patch({ stop: planPrice(price), details: { ...details, risk: { ...details.risk, defense_source: label, defense_reference: track || null } } });
+    changeDefense('reference',planPrice(price),label,track);
   function changeContext(next:Partial<Pick<Draft,'period'|'symbol'|'side'>>, nextMode=details.mode) {
     const edit = planDraftModel<{patch: Partial<Draft>; groups: typeof indicatorGroups.current}>('context', {
       draft, next, mode: nextMode, groups: indicatorGroups.current, defaults: emptyPlanLevels,
@@ -309,13 +316,13 @@ export default function TradingPlanEditor({
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (busy || fillRequest.current) return;
+    if (busy || fillRequest.current || !quoteState.canSave) return;
     setBusy(true);
     setError('');
     try {
       const prepared = planDraftModel<{error?: string; body: unknown}>('save', {
         draft, stop, canonical: ledgerSymbol(draft.symbol, market), snapshot: snapshotDetails,
-        priorMode: plan?.details?.structure_mode, hasBars: !!data.bars[draft.period]?.length,
+        priorMode: plan?.details?.structure_mode, hasBars: quoteState.hasBars,
         names: details.entry.items.map(conditionLabel), id: initial.key, revision: plan?.revision,
       });
       if (prepared.error) throw Error(prepared.error);
@@ -324,7 +331,9 @@ export default function TradingPlanEditor({
       );
       try {
         const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
-        if (stored?.request_id === initial.key) localStorage.removeItem(storageKey);
+        if (planDraftModel<boolean>('clear_cache',{stored,draft,revision:plan?.revision,id:initial.key})){
+          localStorage.removeItem(storageKey);
+        }
       } catch {
         /* The saved server record is authoritative. */
       }
@@ -337,7 +346,7 @@ export default function TradingPlanEditor({
     }
   }
   async function fillForm() {
-    if (fillRequest.current || busy || !canonical) return;
+    if (fillRequest.current || busy || !quoteState.canFill) return;
     const controller = new AbortController();
     fillRequest.current = controller;
     const id = requestId();
@@ -346,9 +355,8 @@ export default function TradingPlanEditor({
     setFillStarted(started);setElapsed(0);setFillFailure('');
     setFilling(true);setNotice('');setError('');
     try {
-      const last = data.key === dataKey && !data.issues[draft.period] ? data.bars[draft.period]?.at(-1) : null;
       const result = await ledgerRequest<{source:'local'|'openclaw';fields:FillFields;coverage:Coverage[]}>(market,'autofill','POST',
-        {request_id:id,symbol:canonical,period:draft.period,side:draft.side,size:draft.size,stop,details:snapshotDetails,last_close:last?.close ?? null},
+        {request_id:id,symbol:canonical,period:draft.period,side:draft.side,size:draft.size,stop,details:snapshotDetails,last_close:quoteState.lastClose},
         controller.signal);
       if (controller.signal.aborted) return;
       const edit = planDraftModel<{patch?: Partial<Draft>; notice: string}>('fill', {
@@ -503,7 +511,7 @@ export default function TradingPlanEditor({
               <div className="plan-entry-heading">
                 <h3>入场条件</h3>
                 <button type="button" className="plan-fill-button" onClick={()=>void fillForm()}
-                  disabled={!canonical || data.loading || data.key!==dataKey} title={!canonical ? '请先填写标的' : '只补空项，核对后保存'}>
+                  disabled={!quoteState.canFill} title={!canonical ? '请先填写标的' : '只补空项，核对后保存'}>
                   <WandSparkles size={16} aria-hidden="true"/>{filling ? '正在填表…' : '一键填表'}
                 </button>
               </div>
@@ -620,10 +628,7 @@ export default function TradingPlanEditor({
                     readOnly={!!following}
                     onChange={(e) => {
                       setEditingStop(true);
-                      patch({
-                        stop: optionalNumber(e.target.value),
-                        details: { ...details, risk: { ...details.risk, defense_source: '手动填写', defense_reference: null } },
-                      });
+                      changeDefense('manual',optionalNumber(e.target.value));
                     }}
                   />
                 </label>
@@ -673,8 +678,7 @@ export default function TradingPlanEditor({
                 </label>
               </div>
               <p className="plan-help">防守位来源 · {details.risk.defense_source}{following && <> · 刷新行情时重算
-                <button type="button" onClick={() => patch({stop: stop ?? draft.stop, details: {...details,
-                  risk: {...details.risk, defense_source: '固定价', defense_reference: null}}})}>改为固定价</button></>}</p>
+                <button type="button" onClick={() => changeDefense('fixed',stop)}>改为固定价</button></>}</p>
               <div className={'plan-risk-summary' + (risk.overBudget ? ' over-budget' : '')}>
                 <span>
                   每股价差 <b>{amount(risk.perShare)}</b>
@@ -829,7 +833,7 @@ export default function TradingPlanEditor({
         <button type="button" disabled={busy} onClick={onCancel}>
           关闭
         </button>
-        <button type="submit" className="plan-primary" disabled={busy || filling || ((autoStructure || !!following) && data.loading)}>
+        <button type="submit" className="plan-primary" disabled={busy || filling || !quoteState.canSave}>
           <Save size={15} />
           {busy ? '保存中…' : '保存计划'}
         </button>
