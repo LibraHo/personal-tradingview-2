@@ -108,6 +108,31 @@ impl Chart {
         Some(res)
     }
 
+    fn trading_config(&self, req: &Request<Body>) -> Option<Response<Body>> {
+        let lan = &self.config.lan_origin;
+        let mut origin = &self.config.public_origin;
+        if !lan.is_empty() {
+            let hostname = |authority: &str| -> Option<String> {
+                // Noncanonical Host forms are interpreted by the ASGI URL parser.
+                if !authority.is_ascii() || authority.contains(['@', '/', '?', '#', '%']) {
+                    return None;
+                }
+                let parsed = authority.parse::<hyper::http::uri::Authority>().ok()?;
+                let host = parsed.host();
+                if !host.starts_with('[') && authority.matches(':').count() > 1 {
+                    return None;
+                }
+                Some(host.to_ascii_lowercase())
+            };
+            let host = req.headers().get(hyper::header::HOST)?.to_str().ok()?;
+            if hostname(host)? == hostname(lan.strip_prefix("https://")?)? {
+                origin = lan;
+            }
+        }
+        let url = (!origin.is_empty()).then(|| format!("{origin}/trade"));
+        Some(response(StatusCode::OK, "application/json", serde_json::json!({"url":url}).to_string()))
+    }
+
     fn setting(
         &self,
         key: &str,
@@ -264,10 +289,12 @@ impl Chart {
             && matches!(*req.method(), Method::GET | Method::HEAD)
             && self.config.schema.is_some();
         let entry = matches!(path, "/" | "/chart" | "/trade");
+        let trading_config = path == "/api/trading-config" && req.method() == Method::GET;
         let scanner = scanner::Route::parse(req.method(), path)
             .filter(|route| !route.needs_body() || small_json(&req));
         if !req.headers().contains_key(UPGRADE)
             && (schema
+                || trading_config
                 || scanner.is_some()
                 || (setting.is_some() || entry)
                     && matches!(req.method(), &Method::GET | &Method::PUT))
@@ -286,6 +313,9 @@ impl Chart {
                         "application/json",
                         self.config.schema.as_ref().unwrap().clone(),
                     ));
+                }
+                (Some(Access::Allow), None) if trading_config => {
+                    if let Some(res) = self.trading_config(&req) { return Ok(res); }
                 }
                 (Some(Access::Allow), Some(route)) => {
                     let chart = self.clone();
@@ -622,6 +652,13 @@ mod tests {
             assert_eq!(res.status(), status);
             assert_eq!(res.headers().get(CACHE_CONTROL).map_or("", |v| v.to_str().unwrap()),cache);
             assert_eq!(res.collect().await.unwrap().to_bytes(),content);
+        }
+        for (host, url) in [("EXAMPLE.test:7443", Some("https://example.test/trade")), ("other.test", None)] {
+            let req = Request::get("/api/trading-config").header("host",host).header("x-user","operator")
+                .body(Full::new(Bytes::new())).unwrap();
+            let res=client.send_request(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(res.collect().await.unwrap().to_bytes(), serde_json::json!({"url":url}).to_string());
         }
         for (value, expected) in [
             (r#""dark""#, 200),

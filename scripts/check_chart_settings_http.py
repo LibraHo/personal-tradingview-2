@@ -72,6 +72,10 @@ def check(reference):
                     for identity in ({}, trusted):
                         compare(route, identity)
 
+                for host in ('[::1]:8000', '[::1]', 'example.test:9443', 'EXAMPLE.TEST', '127.0.0.1:8000'):
+                    for identity in ({}, trusted):
+                        compare('/api/trading-config', {**identity, 'host':host})
+
                 # Include JSON from older SQLite writers, duplicate keys, non-UTF-8 blobs and
                 # binary64 values on both sides of Python's fixed/scientific display boundaries.
                 rng = random.Random(512)
