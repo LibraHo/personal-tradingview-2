@@ -17,29 +17,13 @@ pub fn analysis_periods<'py>(
         .call_method1("startswith", ("US.",))?
         .is_truthy()?;
     let period = chart.getattr("period")?;
-    let index = if cn && period.eq("240m")? {
-        periods.call_method1("index", ("1d",))?
-    } else {
-        periods.call_method1("index", (period,))?
-    };
-    let start = index.extract::<usize>()? + 1;
-    let higher = PyList::empty(py);
-    for period in periods.try_iter()?.skip(start) {
-        let period = period?;
-        if !cn || !period.eq("240m")? {
-            higher.append(period)?;
-        }
-    }
-    let defaults = PyList::empty(py);
-    for period in ["60m", "1d", "1w", "1mo"] {
-        if higher.contains(period)? {
-            defaults.append(period)?;
-            if defaults.len() == 2 {
-                break;
-            }
-        }
-    }
-    Ok((higher, defaults))
+    let catalog: Vec<String> = periods.extract()?;
+    let catalog: Vec<_> = catalog.iter().map(String::as_str).collect();
+    let period = period.extract::<String>()?;
+    let (higher, defaults) =
+        nas_market_settings::analysis::reference_periods(&catalog, cn, &period)
+            .ok_or_else(|| PyValueError::new_err("tuple.index(x): x not in tuple"))?;
+    Ok((PyList::new(py, higher)?, PyList::new(py, defaults)?))
 }
 
 #[pyfunction]
@@ -284,4 +268,13 @@ pub fn analysis_sample<'py>(
         item.set_item("issue", "暂无有效 K 线")?;
     }
     Ok(item)
+}
+
+#[pyfunction]
+pub fn analysis_labels(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    let labels = PyDict::new(py);
+    for (key, value) in nas_market_settings::analysis::LABELS {
+        labels.set_item(key, value)?;
+    }
+    Ok(labels)
 }

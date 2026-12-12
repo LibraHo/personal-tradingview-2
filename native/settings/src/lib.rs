@@ -1,4 +1,5 @@
 //! Persistence for public browser settings and versioned drawing workspaces.
+pub mod analysis;
 use rusqlite::{types::Value, Connection, Error, OptionalExtension};
 use std::{path::Path, time::Duration};
 

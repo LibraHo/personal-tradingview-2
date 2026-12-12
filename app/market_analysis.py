@@ -1,7 +1,7 @@
 """On-demand multi-timeframe chart analysis for the authenticated chart."""
 import json
 import sys
-from nasmarket_scan_native import analysis_watch, analysis_report, analysis_periods, analysis_recent, analysis_indicator_snapshot, analysis_sample
+from nasmarket_scan_native import analysis_labels, analysis_watch, analysis_report, analysis_periods, analysis_recent, analysis_indicator_snapshot, analysis_sample
 import os
 from datetime import datetime, timezone
 from typing import Literal, get_args
@@ -23,9 +23,7 @@ from .radar import SYMBOL
 PERIODS = get_args(PlanPeriod)
 LONG = {'1d', '1w', '1mo'}
 IndicatorName = Literal['SMA', 'EMA', 'MACD', 'RSI', 'BOLL', 'ATR', 'VOLUME', 'VORTEX', 'CHIEF_RESONANCE_PANE']
-INDICATOR_LABELS = {'SMA':'MA（5/10/20）', 'EMA':'EMA（5/10/20）', 'MACD':'MACD（12/26/9）',
-                    'RSI':'RSI（14）', 'BOLL':'布林带（20, 2）', 'ATR':'ATR（14）',
-                    'VOLUME':'成交量与均量（14）', 'VORTEX':'Vortex（14）', 'CHIEF_RESONANCE_PANE':'主力共振 · 副图（不复权）'}
+INDICATOR_LABELS = analysis_labels()
 local_bar_reader = None
 COLUMNS = ('time', 'open', 'high', 'low', 'close', 'volume')
 PROMPT = (

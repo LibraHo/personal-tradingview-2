@@ -131,7 +131,11 @@ impl Chart {
             }
         }
         let url = (!origin.is_empty()).then(|| format!("{origin}/trade"));
-        Some(response(StatusCode::OK, "application/json", serde_json::json!({"url":url}).to_string()))
+        Some(response(
+            StatusCode::OK,
+            "application/json",
+            serde_json::json!({"url":url}).to_string(),
+        ))
     }
 
     fn setting(
@@ -290,14 +294,14 @@ impl Chart {
             && matches!(*req.method(), Method::GET | Method::HEAD)
             && self.config.schema.is_some();
         let entry = matches!(path, "/" | "/chart" | "/trade");
-        let report = crate::report_archive::Read::parse(&req,"/api/market-analysis/archive");
+        let analysis = crate::analysis_read::Read::parse(&req, "/api/market-analysis");
         let cache_status = path == "/api/cache/status" && req.method() == Method::GET;
         let trading_config = path == "/api/trading-config" && req.method() == Method::GET;
         let scanner = scanner::Route::parse(req.method(), path)
             .filter(|route| !route.needs_body() || small_json(&req));
         if !req.headers().contains_key(UPGRADE)
             && (schema
-                || report.is_some()
+                || analysis.is_some()
                 || cache_status
                 || trading_config
                 || scanner.is_some()
@@ -319,9 +323,13 @@ impl Chart {
                         self.config.schema.as_ref().unwrap().clone(),
                     ));
                 }
-                (Some(Access::Allow), None) if report.is_some() => {
-                    let chart=self.clone();
-                    if let Ok(Some(res))=tokio::task::spawn_blocking(move || report?.read(&chart.config.database,true)).await {
+                (Some(Access::Allow), None) if analysis.is_some() => {
+                    let chart = self.clone();
+                    if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
+                        analysis?.read(&chart.config.database, true)
+                    })
+                    .await
+                    {
                         return Ok(res);
                     }
                 }
@@ -329,13 +337,19 @@ impl Chart {
                     if let Some(retention) = self.config.cache_retention {
                         let chart = self.clone();
                         let query = req.uri().query().unwrap_or("").to_owned();
-                        if let Ok(Some(res)) = tokio::task::spawn_blocking(move ||
+                        if let Ok(Some(res)) = tokio::task::spawn_blocking(move || {
                             crate::cache_status::read(&chart.config.database, &query, retention)
-                        ).await { return Ok(res); }
+                        })
+                        .await
+                        {
+                            return Ok(res);
+                        }
                     }
                 }
                 (Some(Access::Allow), None) if trading_config => {
-                    if let Some(res) = self.trading_config(&req) { return Ok(res); }
+                    if let Some(res) = self.trading_config(&req) {
+                        return Ok(res);
+                    }
                 }
                 (Some(Access::Allow), Some(route)) => {
                     let chart = self.clone();
@@ -656,13 +670,17 @@ mod tests {
         )
         .unwrap();
         db.execute("CREATE TABLE bars (time INTEGER)", []).unwrap();
-        db.execute("INSERT INTO bars VALUES (1), (2), (3)", []).unwrap();
+        db.execute("INSERT INTO bars VALUES (1), (2), (3)", [])
+            .unwrap();
         let (mut client, _stop, _) = fixture(root.path()).await;
-        let req = Request::get("/api/cache/status").header("x-user", "operator")
-            .body(Full::new(Bytes::new())).unwrap();
+        let req = Request::get("/api/cache/status")
+            .header("x-user", "operator")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
         let res = client.send_request(req).await.unwrap();
         assert_eq!(res.status(), 200);
-        let totals: serde_json::Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        let totals: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(totals["total_bars"], 3);
         assert!(totals["bytes"].as_u64().unwrap() > 0);
         assert_eq!(totals["intraday_retention_days"], 30);
@@ -689,18 +707,42 @@ mod tests {
             assert_eq!(res.headers().get(CACHE_CONTROL).map_or("", |v| v.to_str().unwrap()),cache);
             assert_eq!(res.collect().await.unwrap().to_bytes(),content);
         }
-        let req = Request::get("/api/market-analysis/archive").header("x-user","operator")
-            .header("x-analysis-archive","a".repeat(64)).body(Full::new(Bytes::new())).unwrap();
+        let req = Request::get("/api/market-analysis?symbol=SH.600000&period=240m")
+            .header("x-user", "operator")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let res = client.send_request(req).await.unwrap();
+        assert_eq!(res.status(), 200);
+        let menu: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(menu["higher"], serde_json::json!(["1w", "1mo"]));
+        let req = Request::get("/api/market-analysis/archive")
+            .header("x-user", "operator")
+            .header("x-analysis-archive", "a".repeat(64))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
         let res = client.send_request(req).await.unwrap();
         assert_eq!(res.status(), 200);
         assert_eq!(res.headers()[CACHE_CONTROL], "private, no-store");
-        assert_eq!(res.into_body().collect().await.unwrap().to_bytes(), r#"{"reports":[],"next":null}"#);
-        for (host, url) in [("EXAMPLE.test:7443", Some("https://example.test/trade")), ("other.test", None)] {
-            let req = Request::get("/api/trading-config").header("host",host).header("x-user","operator")
-                .body(Full::new(Bytes::new())).unwrap();
-            let res=client.send_request(req).await.unwrap();
+        assert_eq!(
+            res.into_body().collect().await.unwrap().to_bytes(),
+            r#"{"reports":[],"next":null}"#
+        );
+        for (host, url) in [
+            ("EXAMPLE.test:7443", Some("https://example.test/trade")),
+            ("other.test", None),
+        ] {
+            let req = Request::get("/api/trading-config")
+                .header("host", host)
+                .header("x-user", "operator")
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let res = client.send_request(req).await.unwrap();
             assert_eq!(res.status(), StatusCode::OK);
-            assert_eq!(res.collect().await.unwrap().to_bytes(), serde_json::json!({"url":url}).to_string());
+            assert_eq!(
+                res.collect().await.unwrap().to_bytes(),
+                serde_json::json!({"url":url}).to_string()
+            );
         }
         for (value, expected) in [
             (r#""dark""#, 200),
@@ -1093,7 +1135,10 @@ mod tests {
         for (path, code) in [
             ("/api/review/ledger/book?market=CN&symbol=BJ.430047", 200),
             ("/api/review/ledger/autofill/history?market=CN", 200),
-            ("/api/review/ledger/autofill/history?market=US&symbol=invalid", 422),
+            (
+                "/api/review/ledger/autofill/history?market=US&symbol=invalid",
+                422,
+            ),
             ("/api/review/ledger/plans/missing/daily?market=CN", 404),
             ("/api/review/export?market=CN", 200),
         ] {
@@ -1182,8 +1227,22 @@ mod tests {
         .unwrap();
         let (mut client, _stop, _) = fixture(dir.path()).await;
         for (method, path, user, bearer, status, challenge) in [
-            (Method::GET, "/api/scanner/plans/snapshot/results", "user", "", 200, false),
-            (Method::GET, "/api/v1/plans/snapshot/results", "", "Bearer reader", 200, false),
+            (
+                Method::GET,
+                "/api/scanner/plans/snapshot/results",
+                "user",
+                "",
+                200,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/plans/snapshot/results",
+                "",
+                "Bearer reader",
+                200,
+                false,
+            ),
             (Method::GET, "/api/scanner/plans", "", "", 401, false),
             (
                 Method::GET,

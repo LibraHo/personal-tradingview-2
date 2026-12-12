@@ -79,6 +79,12 @@ def check(reference):
                     for identity in ({}, trusted):
                         compare(route, identity)
 
+                for symbol in ('US.SPY','SH.600000','SZ.BK200','invalid','US.ß'):
+                    for period in ('1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'):
+                        for identity in ({},trusted):
+                            compare(f'/api/market-analysis?symbol={symbol}&period={period}', identity)
+                compare('/api/market-analysis?symbol=US.SPY&period=unknown',trusted)
+
                 archive = '/api/market-analysis/archive'
                 compare(archive, {**trusted,'X-Analysis-Archive':OWNER})
                 seed_reports(db_path)

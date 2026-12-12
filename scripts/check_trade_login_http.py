@@ -219,6 +219,7 @@ def compare_agent_configuration(client,database,origin,cookie,csrf):
         result=request('PUT',path if i%2 else alias,data)
         assert result.status_code==status,(i,result.status_code)
         request('GET',alias if i%2 else path)
+        request('GET','/api/trade/market-analysis?symbol=US.SPY&period=1m')
         with sqlite3.connect(database) as db:
             provider,url,token,agent=db.execute('SELECT provider,url,token,agent FROM plan_fill_settings WHERE id=1').fetchone()
             results.append(('stored provider',provider,url,hashlib.sha256(token.encode()).hexdigest(),agent))

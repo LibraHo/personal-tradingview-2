@@ -1193,6 +1193,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(analysis_sample::analysis_sample, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_report::analysis_report, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_report::analysis_watch, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_sample::analysis_labels, module)?)?;
     macd_lines::register(module)?;
     module.add_function(wrap_pyfunction!(macd_events::macd_wave_events, module)?)?;
     module.add_function(wrap_pyfunction!(rsi, module)?)?;

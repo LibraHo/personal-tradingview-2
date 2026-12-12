@@ -514,11 +514,16 @@ impl Trade {
             }
         }
         if admitted {
-            if let (Some(report),Some(database))=(
-                crate::report_archive::Read::parse(&req,"/api/trade/market-analysis/archive"),
-                self.database.as_ref().filter(|path|path.to_str().is_some_and(|p|!p.contains('%'))).cloned(),
+            if let (Some(options), Some(database)) = (
+                crate::analysis_read::Read::parse(&req, "/api/trade/market-analysis"),
+                self.database
+                    .as_ref()
+                    .filter(|path| path.to_str().is_some_and(|p| !p.contains('%')))
+                    .cloned(),
             ) {
-                if let Ok(Some(mut res))=tokio::task::spawn_blocking(move || report.read(&database,false)).await {
+                if let Ok(Some(mut res)) =
+                    tokio::task::spawn_blocking(move || options.read(&database, false)).await
+                {
                     secure_headers(&mut res);
                     return res;
                 }
