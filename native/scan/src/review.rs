@@ -1,5 +1,5 @@
 use crate::{history::bind_sqlite, history_write::sqlite_error};
-use nas_market_storage::review::{self, Window};
+use nas_market_storage::review;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PySet};
 use std::path::PathBuf;
@@ -13,21 +13,9 @@ pub fn review_dashboard(
     error: &Bound<'_, PyAny>,
 ) -> PyResult<Option<String>> {
     bind_sqlite(py)?;
-    let [day, start, end, previous, month_start, month_end] = dates.each_ref().map(String::as_str);
     py.allow_threads(|| {
-        review::dashboard(
-            &path,
-            market,
-            Window {
-                day,
-                start,
-                end,
-                previous,
-                month_start,
-                month_end,
-            },
-        )
-        .map(|report| report.map(|r| r.to_string()))
+        review::dashboard(&path, market, (&dates).into())
+            .map(|report| report.map(|r| r.to_string()))
     })
     .map_err(|e| sqlite_error(error, e))
 }

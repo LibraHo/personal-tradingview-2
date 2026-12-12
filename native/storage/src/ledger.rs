@@ -287,11 +287,11 @@ pub fn snapshot(
     let Some(rules) = rule_rows(&tx, market)? else {
         return Ok(None);
     };
-    let Some(days)=values(&tx,"SELECT value FROM review_days WHERE market=? AND day BETWEEN '0001-01-01' AND '9999-12-31' ORDER BY day",&args)? else{return Ok(None);};
+    let Some(days)=values(&tx,crate::review::DAY_EXPORT,&args)? else{return Ok(None);};
     let Some(days) = days.into_iter().map(annotate).collect::<Option<Vec<_>>>() else {
         return Ok(None);
     };
-    let Some(weeks)=values(&tx,"SELECT value FROM review_weeks WHERE market=? AND week BETWEEN '0001-01-01' AND '9999-12-31' ORDER BY week",&args)? else{return Ok(None);};
+    let Some(weeks)=values(&tx,crate::review::WEEK_EXPORT,&args)? else{return Ok(None);};
     Ok(Some(
         json!({"version":2,"market":market,"exported_at":at,"rules":rules,"ledger":ledger,"days":days,"weeks":weeks}),
     ))

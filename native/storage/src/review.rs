@@ -1,4 +1,5 @@
 //! Read a single snapshot for the public and authenticated review dashboards.
+use chrono::{Datelike, Days, NaiveDate};
 use rusqlite::{types::ValueRef, Connection, OpenFlags, Result};
 use serde_json::{json, Map, Value};
 use std::{
@@ -6,6 +7,37 @@ use std::{
     path::Path,
     time::Duration,
 };
+
+pub const DAY_EXPORT:&str="SELECT value FROM review_days WHERE market=? AND day BETWEEN '0001-01-01' AND '9999-12-31' ORDER BY day";
+pub const WEEK_EXPORT:&str="SELECT value FROM review_weeks WHERE market=? AND week BETWEEN '0001-01-01' AND '9999-12-31' ORDER BY week";
+pub const INVALID_DATE: &str = "日期须为 2000 至 2099 年间有效的 YYYY-MM-DD";
+pub const DAY_PAGE:&str="SELECT value FROM review_days WHERE market=? AND day BETWEEN ? AND ? AND day<? ORDER BY day DESC LIMIT ?";
+pub const WEEK_ROWS: &str = "SELECT week,value FROM review_weeks WHERE market=? AND week IN (?,?)";
+pub const DASHBOARD_DAYS:&str="SELECT day,value FROM review_days WHERE market=? AND (day BETWEEN ? AND ? OR day BETWEEN ? AND ?) ORDER BY day";
+
+pub fn date(input: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(input, "%Y-%m-%d")
+        .ok()
+        .filter(|d| (2000..=2099).contains(&d.year()) && d.to_string() == input)
+}
+pub fn monday(day: NaiveDate) -> NaiveDate {
+    day - Days::new(day.weekday().num_days_from_monday().into())
+}
+
+pub fn dashboard_dates(day: NaiveDate) -> [String; 6] {
+    let start = monday(day);
+    let month = day.with_day(1).unwrap();
+    let last = (month + Days::new(32)).with_day(1).unwrap() - Days::new(1);
+    [
+        day,
+        start,
+        start + Days::new(6),
+        start - Days::new(7),
+        month,
+        last,
+    ]
+    .map(|d| d.to_string())
+}
 
 pub const SCHEMA: &str = include_str!("review_schema.sql");
 pub const DEFAULT_RULES: [&str; 6] = [
@@ -52,6 +84,20 @@ pub struct Window<'a> {
     pub previous: &'a str,
     pub month_start: &'a str,
     pub month_end: &'a str,
+}
+
+impl<'a> From<&'a [String; 6]> for Window<'a> {
+    fn from(dates: &'a [String; 6]) -> Self {
+        let [day, start, end, previous, month_start, month_end] = dates;
+        Self {
+            day,
+            start,
+            end,
+            previous,
+            month_start,
+            month_end,
+        }
+    }
 }
 
 pub fn symbol(code: &str, market: &str) -> bool {
@@ -387,7 +433,7 @@ pub fn day_page(
     limit: usize,
 ) -> Result<Option<Value>> {
     let db = reader(path)?;
-    let mut stmt=db.prepare("SELECT value FROM review_days WHERE market=? AND day BETWEEN ? AND ? AND day<? ORDER BY day DESC LIMIT ?")?;
+    let mut stmt = db.prepare(DAY_PAGE)?;
     let mut rows = stmt.query(rusqlite::params![market, start, end, before, limit + 1])?;
     let mut items = Vec::new();
     let mut cursor = Value::Null;
@@ -423,8 +469,7 @@ pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Valu
     let mut previous_weekly = Value::Null;
     let mut weekly = json!({"market":market,"week":w.start,"revision":0,"focus_rule_id":"","focus_title":"","action":"","summary":""});
     {
-        let mut stmt =
-            tx.prepare("SELECT week,value FROM review_weeks WHERE market=? AND week IN (?,?)")?;
+        let mut stmt = tx.prepare(WEEK_ROWS)?;
         let mut rows = stmt.query([market, w.start, w.previous])?;
         while let Some(row) = rows.next()? {
             let Some(v) = read_json(row.get_ref(1)?) else {
@@ -442,7 +487,7 @@ pub fn dashboard(path: &Path, market: &str, w: Window<'_>) -> Result<Option<Valu
     let mut entry = Value::Null;
     let mut history = Vec::new();
     {
-        let mut stmt=tx.prepare("SELECT day,value FROM review_days WHERE market=? AND (day BETWEEN ? AND ? OR day BETWEEN ? AND ?) ORDER BY day")?;
+        let mut stmt = tx.prepare(DASHBOARD_DAYS)?;
         let mut rows = stmt.query([market, w.previous, w.end, w.month_start, w.month_end])?;
         while let Some(row) = rows.next()? {
             let day = row.get_ref(0)?.as_str()?;

@@ -80,6 +80,33 @@ class DashboardStoreTests(unittest.TestCase):
             db.execute("UPDATE review_days SET value=? WHERE market='CN' AND day='2025-01-01'",(raw.encode('utf-16'),))
         self.compare('CN','2025-01-01')
 
+    def test_embedded_dashboard_and_export_keep_the_callers_snapshot(self):
+        from app import ledger
+        with self.connect() as db:
+            ledger.schema(db)
+            db.commit()
+            db.execute("BEGIN")
+            row = db.execute("SELECT value FROM review_days WHERE market='CN' AND day='2025-01-01'").fetchone()
+            entry = dict(json.loads(row[0]), reason='[[SH.600005|临时]]')
+            db.execute("UPDATE review_days SET value=? WHERE market='CN' AND day='2025-01-01'",
+                       (json.dumps(entry).encode('utf-16'),))
+
+            # The embedded reader must see the uncommitted row and leave it reversible.
+            annotated = review.day_with_mentions(entry)
+            dates = review.review_dates(entry['day'])
+            result = review.review_embedded_dashboard(db, 'CN', dates, review.day_with_mentions)
+            self.assertEqual(result['entry'], annotated)
+            page = review.review_embedded_days(db, 'CN', '2024-12-01', '2025-01-01',
+                                              '2025-01-02', 1, review.day_with_mentions)
+            self.assertEqual(page, {'items': [annotated], 'next_before': '2025-01-01'})
+            archive = review.review_embedded_export(db, 'CN', lambda: 123, ledger.export_book, review.day_with_mentions)
+            self.assertIn(annotated, archive['days'])
+            self.assertEqual(archive['exported_at'], 123)
+            self.assertTrue(db.in_transaction)
+            db.rollback()
+            self.assertEqual(db.execute("SELECT value FROM review_days WHERE market='CN' AND day='2025-01-01'").fetchone()[0],
+                             row[0])
+
     def test_export_never_mixes_ledger_and_journal_snapshots(self):
         from app import ledger
         stop,started=Event(),Event()

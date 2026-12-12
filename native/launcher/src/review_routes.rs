@@ -3,9 +3,10 @@ use crate::{
     http_reply::{boolean, Reply},
     legacy_json::{self, Encoding},
 };
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::NaiveDate;
 use indexmap::IndexMap;
 use nas_market_storage::review;
+pub(super) use nas_market_storage::review::monday;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::{borrow::Cow, path::Path};
@@ -43,13 +44,7 @@ impl Route {
     }
 }
 pub(super) fn date(value: &str) -> Result<NaiveDate, Reply> {
-    NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .ok()
-        .filter(|d| (2000..=2099).contains(&d.year()) && d.to_string() == value)
-        .ok_or_else(|| Reply::detail(422, "日期须为 2000 至 2099 年间有效的 YYYY-MM-DD"))
-}
-pub(super) fn monday(day: NaiveDate) -> NaiveDate {
-    day - Duration::days(day.weekday().num_days_from_monday().into())
+    review::date(value).ok_or_else(|| Reply::detail(422, review::INVALID_DATE))
 }
 pub(super) fn json_reply(data: &Value) -> Reply {
     let raw = serde_json::value::to_raw_value(data).expect("JSON value");
@@ -182,22 +177,8 @@ impl Route {
                 }
             }
             Query::Dashboard { day, week_only } => {
-                let monday = monday(day);
-                let month = day.with_day(1).unwrap();
-                let end_month =
-                    (month + Duration::days(32)).with_day(1).unwrap() - Duration::days(1);
-                let data = review::dashboard(
-                    path,
-                    market,
-                    review::Window {
-                        day: &day.to_string(),
-                        start: &monday.to_string(),
-                        end: &(monday + Duration::days(6)).to_string(),
-                        previous: &(monday - Duration::days(7)).to_string(),
-                        month_start: &month.to_string(),
-                        month_end: &end_month.to_string(),
-                    },
-                )?;
+                let dates = review::dashboard_dates(day);
+                let data = review::dashboard(path, market, (&dates).into())?;
                 data.map(|mut value| {
                     if week_only {
                         let fields = [

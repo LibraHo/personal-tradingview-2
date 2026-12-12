@@ -129,6 +129,7 @@ mod quote_streams;
 mod radar;
 mod review;
 mod review_db;
+mod review_embedded;
 mod rule_timeline;
 mod scan_audit;
 mod scan_backfill;
@@ -1166,6 +1167,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(ledger_input::ledger_plan_fields, module)?)?;
     ledger_embedded::register(module)?;
+    review_embedded::register(module)?;
     module.add_function(wrap_pyfunction!(
         ledger_import::ledger_embedded_positions,
         module
