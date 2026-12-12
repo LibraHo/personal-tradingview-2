@@ -7,6 +7,7 @@ pub mod login_input;
 pub mod login_socket;
 pub mod market_gateway;
 pub mod order;
+pub mod order_types;
 pub mod scopes;
 pub mod session_store;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};

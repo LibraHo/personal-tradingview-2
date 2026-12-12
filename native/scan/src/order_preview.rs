@@ -54,10 +54,9 @@ pub fn trade_preview<'py>(
         } else {
             let order_type = original.get_item("order_type")?;
             order_type.hash()?;
-            if !matches!(
-                order_type.extract::<String>().as_deref(),
-                Ok("NORMAL" | "STOP" | "STOP_LIMIT")
-            ) {
+            if !order_type.extract::<String>().is_ok_and(|kind| {
+                nas_market_trading::order_types::MODIFIABLE.contains(&kind.as_str())
+            }) {
                 return Err(denied(
                     error,
                     "第一版只支持限价及固定止损改单；其他类型请撤单后重设",

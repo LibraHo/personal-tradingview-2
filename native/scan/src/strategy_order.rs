@@ -113,9 +113,7 @@ pub fn execute_strategy<'py>(
             "首版自动策略只在美股常规交易时段提交；其他时段可监控信号",
         ));
     }
-    let age: f64 = trading
-        .call_method1("quote_age_seconds", (get(&quote, "update_time")?,))?
-        .extract()?;
+    let age = crate::trade_clock::quote_age_seconds(&get(&quote, "update_time")?)?;
     if age < -2. || age > 15. {
         return Err(denied(&error, "自动策略需要 15 秒内行情快照，已跳过下单"));
     }

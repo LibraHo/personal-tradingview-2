@@ -8,7 +8,7 @@ use pyo3::{
 use std::collections::VecDeque;
 
 #[derive(Default)]
-#[pyclass(subclass)]
+#[pyclass(subclass,extends=crate::trade_journal::TradeJournal)]
 pub struct BrokerAccess {
     unlock_attempts: VecDeque<f64>,
     submissions: VecDeque<f64>,
@@ -43,8 +43,168 @@ fn public_fields<'py>(record: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>
 impl BrokerAccess {
     #[new]
     #[pyo3(signature=(*_args,**_kwargs))]
-    fn new(_args: &Bound<'_, PyTuple>, _kwargs: Option<&Bound<'_, PyDict>>) -> Self {
-        Self::default()
+    fn new(
+        _args: &Bound<'_, PyTuple>,
+        _kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> (Self, crate::trade_journal::TradeJournal) {
+        (Self::default(), crate::trade_journal::TradeJournal)
+    }
+
+    fn initialize_broker(slf: &Bound<'_, Self>) -> PyResult<()> {
+        let py = slf.py();
+        let env = py.import("os")?;
+        let convert = py.import("builtins")?;
+        slf.setattr("grant", py.None())?;
+        slf.setattr(
+            "max_notional",
+            convert.call_method1(
+                "float",
+                (env.call_method1("getenv", ("TRADING_MAX_ORDER_USD", "10000"))?,),
+            )?,
+        )?;
+        slf.setattr(
+            "max_shares",
+            convert.call_method1(
+                "int",
+                (env.call_method1("getenv", ("TRADING_MAX_SHARES", "1000"))?,),
+            )?,
+        )?;
+        slf.setattr("last_activity", now(py, "time")?)?;
+        slf.setattr("account_cache", (0, PyList::empty(py)))?;
+        for name in ["previews", "quote_cache", "option_chain_cache"] {
+            slf.setattr(name, PyDict::new(py))?;
+        }
+        slf.call_method0("_initialize_log")?;
+        slf.call_method0("init_protection")?;
+        Ok(())
+    }
+
+    fn normalize<'py>(
+        slf: &Bound<'py, Self>,
+        data: &Bound<'py, PyDict>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        crate::order_normalize::trade_normalize(slf.py(), slf.as_any(), data)
+    }
+
+    #[pyo3(signature=(order,existing=None))]
+    fn check_capacity<'py>(
+        slf: &Bound<'py, Self>,
+        order: &Bound<'py, PyDict>,
+        existing: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<()> {
+        let api = slf.py().import("app.trading")?;
+        crate::order_preview::trade_capacity(
+            &slf.getattr("broker")?,
+            order,
+            existing,
+            &api.getattr("number")?,
+            &api.getattr("ACTIVE")?,
+            &api.getattr("TradeError")?,
+        )
+    }
+
+    fn preview<'py>(
+        slf: &Bound<'py, Self>,
+        owner: &Bound<'py, PyAny>,
+        data: &Bound<'py, PyDict>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let py = slf.py();
+        crate::order_preview::trade_preview(
+            py,
+            slf.as_any(),
+            owner,
+            data,
+            &py.import("secrets")?.getattr("token_urlsafe")?,
+            &py.import("time")?.getattr("time")?,
+            &py.import("app.trading")?.getattr("TradeError")?,
+        )
+    }
+
+    #[pyo3(signature=(owner,preview_id,op_id,strategy_arm=None))]
+    fn commit<'py>(
+        slf: &Bound<'py, Self>,
+        owner: &Bound<'py, PyAny>,
+        preview_id: &Bound<'py, PyAny>,
+        op_id: &Bound<'py, PyAny>,
+        strategy_arm: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = slf.py();
+        let api = py.import("app.trading")?;
+        let empty = py.None();
+        crate::order_commit::trade_commit(
+            py,
+            slf.as_any(),
+            owner,
+            preview_id,
+            op_id,
+            strategy_arm.unwrap_or(empty.bind(py)),
+            &py.import("time")?.getattr("time")?,
+            &api.getattr("TradeError")?,
+            api.getattr("BrokerRejected")?.downcast()?,
+            api.getattr("BrokerUncertain")?.downcast()?,
+        )
+    }
+
+    fn reconcile<'py>(
+        slf: &Bound<'py, Self>,
+        op_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = slf.py();
+        crate::order_commit::trade_reconcile(
+            py,
+            slf.as_any(),
+            op_id,
+            &py.import("app.trading")?.getattr("TradeError")?,
+        )
+    }
+
+    fn strategy_execute<'py>(
+        slf: &Bound<'py, Self>,
+        owner: &Bound<'py, PyAny>,
+        config: &Bound<'py, PyAny>,
+        side: &Bound<'py, PyAny>,
+        signal: &Bound<'py, PyAny>,
+        arm: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        crate::strategy_order::execute_strategy(slf.as_any(), owner, config, side, signal, arm)
+    }
+
+    #[pyo3(signature=(value=None))]
+    fn preferences<'py>(
+        slf: &Bound<'py, Self>,
+        value: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        crate::trading_presets::trade_presets(slf.as_any(), value)
+    }
+
+    fn nearest_option<'py>(
+        slf: &Bound<'py, Self>,
+        code: &Bound<'py, PyAny>,
+        expiry: &Bound<'py, PyAny>,
+        direction: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        crate::broker_options::nearest_option(slf.py(), slf.as_any(), code, expiry, direction)
+    }
+
+    fn option_size<'py>(
+        slf: &Bound<'py, Self>,
+        acc: &Bound<'py, PyAny>,
+        env: &Bound<'py, PyAny>,
+        code: &Bound<'py, PyAny>,
+        side: &Bound<'py, PyAny>,
+        fraction: &Bound<'py, PyAny>,
+        limit: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        crate::broker_options::option_size(
+            slf.py(),
+            slf.as_any(),
+            acc,
+            env,
+            code,
+            side,
+            fraction,
+            limit,
+        )
     }
 
     fn accounts<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {

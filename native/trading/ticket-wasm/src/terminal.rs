@@ -2,6 +2,8 @@
 //! right to use a preview belongs to one account and one ticket generation.
 use super::{copy, eq, fail, flag, num, number, text, yes};
 use std::cell::Cell;
+#[path = "../../src/order_types.rs"]
+mod order_types;
 
 #[link(wasm_import_module = "ticket")]
 extern "C" {
@@ -16,22 +18,6 @@ fn one_of(key: &str, values: &[&str]) -> bool {
 fn pending(key: &str) -> bool {
     one_of(key, &["SENDING", "UNKNOWN"])
 }
-fn active(key: &str) -> bool {
-    one_of(
-        key,
-        &[
-            "UNSUBMITTED",
-            "WAITING_SUBMIT",
-            "SUBMITTING",
-            "SUBMITTED",
-            "FILLED_PART",
-            "CANCELLING_PART",
-            "CANCELLING_ALL",
-            "DISABLED",
-        ],
-    )
-}
-
 #[derive(Default, Clone, Copy)]
 struct Desk {
     generation: u32,
@@ -174,9 +160,9 @@ pub extern "C" fn desk_status() {
 }
 #[no_mangle]
 pub extern "C" fn desk_order_row() {
-    if yes("enabled") && active("order.order_status") {
+    if yes("enabled") && one_of("order.order_status", order_types::ACTIVE) {
         flag("cancel");
-        if one_of("order.order_type", &["NORMAL", "STOP", "STOP_LIMIT"]) {
+        if one_of("order.order_type", order_types::MODIFIABLE) {
             flag("modify");
         }
     }
@@ -202,14 +188,7 @@ pub extern "C" fn desk_ticket() {
             flag("session");
         }
     }
-    for kind in [
-        "NORMAL",
-        "MARKET",
-        "STOP",
-        "STOP_LIMIT",
-        "TRAILING_STOP",
-        "TRAILING_STOP_LIMIT",
-    ] {
+    for &kind in order_types::KINDS {
         let allowed = match kind {
             "NORMAL" => true,
             "MARKET" => !option,

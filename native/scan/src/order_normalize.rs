@@ -56,8 +56,7 @@ impl<'py> Checks<'py> {
             }
         }
         let expiry = get(quote, "strike_time")?;
-        let expired = self.api.getattr("_option_expired")?.call1((&expiry,))?;
-        if expired.is_truthy()? {
+        if crate::trade_clock::option_expired(&expiry)? {
             return Err(self.error("期权合约已到期"));
         }
         out.set_item("security_type", "OPTION")?;
@@ -163,10 +162,7 @@ pub fn trade_normalize<'py>(
         return Err(invalid_order());
     }
     let kind = checked_label(&get(data, "order_type")?)?;
-    if !matches!(
-        kind.as_str(),
-        "NORMAL" | "MARKET" | "STOP" | "STOP_LIMIT" | "TRAILING_STOP" | "TRAILING_STOP_LIMIT"
-    ) {
+    if !nas_market_trading::order_types::KINDS.contains(&kind.as_str()) {
         return Err(invalid_order());
     }
     let qty = check.number(data, "qty", "股数")?;
@@ -224,11 +220,7 @@ pub fn trade_normalize<'py>(
         if !get(&quote, "market_state")?.eq("AFTERNOON")? {
             return Err(check.error("当前不在美股常规交易时段，禁止提交市价单"));
         }
-        let age = check
-            .api
-            .getattr("quote_age_seconds")?
-            .call1((get(&quote, "update_time")?,))?
-            .extract::<f64>()?;
+        let age = crate::trade_clock::quote_age_seconds(&get(&quote, "update_time")?)?;
         if age < -2. || age > 5. {
             return Err(check.error("快照超过 5 秒，市价单暂不可用；请使用明确价格的限价单"));
         }

@@ -172,6 +172,8 @@ mod symbol_snapshot;
 mod tdx;
 mod tdx_compat;
 mod tencent_archive;
+mod trade_clock;
+mod trade_journal;
 mod trade_log;
 mod trade_sessions;
 mod trading_credentials;
@@ -1179,6 +1181,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(review::review_dashboard, module)?)?;
     module.add_function(wrap_pyfunction!(review::review_mentions, module)?)?;
     module.add_class::<trade_log::TradeLog>()?;
+    module.add_class::<trade_journal::TradeJournal>()?;
     module.add_function(wrap_pyfunction!(market_breadth::breadth_sample, module)?)?;
     module.add_function(wrap_pyfunction!(analytics_task::analytics_task, module)?)?;
     module.add_class::<market_breadth::UsBreadth>()?;
@@ -1237,6 +1240,22 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(opend_push::opend_kline_update, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_clock::quote_age_seconds, module)?)?;
+    module.add_function(wrap_pyfunction!(trade_clock::option_expired, module)?)?;
+    module.add(
+        "ACTIVE_ORDERS",
+        pyo3::types::PySet::new(
+            module.py(),
+            nas_market_trading::order_types::ACTIVE.iter().copied(),
+        )?,
+    )?;
+    module.add(
+        "ORDER_TYPES",
+        pyo3::types::PySet::new(
+            module.py(),
+            nas_market_trading::order_types::KINDS.iter().copied(),
+        )?,
+    )?;
     module.add_function(wrap_pyfunction!(order_commit::trade_commit, module)?)?;
     module.add_function(wrap_pyfunction!(order_commit::trade_reconcile, module)?)?;
     module.add_function(wrap_pyfunction!(order_normalize::trade_normalize, module)?)?;
