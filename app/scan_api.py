@@ -1,6 +1,5 @@
 """Versioned, scoped agent API and same-origin browser scan controls."""
 import asyncio
-import json
 import time
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -9,7 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from nasmarket_scan_native import (scan_monitor_views, scanner_dispatch as dispatch, allowed_scopes, scoped_require, scoped_token_read as token_scopes,
                                    scoped_token_issue, scoped_token_list, scoped_token_revoke)
 from .entry_urls import event_chart_url
-from nasmarket_scan_native import scan_market_menu
+from nasmarket_scan_native import (
+    scan_market_menu, scan_event_page, scan_job_page, scan_job_response, scan_health,
+    scan_bars_response, scan_run_options, scan_run_status, scan_monitor_changes,
+)
 from .scan_service import JobConflict, dump
 from .scan_io import drive
 from .monitor_validity import MAX_EXPIRY
@@ -189,15 +191,9 @@ def install(app, service):
     async def run(ident:str, request:Request, response:Response, body:RunRequest|None=None,
                   idempotency_key:str|None=Header(default=None)):
         options = (body or RunRequest()).model_dump()
-        if idempotency_key:
-            if options['request_id'] and options['request_id'] != idempotency_key:
-                raise HTTPException(409, '请求头与请求体的幂等编号不一致')
-            options['request_id'] = idempotency_key
-        job = await scanner_dispatch('run', (ident, options['request_id'], options['force'],
-                                               options['reuse_seconds'], 'browser' if '/api/scanner/' in request.url.path else 'api'))
-        response.status_code = 200 if job['complete'] or job['status'] == 'paused' else 202
-        if job.get('retry_after_seconds'):
-            response.headers['Retry-After'] = str(job['retry_after_seconds'])
+        args = scan_run_options(ident, options, idempotency_key, request.url.path)
+        job = await scanner_dispatch('run', args)
+        scan_run_status(job, response, False)
         return job
 
     @both('/plans/{ident}/results',['GET'])
@@ -207,44 +203,21 @@ def install(app, service):
     @both('/jobs',['GET'])
     async def jobs(market:str='', plan_id:str='', status:str='', limit:int=Query(default=100,ge=1,le=100),
                    cursor:str|None=Query(default=None,max_length=256), include_mixed:bool=False, monitor_id:str=Query(default='',max_length=128)):
-        if market not in ('', 'CN', 'US'):
-            raise HTTPException(422, '市场须为 CN 或 US')
-        rows=await invoke(asyncio.to_thread, service.job_summaries, market, plan_id, status, limit+1, cursor, include_mixed, monitor_id)
-        items=rows[:limit]
-        next_cursor=None
-        if len(rows)>limit and items:
-            last=items[-1]
-            next_cursor=str(last.get('created',last['updated']))+':'+last['id']
-        return {'items':items,'has_more':len(rows)>limit,'next_cursor':next_cursor}
+        return await invoke(asyncio.to_thread, scan_job_page, service, market, plan_id, status,
+                            limit, cursor, include_mixed, monitor_id)
 
     @api.get('/requests/{request_id}')
     async def request_receipt(request_id:str):
-        if not 1 <= len(request_id) <= 128:
-            raise HTTPException(422, '请求编号长度无效')
-        def lookup():
-            with service.db() as db:
-                row=db.execute('SELECT job_id FROM scan_requests WHERE request_id=?',(request_id,)).fetchone()
-            if not row:
-                raise KeyError(request_id)
-            value=service.job_view(row[0])
-            return {key:item for key,item in value.items() if key not in ('results','targets','monitor_snapshot','scope_snapshot')}
-        return await invoke(asyncio.to_thread, lookup)
+        return await invoke(asyncio.to_thread, scan_job_response, service, request_id, True, True)
 
     @both('/jobs/{ident}',['GET'])
     async def job(ident:str, summary:bool=False):
-        value = await invoke(asyncio.to_thread, service.job_view, ident)
-        if not summary and value.get('monitor_id'):
-            value['push_audit'] = await invoke(asyncio.to_thread, service.push_audit, value)
-        if summary:
-            value = {key: item for key, item in value.items() if key not in ('results', 'targets', 'monitor_snapshot', 'scope_snapshot')}
-        return value
+        return await invoke(asyncio.to_thread, scan_job_response, service, ident, summary, False)
 
     @both('/jobs/{ident}/retry',['POST'])
     async def retry(ident:str, request:Request, response:Response):
         job = await scanner_dispatch("retry", (ident, 'browser' if '/api/scanner/' in request.url.path else 'api'))
-        response.status_code = 200 if job['complete'] else 202
-        if job.get('retry_after_seconds'):
-            response.headers['Retry-After'] = str(job['retry_after_seconds'])
+        scan_run_status(job, response, True)
         return job
 
     @both('/jobs/{ident}/cancel',['POST'])
@@ -299,17 +272,7 @@ def install(app, service):
 
     @both('/monitors/{ident}',['PUT'])
     async def update_monitor(ident:str, body:dict):
-        unknown=set(body)-set(Monitor.model_fields)
-        if unknown:
-            raise HTTPException(422, '未知监控配置字段：'+','.join(sorted(unknown)))
-        current=await invoke(service.get,'monitors',ident)
-        values={key:current[key] for key in Monitor.model_fields if key in current}
-        values.update(body)
-        try:
-            validated=Monitor(**values).model_dump()
-        except ValueError as error:
-            raise HTTPException(422,str(error)) from error
-        updates = {key: validated[key] for key in body}
+        updates = await invoke(scan_monitor_changes, service, ident, body, Monitor)
         return monitor_detail(await scanner_dispatch('edit', (ident, updates)))
 
     @both('/monitors/{ident}',['DELETE'])
@@ -323,31 +286,12 @@ def install(app, service):
 
     @both('/events',['GET'])
     def events(after:int=0,limit:int=100,monitor_id:str='',symbol:str='',confirmation:str='',market:str='',period:str='',plan_id:str=''):
-        if after<0 or not 1<=limit<=500:raise HTTPException(422,'分页无效')
-        clauses=['cursor>?'];params=[after]
-        for k,v in [('monitor_id',monitor_id),('symbol',symbol)]:
-            if v:clauses.append(k+'=?');params.append(v)
-        for k,v in [('market',market),('period',period),('plan_id',plan_id)]:
-            if v:clauses.append("json_extract(payload,'$."+k+"')=?");params.append(v)
-        if confirmation:
-            if confirmation not in ('confirmed','preview'):raise HTTPException(422,'确认状态无效')
-            clauses.append("json_extract(payload,'$.confirmation')=?");params.append(confirmation)
-        with service.db() as db:
-            rows=db.execute('SELECT cursor,payload FROM scan_events WHERE '+' AND '.join(clauses)+' ORDER BY cursor LIMIT ?',(*params,limit+1)).fetchall()
-        items=[{**json.loads(r[1]),'cursor':r[0]} for r in rows[:limit]]
-        for item in items:
-            if item.get('symbol') and item.get('period'):
-                item['chart_url'] = event_chart_url(item['symbol'],item['period'],item.get('session_mode'))
-        return {'items':items,'next_cursor':items[-1]['cursor'] if items else after,'has_more':len(rows)>limit}
+        return scan_event_page(service, after, limit, (monitor_id, symbol, market, period, plan_id, confirmation),
+                               event_chart_url)
 
     @both('/health',['GET'])
     def health():
-        monitors=service.list('monitors')
-        with service.db() as db:
-            last=db.execute("SELECT MAX(json_extract(payload,'$.finished')) FROM scan_jobs WHERE json_extract(payload,'$.status')='completed'").fetchone()[0]
-        return {**service.main.status(),'scheduler_running':service.worker is not None and not service.worker.done(),
-            'last_successful_scan':last or 0,
-            'monitor_count':len(monitors),'errors':[{'id':m['id'],'error':m['last_error']} for m in monitors if m.get('last_error')]}
+        return scan_health(service)
 
     @api.get('/markets')
     def markets():
@@ -388,11 +332,7 @@ def install(app, service):
     async def bars(symbol:str, period:str='1d'):
         market = 'US' if symbol.upper().startswith('US.') else 'CN'
         rows, route = await scanner_dispatch('bars', (symbol, period, market))
-        last = rows[-1] if rows else {}
-        basis = last.get('adjustment') or route.get('adjustment')
-        providers = sorted({row['provider'] for row in rows if row.get('provider')})
-        return {'bars':rows, 'source':route.get('history') or last.get('provider'), 'bar_providers':providers,
-                'adjustment':basis.upper() if basis else None, 'session':'regular', 'market_sources':route}
+        return scan_bars_response(rows, route)
 
     @api.get('/quotes')
     async def quotes(symbols:str):return await service.main.quotes(symbols)

@@ -148,6 +148,7 @@ mod scan_load;
 mod scan_operand;
 mod scan_persistence;
 mod scan_plan;
+mod scan_projection;
 mod scan_queue;
 mod scan_records;
 mod scan_restart;
@@ -627,6 +628,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     scan_tasks::register(module)?;
+    scan_projection::register(module)?;
     module.add_function(wrap_pyfunction!(
         scan_scheduler::scan_schedule_loop,
         module

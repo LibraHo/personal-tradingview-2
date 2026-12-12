@@ -317,11 +317,7 @@ pub fn get(db: &Connection, key: &str, query: &str, receipt: bool) -> Output {
             return Ok(Some(Reply::detail(422, "请求编号长度无效")));
         }
         let row = db
-            .query_row(
-                "SELECT job_id FROM scan_requests WHERE request_id=?",
-                [key],
-                |r| r.get::<_, String>(0),
-            )
+            .query_row(jobs::RECEIPT_JOB, [key], |r| r.get::<_, String>(0))
             .optional()?;
         let Some(id) = row else {
             return Ok(Some(missing()));
@@ -337,7 +333,7 @@ pub fn get(db: &Connection, key: &str, query: &str, receipt: bool) -> Output {
         return Ok(None);
     };
     if summary {
-        for name in ["results", "targets", "monitor_snapshot", "scope_snapshot"] {
+        for name in jobs::SUMMARY_OMIT {
             job.shift_remove(name);
         }
     } else if boolean_field(&job, "monitor_id") != Some(false) {

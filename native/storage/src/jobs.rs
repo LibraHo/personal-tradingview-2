@@ -6,6 +6,38 @@ use rusqlite::{
     Connection, OptionalExtension, Result, Row, TransactionBehavior,
 };
 
+pub const RECEIPT_JOB: &str = "SELECT job_id FROM scan_requests WHERE request_id=?";
+pub const SUMMARY_OMIT: [&str; 4] = ["results", "targets", "monitor_snapshot", "scope_snapshot"];
+pub const EVENT_KEYS: [&str; 6] = [
+    "monitor_id",
+    "symbol",
+    "market",
+    "period",
+    "plan_id",
+    "confirmation",
+];
+
+/// Only catalogued field names enter the SQL text. The caller binds the
+/// non-empty values in catalog order between the cursor and lookahead limit.
+pub fn event_page(filters: [&str; 6]) -> std::result::Result<String, &'static str> {
+    let mut sql = String::from("SELECT cursor,payload FROM scan_events WHERE cursor>?");
+    for (field, value) in EVENT_KEYS.into_iter().zip(filters) {
+        if value.is_empty() {
+            continue;
+        }
+        if field == "confirmation" && !matches!(value, "confirmed" | "preview") {
+            return Err("确认状态无效");
+        }
+        if matches!(field, "monitor_id" | "symbol") {
+            sql.push_str(&format!(" AND {field}=?"));
+        } else {
+            sql.push_str(&format!(" AND json_extract(payload,'$.{field}')=?"));
+        }
+    }
+    sql.push_str(" ORDER BY cursor LIMIT ?");
+    Ok(sql)
+}
+
 pub const SCHEMA: &str = include_str!("scan_schema.sql");
 pub const QUEUE_SCHEMA: &str = include_str!("scan_queue_schema.sql");
 

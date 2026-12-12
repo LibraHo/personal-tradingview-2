@@ -378,35 +378,20 @@ fn events(db: &Connection, raw: &str, origin: &str) -> rusqlite::Result<Option<R
     if after < 0 || !(1..=500).contains(&limit) {
         return Ok(Some(Reply::detail(422, "分页无效")));
     }
-    let mut predicates = vec!["cursor>?".to_owned()];
+    use nas_market_storage::jobs::{event_page, EVENT_KEYS};
+    let filters = EVENT_KEYS.map(|key| param(key, ""));
+    let sql = match event_page(filters.each_ref().map(String::as_str)) {
+        Ok(sql) => sql,
+        Err(message) => return Ok(Some(Reply::detail(422, message))),
+    };
     let mut params = vec![Value::Integer(after)];
-    for key in [
-        "monitor_id",
-        "symbol",
-        "market",
-        "period",
-        "plan_id",
-        "confirmation",
-    ] {
-        let value = param(key, "");
-        if value.is_empty() {
-            continue;
-        }
-        if key == "confirmation" && !matches!(value.as_str(), "confirmed" | "preview") {
-            return Ok(Some(Reply::detail(422, "确认状态无效")));
-        }
-        predicates.push(if matches!(key, "monitor_id" | "symbol") {
-            format!("{key}=?")
-        } else {
-            format!("json_extract(payload,'$.{key}')=?")
-        });
-        params.push(Value::Text(value));
-    }
-    params.push(Value::Integer(limit + 1));
-    let sql = format!(
-        "SELECT cursor,payload FROM scan_events WHERE {} ORDER BY cursor LIMIT ?",
-        predicates.join(" AND ")
+    params.extend(
+        filters
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .map(Value::Text),
     );
+    params.push(Value::Integer(limit + 1));
     let mut stmt = db.prepare(&sql)?;
     let mut rows = stmt.query(params_from_iter(params))?;
     let mut items = Vec::new();

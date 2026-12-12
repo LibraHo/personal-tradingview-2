@@ -29,6 +29,24 @@ class APITests(unittest.TestCase):
         finally:db.close()
     def headers(self,t):return {'Authorization':'Bearer '+t['token']}
 
+    def test_event_filters_keep_the_last_visible_cursor_for_both_routes(self):
+        filters = dict(monitor_id='m', symbol='US.AAPL', market='US', period='5m',
+                       plan_id='p', confirmation='confirmed')
+        with self.db() as db:
+            for i, changes in enumerate(({}, {'confirmation':'preview'}, {'plan_id':'other'}, {})):
+                event = {**filters, **changes, 'session_mode':'extended'}
+                db.execute('INSERT INTO scan_events(event_id,monitor_id,symbol,payload) VALUES(?,?,?,?)',
+                           (str(i), 'm', 'US.AAPL', json.dumps(event)))
+        for url, headers in [('/api/scanner/events',{}), ('/api/v1/events',self.headers(self.read))]:
+            first = self.client.get(url, headers=headers, params=dict(filters, limit=1)).json()
+            self.assertEqual((first['next_cursor'], first['has_more']), (1, True))
+            self.assertIn('mode=extended', first['items'][0]['chart_url'])
+            last = self.client.get(url, headers=headers, params=dict(filters, after=1)).json()
+            self.assertEqual(([row['cursor'] for row in last['items']], last['has_more']), ([4], False))
+            empty = self.client.get(url, headers=headers, params=dict(filters, after=4)).json()
+            self.assertEqual(empty, {'items':[], 'has_more':False, 'next_cursor':4})
+            self.assertEqual(self.client.get(url, headers=headers, params={'confirmation':'unknown'}).status_code, 422)
+
     def test_per_run_signal_routing_and_delivery_receipts(self):
         from app.notifications import Notifications
         notify = Notifications(self.db)
