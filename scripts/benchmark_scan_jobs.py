@@ -345,7 +345,7 @@ def compare(args, directory):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--v1', type=Path, help='clean checkout of the original V1 source')
-    parser.add_argument('--previous-v2', type=Path, help='compare the previous and current production readers with V1 using the installed compatible Rust extension')
+    parser.add_argument('--previous-v2', type=Path, help='compare an older V2 checkout with V1 and current V2; an extension in that checkout takes precedence over the installed one')
     parser.add_argument('--reader', type=Path, help='also measure the Rust HTTP cache')
     parser.add_argument('--period', choices=('1d','120m','240m'), default='1d')
     parser.add_argument('--rounds', type=int, default=4)

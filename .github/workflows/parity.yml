@@ -12,15 +12,21 @@ jobs:
             echo 'GIT_DEFAULT_HASH=sha256' >> "$GITHUB_ENV"
           fi
       - uses: actions/checkout@v4
-      - name: Extract the frozen trading contract for differential tests
+      - name: Extract the published V1 contract for differential tests
         run: |
-          revision=638e823526446c0ac1e405d64b156e8ae9edac7173ea5ea57a0c799ca5779d73
-          git fetch --no-tags --depth=1 origin "$revision"
-          mkdir -p "$RUNNER_TEMP/trade-reference"
-          git archive "$revision" app web/src | tar -x -C "$RUNNER_TEMP/trade-reference"
-          cd "$RUNNER_TEMP/trade-reference"
+          revision=5f5afaa38c7dd43f97323f96c4aa56a508d37760
+          source_dir="$RUNNER_TEMP/v1-reference"
+          archive="$RUNNER_TEMP/v1-source.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://codeload.github.com/LibraHo/personal-tradingview-docker/tar.gz/$revision" -o "$archive"
+          mkdir -p "$source_dir"
+          tar -xzf "$archive" -C "$source_dir" --strip-components=1 --wildcards '*/app' '*/web/src'
+          cd "$source_dir"
           echo 'a339a8d0748b0dd207a7639dcf1227c1488f4ec6d1ca997d53572400f07252be  app/trading.py' | sha256sum -c -
           echo '1e631793ce600ff6c00fc4223c2d922ea1bab0d11ae98186360ca01b05ccc980  app/trade_api.py' | sha256sum -c -
+          echo '6275ef203a9dbc4c63b06f5b05786324a999acd5036c7238bf79cf142c451431  app/scan_engine.py' | sha256sum -c -
+          echo 'fb5ba8a6d2237a0d4eb6e76d95f1137217e4213ae92c0e9ee6c3ea4b6d358adf  app/scan_service.py' | sha256sum -c -
+          echo "NAS_MARKET_V1_REFERENCE=$PWD" >> "$GITHUB_ENV"
           echo "NAS_MARKET_V1_TRADE_REFERENCE=$PWD" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
@@ -82,8 +88,10 @@ jobs:
           python scripts/check_chart_settings_http.py
           python scripts/check_trade_login_http.py
           python scripts/check_history.py --rust-reader native/cache/target/release/nas-market-cache
-          # Cross-check V2 backends on each push. Published V1 is compared separately.
-          python scripts/benchmark_scan_jobs.py --v1 . --reader native/cache/target/release/nas-market-cache --symbols 16 --rounds 1
+          for period in 1d 120m 240m; do
+            python scripts/benchmark_scan_jobs.py --v1 "$NAS_MARKET_V1_REFERENCE" --period "$period" \
+              --reader native/cache/target/release/nas-market-cache --symbols 16 --rounds 1
+          done
           NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1 python -m unittest discover -s tests -v
       - run: |
           export PYTHONPATH="$PWD"
