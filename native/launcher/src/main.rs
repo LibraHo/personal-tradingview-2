@@ -6,6 +6,7 @@ mod agent_settings;
 mod analysis_read;
 mod archive_status;
 mod api_inventory;
+mod broker_command;
 mod broker_read;
 mod cache_status;
 mod chart_http;

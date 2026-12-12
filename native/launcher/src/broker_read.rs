@@ -74,8 +74,8 @@ impl Query {
     }
 }
 
-async fn exchange(socket: &Path, request: &[u8]) -> io::Result<(u16, Vec<u8>)> {
-    let mut connection = UnixStream::connect(socket.with_file_name("broker-read.sock")).await?;
+pub(super) async fn exchange(socket: &Path, request: &[u8]) -> io::Result<(u16, Vec<u8>)> {
+    let mut connection = UnixStream::connect(socket).await?;
     connection.write_u32(request.len() as u32).await?;
     connection.write_all(request).await?;
     let status = connection.read_u16().await?;
@@ -122,7 +122,8 @@ pub async fn read(socket: &Path, path: &str, query: &str, cookie: &str) -> Optio
     if request.len() > 1_048_576 {
         return None;
     }
-    let Ok((status, bytes)) = exchange(socket, &request).await else {
+    let Ok((status, bytes)) = exchange(&socket.with_file_name("broker-read.sock"), &request).await
+    else {
         return Some(internal_error());
     };
     let bytes = if status == 200 {

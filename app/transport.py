@@ -100,35 +100,19 @@ async def login_reset_socket(path, prepare, finish_logout):
     return await asyncio.start_unix_server(reset, path=path)
 
 
-async def broker_read_socket(path, rpc):
+async def broker_socket(path, dispatch):
     from fastapi import HTTPException
     from fastapi.encoders import jsonable_encoder
     from starlette.responses import JSONResponse
 
-    from pydantic import TypeAdapter, ValidationError
-    price_type = TypeAdapter(float)
-    arguments = {'state': 1, 'accounts': 0, 'preferences': 0, 'journal': 2,
-                 'snapshot': 2, 'quote': 1, 'option_chain': 2, 'nearest_option': 3, 'option_size': 6}
-
-    async def read(reader, writer):
+    async def receive(reader, writer):
         try:
             size = int.from_bytes(await reader.readexactly(4), 'big')
             if size > 1_048_576:
                 return
             method, args = json.loads(await reader.readexactly(size))
-            if not isinstance(args, list) or arguments.get(method) != len(args):
-                return
             try:
-                if method in ('option_chain', 'nearest_option', 'option_size'):
-                    index = 2 if method == 'option_size' else 0
-                    if not args[index].isascii():
-                        args[index] = args[index].upper()
-                if method == 'option_size' and isinstance(args[-1], str):
-                    try:
-                        args[-1] = price_type.validate_python(args[-1])
-                    except ValidationError:
-                        raise HTTPException(422, '请求字段或格式不正确')
-                value = await rpc(method, *args)
+                value = await dispatch(method, args)
                 status, payload = 200, JSONResponse(jsonable_encoder(value)).body
             except HTTPException as exc:
                 status, payload = exc.status_code, JSONResponse({'detail': exc.detail}).body
@@ -139,7 +123,48 @@ async def broker_read_socket(path, rpc):
         finally:
             writer.close()
 
-    return await asyncio.start_unix_server(read, path=path)
+    return await asyncio.start_unix_server(receive, path=path)
+
+
+async def broker_read_socket(path, rpc):
+    from fastapi import HTTPException
+    from pydantic import TypeAdapter, ValidationError
+    price_type = TypeAdapter(float)
+    arguments = {'state': 1, 'accounts': 0, 'preferences': 0, 'journal': 2,
+                 'snapshot': 2, 'quote': 1, 'option_chain': 2, 'nearest_option': 3, 'option_size': 6}
+
+    async def dispatch(method, args):
+        if not isinstance(args, list) or arguments.get(method) != len(args):
+            raise HTTPException(422, '请求字段或格式不正确')
+        if method in ('option_chain', 'nearest_option', 'option_size'):
+            index = 2 if method == 'option_size' else 0
+            if not args[index].isascii():
+                args[index] = args[index].upper()
+        if method == 'option_size' and isinstance(args[-1], str):
+            try:
+                args[-1] = price_type.validate_python(args[-1])
+            except ValidationError:
+                raise HTTPException(422, '请求字段或格式不正确')
+        return await rpc(method, *args)
+
+    return await broker_socket(path, dispatch)
+
+
+async def broker_command_socket(path, rpc, strategies):
+    from fastapi import HTTPException
+    arguments = {'unlock': 3, 'lock': 0, 'preview': 2, 'commit': 3, 'reconcile': 1,
+                 'acknowledge_unknown': 2, 'resume_protection': 2, 'preferences': 1}
+
+    async def dispatch(method, args):
+        if not isinstance(args, list) or arguments.get(method) != len(args):
+            raise HTTPException(422, '请求字段或格式不正确')
+        if method == 'lock':
+            strategies.disarm_all()
+        if method in ('reconcile', 'acknowledge_unknown', 'resume_protection'):
+            args = [value if isinstance(value, str) else str(value) for value in args]
+        return await rpc(method, *args)
+
+    return await broker_socket(path, dispatch)
 
 
 async def serve(role, host, port):
@@ -149,6 +174,8 @@ async def serve(role, host, port):
     if secure:
         from .trade_api import app
         app_prepare, app_logout, app_rpc = app.state.prepare_login, app.state.finish_logout, app.state.broker_rpc
+        strategies = app.state.strategies
+        broker_source = app.state.engine.config.source_id
         if not socket:
             options.update(ssl_cert=Path(os.getenv('TRADING_TLS_CERT','/tls/cert.pem')),
                            ssl_key=Path(os.getenv('TRADING_TLS_KEY','/tls/key.pem')),
@@ -172,6 +199,7 @@ async def serve(role, host, port):
         if secure:
             from urllib.request import OpenerDirector, getproxies, proxy_bypass
             from .trade_api import ROOT
+            config['broker_source'] = broker_source
             config['upstream_user_agent'] = dict(OpenerDirector().addheaders)['User-agent']
             upstream = os.getenv('MARKET_INTERNAL_URL', 'http://market:8000').rstrip('/')
             config['market_loopback'] = (upstream == 'http://127.0.0.1:8000'
@@ -202,6 +230,7 @@ async def serve(role, host, port):
         async with (
             await login_reset_socket(Path(socket).with_name('login-reset.sock'), app_prepare, app_logout),
             await broker_read_socket(Path(socket).with_name('broker-read.sock'), app_rpc),
+            await broker_command_socket(Path(socket).with_name('broker-command.sock'), app_rpc, strategies),
         ):
             await server.serve()
     else:

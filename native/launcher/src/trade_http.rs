@@ -141,6 +141,7 @@ pub(super) fn secure_error(code: u16, detail: &str) -> Response<Body> {
 }
 
 pub struct Trade {
+    broker_source: Option<String>,
     socket: PathBuf,
     peer: HeaderName,
     public_origin: String,
@@ -159,6 +160,7 @@ impl Trade {
     pub fn load(socket: PathBuf) -> io::Result<Self> {
         #[derive(serde::Deserialize)]
         struct Config {
+            broker_source: Option<String>,
             peer_header: String,
             public_origin: String,
             credential_root: PathBuf,
@@ -177,6 +179,7 @@ impl Trade {
             HeaderName::from_bytes(config.peer_header.as_bytes()).map_err(io::Error::other)?;
         let sessions = SharedSessions::attach(socket.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
         Ok(Self {
+            broker_source: config.broker_source,
             socket,
             peer,
             sessions,
@@ -490,12 +493,28 @@ impl Trade {
             }
         }
         let mut req = req.map(BodyExt::boxed_unsync);
-        if admitted && req.method() == Method::GET {
-            if let Some(cookie) = req.headers().get("cookie").and_then(|v| v.to_str().ok()).and_then(session_cookie) {
-                if let Some(reply) = crate::broker_read::read(
-                    &self.socket, req.uri().path(), req.uri().query().unwrap_or(""), cookie
-                ).await {
-                    return reply;
+        if admitted {
+            if let Some(cookie) = req.headers().get("cookie")
+                .and_then(|value| value.to_str().ok())
+                .and_then(session_cookie)
+            {
+                if req.method() == Method::GET {
+                    if let Some(reply) = crate::broker_read::read(
+                        &self.socket,
+                        req.uri().path(),
+                        req.uri().query().unwrap_or(""),
+                        cookie,
+                    ).await {
+                        return reply;
+                    }
+                } else if let (Some(source), Some(command)) = (
+                    self.broker_source.as_deref(),
+                    crate::broker_command::Command::route(req.method(), req.uri().path()),
+                ) {
+                    let owner = gateway::owner(cookie);
+                    if let Some(reply) = command.serve(&mut req, &self.socket, source, &owner).await {
+                        return reply;
+                    }
                 }
             }
         }

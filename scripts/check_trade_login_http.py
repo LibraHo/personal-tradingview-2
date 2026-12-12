@@ -15,6 +15,7 @@ import time
 import httpx
 from fastapi.testclient import TestClient
 from check_combined_launch import certificate
+from broker_command_fixtures import replay as replay_commands
 from archive_http_fixtures import OWNER, seed_reports, archive_requests
 
 
@@ -321,6 +322,46 @@ def replay(client, volume, database):
     return outputs
 
 
+def compare_simulated_commands(repo, root, trade_api, binary, cert, env):
+    fixtures = str(repo/'tests')
+    sys.path.insert(0, fixtures)
+    from broker_tls_fixture import Paper
+    reference = root/'command-reference'
+    reference_actions = root/'reference-actions.jsonl'
+    os.environ['BROKER_FIXTURE_ACTIONS'] = str(reference_actions)
+    with TestClient(trade_api.create_app(data_dir=reference,broker=Paper()),
+                    base_url='https://127.0.0.1:8443') as client:
+        expected, calls = replay_commands(client,reference,reference_actions)
+    current = root/'command-rust'
+    current_actions = root/'current-actions.jsonl'
+    worker_env={**env,'BROKER_PROVIDER':'broker_tls_fixture:Paper','TRADING_DATA_DIR':str(current),
+                'DB_PATH':str(root/'command-market.sqlite'),'BROKER_FIXTURE_ACTIONS':str(current_actions),
+                'PYTHONPATH':os.pathsep.join([fixtures,env.get('PYTHONPATH','')])}
+    with subprocess.Popen([binary,'combined'],cwd=repo,env=worker_env) as proc:
+        try:
+            with httpx.Client(base_url='https://127.0.0.1:8443',trust_env=False,
+                              verify=ssl.create_default_context(cafile=str(cert)),timeout=10) as client:
+                deadline=time.monotonic()+30
+                while True:
+                    if proc.poll() is not None:
+                        raise RuntimeError('simulated broker service exited')
+                    try:
+                        if client.get('/health').status_code==200: break
+                    except httpx.NetworkError:
+                        pass
+                    if time.monotonic()>deadline:raise TimeoutError('simulated broker readiness')
+                    time.sleep(.1)
+                actual, observed = replay_commands(client,current,current_actions)
+            for i,(a,b) in enumerate(zip(expected,actual,strict=True)):
+                assert a==b,(i,a,b)
+            assert observed==calls
+            print(f'{len(actual)} simulated broker responses and {len(calls)} broker actions matched V1')
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                assert proc.wait(timeout=32)==0
+
+
 def check(reference):
     repo = Path(__file__).resolve().parents[1]
     binary = repo/'native/launcher/target/release/nas-market-run'
@@ -360,6 +401,8 @@ def check(reference):
                 if proc.poll() is None:
                     proc.terminate()
                     assert proc.wait(timeout=32)==0
+
+        compare_simulated_commands(repo,root,trade_api,binary,cert,env)
 
 
 if __name__=='__main__':
