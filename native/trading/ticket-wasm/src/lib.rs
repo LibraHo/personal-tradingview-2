@@ -5,6 +5,7 @@ mod terminal;
 
 #[link(wasm_import_module = "ticket")]
 extern "C" {
+    fn get_text(key: *const u8, len: usize, out: *mut u8, capacity: usize) -> usize;
     fn get_number(p: *const u8, n: usize) -> f64;
     fn get_bool(p: *const u8, n: usize) -> bool;
     fn equals(p: *const u8, n: usize, v: *const u8, m: usize) -> bool;
@@ -15,6 +16,49 @@ extern "C" {
     fn fixed_number(value: f64, digits: u32) -> f64;
     fn set_fixed(key: *const u8, len: usize, value: f64, digits: u32);
     fn reject(p: *const u8, n: usize);
+}
+
+fn field(key: &str) -> String {
+    let read = |bytes: &mut [u8]| unsafe {
+        get_text(key.as_ptr(), key.len(), bytes.as_mut_ptr(), bytes.len())
+    };
+    let mut short = [0; 96];
+    let len = read(&mut short);
+    if len <= short.len() {
+        return String::from_utf8_lossy(&short[..len]).into_owned();
+    }
+    let mut bytes = vec![0; len];
+    read(&mut bytes);
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+fn stock() -> String {
+    let ticker = field("ticker");
+    if ticker.starts_with("US.") {
+        ticker
+    } else {
+        format!("US.{ticker}")
+    }
+}
+
+// The original single-code endpoints use encodeURIComponent. Multi-field
+// queries are form encoded, so a space is '+' and a literal '+' is '%2B'.
+fn escape(value: &str, form: bool) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || b"*-._".contains(&byte)
+            || (!form && b"!'()~".contains(&byte))
+        {
+            encoded.push(byte as char);
+        } else if form && byte == b' ' {
+            encoded.push('+');
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 fn num(p: &str) -> f64 {

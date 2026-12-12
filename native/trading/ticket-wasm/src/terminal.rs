@@ -1,7 +1,7 @@
 //! One instance per trading desk. Browser I/O stays in the host, while the
 //! right to use a preview belongs to one account and one ticket generation.
-use super::{copy, eq, fail, flag, num, number, text, yes};
-use std::cell::Cell;
+use super::{copy, eq, escape, fail, field, flag, num, number, stock, text, yes};
+use std::cell::{Cell, RefCell};
 #[path = "../../src/order_types.rs"]
 mod order_types;
 
@@ -9,7 +9,7 @@ mod order_types;
 extern "C" {
     fn same(a: *const u8, n: usize, b: *const u8, m: usize) -> bool;
 }
-fn identical(a: &str, b: &str) -> bool {
+pub(super) fn identical(a: &str, b: &str) -> bool {
     unsafe { same(a.as_ptr(), a.len(), b.as_ptr(), b.len()) }
 }
 fn one_of(key: &str, values: &[&str]) -> bool {
@@ -24,6 +24,7 @@ struct Desk {
     quick: bool,
     preview: bool,
     refreshing: bool,
+    read_epoch: u32,
     acting: bool,
     deadline: f64,
 }
@@ -55,14 +56,88 @@ pub extern "C" fn desk_generation() -> u32 {
 }
 
 #[no_mangle]
-pub extern "C" fn desk_refresh(authenticated: bool) -> bool {
+pub extern "C" fn desk_begin_read() -> u32 {
     update(|d| {
-        if !authenticated || d.refreshing || d.acting {
-            return false;
+        if !yes("authenticated") || d.refreshing || d.acting {
+            return 0;
         }
+        d.read_epoch = d.read_epoch.wrapping_add(1).max(1);
         d.refreshing = true;
-        true
+        text("state", "state");
+        if yes("selected") && yes("account") {
+            let query = format!(
+                "acc_id={}&env={}",
+                escape(&field("account"), false),
+                escape(&field("env"), false)
+            );
+            for endpoint in ["snapshot", "journal"] {
+                text(endpoint, &format!("{endpoint}?{query}"));
+            }
+        }
+        d.read_epoch
     })
+}
+
+// Account reads are independent of preview changes. Even A -> B -> A must
+// reject the first A response and leave the current read lock intact.
+#[no_mangle]
+pub extern "C" fn desk_read_current(token: u32) -> bool {
+    let d = DESK.with(Cell::get);
+    d.refreshing && d.read_epoch == token
+}
+#[no_mangle]
+pub extern "C" fn desk_finish_read(token: u32) {
+    update(|d| {
+        if d.read_epoch == token {
+            d.refreshing = false;
+        }
+    })
+}
+#[no_mangle]
+pub extern "C" fn desk_cancel_read() {
+    update(|d| d.refreshing = false)
+}
+
+// Normalizing an unprefixed ticker changes the form generation. Keep the
+// quote alive only for that transition, never for a subsequent symbol switch.
+thread_local! { static QUOTE:RefCell<Option<String>>=const{RefCell::new(None)}; }
+#[no_mangle]
+pub extern "C" fn desk_begin_quote(generation: u32) {
+    if generation != desk_generation() || !yes("authenticated") {
+        return;
+    }
+    let code = stock();
+    text("code", &code);
+    text("path", &format!("quote?code={}", escape(&code, false)));
+    QUOTE.with(|q| q.replace(Some(code)));
+}
+#[no_mangle]
+pub extern "C" fn desk_quote_context() {
+    QUOTE.with(|q| {
+        let mut pending = q.borrow_mut();
+        if let Some(code) = pending.as_ref() {
+            if !eq("symbol", code) {
+                *pending = None;
+            }
+        }
+    })
+}
+#[no_mangle]
+pub extern "C" fn desk_quote_current() -> bool {
+    QUOTE.with(|q| q.borrow().is_some())
+}
+#[no_mangle]
+pub extern "C" fn desk_finish_quote() {
+    if let Some(code) = QUOTE.with(|q| q.take()) {
+        if yes("reply.code") && !eq("reply.code", &code) {
+            fail("行情代码与请求不一致，请重新读取");
+            return;
+        }
+        copy("quote", "reply");
+        if !yes("followTicket") {
+            copy("limit", "reply.last_price");
+        }
+    }
 }
 #[no_mangle]
 pub extern "C" fn desk_action(now: f64) -> bool {
@@ -88,14 +163,8 @@ pub extern "C" fn desk_wait(now: f64) -> bool {
     false
 }
 #[no_mangle]
-pub extern "C" fn desk_end(refresh: bool) {
-    update(|d| {
-        if refresh {
-            d.refreshing = false
-        } else {
-            d.acting = false
-        }
-    })
+pub extern "C" fn desk_end() {
+    update(|d| d.acting = false)
 }
 
 fn unlocked() -> bool {

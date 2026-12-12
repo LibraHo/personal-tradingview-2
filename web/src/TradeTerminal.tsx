@@ -37,9 +37,9 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  const [prefs,setPrefs]=useState<{quantities:number[];stops:number[];templates:Row[];option_quantities?:number[]}>({quantities:[10,50,100],stops:[1,2.5,3],templates:[]}),[prefsOpen,setPrefsOpen]=useState(false);
  const [templateDraft,setTemplateDraft]=useState<Row[]>([]);
  const [qtyText,setQtyText]=useState('10,50,100'),[stopText,setStopText]=useState('1,2,3'),[now,setNow]=useState(Date.now()/1000);
- const csrf=useRef(initialAuth?.csrf||''),accountRef=useRef(account),authRef=useRef(false);
+ const csrf=useRef(initialAuth?.csrf||''),accountRef=useRef(account);
  const pendingEdit=useRef<Row|null>(null);
- accountRef.current=account;authRef.current=!!auth?.authenticated;
+ accountRef.current=account;
  const selectedOption=isOptionCode(symbol);
  const [selection,setSelection]=useState(manualLimit),[closeSelection,setCloseSelection]=useState(manualLimit);
  const stockTicket=!!auth?.authenticated&&activeProduct==='stocks'&&!selectedOption;
@@ -59,8 +59,8 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  const access={authenticated:!!auth?.authenticated,selected:!!acc,account,env,unlock:state.unlock};
  const status=desk.status({...access,now,busy,journal});
  const {unlocked,canTrade,blocked,enabled,realEnabled}=status;
- const latest=useRef({...access,blocked});
- latest.current={...access,blocked};
+ const latest=useRef({...access,blocked,followTicket});
+ latest.current={...access,blocked,followTicket};
  const ticket=desk.ticket({enabled,env,option:selectedOption,kind,editing,limit,missingLimit,qty,quote});
  const expiry=preview && desk.expiry({...latest.current,now,busy,expires:preview.expires});
  const funds=snapshot.funds?.[0]||{};
@@ -69,11 +69,14 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   desk.reset();
   return ()=>desk.reset();
  },[desk,account,env,auth?.authenticated,symbol,activeProduct]);
- const api=async(path:string,body?:any,method='POST')=>{
+ useLayoutEffect(()=>()=>desk.cancelRead(),[desk,account,env,auth?.authenticated,accounts]);
+ useLayoutEffect(()=>()=>{desk.quoteContext()},[desk,account,env,auth?.authenticated,activeProduct]);
+ useLayoutEffect(()=>{desk.quoteContext(symbol)},[desk,symbol]);
+ const api=async(path:string,body?:any,method='POST',current=()=>true)=>{
   const response=await fetch('/api/trade/'+path,{method:body===undefined?'GET':method,credentials:'same-origin',
    headers:body===undefined?{}:{'Content-Type':'application/json','X-CSRF-Token':csrf.current},body:body===undefined?undefined:JSON.stringify(body)});
   const data=await response.json();
-  if(!response.ok){if(response.status===401){desk.reset();setAuth({authenticated:false});setQuick(false);setPreview(null)}throw Error(data.detail||'请求失败')}
+  if(!response.ok){if(response.status===401&&current()){desk.reset();setAuth({authenticated:false});setQuick(false);setPreview(null)}throw Error(data.detail||'请求失败')}
   return data;
  };
  const perform=async(fn:()=>Promise<void>)=>{
@@ -83,7 +86,7 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
    while(desk.wait(Date.now()))await new Promise(r=>setTimeout(r,50));
    await fn();
   }catch(e){setError(String(e instanceof Error?e.message:e))}
-  finally{desk.end(false);setBusy(false)}
+  finally{desk.end();setBusy(false)}
  };
  useEffect(()=>{
   if(!initialAuth){
@@ -101,17 +104,21 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
   if(Array.isArray(p.quantities)&&Array.isArray(p.stops)){setPrefs({...p,templates:p.templates||[]});setTemplateDraft(p.templates||[]);setQtyText(p.quantities.join(','));setStopText(p.stops.join(','))}
  })}},[auth?.authenticated]);
  const refresh=async()=>{
-  if(!desk.refresh(authRef.current))return;
-  const expected=accountRef.current;
+  const read=desk.beginRead(latest.current);
+  if(!read.token)return;
+  const current=()=>desk.readCurrent(read.token);
+  const get=(path:string)=>api(path,undefined,'GET',current);
   try{
-   const s=await api('state');setState(s);
-   const selected=accounts.find(a=>a.acc_id===expected);
-   if(selected){
-    const query=`acc_id=${encodeURIComponent(expected)}&env=${selected.trd_env}`;
-    const snap=await api('snapshot?'+query);const j=await api('journal?'+query);
-    if(accountRef.current===expected){setSnapshot(snap);setJournal(j.operations)}
-   }
-  }catch(e){setError(String(e instanceof Error?e.message:e))}finally{desk.end(true)}
+   const s=await get(read.state);
+   if(!current())return;
+   setState(s);
+   if(!read.snapshot)return;
+   const snap=await get(read.snapshot);
+   if(!current())return;
+   const j=await get(read.journal);
+   if(current()){setSnapshot(snap);setJournal(j.operations)}
+  }catch(e){if(current())setError(String(e instanceof Error?e.message:e))}
+  finally{desk.finishRead(read.token)}
  };
  useEffect(()=>{
   setQuick(false);setPreview(null);setSnapshot({positions:[],orders:[],funds:[]});setJournal([]);setEditing(null);
@@ -124,12 +131,20 @@ export default function TradeTerminal({chartSymbol,embedded=false,onAuthenticate
  useEffect(()=>{if(!canTrade||blocked)setQuick(false)},[canTrade,blocked]);
  useEffect(()=>{setSelection(manualLimit);setQuote(null);setPreview(null);setShortcut(null);setQuick(false);if(pendingEdit.current?.code===symbol){pendingEdit.current=null;return}setLimit('');setTrigger('');setEditing(null);if(isOptionCode(symbol)){setKind('NORMAL');setSession('RTH');setTif('DAY');setQty('1')}},[symbol]);
  useEffect(()=>{if(chartSymbol)setSymbol(chartSymbol)},[chartSymbol]);
- const readQuote=()=>perform(async()=>{
-  const code=symbol.toUpperCase().startsWith('US.')?symbol.toUpperCase():'US.'+symbol.toUpperCase();
-  if(code!==symbol)setSymbol(code);
-  const q=await api('quote?code='+encodeURIComponent(code));setQuote(q);
-  if(!followTicket)setLimit(old=>old||String(q.last_price));
- });
+ const readQuote=()=>{
+  const generation=desk.generation();
+  return perform(async()=>{
+   const {code,path}=desk.beginQuote(generation,{...latest.current,ticker:symbol.toUpperCase()});
+   if(!path)return;
+   if(code!==symbol)setSymbol(code);
+   let reply;
+   try{reply=await api(path,undefined,'GET',desk.quoteCurrent)}
+   catch(e){if(desk.quoteCurrent()){desk.quoteContext();throw e}return}
+   const result=desk.finishQuote({...latest.current,reply});
+   if(result.quote)setQuote(result.quote);
+   if(result.limit!=null)setLimit(old=>old||String(result.limit));
+  });
+ };
  const login:SubmitLogin=(endpoint,fields)=>void perform(async()=>{
   const a=await api(endpoint,fields);
   setSetup('');csrf.current=a.csrf;setAuth(a);onAuthenticated?.(a.csrf);

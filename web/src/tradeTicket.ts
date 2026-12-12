@@ -9,9 +9,16 @@ type Engine = Record<Ticket, () => void> & {
   desk_reset(): void;
   desk_generation(): number;
   desk_quick(value: boolean): void;
-  desk_refresh(authenticated: boolean): boolean;
+  desk_begin_read(): number;
+  desk_read_current(token: number): boolean;
+  desk_finish_read(token: number): void;
+  desk_cancel_read(): void;
+  desk_begin_quote(generation: number): void;
+  desk_quote_context(): void;
+  desk_quote_current(): boolean;
+  desk_finish_quote(): void;
   desk_action(now: number): boolean;
-  desk_end(refresh: boolean): void;
+  desk_end(): void;
   desk_wait(now: number): boolean;
   desk_account(): void;
   desk_status(): void;
@@ -24,6 +31,8 @@ type Engine = Record<Ticket, () => void> & {
   desk_commit(token: number): void;
   desk_expiry(): void;
   desk_result(): void;
+  option_code():boolean;
+  option_choices(count:number):number;
   option_panel_controls(): void;
   option_panel_reset(unmount:boolean):void;
   option_panel_begin(kind:number):number;
@@ -34,7 +43,7 @@ type Engine = Record<Ticket, () => void> & {
 };
 
 let compiled: WebAssembly.Module;
-const decoder = new TextDecoder();
+const decoder = new TextDecoder(), encoder = new TextEncoder();
 function runtime() {
   let core: Engine;
   let input: Row = {}, output: Row = {}, error = '';
@@ -53,6 +62,11 @@ function runtime() {
   }
 
   core = new WebAssembly.Instance(compiled ??= compileInlineWasm(wasm), {ticket: {
+    get_text: (p:number,n:number,destination:number,capacity:number)=>{
+      const bytes=encoder.encode(String(read(p,n)));
+      if(bytes.length<=capacity)new Uint8Array(core.memory.buffer,destination,bytes.length).set(bytes);
+      return bytes.length;
+    },
     get_number: (p: number, n: number) => Number(read(p, n)),
     get_bool: (p: number, n: number) => Boolean(read(p, n)),
     same: (p: number, n: number, v: number, m: number) => read(p,n) === read(v,m),
@@ -98,6 +112,15 @@ export function optionPanelControls(fields: Row): OptionControls {
     c => c.option_panel_controls()).patch as OptionControls;
 }
 
+export function optionCode(code:string) {
+  return !!(shared ??= runtime()).evaluate({code}, c=>c.option_code()).value;
+}
+
+export function optionChoices<T>(contracts:T[],direction:string):T[] {
+  const {patch,value}= (shared ??= runtime()).evaluate({contracts,direction},c=>c.option_choices(contracts.length));
+  return Array.from({length:value},(_,index)=>patch.items[index] as T);
+}
+
 export function optionPanelRequests() {
   const {core, evaluate} = runtime();
   const base = {nil: null, no: false};
@@ -106,10 +129,12 @@ export function optionPanelRequests() {
       return evaluate({...base, emptyDates: [], emptyContracts: []}, c => c.option_panel_reset(unmount)).patch;
     },
     begin(kind: OptionQuery, fields: Row) {
-      return evaluate({...base, emptyDates: [], emptyContracts: [], ...fields}, c => c.option_panel_begin(kind));
+      const {value:token,patch:{path,delay,...patch}}=evaluate({...base, emptyDates: [], emptyContracts: [], ...fields}, c => c.option_panel_begin(kind));
+      return {token,path:path as string,delay:delay as number|undefined,patch};
     },
     finish(kind: OptionQuery, token: number, success: boolean, fields: Row) {
-      return evaluate({...base, ...fields}, c => c.option_panel_finish(kind, token, success));
+      const {value,patch:{nextQuote,...patch}}=evaluate({...base, ...fields}, c => c.option_panel_finish(kind, token, success));
+      return {accepted:!!value,nextQuote:nextQuote as string|undefined,patch};
     },
     cancelSize(token: number) { core.option_panel_cancel_size(token); }
   };
@@ -137,7 +162,17 @@ export function createTradeDesk() {
     reset: core.desk_reset,
     generation: core.desk_generation,
     quick: core.desk_quick,
-    refresh: core.desk_refresh,
+    beginRead(fields: Row) {
+      const {value:token,patch}=call(fields,c=>c.desk_begin_read());
+      return {token,state:patch.state,snapshot:patch.snapshot,journal:patch.journal};
+    },
+    readCurrent: core.desk_read_current,
+    finishRead: core.desk_finish_read,
+    cancelRead: core.desk_cancel_read,
+    beginQuote: (generation:number,fields:Row)=>call(fields,c=>c.desk_begin_quote(generation)).patch,
+    quoteContext: (symbol?:string)=>call({symbol},c=>c.desk_quote_context()),
+    quoteCurrent: core.desk_quote_current,
+    finishQuote: (fields:Row)=>call(fields,c=>c.desk_finish_quote()).patch,
     action: core.desk_action,
     end: core.desk_end,
     wait: (now: number) => call({}, c=>c.desk_wait(now)).value,

@@ -42,7 +42,7 @@ function componentActions(dir) {
     const events=[];
     const requestOrder=(...args)=>events.push(['request',...args]),onOrder=requestOrder;
     const setError=msg=>events.push(['error',msg]);
-    const {checkedTicket,ticketBody,ticketCents,optionStopValid}=native;
+    const {checkedTicket,ticketBody,ticketCents,optionStopValid,optionCode}=native;
   `;
   const actions=`
     ${old?declarations(stock,['roundPrice']):''}

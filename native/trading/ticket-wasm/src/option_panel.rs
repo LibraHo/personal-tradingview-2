@@ -1,6 +1,6 @@
 //! Request ownership for one mounted option ticket. The host owns the network,
 //! DOM and original reply objects. Late replies cannot mutate a different ticket.
-use super::{copy, eq, flag, num, number, text, yes};
+use super::{copy, eq, escape, field, flag, num, number, stock, text, yes};
 use std::cell::Cell;
 thread_local! {static EPOCHS:Cell<[u32;4]>=const{Cell::new([0;4])};}
 const QUOTE: usize = 0;
@@ -8,6 +8,74 @@ const DATES: usize = 1;
 const CHAIN: usize = 2;
 const NEAREST: usize = 3;
 const SIZE: usize = 4;
+fn request(kind: usize) -> String {
+    let param = |key: &str| escape(&field(key), true);
+    match kind {
+        QUOTE => format!("quote?code={}", escape(&field("value"), false)),
+        DATES => format!("options?code={}", escape(&stock(), false)),
+        CHAIN => format!(
+            "options?code={}&expiry={}",
+            escape(&stock(), true),
+            param("value")
+        ),
+        NEAREST => format!(
+            "options/nearest?code={}&expiry={}&direction={}",
+            escape(&stock(), true),
+            param("expiry"),
+            param("value")
+        ),
+        SIZE => format!(
+            "options/size?acc_id={}&env={}&code={}&side={}&fraction={}&price={}",
+            param("account"),
+            param("env"),
+            param("code"),
+            param("side"),
+            param("fraction"),
+            param("limit")
+        ),
+        _ => unreachable!(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn option_code() -> bool {
+    let value = field("code");
+    let Some(suffix) = value.strip_prefix("US.") else {
+        return false;
+    };
+    let bytes = suffix.as_bytes();
+    let Some(right) = bytes.iter().rposition(|c| matches!(c, b'C' | b'P')) else {
+        return false;
+    };
+    if !(7..=18).contains(&right) || !(1..=10).contains(&(bytes.len() - right - 1)) {
+        return false;
+    }
+    let root = &bytes[..right - 6];
+    root[0].is_ascii_uppercase()
+        && root
+            .iter()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'.')
+        && bytes[right - 6..right].iter().all(u8::is_ascii_digit)
+        && bytes[right + 1..].iter().all(u8::is_ascii_digit)
+}
+
+/// Retain the SDK order for equal strikes. Nonstandard contracts remain
+/// visible in the manual picker, even though nearest only chooses standard ones.
+#[no_mangle]
+pub extern "C" fn option_choices(count: usize) -> usize {
+    let mut rows = Vec::new();
+    for i in 0..count {
+        if super::terminal::identical(&format!("contracts.{i}.option_type"), "direction") {
+            rows.push((i, num(&format!("contracts.{i}.strike_price"))));
+        }
+    }
+    rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+    for (target, (source, _)) in rows.iter().enumerate() {
+        copy(&format!("items.{target}"), &format!("contracts.{source}"));
+    }
+    rows.len()
+}
+
 fn slot(kind: usize) -> usize {
     match kind {
         QUOTE => 0,
@@ -98,6 +166,10 @@ pub extern "C" fn option_panel_begin(kind: usize) -> u32 {
         }
         _ => unreachable!(),
     }
+    text("path", &request(kind));
+    if kind == SIZE {
+        number("delay", 250.);
+    }
     token
 }
 #[no_mangle]
@@ -143,12 +215,20 @@ pub extern "C" fn option_panel_finish(kind: usize, token: u32, success: bool) ->
         }
         DATES => {
             copy("dates", "reply.expirations");
-            if !yes("hasDates") {
-                copy("error", "emptyMessage")
+            if !yes("reply.expirations.length") {
+                text("error", &format!("{} 暂无可选到期日", stock()))
             }
         }
         CHAIN => copy("contracts", "reply.contracts"),
-        NEAREST => copy("nearest", "reply"),
+        NEAREST if !yes("reply.contract.code") => {
+            copy("loading", "no");
+            copy("nearest", "nil");
+            text("error", "未找到可用的期权合约");
+        }
+        NEAREST => {
+            copy("nearest", "reply");
+            copy("nextQuote", "reply.contract.code");
+        }
         SIZE => {
             copy("sizing", "reply");
             copy("qty", "reply.qty");

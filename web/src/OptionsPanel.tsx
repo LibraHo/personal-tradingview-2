@@ -1,9 +1,9 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 
-import {checkedTicket,ticketBody,ticketCents as cents,optionStopValid,OptionQuery,optionPanelRequests,optionPanelControls} from './tradeTicket';
+import {checkedTicket,ticketBody,ticketCents as cents,optionStopValid,OptionQuery,optionPanelRequests,optionPanelControls,optionCode,optionChoices} from './tradeTicket';
 
 type Row=Record<string,any>;
-export const isOptionCode=(code:string)=>/^US\.[A-Z][A-Z0-9.]{0,11}\d{6}[CP]\d{1,10}$/.test(code);
+export const isOptionCode=optionCode;
 const money=(v:any)=>v==null?'—':`$${Number(v).toFixed(2)}`;
 const ratios=[['1/4','1/4 仓'],['1/3','1/3 仓'],['1/2','半仓'],['1','全仓']];
 
@@ -37,58 +37,37 @@ export default function OptionsPanel({api,underlying,positions,quantities,canTra
  useEffect(()=>{setStock(underlying);clear()},[underlying]);
  useEffect(()=>()=>{requests.reset(true)},[requests]);
  const ticker=stock.trim().toUpperCase();
- const stockCode=ticker.startsWith('US.')?ticker:'US.'+ticker;
+ const choices=useMemo(()=>optionChoices(contracts,direction),[contracts,direction]);
  const selecting=loading||catalogLoading;
  const begin=(kind:OptionQuery,fields:Row)=>{
-  const effect=requests.begin(kind,fields);patch(effect.patch);return effect.value;
+  const request=requests.begin(kind,fields);patch(request.patch);return request;
  };
  const finish=(kind:OptionQuery,token:number,success:boolean,fields:Row)=>{
-  const effect=requests.finish(kind,token,success,fields);patch(effect.patch);return effect.value;
+  const effect=requests.finish(kind,token,success,fields);patch(effect.patch);return effect.nextQuote;
  };
  const failed=(kind:OptionQuery,token:number,error:unknown)=>finish(kind,token,false,{message:String(error instanceof Error?error.message:error)});
- const choose=async(value:string,fill=false)=>{
+ const select=async(kind:OptionQuery,value='',fill=false):Promise<void>=>{
   invalidate();
-  const kind=OptionQuery.Quote,token=begin(kind,{value});
+  const {token,path}=begin(kind,{value,ticker,expiry});
   if(!token)return;
   try{
-   const reply=await api('quote?code='+encodeURIComponent(value));
-   finish(kind,token,true,{reply,fill,side});
+   const reply=await api(path);
+   const next=finish(kind,token,true,{reply,fill,side,ticker});
+   if(next)await select(OptionQuery.Quote,next,true);
   }catch(e){failed(kind,token,e)}
  };
- const loadDates=async()=>{
-  invalidate();
-  const kind=OptionQuery.Dates,token=begin(kind,{});
-  try{
-   const reply=await api('options?code='+encodeURIComponent(stockCode));
-   finish(kind,token,true,{reply,hasDates:!!reply?.expirations?.length,emptyMessage:stockCode+' 暂无可选到期日'});
-  }catch(e){failed(kind,token,e)}
- };
- const loadChain=async(date:string)=>{
-  invalidate();
-  const kind=OptionQuery.Chain,token=begin(kind,{value:date});
-  if(!token)return;
-  try{
-   const reply=await api('options?'+new URLSearchParams({code:stockCode,expiry:date}));
-   finish(kind,token,true,{reply});
-  }catch(e){failed(kind,token,e)}
- };
- const chooseNearest=async(type:string)=>{
-  invalidate();
-  const kind=OptionQuery.Nearest,token=begin(kind,{value:type});
-  try{
-   const reply=await api('options/nearest?'+new URLSearchParams({code:stockCode,expiry,direction:type}));
-   if(finish(kind,token,true,{reply}))await choose(reply.contract.code,true);
-  }catch(e){failed(kind,token,e)}
- };
+ const choose=(value:string,fill=false)=>select(OptionQuery.Quote,value,fill);
+ const loadDates=()=>select(OptionQuery.Dates);
+ const loadChain=(date:string)=>select(OptionQuery.Chain,date);
+ const chooseNearest=(type:string)=>select(OptionQuery.Nearest,type);
  useEffect(()=>{
-  const kind=OptionQuery.Size,token=begin(kind,{fraction,account,validQuote,limit});
+  const kind=OptionQuery.Size;
+  const {token,path,delay}=begin(kind,{fraction,account,env,code,side,validQuote,limit});
   if(!token)return;
   const timer=setTimeout(async()=>{
-   try{
-    const reply=await api('options/size?'+new URLSearchParams({acc_id:account,env,code,side,fraction,price:limit}));
-    finish(kind,token,true,{reply});
-   }catch(e){failed(kind,token,e)}
-  },250);
+   try{finish(kind,token,true,{reply:await api(path)})}
+   catch(e){failed(kind,token,e)}
+  },delay);
   return()=>{requests.cancelSize(token);clearTimeout(timer)};
  },[fraction,account,env,code,side,limit,validQuote]);
  const send=(action:string,count:number,close=false)=>{
@@ -102,7 +81,7 @@ export default function OptionsPanel({api,underlying,positions,quantities,canTra
   <div className="trade-ticket-grid"><label>标的股票<div className="trade-inline"><input aria-label="期权标的" value={stock} onChange={e=>{invalidate();clear();setStock(e.target.value.toUpperCase())}}/><button disabled={!ticker||selecting} onClick={()=>void loadDates()}>读取到期日</button></div></label>
    <label>到期日<select aria-label="期权到期日" value={expiry} disabled={selecting||!dates.length} onChange={e=>void loadChain(e.target.value)}><option value="">选择到期日</option>{dates.map(d=><option key={d}>{d}</option>)}</select></label></div>
   <div className="trade-row-actions option-nearest"><button disabled={!expiry||selecting} onClick={()=>void chooseNearest('CALL')}>最近 Call</button><button disabled={!expiry||selecting} onClick={()=>void chooseNearest('PUT')}>最近 Put</button><small>{nearest?`正股 ${money(nearest.underlying_price)} · ${nearest.update_time}（美东）`:'按正股现价选最近行权价；先选择到期日'}</small></div>
-  <details className="option-manual"><summary>手动选择行权价</summary><div className="trade-ticket-grid"><label>方向<select aria-label="期权方向" value={direction} disabled={selecting} onChange={e=>{setDirection(e.target.value);void choose('')}}><option value="CALL">Call · 看涨</option><option value="PUT">Put · 看跌</option></select></label><label>行权价 / 合约<select aria-label="期权合约" value={code} disabled={selecting||!contracts.length} onChange={e=>void choose(e.target.value,true)}><option value="">选择具体合约</option>{contracts.filter(c=>c.option_type===direction).sort((a,b)=>a.strike_price-b.strike_price).map(c=><option key={c.code} value={c.code}>{money(c.strike_price)} · {c.code}{c.option_standard_type&&c.option_standard_type!=='STANDARD'?' · 非标准':''}</option>)}</select></label></div></details>
+  <details className="option-manual"><summary>手动选择行权价</summary><div className="trade-ticket-grid"><label>方向<select aria-label="期权方向" value={direction} disabled={selecting} onChange={e=>{setDirection(e.target.value);void choose('')}}><option value="CALL">Call · 看涨</option><option value="PUT">Put · 看跌</option></select></label><label>行权价 / 合约<select aria-label="期权合约" value={code} disabled={selecting||!contracts.length} onChange={e=>void choose(e.target.value,true)}><option value="">选择具体合约</option>{choices.map(c=><option key={c.code} value={c.code}>{money(c.strike_price)} · {c.code}{c.option_standard_type&&c.option_standard_type!=='STANDARD'?' · 非标准':''}</option>)}</select></label></div></details>
   {!!holdings.length&&<details className="option-manual"><summary>从期权持仓选择 · {holdings.length}</summary><div className="trade-row-actions">{holdings.map(p=><button key={p.code} disabled={selecting} onClick={()=>void choose(p.code,true)}>{p.code} · {p.qty} 张</button>)}</div></details>}
   {selecting&&<p role="status">正在读取期权数据…</p>}
   {code&&<div className="option-selected"><strong>{code}</strong>{validQuote&&<span>{quote.option_type} · {quote.strike_time} · 行权价 {money(quote.option_strike_price)} · ×{controls.multiplier||'未知'}</span>}</div>}
