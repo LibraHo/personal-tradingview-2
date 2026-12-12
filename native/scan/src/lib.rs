@@ -20,6 +20,7 @@ mod broker_options;
 mod broker_rpc;
 mod calendar;
 mod capital;
+mod capital_service;
 mod chart_gateway;
 mod chart_grid;
 mod chart_indicators;
@@ -137,6 +138,7 @@ mod trade_log;
 mod trade_sessions;
 mod trading_credentials;
 mod trading_presets;
+mod vwap_store;
 mod watchlists;
 mod webhook;
 use pyo3::exceptions::PyValueError;
@@ -633,6 +635,12 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(capital::vwap_minutes, module)?)?;
     module.add_function(wrap_pyfunction!(capital::vwap_daily, module)?)?;
     module.add_function(wrap_pyfunction!(capital::capital_flow_points, module)?)?;
+    module.add_function(wrap_pyfunction!(capital_service::capital_symbol, module)?)?;
+    module.add_function(wrap_pyfunction!(capital_service::capital_quote, module)?)?;
+    module.add_function(wrap_pyfunction!(capital_service::capital_vwap, module)?)?;
+    module.add_function(wrap_pyfunction!(vwap_store::vwap_thresholds, module)?)?;
+    module.add_function(wrap_pyfunction!(vwap_store::vwap_checkpoint, module)?)?;
+    module.add_function(wrap_pyfunction!(vwap_store::vwap_daily_points, module)?)?;
     module.add_function(wrap_pyfunction!(
         monitor_notice::monitor_start_message,
         module

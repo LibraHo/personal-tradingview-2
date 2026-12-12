@@ -5,7 +5,7 @@ use chrono_tz::Tz;
 use pyo3::{
     exceptions::{PyKeyError, PyTypeError, PyValueError},
     prelude::*,
-    types::{PyDict, PyInt, PyList, PyString, PyTuple},
+    types::{PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
 };
 use std::collections::BTreeMap;
 
@@ -125,7 +125,7 @@ struct Trade {
 #[pyclass(frozen)]
 pub struct VwapBatch {
     #[pyo3(get)]
-    day: Option<String>,
+    pub(crate) day: Option<String>,
     // Canonical integer magnitude sorts by digit count, then lexicographically.
     trades: BTreeMap<(usize, String), Trade>,
 }
@@ -227,14 +227,14 @@ impl VwapBatch {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn classify<'py>(
+    pub(crate) fn classify<'py>(
         &self,
         state: &Bound<'py, PyDict>,
         exists: bool,
         symbol: &str,
         config: &str,
         limits: [f64; 3],
-        close: f64,
+        close: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
         let py = state.py();
         let writes = PyList::empty(py);
@@ -268,7 +268,12 @@ impl VwapBatch {
         }
         let us = symbol.starts_with("US.");
         let segment = state.get_item("segment")?;
-        let close = if close == 0.0 { 960.0 } else { close };
+        let numeric_close =
+            if close.is_exact_instance_of::<PyInt>() || close.is_exact_instance_of::<PyFloat>() {
+                close.extract::<f64>().ok()
+            } else {
+                None
+            };
         for ((_, digits), t) in fresh {
             state.set_item("seq", digits)?;
             let TradeTime {
@@ -291,7 +296,11 @@ impl VwapBatch {
                 .into_owned();
             let clock = f64::from(minute * 60 + seconds) + f64::from(micro) / 1e6;
             let regular = if us {
-                (34200.0..=close * 60.0).contains(&clock)
+                if let Some(end) = numeric_close {
+                    (34200.0..=end * 60.0).contains(&clock)
+                } else {
+                    clock >= 34200.0 && PyFloat::new(py, clock).le(close.mul(60)?)?
+                }
             } else {
                 (34200.0..=41400.0).contains(&clock) || (46800.0..=54000.0).contains(&clock)
             };
@@ -326,7 +335,12 @@ impl VwapBatch {
             };
             let size = SIZES[1 + limits.partition_point(|v| amount >= *v)];
             let closing = if us {
-                f64::from(minute) == close
+                if let Some(end) = numeric_close {
+                    f64::from(minute) == end
+                } else {
+                    close.hash()?;
+                    close.eq(minute)?
+                }
             } else {
                 minute == 690 || minute == 900
             };

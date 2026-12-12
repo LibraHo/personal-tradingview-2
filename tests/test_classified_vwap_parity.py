@@ -7,6 +7,8 @@ import sys
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -72,6 +74,13 @@ def replay(path):
         ingest('empty retains daily',[])
         ingest('prune',[trade(1,day=days[-1]),trade(big,day=days[1])])
         ingest('post prune',[])
+        # Persisted parameter variants may have been created by non-HTTP callers.
+        for close in (True, False, -1, 780.5, '780', [780], {'end':780}, 10**200):
+            label = repr(close)
+            try:
+                ingest('custom close '+label, [trade(20, day=days[-1])], session_close=close)
+            except (TypeError, ValueError) as exc:
+                history[symbol+'/custom close '+label] = ((type(exc).__name__, str(exc)), contents(connect))
         flows = []
         for i,t in enumerate(('2026-03-08 02:15:00','2026-11-01 01:15:00.999999','1965-12-31',
                               '2038-01-19T03:14:08','2026-11-27 09:31:00','2026-11-27T09:31:00.50',
@@ -79,22 +88,87 @@ def replay(path):
             flows.append(dict(capital_flow_item_time=t,in_flow=i,sml_in_flow=0,mid_in_flow='nan',
                               big_in_flow=i+0.125,super_in_flow='2.25',main_in_flow=i if i%2 else None))
         history[symbol+'/official'] = normalize_flow([{},*flows],symbol)
+    history.update(service_replay(connect))
+    return history
+
+
+def service_replay(connect):
+    from app import capital_flow as capital
+    history, events = {}, []
+    now, fault, ticks = [1.], [''], [[]]
+
+    def frame(rows):
+        return SimpleNamespace(to_dict=lambda fmt: rows)
+
+    def get_flow(symbol, period_type):
+        events.append(('flow', symbol, period_type))
+        if fault[0]=='flow':
+            raise ValueError('上游暂不可用'*120)
+        return 0, frame([dict(capital_flow_item_time='2026-11-27 09:30', big_in_flow=5, super_in_flow=2)])
+
+    def snapshot(codes):
+        events.append(('snapshot', codes))
+        if fault[0]=='snapshot':
+            raise RuntimeError('no quote')
+        return 0, frame([dict(last_price='123.5')])
+
+    def calendar(market, start, end):
+        events.append(('calendar', market, start, end))
+        if fault[0]=='denied':
+            return -1, 'calendar error'*40
+        if fault[0]=='shape':
+            return 0, {}
+        if fault[0]=='empty':
+            return 0, []
+        return 0, frame([dict(time=start,trade_date_type=fault[0] or 'WHOLE')])
+
+    ctx=SimpleNamespace(get_capital_flow=get_flow, get_market_snapshot=snapshot, request_trading_days=calendar)
+    bridge=SimpleNamespace(lock=threading.Lock(), rate_limit=lambda:events.append('limit'), ensure=lambda:ctx,
+                           ticker_feed=SimpleNamespace(read_ticks=lambda symbol:list(ticks[0])))
+    service = capital.CapitalFlowService(bridge,connect)
+
+    def capture(label, func, *args):
+        events.clear()
+        try:
+            result=func(*args)
+        except Exception as exc:
+            result=(type(exc).__name__, str(exc))
+        history['service/'+label] = (result, list(events), getattr(bridge,'last_activity',None),
+                                     list(service.cache), list(service.calendar_cache))
+
+    with patch.object(capital,'time',SimpleNamespace(time=lambda:1000.+now[0], monotonic=lambda:now[0])):
+        for index,(age,error,cycle) in enumerate([(0,'','day'),(29.999,'flow','day'),(.001,'flow','day'),
+                    (1,'','day'),(30,'snapshot','day'),(31,'','day'),(1,'flow','intraday')]):
+            now[0]+=age
+            fault[0]=error
+            capture('age '+str(index), service.flow, 'us.aapl', cycle)
+        fault[0]=''
+        for i in range(19):
+            capture('eviction '+str(i),service.flow,'US.S'+str(i),'intraday')
+        for symbol in ['us.ß','SH.BK1','US..ONE','US.3','SH.600001','US.'+'A'*13]:
+            capture('validate '+symbol,service.validate_symbol,symbol)
+        for i,flag in enumerate(['denied','empty','shape','bad type','MORNING','WHOLE','']):
+            fault[0]=flag
+            day='2026-12-'+('09' if i<6 else '10')
+            ticks[0]=[trade(1,day=day),trade(3,day=day,price=25),trade(2,day=day,price=50)]
+            capture('calendar '+str(i),service.vwap,'us.abc')
+        ticks[0]=[]
+        capture('empty snapshot',service.vwap,'SH.600000')
+        capture('partial limits',service.vwap,'US.ABC',10,None,20)
+        capture('invalid cycle',service.flow,'SH.600000','week')
     return history
 
 
 class ClassifiedVwapParity(unittest.TestCase):
     def test_v1_api_and_durable_rows(self):
-        from app import capital_flow
-        if capital_flow._native_batch is None:
-            self.skipTest('native VWAP is disabled')
-        self.assertTrue(all((capital_flow._native_daily,capital_flow._native_minutes,capital_flow._native_flow)))
+        reference = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
+        if not reference:
+            self.skipTest('requires frozen V1 VWAP sources')
         root = Path(__file__).resolve().parents[1]
-        def run(directory,native):
-            env = dict(os.environ,NAS_MARKET_RUST_CAPITAL=str(int(native)),
-                       PYTHONPATH=os.pathsep.join((str(directory),os.environ.get('PYTHONPATH',''))))
+        def run(directory):
+            env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(directory),os.environ.get('PYTHONPATH',''))))
             return json.loads(subprocess.check_output([sys.executable,__file__,'replay'],cwd=directory,env=env))
-        old = run(os.getenv('NAS_MARKET_V1_REFERENCE',root),False)
-        new = run(root,True)
+        old, new = run(reference), run(root)
         self.assertEqual(new.keys(),old.keys())
         for step in old:
             with self.subTest(step=step):
