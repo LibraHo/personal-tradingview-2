@@ -49,3 +49,61 @@ class AnalysisSampleParity(unittest.TestCase):
                      {'bars':[bars[0],{}]}, {'bars':[dict(bars[0],time=2**1100)]}, {'bars':None}]:
             args = chart,'5m',40,None,data
             self.assertEqual(replay(original,*args),replay(market_analysis,*args))
+
+    def test_sync_report_job_dispatch_and_draft_validation(self):
+        from contextlib import ExitStack, nullcontext
+        from datetime import datetime
+        import copy
+        import json
+        from fastapi import FastAPI
+        original = importlib.import_module(legacy().__package__ + '.market_analysis')
+        class Clock(datetime):
+            @classmethod
+            def now(cls, zone=None):
+                return cls.fromtimestamp(1700000000,zone)
+
+        def run(module, scenario):
+            events = []
+            def active(_):
+                events.append('config')
+                return ('local' if scenario=='disabled' else 'openclaw','fixture','unused','')
+            def frame(chart,period,limit,before=None):
+                events.append(('frame',period,limit,before))
+                bars=[[111,1,2,0,1.5,100]]
+                return dict(period=period,mode=chart.mode,bars=[] if scenario=='empty' else bars,
+                            stale=period=='1d',issue='sample')
+            def ask(url,token,agent,prompt,facts):
+                events.append(('ask',agent,prompt,copy.deepcopy(facts)))
+                if scenario.startswith('watch'):
+                    number={'name':'NUMBER','value':2}
+                    if scenario=='watch-missing': number.pop('value')
+                    rule={'left':{'name':'PRICE','line':'close'},'op':'cross_above','right':number}
+                    return 'bad' if scenario=='watch-invalid' else '```json\n'+json.dumps({'name':'离线草稿','rules':[rule]})+'\n```'
+                return 'fixture report'
+            def drawings(context, focus, generate, extension):
+                events.append(('drawing',focus,extension))
+                return generate('draw',context)
+            def strokes(frame, more):
+                events.append(('strokes',frame['period']))
+                return more(77,13)
+            body = module.AnalysisRequest(symbol='SH.600000' if scenario=='cn' else 'US.SPY',
+                  period='5m',mode='all',watch_instruction='close' if scenario.startswith('watch') else None,
+                  references={'custom':['1d','60m'], 'repeat':['1d','1d'], 'lower':['1m'], 'none':[]}.get(scenario),
+                  indicators=['SMA'], drawing_focus=scenario if scenario in ('levels','strokes') else None)
+            with ExitStack() as stack:
+                for name,value in [('active_config',active),('transaction',lambda _:nullcontext(None)),('sample',frame),
+                                   ('datetime',Clock),('complete',ask),('drawing_proposals',drawings),('adaptive_strokes',strokes),
+                                   ('confirmed_bars',lambda f:f['bars']),('pattern_proposals',lambda b:['ok'])]:
+                    stack.enter_context(patch.object(module,name,value))
+                app=FastAPI()
+                module.install(app,lambda:None)
+                endpoint=next(r.endpoint for r in app.routes if getattr(r,'path',None)=='/api/trade/market-analysis' and 'POST' in r.methods)
+                try:
+                    result=endpoint(body)
+                except HTTPException as error:
+                    result=error.status_code,error.detail
+            return result,events
+        for scenario in ('default','custom','repeat','lower','none','disabled','empty','cn','strokes','levels',
+                         'watch-valid','watch-invalid','watch-missing'):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(run(original,scenario),run(market_analysis,scenario))

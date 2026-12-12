@@ -1,7 +1,7 @@
 """On-demand multi-timeframe chart analysis for the authenticated chart."""
 import json
 import sys
-from nasmarket_scan_native import analysis_periods, analysis_recent, analysis_indicator_snapshot, analysis_sample
+from nasmarket_scan_native import analysis_watch, analysis_report, analysis_periods, analysis_recent, analysis_indicator_snapshot, analysis_sample
 import os
 from datetime import datetime, timezone
 from typing import Literal, get_args
@@ -82,33 +82,8 @@ def sample(chart, period, limit, before=None):
 
 def watch_draft(body, generate):
     from .scan_api import Plan
-    from .scan_engine import LINES, OPS, PERIODS as SCAN_PERIODS, validate_plan
-    market = 'US' if body.symbol.startswith('US.') else 'CN'
-    prompt = ('把用户的盯盘描述转换成一个 JSON 对象，只输出 JSON。字段为 name、periods、join（all/any）、'
-              'live（盘中预览为 true，收盘确认为 false）、lookback、rules。每条规则含 left、op、right。'
-              '操作数用 name、line、params 表示，常数用 {"name":"NUMBER","value":数值}。'
-              'MACD 金叉/死叉分别是 macd 上穿/下穿 signal。MACD 顶背离、底背离以对应中文输出线等于1表示。MACD 顶部/底部钝化、结构、钝化消失用对应中文输出线等于1。'
-              'KDJ 金叉/死叉是 k 上穿/下穿 d。默认超买为 K≥80、超卖为 K≤20，用户指定其他线或阈值时按描述。'
-              '只能使用目录里的指标、输出线、运算和周期。未指定周期沿用当前周期，未指定盘中预览时使用收盘确认。'
-              '无法准确表示时只返回 {"error":"原因"}。不创建任务或修改通知渠道。')
-    raw = generate(prompt, {'instruction':body.watch_instruction, 'symbol':body.symbol,
-                            'period':body.period, 'lines':LINES, 'operators':sorted(OPS),
-                            'periods':sorted(SCAN_PERIODS)})
-    try:
-        raw = raw.strip().removeprefix('```json').removeprefix('```').removesuffix('```').strip()
-        fields = json.loads(raw)
-        if not isinstance(fields, dict) or not fields.get('rules'):
-            raise ValueError('请重新描述触发条件')
-        fields['scope'] = {'kind':'symbols','market':market,'symbols':[body.symbol]}
-        fields.setdefault('periods', [body.period])
-        plan = Plan.model_validate(fields).model_dump()
-        for rule in fields['rules']:
-            for operand in (rule['left'],rule['right']):
-                if operand['name'] == 'NUMBER' and 'value' not in operand:
-                    raise ValueError('缺少比较数值')
-        return validate_plan(plan)
-    except (ValueError, KeyError, TypeError) as exc:
-        raise HTTPException(422, 'AI 未生成有效的盯盘条件，请补充指标、周期和阈值后重试') from exc
+    from . import scan_engine
+    return analysis_watch(body, generate, Plan, scan_engine)
 
 
 def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True, *, archive_path=None, market_db=False):
@@ -136,35 +111,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         return {'fibonacci': fibonacci_for_frame(frame), 'stale': frame['stale']}
 
     def analyze(body: AnalysisRequest):
-        provider, url, token, agent = config()
-        if provider != 'openclaw' or not (url and token):
-            raise HTTPException(409, '请先在设置中启用并配置 AI 助手')
-        if body.watch_instruction:
-            return watch_draft(body, lambda prompt, facts: complete(url, token, agent or 'default', prompt, facts))
-        higher, defaults = reference_periods(body)
-        refs = defaults if body.references is None else body.references
-        if len(set(refs)) != len(refs) or any(p not in higher for p in refs):
-            raise HTTPException(422, '请选择不同的更高周期')
-        primary = sample(body, body.period, 80)
-        if not primary['bars']:
-            raise HTTPException(503, '主周期' + primary['issue'] + '，请稍后重试')
-        if body.drawing_focus == 'strokes':
-            return adaptive_strokes(primary, lambda before, limit: sample(body, body.period, limit, before))
-        frames = [primary] + [sample(body, p, 40) for p in higher if p in refs]
-        context = {'symbol': body.symbol, 'primary': body.period, 'columns': COLUMNS,
-                   'as_of': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-                   'timezone': 'America/New_York' if body.symbol.startswith('US.') else 'Asia/Shanghai',
-                   'frames': frames}
-        if body.drawing_focus:
-            return drawing_proposals(context, body.drawing_focus,
-                                     lambda prompt, facts: complete(url, token, agent or 'default', prompt, facts), body.extensions)
-        for frame in frames:
-            frame['patterns'] = pattern_proposals(confirmed_bars(frame))
-        report = complete(url, token, agent or 'default', PROMPT, context)
-        coverage = [{'period': f['period'], 'mode': f['mode'], 'count': len(f['bars']),
-                     'last': f['bars'][-1][0] if f['bars'] else None, 'stale': f['stale'],
-                     'issue': f.get('issue')} for f in frames]
-        return {'analysis': report, 'coverage': coverage, 'indicators': body.indicators}
+        return analysis_report(sys.modules[__name__], body, config)
 
     # Keep the original authenticated API for existing callers. Browser jobs also
     # work through remote-access proxies with short response timeouts.

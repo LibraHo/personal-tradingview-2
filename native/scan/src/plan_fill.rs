@@ -369,6 +369,14 @@ pub fn plan_fill_coverage<'py>(
     frames: &Bound<'py, pyo3::types::PyList>,
     close_index: usize,
 ) -> PyResult<(Bound<'py, pyo3::types::PyList>, Bound<'py, PyAny>)> {
+    let result = frame_coverage(frames)?;
+    let first = frames.get_item(0)?.get_item("bars")?;
+    Ok((result, first.get_item(-1)?.get_item(close_index)?))
+}
+
+pub(super) fn frame_coverage<'py>(
+    frames: &Bound<'py, pyo3::types::PyList>,
+) -> PyResult<Bound<'py, pyo3::types::PyList>> {
     let py = frames.py();
     let result = pyo3::types::PyList::empty(py);
     for frame in frames.iter() {
@@ -391,8 +399,7 @@ pub fn plan_fill_coverage<'py>(
         row.set_item("issue", frame.call_method1("get", ("issue",))?)?;
         result.append(row)?;
     }
-    let first = frames.get_item(0)?.get_item("bars")?;
-    Ok((result, first.get_item(-1)?.get_item(close_index)?))
+    Ok(result)
 }
 
 #[pyfunction]
