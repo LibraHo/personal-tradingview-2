@@ -1,3 +1,4 @@
+import {drawingRatio,fibPrice} from './drawingValues';
 import type {DrawingGeometry} from './trendGeometry';
 export type DrawingPoint={time:number;price:number};
 export type DrawingKind='horizontal'|'trend'|'fib'|'measure';
@@ -9,29 +10,7 @@ export function measurePoints(axis:MeasureAxis,start:DrawingPoint,end:DrawingPoi
  return [start,axis==='horizontal'?{time:end.time,price:start.price}:{time:start.time,price:end.price}];
 }
 
-export function measureLabel(line:MeasureDrawing,times:readonly number[],formatTime:(time:number)=>string):string {
- const [start,end]=line.points;
- if(line.axis==='vertical'){
-  const delta=end.price-start.price;
-  const sign=delta>0?'+':'';
-  const precision=Math.min(start.price,end.price)<1?4:2;
-  return `价差 ${sign}${delta.toFixed(precision)}（${sign}${(100*delta/start.price).toFixed(2)}%）`;
- }
- const indexAt=(time:number)=>{
-  if(!times.length||time<times[0]||time>times[times.length-1])return null;
-  let lo=0,hi=times.length-1;
-  while(lo<hi){
-   const mid=Math.floor((lo+hi)/2);
-   if(times[mid]<time)lo=mid+1;
-   else hi=mid;
-  }
-  // Older and cross-period drawings may sit between two slots.
-  return lo&&time-times[lo-1]<times[lo]-time?lo-1:lo;
- };
- const a=indexAt(start.time),b=indexAt(end.time);
- const count=a===null||b===null?'区间未覆盖':`相隔 ${Math.abs(b-a)} 根 K 线`;
- return `${count} · ${formatTime(a===null?start.time:times[a])} → ${formatTime(b===null?end.time:times[b])}`;
-}
+export {measureLabel} from './drawingValues';
 export type DrawingStyle={color?:string;lineWidth?:1|2|3|4;lineStyle?:0|1|2;visible?:boolean;timeframeScope?:'current'|'all'};
 export type HorizontalDrawing=DrawingStyle&{id:string;price:number};
 export type TrendDrawing=DrawingStyle&{id:string;points:DrawingPoint[];extend?:'none'|'left'|'right'|'both'};
@@ -72,20 +51,20 @@ export function normalizeDrawingRecords(value:unknown,kind:DrawingKind):Record<s
     return [{...base,axis:raw.axis,points:clean}];
    }
    if(points[0].time===points[1].time)return [];
-   return [{...base,points:clean,...(kind==='trend'?{extend:['left','right','both'].includes(raw.extend)?raw.extend:'none'}:{}),...(kind==='fib'?{...(Array.isArray(raw.levels)?{levels:raw.levels.filter((r:unknown)=>typeof r==='number'&&Number.isFinite(r)&&r>=0&&r<=4.236)}:{}),levelColors:normalizeLevelColors(raw.levelColors)}:{})}];
+   return [{...base,points:clean,...(kind==='trend'?{extend:['left','right','both'].includes(raw.extend)?raw.extend:'none'}:{}),...(kind==='fib'?{...(Array.isArray(raw.levels)?{levels:raw.levels.filter(drawingRatio)}:{}),levelColors:normalizeLevelColors(raw.levelColors)}:{})}];
   });return [key,rows];
  }));
 }
 export const DEFAULT_FIB_LEVELS=[0,.236,.382,.5,.618,.786,1];
 function normalizeLevelColors(value:unknown):Record<string,string>{
  if(!value||typeof value!=='object'||Array.isArray(value))return {};
- return Object.fromEntries(Object.entries(value).filter(([ratio,color])=>ratio.trim()!==''&&Number.isFinite(Number(ratio))&&Number(ratio)>=0&&Number(ratio)<=4.236&&typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)).map(([ratio,color])=>[String(Number(ratio)),color as string]));
+ return Object.fromEntries(Object.entries(value).filter(([ratio,color])=>ratio.trim()!==''&&drawingRatio(Number(ratio))&&typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)).map(([ratio,color])=>[String(Number(ratio)),color as string]));
 }
 export function fibPrices(drawing:FibDrawing){
  if(!Array.isArray(drawing.points)||drawing.points.length!==2||drawing.points.some(p=>!p||!Number.isFinite(p.price)||!Number.isFinite(p.time))||drawing.points[0].time===drawing.points[1].time)return [];
  const [a,b]=drawing.points;
  const colors=normalizeLevelColors(drawing.levelColors),fallback=drawingStyle(drawing,'fib').color;
- return (drawing.levels||DEFAULT_FIB_LEVELS).filter(r=>Number.isFinite(r)&&r>=0&&r<=4.236).map(r=>({ratio:r,price:b.price+(a.price-b.price)*r,color:colors[String(r)]||fallback}));
+ return (drawing.levels||DEFAULT_FIB_LEVELS).filter(drawingRatio).map(r=>({ratio:r,price:fibPrice(a.price,b.price,r),color:colors[String(r)]||fallback}));
 }
 export function hitTestDrawing(geometry:DrawingGeometry,point:{x:number;y:number},horizontal:HorizontalDrawing[],trends:TrendDrawing[],fibos:FibDrawing[],priceToY:(price:number)=>number|null,timeToX:(time:number)=>number|null,measures:MeasureDrawing[]=[]):DrawingSelection|null {
  let best=Infinity,selected:DrawingSelection|null=null;
