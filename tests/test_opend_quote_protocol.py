@@ -21,7 +21,7 @@ def sdk_replay():
     from moomoo.common import utils
 
     reference = opend_market
-    if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+    if root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'):
         spec = importlib.util.spec_from_file_location('app._quote_reference', Path(root)/'app/opend_market.py')
         reference = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(reference)
@@ -44,7 +44,7 @@ def sdk_replay():
                 b.overnight.price=float('nan') if i else 10.25
         return reply
 
-    def run(module):
+    def run(module, sdk_context=False):
         clock=[100.]
         calls, views, packet_bytes = [], [], []
         failed=[False]
@@ -67,7 +67,10 @@ def sdk_replay():
         bridge=module.OpenDMarket(None,{})
         bridge.ensure=lambda:ctx
         bridge.rate_limit=lambda:None
-        ctx=Context()
+        class SDKContext:
+            def get_market_snapshot(self, codes):
+                return Context().get_market_snapshot(codes)
+        ctx=SDKContext() if sdk_context else Context()
         bridge.last_activity=clock[0]
         with patch.object(utils,'get_unique_id32',return_value=4),patch('time.monotonic',side_effect=lambda:clock[0]):
             for stamp,fail,keys in [(100,False,['US.BRK.B','SH.600000','US.BRK.B']),
@@ -80,8 +83,7 @@ def sdk_replay():
                     value=(type(error).__name__,str(error))
                 views.append((value,bridge.last_error,bridge.last_activity))
         return views,calls,packet_bytes,frames
-    with patch.multiple(opend_market,_native_snapshot_cache=None,_native_snapshot_page=None):
-        expected=run(reference)
+    expected=run(reference, sdk_context=reference is opend_market)
     result=run(opend_market)
     assert result[:3]==expected[:3],(result,expected)
     assert result[3]==[()] and len(expected[3])==5,(result[3],expected[3])
@@ -92,16 +94,16 @@ def sdk_replay():
 
 class QuoteWireTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec('moomoo') and importlib.util.find_spec('pandas') and
-                         opend_market._native_snapshot_page,'official SDK parity runs in the production image')
+                         opend_market.opend_snapshot_page,'official SDK parity runs in the production image')
     def test_watchlist_wire_against_official_sdk_and_dataframe(self):
         env={**os.environ,'PYTHONPATH':os.pathsep.join(sys.path)}
         proc=subprocess.run([sys.executable,__file__,'sdk-fixture'],env=env,capture_output=True,text=True)
         self.assertEqual(proc.returncode,0,proc.stderr)
         self.assertIn('6 quote states',proc.stdout)
 
-    @unittest.skipUnless(opend_market._native_snapshot_page,'requires the production quote decoder')
+    @unittest.skipUnless(opend_market.opend_snapshot_page,'requires the production quote decoder')
     def test_empty_response_defaults_and_truncated_wire(self):
-        decode=opend_market._native_snapshot_page
+        decode=opend_market.opend_snapshot_page
         self.assertEqual(decode(b'',lambda *_:None),(-1,'',None))
         self.assertEqual(decode(bytes.fromhex('0800'),lambda *_:None),(0,'',[]))
         with self.assertRaises(ValueError):

@@ -1,8 +1,12 @@
 //! Quote connection readiness, request quotas and per-market permission cooldowns.
+use crate::{
+    hour_bars::{market_hour_bars, market_hour_bucket},
+    python_db::with_manager,
+};
 use pyo3::{
-    exceptions::{PyException, PyRuntimeError},
+    exceptions::{PyException, PyRuntimeError, PyValueError},
     prelude::*,
-    types::{PyDict, PyList, PyTuple},
+    types::{PyDict, PyList, PySet, PySlice, PyTuple},
 };
 
 type Obj<'py> = Bound<'py, PyAny>;
@@ -62,6 +66,14 @@ fn permission_error(message: &Obj<'_>) -> PyResult<PyErr> {
     ))
 }
 
+fn us_hour(key: &Obj<'_>, period: &Obj<'_>) -> PyResult<bool> {
+    Ok(key
+        .get_item(0)?
+        .call_method1("startswith", ("US.",))?
+        .is_truthy()?
+        && (period.eq("120m")? || period.eq("240m")?))
+}
+
 #[pyclass(subclass)]
 pub struct OpenDQuoteSession;
 
@@ -71,6 +83,151 @@ impl OpenDQuoteSession {
     #[pyo3(signature=(*_args, **_kwargs))]
     fn new(_args: &Bound<'_, PyTuple>, _kwargs: Option<&Bound<'_, PyDict>>) -> Self {
         Self
+    }
+    fn close_if_idle(slf: &Bound<'_, Self>) -> PyResult<()> {
+        with_manager(&slf.getattr("lock")?, |_| {
+            let ctx = slf.getattr("ctx")?;
+            if !ctx.is_none()
+                && !slf.getattr("active")?.is_truthy()?
+                && clock(slf.py())?
+                    .call_method0("monotonic")?
+                    .sub(slf.getattr("last_activity")?)?
+                    .gt(15)?
+            {
+                ctx.call_method0("close")?;
+                slf.setattr("ctx", slf.py().None())?;
+            }
+            Ok(())
+        })
+    }
+    fn remember_hours<'py>(
+        slf: &Bound<'py, Self>,
+        key: &Obj<'py>,
+        bars: &Obj<'py>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let py = slf.py();
+        with_manager(&slf.getattr("hours_lock")?, |_| {
+            let series = slf
+                .getattr("native_hours")?
+                .call_method1("setdefault", (key, PyDict::new(py)))?
+                .downcast_into::<PyDict>()?;
+            let tail = py.get_type::<PySlice>().call1((-12, py.None()))?;
+            for bar in bars.get_item(tail)?.try_iter()? {
+                let bar = bar?;
+                series.set_item(bar.get_item("time")?, bar)?;
+            }
+            let times = series.keys();
+            times.sort()?;
+            for time in times.iter().take(times.len().saturating_sub(12)) {
+                series.del_item(time)?;
+            }
+            Ok(series.values())
+        })
+    }
+    fn live_rows<'py>(
+        slf: &Bound<'py, Self>,
+        key: &Obj<'py>,
+        bars: &Obj<'py>,
+    ) -> PyResult<Obj<'py>> {
+        let py = slf.py();
+        let period = key.get_item(1)?;
+        if !us_hour(key, &period)? {
+            return Ok(bars.clone());
+        }
+        let native = slf.call_method1("remember_hours", (key, bars))?;
+        let touched = PySet::empty(py)?;
+        for bar in bars.try_iter()? {
+            let stamp = bar?.get_item("time")?;
+            touched.add(market_hour_bucket(
+                py,
+                &stamp,
+                &period,
+                &slf.getattr("bar_label")?,
+            )?)?;
+        }
+        let result = PyList::empty(py);
+        for bar in market_hour_bars(py, &native, &period, &slf.getattr("bar_label")?)? {
+            if touched.contains(bar.get_item("time")?)? {
+                result.append(bar)?;
+            }
+        }
+        Ok(result.into_any())
+    }
+    fn subscribe_bars<'py>(
+        slf: &Bound<'py, Self>,
+        key: &Obj<'py>,
+        adjustment: &Obj<'py>,
+        emit: &Obj<'py>,
+    ) -> PyResult<Obj<'py>> {
+        let py = slf.py();
+        if !slf.getattr("live_adjustments")?.contains(adjustment)? {
+            return Err(PyValueError::new_err("OpenD 实时 K 线需要前复权"));
+        }
+        with_manager(&slf.getattr("lock")?, |_| {
+            slf.getattr("sinks")?.set_item(key, emit)?;
+            let subscribe = || -> PyResult<()> {
+                if us_hour(key, &key.get_item(1)?)? {
+                    slf.call_method1("fetch_bars", (key, 2, py.None(), adjustment))?;
+                }
+                slf.call_method1("subscribe", (key,))?;
+                Ok(())
+            };
+            if let Err(err) = subscribe() {
+                if err.is_instance_of::<PyException>(py) {
+                    slf.getattr("sinks")?
+                        .call_method1("pop", (key, py.None()))?;
+                }
+                return Err(err);
+            }
+            Ok(())
+        })?;
+        py.import("functools")?
+            .call_method1("partial", (slf.getattr("_cancel_bars")?, key))
+    }
+    fn _cancel_bars(slf: &Bound<'_, Self>, key: &Obj<'_>) -> PyResult<()> {
+        let none = slf.py().None();
+        with_manager(&slf.getattr("lock")?, |_| {
+            slf.getattr("sinks")?.call_method1("pop", (key, &none))?;
+            with_manager(&slf.getattr("hours_lock")?, |_| {
+                slf.getattr("native_hours")?
+                    .call_method1("pop", (key, &none))?;
+                Ok(())
+            })?;
+            slf.call_method0("unsubscribe_unused")?;
+            Ok(())
+        })
+    }
+    fn retry(slf: &Bound<'_, Self>, symbol: &Obj<'_>) -> PyResult<()> {
+        with_manager(&slf.getattr("lock")?, |_| {
+            let market = slf.call_method1("permission_market", (symbol,))?;
+            slf.getattr("permission_errors")?
+                .call_method1("pop", (market, slf.py().None()))?;
+            Ok(())
+        })
+    }
+    fn cleanup(slf: &Bound<'_, Self>) -> PyResult<()> {
+        slf.getattr("depth_feed")?.call_method0("cleanup")?;
+        slf.getattr("ticker_feed")?.call_method0("cleanup")?;
+        slf.call_method0("close_if_idle")?;
+        Ok(())
+    }
+    fn close(slf: &Bound<'_, Self>) -> PyResult<()> {
+        slf.getattr("depth_feed")?.call_method0("close")?;
+        slf.getattr("ticker_feed")?.call_method0("close")?;
+        with_manager(&slf.getattr("lock")?, |_| {
+            let ctx = slf.getattr("ctx")?;
+            if ctx.is_truthy()? {
+                ctx.call_method0("close")?;
+                slf.setattr("ctx", slf.py().None())?;
+            }
+            for key in ["active", "live_sessions", "sinks"] {
+                slf.getattr(key)?.call_method0("clear")?;
+            }
+            with_manager(&slf.getattr("hours_lock")?, |_| {
+                slf.getattr("native_hours")?.call_method0("clear")?;
+                Ok(())
+            })
+        })
     }
     #[staticmethod]
     fn permission_market(symbol: &str) -> &str {

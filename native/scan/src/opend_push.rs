@@ -84,36 +84,13 @@ impl KlineUpdate {
         {
             return Ok(());
         }
-        let active = bridge.getattr("active")?;
-        let keys = PyList::empty(py);
-        for key in active.downcast::<PyDict>()?.keys() {
-            let (security, period, _session): (String, String, String) = key.extract()?;
-            if security == symbol && crate::opend_streams::opend_kline(symbol, &period)? == kind {
-                keys.append(key)?;
-            }
-        }
-        let errors = bridge.getattr("basis_errors")?;
-        if self.0.adjustment != 1 {
-            errors.call_method1("update", (&keys,))?;
-            let message = "推送复权口径不一致，已暂停推送并改用历史刷新";
-            bridge.setattr("last_error", message)?;
-            for key in keys {
-                let callback = bridge.getattr("on_error")?;
-                if callback.is_truthy()? {
-                    callback.call1((key, bridge.getattr("last_error")?))?;
-                }
-            }
-            return Ok(());
-        }
-        errors.call_method1("difference_update", (&keys,))?;
-        let bars = self.bars(py, symbol.starts_with("US."), parse)?;
-        for key in keys {
-            let sink = bridge.getattr("sinks")?.call_method1("get", (&key,))?;
-            if !sink.is_none() {
-                sink.call1((bridge.call_method1("live_rows", (key, &bars))?,))?;
-            }
-        }
-        Ok(())
+        deliver(
+            bridge,
+            symbol,
+            kind,
+            || Ok(self.0.adjustment == 1),
+            || self.bars(py, symbol.starts_with("US."), parse),
+        )
     }
 
     fn bars<'py>(
@@ -142,6 +119,76 @@ impl KlineUpdate {
         }
         Ok(rows)
     }
+}
+
+fn deliver<'py>(
+    bridge: &Bound<'py, PyAny>,
+    symbol: &str,
+    kind: &str,
+    adjusted: impl FnOnce() -> PyResult<bool>,
+    read_bars: impl FnOnce() -> PyResult<Bound<'py, PyList>>,
+) -> PyResult<()> {
+    let py = bridge.py();
+    let active = bridge.getattr("active")?;
+    let keys = PyList::empty(py);
+    for key in active.downcast::<PyDict>()?.keys() {
+        let (security, period, _session): (String, String, String) = key.extract()?;
+        if security == symbol && crate::opend_streams::opend_kline(symbol, &period)? == kind {
+            keys.append(key)?;
+        }
+    }
+    let errors = bridge.getattr("basis_errors")?;
+    if !adjusted()? {
+        errors.call_method1("update", (&keys,))?;
+        let message = "推送复权口径不一致，已暂停推送并改用历史刷新";
+        bridge.setattr("last_error", message)?;
+        for key in keys {
+            let callback = bridge.getattr("on_error")?;
+            if callback.is_truthy()? {
+                callback.call1((key, bridge.getattr("last_error")?))?;
+            }
+        }
+        return Ok(());
+    }
+    errors.call_method1("difference_update", (&keys,))?;
+    let bars = read_bars()?;
+    for key in keys {
+        let sink = bridge.getattr("sinks")?.call_method1("get", (&key,))?;
+        if !sink.is_none() {
+            sink.call1((bridge.call_method1("live_rows", (key, &bars))?,))?;
+        }
+    }
+    Ok(())
+}
+
+// Alternative SDK contexts can supply the already-decoded grouped DataFrame.
+#[pyfunction]
+pub fn opend_push_frame<'py>(
+    bridge: &Bound<'py, PyAny>,
+    message: &Bound<'py, PyAny>,
+    data: &Bound<'py, PyAny>,
+    market: &Bound<'py, PyAny>,
+    parse: &Bound<'py, PyAny>,
+) -> PyResult<()> {
+    for group in data
+        .call_method1("groupby", (vec!["code", "k_type"],))?
+        .try_iter()?
+    {
+        let ((symbol, kind), frame): ((String, Bound<PyAny>), Bound<PyAny>) = group?.extract()?;
+        let period = market.call_method1("period_from_push", (kind,))?;
+        if !period.is_truthy()? {
+            continue;
+        }
+        let channel: String = market.getattr("PERIODS")?.get_item(period)?.extract()?;
+        deliver(
+            bridge,
+            &symbol,
+            &channel,
+            || message.getattr("s2c")?.getattr("rehabType")?.eq(1),
+            || crate::opend_history::opend_frame_bars(&frame, &symbol, parse),
+        )?;
+    }
+    Ok(())
 }
 
 #[pyfunction]

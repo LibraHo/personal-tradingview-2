@@ -22,7 +22,7 @@ def replay(benchmark=False):
     from moomoo.common.pb import Qot_UpdateKL_pb2 as pb
 
     prior = opend_market
-    if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+    if root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'):
         spec = importlib.util.spec_from_file_location('app._push_reference', Path(root) / 'app/opend_market.py')
         prior = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(prior)
@@ -80,9 +80,15 @@ def replay(benchmark=False):
                   pb.Response(), pb.Response(retType=0), pb.Response(retType=-12,retMsg='permission denied')])
     _, old = connect(prior, False)
     new_bridge, new = connect(opend_market, True)
+    class SDKMessage:
+        DESCRIPTOR = None
+        def __init__(self, message):
+            self.message = message
+        def __getattr__(self, name):
+            return getattr(self.message, name)
+
     def reference(message):
-        with patch.object(opend_market, '_native_update', None):
-            return old(message)
+        return old(SDKMessage(message) if prior is opend_market else message)
     for index, message in enumerate(cases):
         a, b, c = reference(message)
         x, y, z = new(message)
@@ -104,17 +110,16 @@ def replay(benchmark=False):
             message = update(rows=[sample]*size)
             old_times, new_times = [], []
             for r in range(40):
-                for func, times, native in ((old,old_times,False),(new,new_times,True))[::1 if r%2 else -1]:
-                    with patch.object(opend_market, '_native_update', opend_market._native_update if native else None):
-                        start = time.perf_counter()
-                        func(message)
-                        times.append((time.perf_counter()-start)*1000)
+                for func, times in ((reference,old_times),(new,new_times))[::1 if r%2 else -1]:
+                    start = time.perf_counter()
+                    func(message)
+                    times.append((time.perf_counter()-start)*1000)
             print(size, 'bars push median ms', statistics.median(old_times), statistics.median(new_times))
     return len(cases)
 
 
 class PushProtocolTests(unittest.TestCase):
-    @unittest.skipUnless(importlib.util.find_spec('moomoo') and opend_market._native_update, 'requires official SDK and Rust decoder')
+    @unittest.skipUnless(importlib.util.find_spec('moomoo') and opend_market.opend_kline_update, 'requires official SDK and Rust decoder')
     def test_full_callback_against_official_sdk(self):
         env = {**os.environ, 'PYTHONPATH':os.pathsep.join(sys.path)}
         proc = subprocess.run([sys.executable, __file__, 'replay'], env=env, capture_output=True, text=True)

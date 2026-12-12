@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import os
 import sys
@@ -9,12 +10,12 @@ from app import opend_market
 
 
 def reference_module():
-    if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+    if root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'):
         spec = importlib.util.spec_from_file_location('app._opend_reference', Path(root)/'app/opend_market.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
-    return opend_market
+    return None
 
 
 def replay(module, failure):
@@ -86,10 +87,16 @@ class NativeOpenDStreamTests(unittest.TestCase):
         reference = reference_module()
         for failure in ('none','permission','connection','unsubscribe'):
             with self.subTest(failure=failure):
-                with patch.multiple(opend_market, _native_kline=None, _native_subscribe=None, _native_release=None):
-                    expected = replay(reference, failure)
                 result = replay(opend_market, failure)
-                self.assertEqual(result, expected)
+                if reference:
+                    self.assertEqual(result, replay(reference, failure))
+                frozen = {
+                    'none': '2b3c6d12e1424c4877c8c201cae9c898f6408d3a40d2096061e69d1446b593b8',
+                    'permission': 'acf8fcb997d4b6819f4c3522be481f64ad94b24a882787ef195d1c01ebe1f916',
+                    'connection': 'ff4c673889839c2961aba3d4245204798ed3fa828bcbe81aa15fb25269a1a313',
+                    'unsubscribe': '3a8e912c59590e4edb0b608709e542e2179f4e021707e4029064215b2286a24d',
+                }
+                self.assertEqual(hashlib.sha256(repr(result).encode()).hexdigest(), frozen[failure])
                 if failure == 'none':
                     calls = result[0]
                     self.assertEqual([call[3] for call in calls if call[0]=='sub'], ['RTH','ETH','ALL','NONE','RTH'])
@@ -99,8 +106,13 @@ class NativeOpenDStreamTests(unittest.TestCase):
         reference = reference_module()
         for symbol in ('US.A','SH.B','SZ.C','HK.D'):
             for period in opend_market.PERIODS:
-                with patch.object(opend_market, '_native_kline', None):
-                    source = reference.opend_kline(symbol, period)
+                source = opend_market.PERIODS[period]
+                if period in ('120m', '240m') and symbol.startswith('US.'):
+                    source = 'K_60M'
+                elif period == '240m' and symbol.startswith(('SH.', 'SZ.')):
+                    source = 'K_DAY'
+                if reference:
+                    self.assertEqual(source, reference.opend_kline(symbol, period))
                 self.assertEqual(opend_market.opend_kline(symbol, period), source)
                 for push, kind in opend_market.PERIODS.items():
                     self.assertEqual(opend_market.push_matches((symbol,period,'regular'),symbol,push), kind==source)

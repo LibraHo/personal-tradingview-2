@@ -1,5 +1,4 @@
 """OpenD adapter for normalized market data and live subscriptions."""
-import math
 import os
 import sys
 import threading
@@ -7,7 +6,11 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from nasmarket_scan_native import OpenDQuoteSession, opend_frame_bars, opend_fetch_bars, opend_watchlists, opend_cached_names, opend_names
+from nasmarket_scan_native import (
+    OpenDQuoteSession, opend_cached_names, opend_fetch_bars, opend_frame_bars, opend_kline,
+    opend_kline_update, opend_names, opend_push_frame, opend_release, opend_snapshot_cache,
+    opend_snapshot_frame, opend_snapshot_page, opend_subscribe, opend_watchlists,
+)
 
 from .depth import DepthFeed
 from .hour_bars import aggregate_hours, hour_bucket, is_us_hour
@@ -19,15 +22,6 @@ from .opend_chips import ChipPages, request_page
 from .market_data import QuotePermissionError
 from .stock_search import search_directory
 
-_native_update = _native_kline = _native_subscribe = _native_release = _native_snapshot_page = _native_snapshot_cache = None
-if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
-    try:
-        from nasmarket_scan_native import (opend_kline_update as _native_update, opend_kline as _native_kline, opend_release as _native_release,
-                                           opend_subscribe as _native_subscribe, opend_snapshot_page as _native_snapshot_page,
-                                           opend_snapshot_cache as _native_snapshot_cache)
-    except ImportError:
-        pass
-
 ET = ZoneInfo('America/New_York')
 CN_TZ = ZoneInfo('Asia/Shanghai')
 HOST = os.getenv('OPEND_HOST','host.docker.internal')
@@ -36,16 +30,6 @@ MAX_STREAMS = int(os.getenv('MAX_ACTIVE_STREAMS','32'))
 MODES = {'all':'ALL','extended':'ETH','regular':'RTH'}
 PERIODS = {'1m': 'K_1M', '5m': 'K_5M', '15m': 'K_15M', '30m': 'K_30M', '60m': 'K_60M', '120m': 'K_120M', '240m': 'K_240M', '1d': 'K_DAY', '1w': 'K_WEEK', '1mo': 'K_MON'}
 LONG_PERIODS = {'1d','1w','1mo'}
-
-
-def opend_kline(symbol, period):
-    # Current OpenD returns two half-day candles for CN K_240M.
-    # Four trading hours in CN therefore use the native daily candle.
-    if _native_kline is not None and type(symbol) is str and type(period) is str:
-        return _native_kline(symbol, period)
-    if is_us_hour(symbol, period):
-        return 'K_60M'
-    return 'K_DAY' if symbol.startswith(('SH.', 'SZ.')) and period == '240m' else PERIODS[period]
 
 
 def subscription_key(key):
@@ -120,29 +104,11 @@ class OpenDMarket(OpenDQuoteSession):
         bridge = self
         class Handler(CurKlineHandlerBase):
             def on_recv_rsp(self, rsp_pb):
-                if (_native_update is not None and
-                        getattr(getattr(rsp_pb, 'DESCRIPTOR', None), 'full_name', '') == 'Qot_UpdateKL.Response'):
+                if getattr(getattr(rsp_pb, 'DESCRIPTOR', None), 'full_name', '') == 'Qot_UpdateKL.Response':
                     return bridge._receive_update(rsp_pb)
                 ret, data = super().on_recv_rsp(rsp_pb)
                 if ret == RET_OK:
-                    for (symbol, kind), frame in data.groupby(['code', 'k_type']):
-                        period = period_from_push(kind)
-                        if not period:
-                            continue
-                        keys = [key for key in list(bridge.active) if push_matches(key, symbol, period)]
-                        if rsp_pb.s2c.rehabType != 1:
-                            bridge.basis_errors.update(keys)
-                            bridge.last_error = '推送复权口径不一致，已暂停推送并改用历史刷新'
-                            for key in keys:
-                                if bridge.on_error:
-                                    bridge.on_error(key, bridge.last_error)
-                            continue
-                        bridge.basis_errors.difference_update(keys)
-                        bars = frame_to_bars(frame, symbol)
-                        for key in keys:
-                            sink = bridge.sinks.get(key)
-                            if sink is not None:
-                                sink(bridge.live_rows(key, bars))
+                    opend_push_frame(bridge, rsp_pb, data, sys.modules[__name__], opend_history._parse_time)
                 return ret, data
         self.ctx = connect_quote_context(OpenQuoteContext,host=HOST,port=PORT,is_encrypt=bool(rsa_file))
         self.ctx.set_handler(Handler())
@@ -154,7 +120,7 @@ class OpenDMarket(OpenDQuoteSession):
         from moomoo.common.utils import merge_qot_mkt_stock_str
         from pandas import DataFrame
 
-        status, detail, update = _native_update(message.SerializePartialToString())
+        status, detail, update = opend_kline_update(message.SerializePartialToString())
         if status:
             return status, detail
         market, code, period = update.metadata
@@ -185,12 +151,12 @@ class OpenDMarket(OpenDQuoteSession):
         def fetch():
             ctx = self.ensure()
             self.rate_limit()
-            if (_native_snapshot_page is not None and key and
+            if (key and
                     callable(getattr(type(ctx), '_get_sync_query_processor', None)) and
                     callable(getattr(type(ctx), 'get_security_firm', None))):
                 from moomoo.common.utils import merge_qot_mkt_stock_str
                 def unpack(message):
-                    return _native_snapshot_page(message.SerializePartialToString(), merge_qot_mkt_stock_str)
+                    return opend_snapshot_page(message.SerializePartialToString(), merge_qot_mkt_stock_str)
                 query = ctx._get_sync_query_processor(pack_snapshot, unpack)
                 result, detail, rows = query(stock_list=list(key), conn_id=ctx.get_sync_conn_id(),
                                              security_firm=ctx.get_security_firm())
@@ -200,45 +166,11 @@ class OpenDMarket(OpenDQuoteSession):
             ret, data = ctx.get_market_snapshot(list(key))
             if ret != RET_OK:
                 raise RuntimeError(str(data))
-            def number(row, field):
-                value = row.get(field)
-                try:
-                    value = float(value)
-                    return value if math.isfinite(value) else None
-                except (TypeError, ValueError):
-                    return None
-            items = []
-            for row in data.to_dict('records'):
-                price = number(row, 'last_price')
-                previous = number(row, 'prev_close_price')
-                items.append({
-                    'symbol': str(row['code']), 'name': str(row.get('name') or ''),
-                    'price': price,
-                    'change_percent': round((price / previous - 1) * 100, 2) if price is not None and previous and previous > 0 else None,
-                    'pre_price': number(row, 'pre_price'), 'pre_change_percent': number(row, 'pre_change_rate'),
-                    'after_price': number(row, 'after_price'), 'after_change_percent': number(row, 'after_change_rate'),
-                    'overnight_price': number(row, 'overnight_price'), 'overnight_change_percent': number(row, 'overnight_change_rate'),
-                    'update_time': str(row.get('update_time') or ''),
-                })
-            return items
+            return opend_snapshot_frame(data)
 
         with self.lock:
-            if _native_snapshot_cache is not None:
-                return _native_snapshot_cache(self.snapshot_cache, key, time.monotonic, fetch,
-                                              lambda name, value: setattr(self, name, value))
-            cached = self.snapshot_cache.get(key)
-            if cached and time.monotonic() - cached[0] < 15:
-                return cached[1], False
-            try:
-                items = fetch()
-                self.snapshot_cache[key] = (time.monotonic(), items)
-                self.last_activity = time.monotonic()
-                return items, False
-            except Exception as exc:
-                self.last_error = str(exc)
-                if cached:
-                    return cached[1], True
-                raise
+            return opend_snapshot_cache(self.snapshot_cache, key, time.monotonic, fetch,
+                                        lambda name, value: setattr(self, name, value))
 
     def depth(self, symbol):
         return self.depth_feed.read(symbol)
@@ -288,25 +220,9 @@ class OpenDMarket(OpenDQuoteSession):
 
         with self.lock:
             self.check_permission(key[0])
-            if _native_subscribe is not None:
-                stamp = _native_subscribe(self.active, self.live_sessions, key, MAX_STREAMS, time.monotonic, open_channel)
-                if stamp is not None:
-                    self.last_activity = stamp
-                return
-            if key in self.active:
-                return
-            if len(self.active) >= MAX_STREAMS:
-                raise RuntimeError('实时订阅已达到本服务配置的上限')
-            rank = {'regular': 0, 'extended': 1, 'all': 2}
-            channel = subscription_key(key)
-            prior = self.live_sessions.get(channel)
-            reuse = prior is not None and rank[prior] >= rank[key[2]]
-            if not reuse:
-                open_channel(channel[1])
-            self.active[key] = time.monotonic()
-            if not reuse:
-                self.live_sessions[channel] = key[2]
-            self.last_activity = time.monotonic()
+            stamp = opend_subscribe(self.active, self.live_sessions, key, MAX_STREAMS, time.monotonic, open_channel)
+            if stamp is not None:
+                self.last_activity = stamp
 
     def unsubscribe_unused(self):
         if not self.active:
@@ -325,86 +241,5 @@ class OpenDMarket(OpenDQuoteSession):
             return True
 
         with self.lock:
-            if _native_release is not None:
-                _native_release(self.active, self.live_sessions, self.listeners, time.monotonic, close_channel,
-                                lambda stamp: setattr(self, 'last_activity', stamp))
-                return
-            for key, start in list(self.active.items()):
-                if self.listeners.get(key) or time.monotonic()-start < 65:
-                    continue
-                channel = subscription_key(key)
-                if any(other != key and subscription_key(other) == channel for other in self.active):
-                    self.active.pop(key, None)
-                    continue
-                if not close_channel(*channel):
-                    break
-                self.active.pop(key, None)
-                self.live_sessions.pop(channel, None)
-                self.last_activity = time.monotonic()
-
-    def close_if_idle(self):
-        with self.lock:
-            if self.ctx is not None and not self.active and time.monotonic()-self.last_activity > 15:
-                self.ctx.close()
-                self.ctx = None
-
-
-
-    def remember_hours(self, key, bars):
-        # Only the open bucket and its predecessors are needed for a native push.
-        with self.hours_lock:
-            series = self.native_hours.setdefault(key, {})
-            series.update((bar['time'], bar) for bar in bars[-12:])
-            for stamp in sorted(series)[:-12]:
-                del series[stamp]
-            return list(series.values())
-
-    def live_rows(self, key, bars):
-        if not is_us_hour(*key[:2]):
-            return bars
-        native = self.remember_hours(key, bars)
-        touched = {hour_bucket(bar['time'], key[1], self.bar_label) for bar in bars}
-        return [b for b in aggregate_hours(native, key[1], self.bar_label) if b['time'] in touched]
-
-    def subscribe_bars(self, key, adjustment, emit):
-        if adjustment not in self.live_adjustments:
-            raise ValueError('OpenD 实时 K 线需要前复权')
-        with self.lock:
-            self.sinks[key] = emit
-            try:
-                if is_us_hour(*key[:2]):
-                    self.fetch_bars(key, 2, None, adjustment)
-                self.subscribe(key)
-            except Exception:
-                self.sinks.pop(key, None)
-                raise
-
-        def cancel():
-            with self.lock:
-                self.sinks.pop(key, None)
-                with self.hours_lock:
-                    self.native_hours.pop(key, None)
-                self.unsubscribe_unused()
-        return cancel
-
-    def retry(self, symbol):
-        with self.lock:
-            self.permission_errors.pop(self.permission_market(symbol), None)
-
-    def cleanup(self):
-        self.depth_feed.cleanup()
-        self.ticker_feed.cleanup()
-        self.close_if_idle()
-
-    def close(self):
-        self.depth_feed.close()
-        self.ticker_feed.close()
-        with self.lock:
-            if self.ctx:
-                self.ctx.close()
-                self.ctx = None
-            self.active.clear()
-            self.live_sessions.clear()
-            self.sinks.clear()
-            with self.hours_lock:
-                self.native_hours.clear()
+            opend_release(self.active, self.live_sessions, self.listeners, time.monotonic, close_channel,
+                          lambda stamp: setattr(self, 'last_activity', stamp))

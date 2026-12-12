@@ -608,6 +608,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         opend_session::opend_connect_quote,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_quotes::opend_snapshot_frame,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_push::opend_push_frame, module)?)?;
     module.add_function(wrap_pyfunction!(opend_names::opend_cached_names, module)?)?;
     module.add_function(wrap_pyfunction!(opend_names::opend_names, module)?)?;
     module.add_function(wrap_pyfunction!(opend_session::opend_watchlists, module)?)?;

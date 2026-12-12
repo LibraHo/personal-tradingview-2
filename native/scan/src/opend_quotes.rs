@@ -1,7 +1,7 @@
 //! Watchlist quote projection and the fifteen-second stale-on-error snapshot cache.
 use nas_market_opend::snapshot;
 use pyo3::{
-    exceptions::{PyException, PyValueError},
+    exceptions::{PyException, PyTypeError, PyValueError},
     prelude::*,
     types::{PyBytes, PyDict, PyFloat, PyList},
 };
@@ -74,6 +74,68 @@ pub fn opend_snapshot_page<'py>(
         rows.append(row)?;
     }
     Ok((0, String::new(), Some(rows)))
+}
+
+/// Retain Python float conversion for SDK and third-party DataFrame scalar types.
+fn frame_number(row: &Bound<'_, PyAny>, key: &str) -> PyResult<Option<f64>> {
+    let py = row.py();
+    let value = row.call_method1("get", (key,))?;
+    match py.get_type::<PyFloat>().call1((value,)) {
+        Ok(number) => {
+            let number: f64 = number.extract()?;
+            Ok(number.is_finite().then_some(number))
+        }
+        Err(error)
+            if error.is_instance_of::<PyTypeError>(py)
+                || error.is_instance_of::<PyValueError>(py) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[pyfunction]
+pub fn opend_snapshot_frame<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
+    let py = data.py();
+    let rows = PyList::empty(py);
+    for record in data.call_method1("to_dict", ("records",))?.try_iter()? {
+        let record = record?;
+        let price = frame_number(&record, "last_price")?;
+        let previous = frame_number(&record, "prev_close_price")?;
+        let row = PyDict::new(py);
+        row.set_item("symbol", record.get_item("code")?.str()?)?;
+        let text = |key: &str| -> PyResult<String> {
+            let value = record.call_method1("get", (key,))?;
+            if value.is_truthy()? {
+                Ok(value.str()?.to_string())
+            } else {
+                Ok(String::new())
+            }
+        };
+        row.set_item("name", text("name")?)?;
+        row.set_item("price", price)?;
+        let change = price
+            .zip(previous.filter(|v| *v > 0.))
+            .map(|(last, prev)| {
+                PyFloat::new(py, (last / prev - 1.) * 100.).call_method1("__round__", (2,))
+            })
+            .transpose()?;
+        row.set_item("change_percent", change)?;
+        for (key, field) in [
+            ("pre_price", "pre_price"),
+            ("pre_change_percent", "pre_change_rate"),
+            ("after_price", "after_price"),
+            ("after_change_percent", "after_change_rate"),
+            ("overnight_price", "overnight_price"),
+            ("overnight_change_percent", "overnight_change_rate"),
+        ] {
+            row.set_item(key, frame_number(&record, field)?)?;
+        }
+        row.set_item("update_time", text("update_time")?)?;
+        rows.append(row)?;
+    }
+    Ok(rows)
 }
 
 #[pyfunction]
