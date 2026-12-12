@@ -132,3 +132,19 @@ pub extern "C" fn format_axis_relative(price: f64, first: f64, style: u8) -> f64
         _ => price,
     }
 }
+
+/// Precision and tick rounding used when an API caller reads a logarithmic visible range.
+#[no_mangle]
+pub extern "C" fn visible_range_precision(mut movement: f64) -> u32 {
+    if movement >= 1.0 { return 0; }
+    for digits in 0..8 {
+        if (round(movement)-movement).abs() < 1e-8 { return digits; }
+        movement *= 10.0;
+    }
+    8
+}
+
+#[no_mangle]
+pub extern "C" fn visible_range_tick(price: f64, movement: f64) -> f64 {
+    round(price / movement) * movement
+}

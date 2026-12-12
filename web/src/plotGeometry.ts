@@ -1,5 +1,7 @@
 import type {FormatKernel} from './chartFormatters';
 type Engine=FormatKernel & {
+ visible_range_precision(movement:number):number;
+ visible_range_tick(price:number,movement:number):number;
  axis_value_buffer(count:number):number;
  axis_project_values(base:number,mode:number,min:number,max:number,inner:number,bottom:number,height:number,inverted:boolean):void;
  axis_margin(height:number,share:number,extra:number):number;

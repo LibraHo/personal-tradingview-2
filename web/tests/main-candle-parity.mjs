@@ -469,6 +469,40 @@ function checkPriceModeChanges(scales,dev){
  return count;
 }
 
+function checkPublicPriceScales(charts,dev){
+ const f=dev?{
+  widget:'_private__chartWidget',model:'_internal_model',find:'_internal_findPriceScale',scale:'_internal_priceScale',
+  width:'_internal_getPriceAxisWidth',options:'_internal_options',apply:'_internal_applyPriceScaleOptions',
+  custom:'_internal_setCustomPriceRange',range:'_internal_priceRange',log:'_internal_isLog',move:'_internal_minMove',
+  formula:'_internal_getLogFormula',digits:'_internal_logicalOffset',offset:'_internal_coordOffset',
+  min:'_internal_minValue',max:'_internal_maxValue'
+ }:{widget:'hv',model:'Qt',find:'Id',scale:'Ft',width:'DM',options:'N',apply:'Dd',
+  custom:'Go',range:'ar',log:'ho',move:'S_',formula:'lo',digits:'Ol',offset:'Nl',min:'Je',max:'Qe'};
+ let count=0;
+ for(const id of ['left','right','overlay'])for(const pane of [undefined,null,2])for(const log of [false,true])
+  for(const move of [0,.000000001,.0001,.125,1,25])for(const bounds of [null,[-4.8,3.15],[-1e-16,-0]]){
+   const runs=charts.map(chart=>{
+    const api=chart.priceScale(id,pane),events=[];
+    const scale={
+     [f.options](){events.push('options');return {ref:true}},[f.custom](r){events.push('custom',r[f.min](),r[f.max]())},
+     [f.range](){return bounds&&{[f.min]:()=>bounds[0],[f.max]:()=>bounds[1]}},[f.log]:()=>log,[f.move]:()=>move,
+     [f.formula]:()=>({[f.digits]:4,[f.offset]:.0001})
+    };
+    const model={[f.apply](id,o,p){events.push('apply',id,p,o.autoScale)},[f.find](id,p){events.push('find',id,p);return {[f.scale]:scale}}};
+    api[f.widget]={[f.model]:()=>model,[f.width](id){events.push('width',id);return 75}};
+    events.push(api.width(),api.options().ref);
+    const r=api.getVisibleRange();
+    events.push(r?.from,r?.to);
+    api.setVisibleRange({from:11.25,to:18.5});api.setAutoScale(true);
+    return events;
+   });
+   if(runs[0].length!==runs[1].length||runs[0].some((v,i)=>!Object.is(v,runs[1][i])))
+    throw Error('public price scale '+JSON.stringify([id,pane,log,move,bounds,runs]));
+   count++;
+  }
+ return count;
+}
+
 function checkSeriesPriceLayout(scales,dev){
  const f=dev?{
   options:'_private__options',height:'_private__height',set:'_internal_setHeight',inner:'_internal_internalHeight',
@@ -540,6 +574,7 @@ async function checkAutoScale(charts){
     count+=checkPriceRangeObjects(scales.map(s=>s[f.range]().constructor),dev);
     count+=checkPriceModeChanges(scales,dev);
     count+=checkSeriesPriceLayout(scales,dev);
+    count+=checkPublicPriceScales(charts,dev);
    }
    if(a.some((x,i)=>!Object.is(x,b[i])))throw Error('price autoscale '+[mode,base,high,visible]+' '+JSON.stringify([a,b]));
    count++;

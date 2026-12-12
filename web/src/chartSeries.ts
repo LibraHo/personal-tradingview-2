@@ -1,3 +1,4 @@
+import {installPriceScaleApi} from './priceScaleApi';
 import {installSeriesFormatter,type FormatKernel} from './chartFormatters';
 import {installSeriesListeners} from './chartListeners';
 import type {plotGeometry} from './plotGeometry';
@@ -35,6 +36,7 @@ const production:typeof development={
 export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev:boolean){
  const f=dev?development:production,host=chart as unknown as Host;
  const kernel=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as Kernel;
+ installPriceScaleApi(host,kernel,dev);
  const sources=new WeakMap<Host,{id:number;dirty:boolean}>();
  let sequence=0;
  function attach(api:Host){
