@@ -1615,6 +1615,58 @@ function checkTickRegistries(module) {
  return count;
 }
 
+function checkPublicMouseEvents(module){
+ const view={width:320,height:200,layout:{attributionLogo:false}};
+ const charts=[createChart(document.body.appendChild(document.createElement('div')),view),
+              createMarketChart(document.body.appendChild(document.createElement('div')),module,view)];
+ const dev='_private__convertMouseParams' in charts[0];
+ const f=dev?{convert:'_private__convertMouseParams',source:'_internal__series',rows:'_internal_seriesData',values:'_internal_value',
+   time:'_internal_originalTime',index:'_internal_index',point:'_internal_point',pane:'_internal_paneIndex',hover:'_internal_hoveredSeries',
+   info:'_internal_hoveredInfo',type:'_internal_type',sourceKind:'_internal_sourceKind',objectKind:'_internal_objectKind',
+   item:'_internal_series',id:'_internal_objectId',object:'_internal_hoveredObject',event:'_internal_touchMouseEventData',data:'_internal_data',
+   custom:'_internal_customValues',color:'_internal_color'}:
+  {convert:'fb',source:'ae',rows:'QM',values:'Wt',time:'Qr',index:'$n',point:'JM',pane:'XM',hover:'jM',info:'YM',type:'ds',
+   sourceKind:'KM',objectKind:'GM',item:'Y_',id:'ZM',object:'qM',event:'tg',data:'ue',custom:'ig',color:'R'};
+ const types=[LineSeries,HistogramSeries,BarSeries,CandlestickSeries,AreaSeries,BaselineSeries,null];
+ const apis=charts.map(c=>types.map(type=>type?c.addSeries(type):c.addCustomSeries({
+   defaultOptions:()=>customSeriesDefaultOptions,priceValueBuilder:r=>[r.close],isWhitespace:r=>r.close===undefined,
+   update(){},renderer:()=>({draw(){}}),
+ })));
+ let checks=0;
+ const compare=(tag,fn)=>{
+  function run(i){try{return ['ok',fn(i)]}catch(e){return ['error',String(e)]}}
+  const pair=charts.map((_,i)=>JSON.stringify(run(i)));
+  if(pair[0]!==pair[1])throw Error('chart mouse '+tag+' '+JSON.stringify(pair));
+  checks++;
+ };
+ try{
+  for(const info of ['absent','known','foreign'])for(const count of [0,1,4,7])for(const hover of [-1,0,6]){
+   compare([info,count,hover],i=>{
+    const src=apis[i].map(api=>api[f.source]), point={x:2,y:7}, event={shiftKey:true}, time={year:2025,month:1,day:1};
+    const raw={[f.rows]:new Map(src.slice(0,count).map((s,n)=>[s,{[f.values]:[11,19,9,13],
+     [f.time]:time,[f.custom]:{n},[f.data]:{close:13,tag:'custom'},[f.color]:'#234'}])),
+     [f.time]:time,[f.index]:2,[f.pane]:1,[f.point]:point,[f.hover]:src[hover],[f.object]:'marker',[f.event]:event};
+    if(info!=='absent')raw[f.info]={[f.type]:'primitive',[f.sourceKind]:'series',[f.objectKind]:'marker',
+     [f.item]:info==='foreign'?{}:src[0],[f.id]:'marker',[f.pane]:1};
+    const out=charts[i][f.convert](raw), rows=Array.from(out.seriesData,([api,data])=>[apis[i].indexOf(api),data,data.time===time]);
+    return [{...out,seriesData:rows,hoveredSeries:apis[i].indexOf(out.hoveredSeries),
+      hoveredInfo:out.hoveredInfo&&{...out.hoveredInfo,series:apis[i].indexOf(out.hoveredInfo.series)}},
+      out.time===time,out.point===point,out.sourceEvent===event];
+   });
+  }
+  for(const [id,values] of [[0,[]],[6,[]],[2,[1,2,3,4]]]){
+   compare('malformed '+id,i=>{
+    const source=id===2?{[dev?'_internal_seriesType':'bh']:()=> 'Bar'}:apis[i][id][f.source];
+    return charts[i][f.convert]({[f.rows]:new Map([[source,{[f.values]:values,[f.data]:{}}]])});
+   });
+  }
+  for(const time of [0,1,99])for(const api of [0,7]){
+   compare('empty or unknown',i=>charts[i].setCrosshairPosition(2,time,apis[i][api]??{}));
+  }
+ }finally{charts.forEach(c=>{const el=c.chartElement().parentElement;c.remove();el.remove()})}
+ return checks;
+}
+
 export async function compareCharts() {
   const module=await loadEngine();
   checkTimeWeights(module);
@@ -1629,7 +1681,7 @@ export async function compareCharts() {
   const unbind=bindViewportWheel(charts[1],geometry,()=>{wheelCount++});
   const background=createSessionBackground(module);
   let times=[];
-  let comparisons=checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
+  let comparisons=checkPublicMouseEvents(module)+checkTextMeasurements(module)+checkChartListeners(module)+checkTimeLabelCache(module)+checkTickRegistries(module)+checkMarketCalendar(module)+await checkTimeline(module,geometry);
   function mouse(chart,type,x,y=100,button=0) {
     const canvas=chart.chartElement().querySelectorAll('canvas')[1], box=canvas.getBoundingClientRect();
     canvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button,buttons:type==='mouseup'?0:1,view:window,clientX:box.left+x,clientY:box.top+y}));

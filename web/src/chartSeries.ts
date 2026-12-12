@@ -1,3 +1,4 @@
+import {installChartMouseEvents} from './chartMouseEvents';
 import {installPaneApi} from './paneApi';
 import {installPriceScaleApi} from './priceScaleApi';
 import {installSeriesFormatter,type FormatKernel} from './chartFormatters';
@@ -39,6 +40,7 @@ const production:typeof development={
 export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev:boolean){
  const f=dev?development:production,host=chart as unknown as Host;
  const kernel=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports as unknown as Kernel;
+ installChartMouseEvents(chart,kernel,dev);
  const scaleApi=installPriceScaleApi(host,kernel,dev);
  installPaneApi(host,kernel,dev,scaleApi);
  const sources=new WeakMap<Host,{id:number;dirty:boolean}>();
