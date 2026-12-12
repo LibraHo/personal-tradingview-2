@@ -17,8 +17,8 @@ function checked(value:number){
  return value;
 }
 
-export function installSeriesStyles(source:Host,kernel:StyleKernel,dev:boolean,lookup:(index:number)=>Host|null){
- const kind=seriesTypes.indexOf(source[dev?'_internal_seriesType':'bh']());
+export function installSeriesStyles(source:Host,kernel:StyleKernel,dev:boolean,lookup:(index:number)=>Host|null,candle=false){
+ const kind=candle?3:seriesTypes.indexOf(source[dev?'_internal_seriesType':'bh']());
  const fields=colorNames.map(name=>colorField(name,dev)).concat(
   dev?['barColor','barBorderColor','barWickColor'].map(name=>'_internal_'+name):paintFields);
  const count=kernel.series_style_count(kind);
@@ -34,7 +34,7 @@ export function installSeriesStyles(source:Host,kernel:StyleKernel,dev:boolean,l
    const style=source[options]();
    const row=known===undefined?lookup(index):known[value];
    if(row===null)throw Error('Value is null');
-   const up=directional
+   const up=candle?kernel.series_style_direction(kind,row[dev?'_internal_data':'ue'].open,row[value][3],0):directional
     ?kernel.series_style_direction(kind,checked(row[value][0]),checked(row[value][3]),0)
     :!baseline||kernel.series_style_direction(kind,0,row[value][3],style.baseValue.price);
    const result:Host={};

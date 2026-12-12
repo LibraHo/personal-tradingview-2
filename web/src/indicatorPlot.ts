@@ -1,3 +1,4 @@
+import {marketView} from './seriesPane';
 import {registerMagnetSource} from './crosshairMagnet';
 import {
  HistogramSeries,customSeriesDefaultOptions,type IChartApi,type ISeriesApi,type ICustomSeriesPaneView,
@@ -54,5 +55,5 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
    });
   }}),
  };
- return registerMagnetSource(chart.addCustomSeries(view,options,pane),'histogram');
+ return registerMagnetSource(chart.addCustomSeries(marketView(view,'histogram'),options,pane),'histogram');
 }

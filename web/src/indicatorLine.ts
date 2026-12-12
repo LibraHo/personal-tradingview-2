@@ -1,30 +1,38 @@
-import type {IChartApi,ISeriesApi,LineSeriesPartialOptions} from 'lightweight-charts';
+import {LineSeries,type IChartApi,type LineSeriesPartialOptions,type LineSeriesOptions} from 'lightweight-charts';
 import {plotGeometry} from './plotGeometry';
-import {rustLineDefinition} from './lineRendererHost';
 
-export function addIndicatorLine(chart:IChartApi,module:WebAssembly.Module,options:LineSeriesPartialOptions,pane:number){
+type Scope={context:CanvasRenderingContext2D;horizontalPixelRatio:number;verticalPixelRatio:number};
+export type LineFrame={
+ items:{x:number;y:number;color:string}[];
+ range:{from:number;to:number};
+ spacing:number;
+ style:LineSeriesOptions;
+};
+export function addIndicatorLine(chart:IChartApi,_module:WebAssembly.Module,options:LineSeriesPartialOptions,pane:number){
+ return chart.addSeries(LineSeries,options,pane);
+}
+
+export function linePainter(module:WebAssembly.Module){
  const kernel=plotGeometry(module);
- let series:ISeriesApi<'Line'>;
- const definition=rustLineDefinition(({context:ctx,horizontalPixelRatio:rx,verticalPixelRatio:ry},frame,f)=>{
-  const range=frame[f.range] as {from:number;to:number}|null;
-  if(!range||range.from>=range.to)return;
-  const items=frame[f.items] as Record<string,number|string>[];
-  const lineType=frame[f.type] as number|undefined,radius=Number(frame[f.radius]??0);
+ function paint({context:ctx,horizontalPixelRatio:rx,verticalPixelRatio:ry}:Scope,frame:LineFrame){
+  const {range,items,style}=frame;
+  if(range.from>=range.to)return;
+  const lineType=style.lineVisible?style.lineType:undefined,radius=markerSize(style);
   if(lineType===undefined&&!radius)return;
   const start=lineType===2?Math.max(0,range.from-1):range.from;
   const end=lineType===2?Math.min(items.length,range.to+1):range.to;
   const ptr=kernel.line_points(end-start),input=new Float64Array(kernel.memory.buffer,ptr,(end-start)*3);
   const colors:string[]=[],ids=new Map<string,number>();
   for(let i=start;i<end;i++){
-   const point=items[i],color=point[f.color] as string;
+   const point=items[i],color=point.color;
    let id=ids.get(color);
    if(id===undefined){id=colors.length;ids.set(color,id);colors.push(color)}
-   const off=(i-start)*3;input[off]=Number(point[f.x]);input[off+1]=Number(point[f.y]);input[off+2]=id;
+   const off=(i-start)*3;input[off]=point.x;input[off+1]=point.y;input[off+2]=id;
   }
-  const w=Number(frame[f.width])*ry;
+  const w=style.lineWidth*ry;
   const patterns=[[],[w,w],[2*w,2*w],[6*w,6*w],[w,4*w]];
-  const dashes=patterns[Number(frame[f.style])];
-  const path=kernel.line_path(Number(frame[f.spacing]),rx,ry,lineType??-1,dashes.reduce((a,b)=>a+b,0),range.from-start,range.to-start,radius);
+  const dashes=patterns[style.lineStyle];
+  const path=kernel.line_path(frame.spacing,rx,ry,lineType??-1,dashes.reduce((a,b)=>a+b,0),range.from-start,range.to-start,radius);
   const commands=new Float64Array(kernel.memory.buffer,path,kernel.line_command_count()*3);
   ctx.lineCap='butt';ctx.lineJoin='round';ctx.lineWidth=w;ctx.setLineDash(dashes);
   let dotRadius=0;
@@ -41,37 +49,9 @@ export function addIndicatorLine(chart:IChartApi,module:WebAssembly.Module,optio
    }
   }
   ctx.lineDashOffset=0;
- },(x,y,frame,f)=>{
-  const range=frame[f.range] as {from:number;to:number}|null;
-  if(!range||range.from>=range.to)return null;
-  const items=frame[f.items] as Record<string,number|string>[],style=series.options();
-  const marker=Number(frame[f.radius]??0),tol=style.hitTestTolerance;
-  const radius=Math.max((style.lineVisible?style.lineWidth:1)/2,marker)+tol;
-  // Include just the nearby segments and their Bezier control neighbours.
-  function bound(target:number,upper:boolean){
-   let lo=range!.from,hi=range!.to;
-   while(lo<hi){
-    const mid=lo+Math.floor((hi-lo)/2),px=Number(items[mid][f.x]);
-    if(px<target||(upper&&px===target))lo=mid+1;else hi=mid;
-   }
-   return lo;
-  }
-  const first=Math.max(range.from,bound(x-radius,false)-1),last=Math.min(range.to,bound(x+radius,true)+1);
-  const start=style.lineType===2?Math.max(0,first-1):first;
-  const end=style.lineType===2?Math.min(items.length,last+1):last;
-  const ptr=kernel.line_points(end-start),input=new Float64Array(kernel.memory.buffer,ptr,(end-start)*3);
-  for(let i=start;i<end;i++){
-   const off=(i-start)*3;input[off]=Number(items[i][f.x]);input[off+1]=Number(items[i][f.y]);
-  }
-  const single=range.to-range.from===1;
-  if(marker||single){
-   const half=single?Math.max(Number(frame[f.spacing])/2,radius):-1;
-   const d=kernel.line_point_distance(x,y,first-start,last-start,marker?marker+tol:-1,half,radius);
-   if(Number.isFinite(d))return {distance:d,point:true};
-  }
-  const d=kernel.line_stroke_distance(x,y,first-start,last-start,style.lineType,radius);
-  return Number.isFinite(d)?{distance:d,point:false}:null;
- });
- series=chart.addSeries(definition,options,pane);
- return series;
+ }
+ function markerSize(style:LineSeriesOptions){
+  return style.pointMarkersVisible?(style.pointMarkersRadius||style.lineWidth/2+2):0;
+ }
+ return {paint,markerSize};
 }

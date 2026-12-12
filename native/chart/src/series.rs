@@ -38,6 +38,8 @@ struct Series {
     result: [f64; 2],
     price_rows: [u32; 2],
     logical_range: [f64; 4],
+    window: [u32; 4],
+    hits: Hits,
 }
 
 impl Series {
@@ -199,6 +201,178 @@ pub extern "C" fn series_price_rows(id: u32, left: f64, right: f64, global: bool
         }
         s.price_rows = [first as u32, last as u32];
         s.price_rows.as_ptr()
+    })
+}
+
+/// Output offsets are relative to the sparse series, not the chart's dense
+/// time axis. Histograms read both neighbours for pixel rounding. A line
+/// draws those neighbours too and retains control points for curved segments.
+#[no_mangle]
+pub extern "C" fn series_pane_window(id: u32, left: f64, right: f64, kind: u32) -> *const u32 {
+    SERIES.with_borrow_mut(|all| {
+        let Some(series) = all.get_mut(&id) else {
+            return std::ptr::null();
+        };
+        let rows = &series.rows;
+        if rows.is_empty() || left > right {
+            return std::ptr::null();
+        }
+        let from = rows.partition_point(|r| r[0] < left);
+        let to = rows.partition_point(|r| r[0] <= right);
+        let extra_left = usize::from(kind != 0 && from > 0 && from < rows.len());
+        let extra_right = usize::from(kind != 0 && to > 0 && to < rows.len());
+        let start = from - extra_left;
+        let end = to + extra_right;
+        let (visible_from, visible_to) = if kind == 2 { (start, end) } else { (from, to) };
+        series.window = [
+            start as u32,
+            end as u32,
+            (visible_from - start) as u32,
+            (visible_to - start) as u32,
+        ];
+        series.window.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn series_line_price(high: f64, low: f64, close: f64, aggregated: bool) -> f64 {
+    if !aggregated {
+        close
+    } else if (high - close).abs() > (low - close).abs() {
+        high
+    } else {
+        low
+    }
+}
+
+#[derive(Default)]
+struct Hits {
+    // time slot, x, projected high, projected low
+    slots: Vec<[f64; 4]>,
+    candidates: [u32; 2],
+    line: [f64; 2],
+    projected: Vec<[f64; 2]>,
+    controls: [[f64; 2]; 2],
+}
+
+#[no_mangle]
+pub extern "C" fn pane_hit_slots(id: u32, size: usize) -> *mut f64 {
+    SERIES.with_borrow_mut(|all| {
+        let h = &mut all.entry(id).or_default().hits;
+        h.slots.resize(size, [0.; 4]);
+        h.slots.as_mut_ptr().cast()
+    })
+}
+
+/// A curved segment at the viewport edge uses its neighbouring sample's
+/// most recent projection. A never-projected sample has no coordinates yet.
+#[no_mangle]
+pub extern "C" fn pane_line_controls(
+    id: u32,
+    start: usize,
+    count: usize,
+    reset: bool,
+) -> *const f64 {
+    SERIES.with_borrow_mut(|all| {
+        let h = &mut all.entry(id).or_default().hits;
+        let end = start.saturating_add(h.slots.len());
+        if h.slots.is_empty() || end > count {
+            return std::ptr::null();
+        }
+        if reset {
+            h.projected.clear();
+        }
+        h.projected.resize(count, [f64::NAN; 2]);
+        for (point, sample) in h.projected[start..end].iter_mut().zip(&h.slots) {
+            *point = [sample[1], sample[2]];
+        }
+        h.controls = [
+            h.projected[start.saturating_sub(1)],
+            h.projected[end.min(count - 1)],
+        ];
+        h.controls.as_ptr().cast()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn pane_line_hit(
+    id: u32,
+    x: f64,
+    y: f64,
+    spacing: f64,
+    width: f64,
+    marker: f64,
+    tolerance: f64,
+    line_type: i32,
+) -> *const f64 {
+    SERIES.with_borrow_mut(|all| {
+        let Some(series) = all.get_mut(&id) else {
+            return std::ptr::null();
+        };
+        let h = &mut series.hits;
+        let Some((distance, point)) = crate::line::hit_visible(
+            &h.slots, h.controls, x, y, spacing, width, marker, tolerance, line_type,
+        ) else {
+            return std::ptr::null();
+        };
+        h.line = [distance, if point { 2. } else { 1. }];
+        h.line.as_ptr()
+    })
+}
+
+/// Find candidates before asking the host for any vertical coordinates.
+#[no_mangle]
+pub extern "C" fn pane_hit_candidates(id: u32, x: f64, spacing: f64, tolerance: f64) -> *const u32 {
+    SERIES.with_borrow_mut(|all| {
+        let h = &mut all.entry(id).or_default().hits;
+        let radius = spacing * 0.5 + tolerance;
+        let from = h.slots.partition_point(|slot| slot[1] < x - radius);
+        let to = h.slots.partition_point(|slot| slot[1] <= x + radius);
+        h.candidates = [from as u32, to as u32];
+        h.candidates.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn pane_range_distance(
+    id: u32,
+    x: f64,
+    y: f64,
+    spacing: f64,
+    tolerance: f64,
+) -> f64 {
+    SERIES.with_borrow(|all| {
+        let Some(series) = all.get(&id) else {
+            return f64::INFINITY;
+        };
+        let h = &series.hits;
+        let mut best = f64::INFINITY;
+        let [from, to] = h.candidates;
+        for i in from as usize..(to as usize).min(h.slots.len()) {
+            let [index, center, a, b] = h.slots[i];
+            let left = if i > 0 && h.slots[i - 1][0] == index - 1. {
+                (h.slots[i - 1][1] + center) * 0.5
+            } else {
+                center - spacing * 0.5
+            };
+            let right = if i + 1 < h.slots.len() && h.slots[i + 1][0] == index + 1. {
+                (h.slots[i + 1][1] + center) * 0.5
+            } else {
+                center + spacing * 0.5
+            };
+            if x < left - tolerance || x > right + tolerance || a.is_nan() || b.is_nan() {
+                continue;
+            }
+            let top = a.min(b);
+            let bottom = a.max(b);
+            if y >= top && y <= bottom {
+                return 0.;
+            }
+            if y >= top - tolerance && y <= bottom + tolerance {
+                best = best.min((y - top).abs().min((y - bottom).abs()));
+            }
+        }
+        best
     })
 }
 
@@ -384,5 +558,41 @@ pub extern "C" fn series_offset_shift(
         next - base
     } else {
         0.
+    }
+}
+
+#[cfg(test)]
+mod pane_tests {
+    use super::*;
+
+    #[test]
+    fn sparse_window_separates_histogram_neighbours_from_visible_bars() {
+        let mut series = Series::default();
+        series.rows = [1., 4., 8., 13.].map(|i| [i, 0., 0., 0., 0.]).to_vec();
+        SERIES.with_borrow_mut(|all| all.insert(77, series));
+        for (kind, expected) in [(0, [1, 3, 0, 2]), (1, [0, 4, 1, 3]), (2, [0, 4, 0, 4])] {
+            series_pane_window(77, 4., 9., kind);
+            SERIES.with_borrow(|all| assert_eq!(all[&77].window, expected));
+        }
+        series_pane_window(77, 5., 7., 2);
+        SERIES.with_borrow(|all| assert_eq!(all[&77].window, [1, 3, 0, 2]));
+        series_drop(77);
+    }
+
+    #[test]
+    fn projected_hits_are_isolated_across_panes() {
+        SERIES.with_borrow_mut(|all| {
+            all.entry(51).or_default().hits.slots = vec![[1., 10., 30., 40.], [3., 30., 50., 10.]];
+            all.entry(52).or_default().hits.slots = vec![[1., 10., 70., 0.], [2., 20., 60., 0.]];
+        });
+        pane_hit_candidates(51, 30., 10., 2.);
+        assert!(!pane_line_hit(52, 15., 65., 10., 1., 0., 1., 0).is_null());
+        assert_eq!(pane_range_distance(51, 30., 51., 10., 2.), 1.);
+        pane_hit_candidates(51, 20., 10., 2.);
+        assert!(pane_range_distance(51, 20., 30., 10., 2.).is_infinite());
+        assert!(!pane_line_hit(52, 10., 70., 10., 1., 3., 1., 0).is_null());
+        SERIES.with_borrow(|all| assert_eq!(all[&52].hits.line, [0., 2.]));
+        series_drop(51);
+        series_drop(52);
     }
 }

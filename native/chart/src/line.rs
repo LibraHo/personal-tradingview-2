@@ -329,3 +329,69 @@ mod tests {
         assert!(line_point_distance(19.1, 20.0, 0, 1, -1.0, 6.0, 3.0).is_infinite());
     }
 }
+
+/// Hit geometry is kept with the painted series. Only pass the candidates and
+/// their control neighbours to the shared path scratch space.
+pub(crate) fn hit_visible(
+    samples: &[[f64; 4]],
+    controls: [[f64; 2]; 2],
+    x: f64,
+    y: f64,
+    spacing: f64,
+    width: f64,
+    marker: f64,
+    tolerance: f64,
+    line_type: i32,
+) -> Option<(f64, bool)> {
+    if samples.is_empty() {
+        return None;
+    }
+    let radius = (width * 0.5).max(marker) + tolerance;
+    let first = samples
+        .partition_point(|p| p[1] < x - radius)
+        .saturating_sub(1);
+    let last = (samples.partition_point(|p| p[1] <= x + radius) + 1).min(samples.len());
+    if first >= last {
+        return None;
+    }
+    let pad = usize::from(line_type == 2);
+    PATH.with_borrow_mut(|path| {
+        path.points.clear();
+        let point = |[x, y]: [f64; 2]| Point { x, y, color: 0. };
+        let at = |i: usize| {
+            let p = samples[i];
+            point([p[1], p[2]])
+        };
+        if pad != 0 {
+            path.points.push(if first == 0 {
+                point(controls[0])
+            } else {
+                at(first - 1)
+            });
+        }
+        path.points.extend((first..last).map(at));
+        if pad != 0 {
+            path.points.push(if last == samples.len() {
+                point(controls[1])
+            } else {
+                at(last)
+            });
+        }
+    });
+    let (from, to) = (pad, pad + last - first);
+    let single = samples.len() == 1;
+    if marker > 0. || single {
+        let half = if single {
+            (spacing * 0.5).max(radius)
+        } else {
+            -1.
+        };
+        let dots = if marker > 0. { marker + tolerance } else { -1. };
+        let d = line_point_distance(x, y, from, to, dots, half, radius);
+        if d.is_finite() {
+            return Some((d, true));
+        }
+    }
+    let d = line_stroke_distance(x, y, from, to, line_type, radius);
+    d.is_finite().then_some((d, false))
+}
