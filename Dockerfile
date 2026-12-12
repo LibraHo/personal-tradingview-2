@@ -1,15 +1,24 @@
 FROM node:22-alpine AS web
 WORKDIR /web
 COPY web/package*.json ./
-RUN npm ci
+RUN --mount=type=secret,id=build_ca,target=/etc/ssl/certs/ca-certificates.crt \
+    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt npm ci
 COPY web/ ./
 COPY app/indicator_inputs.json app/tdx_formulas.json /app/
 RUN npm run build
 
-FROM ghcr.io/pyo3/maturin:v1.9.4 AS scan-native
-# The portable TLS build runs OpenSSL's Perl Configure, including IPC::Cmd.
-RUN yum install -y perl-core && yum clean all
-RUN --mount=type=bind,source=native/scan,target=/src/native/scan \
+# Both Rust outputs run only in this Linux image. Build the abi3 extension
+# with a single native toolchain instead of unpacking the manylinux SDK.
+FROM python:3.11-slim AS wheel-tool
+RUN --mount=type=secret,id=build_ca,target=/etc/ssl/certs/ca-certificates.crt \
+    PIP_CERT=/etc/ssl/certs/ca-certificates.crt pip install --no-cache-dir --only-binary=:all: --no-deps maturin==1.9.4
+
+FROM rust:1.88.0-bookworm AS scan-native
+COPY --from=wheel-tool /usr/local/bin/maturin /usr/local/bin/
+ENV CARGO_HTTP_CAINFO=/etc/ssl/certs/ca-certificates.crt
+RUN --mount=type=secret,id=build_ca,target=/etc/ssl/certs/ca-certificates.crt \
+    --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=bind,source=native/scan,target=/src/native/scan \
     --mount=type=bind,source=native/trading,target=/src/native/trading \
     --mount=type=bind,source=native/opend,target=/src/native/opend \
     --mount=type=bind,source=native/indicators,target=/src/native/indicators \
@@ -17,8 +26,10 @@ RUN --mount=type=bind,source=native/scan,target=/src/native/scan \
     --mount=type=bind,source=native/storage,target=/src/native/storage \
     --mount=type=bind,source=native/settings,target=/src/native/settings \
     CARGO_TARGET_DIR=/tmp/native-target maturin build --manifest-path /src/native/scan/Cargo.toml \
-    --release --locked --features pyo3/abi3-py39 --out /wheels
-RUN --mount=type=bind,source=native/history,target=/src/native/history \
+    --release --locked --compatibility linux --features pyo3/abi3-py39 --out /wheels
+RUN --mount=type=secret,id=build_ca,target=/etc/ssl/certs/ca-certificates.crt \
+    --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=bind,source=native/history,target=/src/native/history \
     --mount=type=bind,source=native/indicators,target=/src/native/indicators \
     --mount=type=bind,source=native/launcher,target=/src/native/launcher \
     --mount=type=bind,source=app/scan_catalog.json,target=/src/app/scan_catalog.json \
@@ -33,7 +44,8 @@ FROM python:3.11-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=secret,id=build_ca,target=/etc/ssl/certs/ca-certificates.crt \
+    PIP_CERT=/etc/ssl/certs/ca-certificates.crt pip install --no-cache-dir -r requirements.txt
 COPY --from=scan-native /tmp/launcher-target/release/nas-market-run /usr/local/bin/
 COPY --from=scan-native /wheels/ /tmp/nasmarket-wheels/
 RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl \

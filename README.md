@@ -11,6 +11,12 @@ V2 的目标是用 Rust 重写服务端、浏览器业务界面和 K 线引擎�
 - [完整手动扫描的 V1/V2 对照与复现](docs/SCAN_PARITY.md)
 - [V1 参考文档与操作说明](https://github.com/LibraHo/personal-tradingview-docker/tree/5f5afaa38c7dd43f97323f96c4aa56a508d37760/docs)
 
+## 构建通用镜像
+
+`docker build -t nas-market-v2 .` 使用 BuildKit 在容器内编译 Rust 启动器和扩展，并构建浏览器应用。若构建网络需要代理签发的证书，可以通过 `docker build --secret id=build_ca,src=/path/to/ca-bundle.pem -t nas-market-v2 .` 提供包含公共根证书及代理根证书的完整信任链。构建步骤临时挂载该文件。运行镜像沿用基础镜像的信任链。
+
+通用镜像中的扩展仅用于该 Linux 运行环境。NAS 配方仍为本地基础镜像构建兼容的 manylinux 扩展。OpenD 保持独立运行。
+
 ## 本地只读看盘
 
 从源码启动看盘需要 Rust 工具链。在仓库根目录执行以下命令。应用使用自己的数据目录。仓库随附与当前前端对应的静态文件，修改前端或 WASM 后，在 web 目录执行 npm run build:static 更新随仓库发布的文件。通用和 NAS 镜像均从当前源码构建前端。
@@ -23,8 +29,11 @@ maturin develop --manifest-path native/scan/Cargo.toml --release --locked
 mkdir -p data
 export DB_PATH="$PWD/data/market.sqlite3"
 export MARKET_DATA_PROVIDER=disabled BROKER_PROVIDER=disabled
-python -m app.transport chart --host 127.0.0.1 --port 8089
+cargo build --manifest-path native/launcher/Cargo.toml --release --locked
+native/launcher/target/release/nas-market-run chart --local-port 8089
 ```
+
+Linux 本地看盘使用与镜像相同的 Rust 入口。`--local-port 8089` 只绑定 `127.0.0.1`，可在另一终端运行 `native/launcher/target/release/nas-market-run health-chart --local-port 8089` 检查。合并部署沿用 8000 和 8443 端口。
 
 正式行情源、复权和历史缓存的 scope 必须一致。要对照现有数据，先用 SQLite backup 创建独立快照，再使用与快照相同的行情源配置。NAS 试运行使用独立 Compose 项目、数据目录和宿主端口。
 
