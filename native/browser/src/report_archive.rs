@@ -1,6 +1,7 @@
 //! State of an open analysis archive. Each mounted panel has a separate WASM instance.
 use crate::limit_board::escape;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{cell::RefCell, fmt::Write};
 
 #[derive(Deserialize)]
@@ -20,6 +21,7 @@ struct Page {
 }
 #[derive(Default)]
 struct Archive {
+    background: Background,
     rows: Vec<Row>,
     next: Option<f64>,
     cursor: Option<f64>,
@@ -161,4 +163,66 @@ pub extern "C" fn report_poll_action(archived: bool, failures: u32, status: i32)
         404 if archived => 2,
         _ => 0,
     }
+}
+
+// The hook owns a separate instance. Claim a submission synchronously, before
+// React paints, and keep it claimed after POST until its own poll settles.
+#[derive(Default)]
+enum Background {
+    #[default]
+    Idle,
+    Submitting,
+    Waiting(String),
+}
+
+impl Background {
+    fn transition(&mut self, event: &Value) -> Value {
+        let id = event["id"].as_str();
+        let mut clear = false;
+        let effect = match (event["action"].as_str(), &*self) {
+            (Some("restore" | "start"), Self::Idle) => {
+                if let Some(id) = id.filter(|_| crate::scan_history::truth(&event["symbol"])) {
+                    *self = Self::Waiting(id.to_owned());
+                    "watch"
+                } else if event["action"] == "start" {
+                    *self = Self::Submitting;
+                    "submit"
+                } else {
+                    "ignore"
+                }
+            }
+            (Some("submitted"), Self::Submitting) => {
+                if let Some(id) = id {
+                    *self = Self::Waiting(id.to_owned());
+                    "watch"
+                } else {
+                    *self = Self::Idle;
+                    "invalid"
+                }
+            }
+            (Some("rejected"), Self::Submitting) => {
+                *self = Self::Idle;
+                "failed"
+            }
+            (Some(action @ ("done" | "failed")), Self::Waiting(active))
+                if event["aborted"] != true && id == Some(active.as_str()) =>
+            {
+                // A newer visit can already own the sessionStorage entry.
+                clear = event["savedId"].as_str() == id;
+                *self = Self::Idle;
+                action
+            }
+            _ => "ignore",
+        };
+        json!({"effect":effect,"busy":!matches!(self, Self::Idle),"clear":clear})
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn report_background() -> *const u8 {
+    STATE.with_borrow_mut(|s| {
+        let event = serde_json::from_slice(&s.input).unwrap_or(Value::Null);
+        s.output = s.background.transition(&event).to_string();
+        s.output.as_ptr()
+    })
 }

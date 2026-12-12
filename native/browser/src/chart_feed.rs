@@ -473,6 +473,58 @@ pub extern "C" fn chart_feed_indices() -> *const u32 {
     ORDER.with_borrow(|buf| buf.as_ptr())
 }
 
+#[link(wasm_import_module = "browser")]
+extern "C" {
+    // Browser Intl supplies the installed timezone rules for the exchange.
+    fn exchange_wall_time(candidate_ms: f64, us: bool) -> f64;
+}
+
+#[no_mangle]
+pub extern "C" fn chart_feed_date_window(utc_ms: f64, us: bool) -> *const f64 {
+    // Solve the two midnights separately. Offsets can differ on a DST change.
+    let midnight = |target: f64| {
+        let mut candidate = target;
+        for _ in 0..4 {
+            let delta = unsafe { exchange_wall_time(candidate, us) } - target;
+            if delta == 0. {
+                break;
+            }
+            candidate -= delta;
+        }
+        candidate / 1000.
+    };
+    let bounds = [midnight(utc_ms), midnight(utc_ms + 86_400_000.) - 1.];
+    NUMBERS.with_borrow_mut(|values| {
+        values.clear();
+        values.extend_from_slice(&bounds);
+        values.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn chart_feed_extremes(from: f64, to: f64) -> usize {
+    NUMBERS.with_borrow_mut(|values| {
+        let (mut high, mut low, mut count) = (f64::NEG_INFINITY, f64::INFINITY, 0);
+        for row in values.chunks_exact(3) {
+            if row[0] >= from && row[0] <= to {
+                // Math.max/min propagate invalid values and distinguish signed zeros.
+                if row[1].is_nan() || (!high.is_nan() && row[1].total_cmp(&high).is_gt()) {
+                    high = row[1];
+                }
+                if row[2].is_nan() || (!low.is_nan() && row[2].total_cmp(&low).is_lt()) {
+                    low = row[2];
+                }
+                count += 1;
+            }
+        }
+        if count != 0 {
+            values[0] = high;
+            values[1] = low;
+        }
+        count
+    })
+}
+
 // Pass only timestamps or session codes across the WASM boundary. Retain the
 // last input at each time, including corrections to the most recent live bar.
 #[no_mangle]

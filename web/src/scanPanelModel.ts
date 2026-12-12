@@ -25,7 +25,7 @@ function ranks(labels:string[]){
   return labels.map(key=>rank.get(key));
 }
 type Row = Record<string,any>;
-type Channel = 'plans'|'monitors'|'history'|'detail'|'view'|'open';
+type Channel = 'catalog'|'plans'|'monitors'|'history'|'detail'|'view'|'open';
 type Read = {channel:Channel;path:string;ticket:number;delay:number};
 type Group = {id:string;name:string;symbols:string[]};
 const encoder=new TextEncoder(),decoder=new TextDecoder();
@@ -83,6 +83,16 @@ export function createScanner(){
     groups:(groups:Group[],market:string)=>apply<Group[]>('groups',{groups,market}),
     market:(plan:Row)=>apply<MonitorMarket>('market',{scope:plan?.scope}),
     editor:(plan:Row,market:string)=>apply<{id:string;live:boolean;scope:string;chosen:string[];explicit:string;message:string}>('editor',{plan,market}),
+    scopeView:(scope:string,market:string,kind:string,groups:Group[],chosen:string[],explicit:string)=>
+      apply<{path:string|null;etf:boolean;kind:string;watchlist:boolean;active:string[];picked:string[];
+        groups:{count:number;selected:boolean}[]}>('scopeView',{scope,market,kind,groups,chosen,explicit}),
+    scopeEdit:(op:'source'|'board'|'group'|'all'|'none'|'clear',data:Row={})=>
+      apply<{scope?:string;explicit?:string;chosen?:string[];kind?:string}>('scopeEdit',{op,...data}),
+    boardPage<T extends {symbol:string;name:string}>(boards:T[],query:string,page:number,picked:string[]){
+      const data=apply<{rows:{index:number;selected:boolean}[];total:number;page:number;pages:number;
+        prev:number|null;next:number|null}>('boardPage',{rows:boards.map(b=>[b.name,b.symbol]),query,page,picked});
+      return {...data,rows:data.rows.map(({index,selected})=>({board:boards[index],selected}))};
+    },
     selection:(data:Row)=>apply<{target:Row;empty:boolean;grouped:boolean;ready:boolean}>('selection',data),
     library(plans:Row[],market:string,id:string,monitorPlanId:string,draft:Row){
       const result=apply<{visible:number[];eligible:number[];active:number|null;selected:number|null;matchesSaved:boolean}>(

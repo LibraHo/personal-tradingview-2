@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {submitAnalysis,waitAnalysis} from './marketAnalysisClient';
+import {createBackgroundReport,type PendingReport} from './backgroundReport';
 import type {AnalysisChart} from './MarketAnalysis';
 import type {PlanPeriod} from './tradeBookClient';
 
@@ -8,52 +9,62 @@ export type Report = {
   coverage:{period:PlanPeriod;mode:AnalysisChart['mode'];count:number;last:number|null;stale:boolean;issue:string|null}[];
 };
 export type OpenReport = {chart:AnalysisChart; result?:Report; error?:string};
-type Pending = {id:string; chart:AnalysisChart};
 const pendingKey='market-chart-pending-report';
 
-function restore():Pending|null {
-  try {
-    const value=JSON.parse(sessionStorage.getItem(pendingKey)||'null');
-    return typeof value?.id==='string' && value.chart?.symbol ? value:null;
-  } catch {return null}
+function stored():PendingReport|null {
+  try {return JSON.parse(sessionStorage.getItem(pendingKey)||'null')}
+  catch {return null}
 }
 
 export function useBackgroundReport(onFinished:(item:OpenReport)=>void) {
-  const [pending,setPending]=useState<Pending|null>(restore);
-  const [submitting,setSubmitting]=useState(false);
-  const busy=useRef(false);
+  const [{step,initial}]=useState(()=>createBackgroundReport(stored()));
+  const [{pending,busy},setView]=useState(initial);
   const finished=useRef(onFinished);
   finished.current=onFinished;
   useEffect(()=>{
     if(!pending) return;
     const controller=new AbortController();
-    async function monitor(task:Pending) {
-      let item:OpenReport;
+    async function monitor(task:PendingReport) {
+      let result:Report|undefined, error:string|undefined;
+      let outcome:'done'|'failed';
       try {
-        item={chart:task.chart,result:await waitAnalysis<Report>(task.id,controller.signal,true)};
-      } catch(error) {
-        if(controller.signal.aborted) return;
-        item={chart:task.chart,error:(error as Error).message};
+        result=await waitAnalysis<Report>(task.id,controller.signal,true);
+        outcome='done';
+      } catch(cause) {
+        error=(cause as Error)?.message;
+        outcome='failed';
       }
-      if(controller.signal.aborted) return;
-      try {sessionStorage.removeItem(pendingKey)} catch {}
-      setPending(null);
-      finished.current(item);
+      const next=step(outcome,task,controller.signal.aborted,stored()?.id);
+      if(next.effect==='ignore')return;
+      if(next.clear)try {sessionStorage.removeItem(pendingKey)} catch {}
+      setView(next);
+      finished.current(next.effect==='done'?{chart:task.chart,result}:{chart:task.chart,error});
     }
     void monitor(pending);
     return ()=>controller.abort();
-  },[pending]);
+  },[pending,step]);
   async function start(chart:AnalysisChart,references:PlanPeriod[],indicators:string[]) {
-    if(busy.current || pending) return;
-    busy.current=true;setSubmitting(true);
+    const begin=step('start',stored());
+    if(begin.effect==='ignore')return;
+    setView(begin);
+    if(begin.effect!=='submit')return;
+    let id:string;
     try {
-      const id=await submitAnalysis({...chart,references,indicators},undefined,true);
-      const task={id,chart};
-      try {sessionStorage.setItem(pendingKey,JSON.stringify(task))} catch {}
-      setPending(task);
+      id=await submitAnalysis({...chart,references,indicators},undefined,true);
     } catch(error) {
-      finished.current({chart,error:(error as Error).message});
-    } finally {busy.current=false;setSubmitting(false)}
+      const next=step('rejected');
+      if(next.effect==='failed'){
+        setView(next);
+        finished.current({chart,error:(error as Error)?.message});
+      }
+      return;
+    }
+    const task={id,chart};
+    const next=step('submitted',task);
+    if(next.effect==='ignore')return;
+    if(next.effect==='watch')try {sessionStorage.setItem(pendingKey,JSON.stringify(task))} catch {}
+    setView(next);
+    if(next.effect==='invalid')finished.current({chart,error:'未收到分析服务的有效响应，请重试。'});
   }
-  return {start,busy:submitting || !!pending};
+  return {start,busy};
 }

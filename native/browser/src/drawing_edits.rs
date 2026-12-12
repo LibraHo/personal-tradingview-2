@@ -83,8 +83,67 @@ fn shifted(d: &Value) -> Value {
         .collect::<Vec<_>>())
 }
 
+// Keep toolbar order independent of the JSON object's map ordering.
+const PATTERNS: [(&str, &str); 5] = [
+    ("doubleBottom", "W 底"),
+    ("doubleTop", "M 顶"),
+    ("multiBottom", "多重底"),
+    ("multiTop", "多重顶"),
+    ("flag", "旗形"),
+];
+
+fn pattern_label(tool: &str) -> Option<&'static str> {
+    PATTERNS
+        .iter()
+        .find(|(name, _)| *name == tool)
+        .map(|(_, label)| *label)
+}
+
 fn multi(tool: &str) -> bool {
     matches!(tool, "multiBottom" | "multiTop")
+}
+
+fn hint(d: &Value) -> Option<&'static str> {
+    let tool = string(&d["tool"]);
+    if tool == "flag" {
+        return [
+            "旗杆起点",
+            "旗杆终点／通道第一侧起点",
+            "对侧起点",
+            "第一侧终点",
+            "对侧终点",
+        ]
+        .get(usize::try_from(d["index"].as_u64()?).ok()?)
+        .copied();
+    }
+    let bottom = matches!(tool, "multiBottom" | "doubleBottom");
+    let parity = d["index"].as_f64().unwrap_or(f64::NAN) % 2.;
+    let valley = parity == if multi(tool) { 0. } else { 1. };
+    Some(if valley == bottom { "低点" } else { "高点" })
+}
+
+fn edges(d: &Value) -> Value {
+    let count = d["count"].as_u64().unwrap_or_default();
+    let pairs = if d["tool"] == "flag" {
+        [[0, 1], [1, 2], [1, 3], [2, 4]]
+            .into_iter()
+            .filter(|[_, end]| *end < count)
+            .collect::<Vec<_>>()
+    } else {
+        (1..count).map(|end| [end - 1, end]).collect()
+    };
+    json!(pairs)
+}
+
+fn segment_name(id: &str) -> Option<String> {
+    let (prefix, digits) = id.rsplit_once('-')?;
+    let (_, tool) = prefix.rsplit_once('-')?;
+    let label = pattern_label(tool)?;
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let ordinal = crate::analytics_view::number(digits.parse::<f64>().ok()? + 1., -1);
+    Some(format!("{label} · 线段 {ordinal}"))
 }
 
 // Patterns may extend beyond the visible grid. Match Math.round, including
@@ -115,7 +174,7 @@ fn click(d: &Value) -> Option<Value> {
     if tool == "horizontal" {
         return Some(json!({"action":"horizontal","price":price}));
     }
-    let pattern = multi(tool) || matches!(tool, "doubleBottom" | "doubleTop" | "flag");
+    let pattern = pattern_label(tool).is_some();
     let measure = matches!(tool, "measureTime" | "measurePrice");
     let time = if pattern {
         anchor_time(d)?
@@ -169,6 +228,13 @@ pub(super) fn view(d: &Value) -> Value {
             .filter_map(|(i, m)| (m != true).then_some(i))
             .collect::<Vec<_>>()),
         "click" => click(d).unwrap_or(Value::Null),
+        "patterns" => json!({
+            "names": PATTERNS,
+            "multiple": PATTERNS.iter().filter_map(|(tool,_)| multi(tool).then_some(*tool)).collect::<Vec<_>>(),
+        }),
+        "anchor_hint" => json!(hint(d)),
+        "pattern_edges" => edges(d),
+        "segment_name" => json!(segment_name(string(&d["id"]))),
         "can_finish" => {
             let n = d["count"].as_u64().unwrap_or_default();
             json!(multi(string(&d["tool"])) && n >= 5 && n % 2 == 1)

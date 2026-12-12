@@ -1,6 +1,12 @@
 import ts from 'typescript';import {readFileSync} from 'node:fs';import assert from 'node:assert/strict';
-const js=ts.transpileModule(readFileSync(new URL('./src/OpeningRange.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const {openingRangeLines,openingRangeOptions}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+import {loadTS} from './test-load-ts.mjs';
+const {openingRangeLines,openingRangeOptions}=await loadTS('OpeningRange');
+assert.deepEqual(openingRangeOptions('{"lineWidth":null,"lineStyle":0}'),
+ {width:2,style:0,extend:'day',showHigh:true,showLow:true,showLabels:true});
+for(const input of ['[]','null','1'])assert.throws(()=>openingRangeOptions(input),/开盘高低线参数无效/);
+for(const input of ['{"lineWidth":1e999}','{"lineStyle":"0"}','{"lineWidth":1.5}'])
+ assert.throws(()=>openingRangeOptions(input),/线宽/);
+assert.throws(()=>openingRangeOptions('{"extend":null}'),/延伸范围/);
 const module=new WebAssembly.Module(readFileSync(new URL('./src/wasm/candles.wasm',import.meta.url)));
 const geometry=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports;
 const data={symbol:'US.AAPL',date:'2026-11-04',status:'ready',confirmed_at:10,regular_end:15,day_end:20,high:105,low:95};

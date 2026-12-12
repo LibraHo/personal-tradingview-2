@@ -1,3 +1,5 @@
+import {openingRangeOptions} from './indicatorParameterModel';
+export {openingRangeOptions};
 import type {ISeriesPrimitive,Time,SeriesAttachedParameter} from 'lightweight-charts';
 
 export type OpeningGeometry={
@@ -7,14 +9,6 @@ export type OpeningGeometry={
 };
 
 export type OpeningRangeData={status:string;symbol:string;date:string;confirmed_at:number;regular_end:number;day_end:number;high?:number;low?:number;stale?:boolean;message?:string;error?:string};
-export function openingRangeOptions(params:string){
- const p=JSON.parse(params);if(!p||typeof p!=='object'||Array.isArray(p))throw Error('开盘高低线参数无效');
- const width=p.lineWidth??2,style=p.lineStyle??2;
- if(!Number.isInteger(width)||width<1||width>4||![0,1,2].includes(style))throw Error('线宽须为1–4，样式须为0/1/2');
- if(p.extend!==undefined&&!['day','regular'].includes(p.extend))throw Error('延伸范围无效');
- return {width,style,extend:p.extend||'day',showHigh:p.showHigh!==false,showLow:p.showLow!==false,showLabels:p.showLabels!==false};
-}
-
 /** Finite, current-day lines, never a chart-wide price line or a new time-scale point. */
 export function openingRangeLines(data:OpeningRangeData,params:string,colors:Record<string,string>|undefined,timeToX:(time:number)=>number|null,geometry:OpeningGeometry):ISeriesPrimitive<Time>{
  const options=openingRangeOptions(params);let attached:SeriesAttachedParameter<Time>|null=null;

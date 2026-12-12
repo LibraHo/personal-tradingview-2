@@ -6,6 +6,7 @@ use std::cell::RefCell;
 const CN: &str = "Asia/Shanghai";
 const US: &str = "America/New_York";
 const SECTIONS: [(&str, &str); 2] = [("09:30", "11:30"), ("13:00", "15:00")];
+const BEIJING_MINUTES: i32 = 480;
 const DAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 fn items(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
@@ -46,10 +47,33 @@ fn window(a: &str, b: &str) -> Value {
 }
 fn regular(m: &str) -> Value {
     if m == "US" {
-        json!([window("09:30", "16:00")])
+        json!([window("09:30", close(m))])
     } else {
-        json!([window("09:30", "11:30"), window("13:00", "15:00")])
+        Value::Array(SECTIONS.map(|(a, b)| window(a, b)).into())
     }
+}
+
+// Presets refer to shared window objects. The editor clones only on edit.
+fn presets() -> Value {
+    let cn = regular("CN");
+    let us = regular("US");
+    json!({
+        "zones":{"CN":zone("CN"),"US":zone("US")},
+        "markets":{"CN":market_list("CN"),"US":market_list("US"),"mixed":market_list("mixed")},
+        "close":{"CN":close("CN"),"US":close("US")},
+        "beijingMinutes":BEIJING_MINUTES,
+        "parts":{
+            "morning":cn[0],"afternoon":cn[1],
+            "review":{"start":close("CN"),"end":"16:00","basis":"close"},
+            "regular":us[0],"pre":window("04:00","09:30"),"post":window(close("US"),"20:00"),
+            "night":window("20:00","04:00")
+        },
+        "CN":[["常规交易",["morning","afternoon"]],["仅上午",["morning"]],["仅下午",["afternoon"]],
+              ["盘后复查",["review"]],["常规及盘后复查",["morning","afternoon","review"]]],
+        "US":[["常规交易",["regular"]],["盘前",["pre"]],["盘后",["post"]],["夜盘",["night"]],
+              ["常规及盘后",["regular","post"]],["盘前至盘后",["pre","regular","post"]],
+              ["全时段",["pre","regular","post","night"]]]
+    })
 }
 fn windows(v: &Value, m: &str) -> Value {
     let w = &v["session_windows"][m];
@@ -76,6 +100,46 @@ fn shifted(min: i32, offset: i32) -> (String, i32) {
         absolute.div_euclid(1440),
     )
 }
+fn beijing_shift(offset: &Value) -> i32 {
+    BEIJING_MINUTES - offset.as_i64().unwrap_or_default() as i32
+}
+
+// During editing a clock may be incomplete. Keep V1's slice-based numeric
+// conversion for those drafts; saved schedules still require a valid HH:MM.
+fn window_clock(time: &str, offset: i32) -> String {
+    let min = minute(time).or_else(|| {
+        let number = |part: &str| {
+            if part.trim().is_empty() {
+                Some(0)
+            } else {
+                part.trim().parse::<i32>().ok()
+            }
+        };
+        let hour = number(time.get(..2).unwrap_or(time))?;
+        let minute = number(time.get(3..).unwrap_or(""))?;
+        hour.checked_mul(60)?.checked_add(minute)
+    });
+    min.map_or_else(|| "NaN:NaN".into(), |v| shifted(v, offset).0)
+}
+
+fn beijing_windows(market: &str, rows: &Value, offset: i32) -> Value {
+    Value::Array(
+        items(rows)
+            .iter()
+            .map(|row| {
+                if market == "CN" || row["timezone"] == CN {
+                    Value::Null
+                } else {
+                    json!([
+                        window_clock(s(&row["start"]), offset),
+                        window_clock(s(&row["end"]), offset)
+                    ])
+                }
+            })
+            .collect(),
+    )
+}
+
 fn groups(schedule: &Value, offset: i32) -> Vec<(Vec<i64>, Vec<String>)> {
     let mut groups: IndexMap<Vec<i64>, Vec<String>> = IndexMap::new();
     for t in items(&schedule["times"]) {
@@ -271,21 +335,42 @@ fn project(op: &str, args: &Value) -> Value {
     let a = &args[0];
     let b = &args[1];
     match op {
+        "presets" => presets(),
+        "beijingWindows" => beijing_windows(s(a), b, beijing_shift(&args[2])),
+        "wallMillis" => a.as_f64().filter(|n| *n != 0.).map_or(Value::Null, |v| {
+            json!((v + f64::from(BEIJING_MINUTES) * 60.) * 1000.)
+        }),
+        "wallValid" => json!(s(a).len() == 16 && a == b),
+        "validityLabel" => match s(a) {
+            "once" => json!("一次性 · 首次命中后失效"),
+            "until" => {
+                let label = if s(b).is_empty() {
+                    "待填写".to_owned()
+                } else {
+                    s(b).replace('T', " ")
+                };
+                json!(format!("截止至 {label}（北京）"))
+            }
+            _ => json!("一直有效"),
+        },
         "notice" => json!(crate::monitor_status::notice(a)),
         "monitorState" => crate::monitor_status::monitor_state(a, s(b), &args[2]),
         "lastResult" => crate::monitor_status::last_result(a),
         "groups" => Value::Array(
-            groups(a, b.as_i64().unwrap_or_default() as i32)
+            groups(a, beijing_shift(b))
                 .into_iter()
                 .map(|(weekdays, times)| json!({"weekdays":weekdays,"times":times}))
                 .collect(),
         ),
-        "scheduleLabel" => json!(schedule_label(groups(
-            a,
-            b.as_i64().unwrap_or_default() as i32
-        ))),
+        "scheduleLabel" => json!(schedule_label(groups(a, beijing_shift(b)))),
         "windowIssue" => json!(issue(a, s(b))),
-        "timingIssue" => json!(timing_issue(a, s(b), args[2] == true)),
+        "timingIssue" => {
+            let valid = args[2]
+                .as_f64()
+                .zip(args[3].as_f64())
+                .is_some_and(|(expires, now)| expires > now);
+            json!(timing_issue(a, s(b), valid))
+        }
         "sessionState" => json!(state(a, b == true, s(&args[2]), &args[3])),
         "contains" => json!(contains(a, b, args[2] == true)),
         "mainlandParts" => Value::Array(mainland_parts(a)),

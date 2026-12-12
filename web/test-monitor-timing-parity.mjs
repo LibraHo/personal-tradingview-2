@@ -13,6 +13,16 @@ test('monitor editor and task state replay the frozen V1 rules',{skip:!reference
  const dates=['2026-03-08T06:59:00Z','2026-03-08T07:00:00Z','2026-11-01T05:59:00Z',
               '2026-11-01T06:00:00Z'].map(s=>new Date(s));
  const iw=(start,end,extra={})=>({start,end,...extra});
+ assert.deepEqual(next.sessionPresets,old.sessionPresets);
+ for(const market of ['CN','US']){
+  for(const fn of ['closeFor','zoneFor','marketsFor'])eq(old,next,fn,market);
+  for(const date of dates)for(const preset of old.sessionPresets[market]){
+   eq(old,next,'beijingWindows',market,preset.windows,date);
+  }
+ }
+ for(const validity of [undefined,{mode:'once'},{mode:'until'},{mode:'until',expires_at:1893456000}]){
+  eq(old,next,'validityLabel',validity);
+ }
  for(const zone of ['UTC','Asia/Shanghai','America/New_York','Australia/Adelaide','Europe/Berlin']){
   for(const weekdays of [[0],[1,3,6],[0,1,2,3,4],[6,0,2,1,3,5,4],[5,0,0]]){
    const schedule={kind:'daily',timezone:zone,times:['00:00','09:35','15:05','20:00','23:45','xx'],weekdays};

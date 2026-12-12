@@ -17,6 +17,8 @@ mod local_scan;
 pub mod macd_events;
 mod main_marks;
 pub mod msigm8;
+#[cfg(target_arch = "wasm32")]
+mod msigm8_overlay;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod parameters;
 #[cfg(target_arch = "wasm32")]

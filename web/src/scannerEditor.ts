@@ -4,9 +4,12 @@ export type Operand = {name:string; line:string; params:Record<string,number>; v
 export type Rule = {name?:string; left:Operand; op:string; right:Operand; period?:string; offset?:number; temporal?:string; window?:number; min_count?:number; max_count?:number|null};
 
 type Item={label:string;lines:string[];params:Record<string,number>};
-type Definition={name:string;label:string;line:string;lines:string[];params:[string,number][];period?:string|null};
+type Definition={name:string;label:string;line:string;value:number;lines:string[];params:[string,number][];period?:string|null};
 type Choices={names:string[];presets:[string,string][]};
+type WatchOperand=[name:string,line:string,value:number];
+type WatchSignal=[label:string,detail:string,left:WatchOperand,op:string,right:WatchOperand];
 type Editor={
+  watchGroups:[string,WatchSignal[]][];
   catalog:Definition[];operators:[string,string][];periods:string[];US:Choices;CN:Choices;
   defaults:{left:string;op:string;right:string;value:number;temporal:string};
   limits:{rules:number;offset:number;parameter:number;window:number;lookback:number};
@@ -24,9 +27,8 @@ export const catalog:Record<string,Item>=Object.fromEntries(editor.catalog.map(r
 ]));
 export const operators:Record<string,string>=Object.fromEntries(editor.operators);
 
-export function operand(name:string):Operand{
-  const {line,params}=definitions[name];
-  return {name,line,params:Object.fromEntries(params),value:editor.defaults.value};
+export function operand(name:string,line=definitions[name].line,value=definitions[name].value):Operand{
+  return {name,line,params:Object.fromEntries(definitions[name].params),value};
 }
 export function defaultRule():Rule{
   const {left,op,right}=editor.defaults;

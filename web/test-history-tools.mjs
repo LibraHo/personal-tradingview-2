@@ -4,6 +4,11 @@ const {backfillHistory,visibleExtremes,marketDateWindow}=await loadTS('historyTo
 const bars=[{time:10,high:20,low:5},{time:20,high:30,low:7},{time:30,high:25,low:3}];
 assert.deepEqual(visibleExtremes(bars,10,20),{high:30,low:5,count:2});
 assert.equal(visibleExtremes(bars,40,50),null);
+assert.deepEqual(visibleExtremes([{time:1,high:-0,low:0},{time:2,high:0,low:-0}],1,2),
+ {high:0,low:-0,count:2});
+assert.deepEqual(visibleExtremes([{time:1,high:NaN,low:2},...bars],1,10),{high:NaN,low:2,count:2});
+assert.equal(marketDateWindow('2026-13-32',true),null);
+assert.equal(marketDateWindow('2026-1-12',false),null);
 const pages=[{bars:[],next_before:90,has_more:true},{bars:[bars[1]],next_before:20,has_more:true}];let received=[];
 const result=await backfillHistory({before:100,target:25,fetchPage:async()=>pages.shift(),onPage:p=>received.push(p),stopped:()=>false});
 assert.equal(received.length,2);assert.equal(result.before,20);assert.equal(result.hasMore,true);

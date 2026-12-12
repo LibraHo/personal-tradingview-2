@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadTS} from './test-load-ts.mjs';
 
-const {beijingInput,parseBeijingInput,beijingZone,beijingWindows,beijingScheduleGroups,validityLabel,effectiveWindows,marketClocks,sessionPresets,sessionState,timingForEditor,timingIssue,windowIssue}=await loadTS('monitorSessions');
+const {zoneFor,closeFor,closeReview,marketsFor,beijingInput,parseBeijingInput,beijingZone,beijingWindows,beijingScheduleGroups,validityLabel,effectiveWindows,marketClocks,sessionPresets,sessionState,timingForEditor,timingIssue,windowIssue}=await loadTS('monitorSessions');
 const interval={interval_seconds:120,schedule:null};
 const row=(start,end)=>({start,end});
 const fixed=(timezone,...times)=>({...interval,schedule:{kind:'daily',weekdays:[0,1,2,3,4],timezone,times}});
@@ -92,4 +92,32 @@ test('deadline round-trips as a Beijing wall time and old monitors default to on
  assert.match(validityLabel({mode:'until',expires_at:stamp}),/2035-01-02 01:05/);
  assert.equal(timingIssue({...interval,validity:{mode:'once'}},'US'),'');
  assert.match(timingIssue({...interval,validity:{mode:'until',expires_at:1}},'US'),/截止/);
+});
+
+test('monitor presets share regular and review windows and preserve editor fields',()=>{
+ assert.deepEqual(marketsFor('mixed'),['CN','US']);
+ assert.deepEqual(marketsFor('US'),['US']);
+ assert.equal(zoneFor('CN'),beijingZone);
+ assert.equal(zoneFor('US'),'America/New_York');
+ assert.deepEqual([closeFor('CN'),closeFor('US')],['15:00','16:00']);
+ assert.equal(sessionPresets.CN[4].windows[2],closeReview);
+ assert.equal(sessionPresets.US[6].windows[1],sessionPresets.US[0].windows[0]);
+ const extra={original:true};
+ const source={...row('20:00','04:00'),extra};
+ const converted=beijingWindows('US',[source],new Date('2026-11-01T06:00:00Z'))[0];
+ assert.deepEqual(converted,{...row('09:00','17:00'),extra});
+ assert.equal(converted.extra,extra);
+ assert.equal(source.start,'20:00');
+});
+
+test('Beijing weekday rollover handles negative offsets and missing deadlines',()=>{
+ const schedule={kind:'daily',timezone:'Asia/Tokyo',times:['00:30','01:00'],weekdays:[0]};
+ assert.deepEqual(beijingScheduleGroups(schedule,new Date('2026-01-05T10:00Z')),
+  [{weekdays:[6],times:['23:30']},{weekdays:[0],times:['00:00']}]);
+ assert.equal(validityLabel(),'一直有效');
+ assert.equal(validityLabel({mode:'once'}),'一次性 · 首次命中后失效');
+ assert.equal(validityLabel({mode:'until'}),'截止至 待填写（北京）');
+ assert.equal(beijingInput(NaN),'');
+ assert.equal(parseBeijingInput(''),undefined);
+ assert.equal(parseBeijingInput('2035-01-02T01:05:00'),undefined);
 });

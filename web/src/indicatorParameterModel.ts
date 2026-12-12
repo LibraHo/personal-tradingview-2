@@ -31,6 +31,16 @@ export function editableParameters(params:string):Record<string,any>{
  }catch{/* Retain the raw JSON editor when a legacy parameter is malformed. */}
  return {};
 }
+type OpeningOptions = {
+ width:number; style:number; extend:'regular'|'day'; showHigh:boolean; showLow:boolean; showLabels:boolean;
+};
+export function openingRangeOptions(raw:string){
+ const params=JSON.parse(raw, (key,value) =>
+  (key==='lineWidth'||key==='lineStyle') && typeof value==='number' && !Number.isFinite(value) ? 'invalid' : value);
+ const result=view<OpeningOptions|ErrorMessage>('opening',{params});
+ if('error' in result)throw Error(result.error);
+ return result;
+}
 export function numberEdit(name:string,key:string,text:string,params:Record<string,unknown>){
  return view<ErrorMessage|{value:number}>('number',{name,key,value:Number(text),
   fast:key==='slow'?Number(params.fast):undefined,slow:key==='fast'?Number(params.slow):undefined});

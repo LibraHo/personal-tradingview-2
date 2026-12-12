@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {loadTS} from './test-load-ts.mjs';
+import {loadTS,loadFrozenTS} from './test-load-ts.mjs';
 
 const {copyDrawingRow,pasteDrawingRow,drawingEdits,drawingAction,canFinishPattern}=await loadTS('drawingEdits');
 const first={time:1,price:100},last={time:2,price:120};
@@ -95,3 +95,41 @@ const grid={logical:-1.5,first:100,last:200,lastIndex:3,step:10};
 assert.equal(drawingAction('flag',100,null,null,[],grid).point.time,90);
 assert.equal(drawingAction('flag',100,null,null,[],{...grid,logical:3.5}).point.time,210);
 assert.equal(drawingAction('measureTime',100,null,null,[],grid),null);
+
+// The drawing model returns index pairs so the host retains the exact points.
+const patterns=await loadTS('patternTools');
+const reference=process.env.NAS_MARKET_V1_REFERENCE;
+const original=reference&&await loadFrozenTS(reference,'patternTools');
+const labels=[['doubleBottom','W 底'],['doubleTop','M 顶'],['multiBottom','多重底'],['multiTop','多重顶'],['flag','旗形']];
+assert.deepEqual(Object.entries(patterns.patternNames),labels);
+for(const unknown of ['trend','constructor','__proto__','Flag'])assert.equal(patterns.isPattern(unknown),false);
+const highFirst=['高点','低点','高点','低点','高点'];
+const lowFirst=['低点','高点','低点','高点','低点'];
+const expectedHints={doubleBottom:highFirst,doubleTop:lowFirst,multiBottom:lowFirst,multiTop:highFirst,
+ flag:['旗杆起点','旗杆终点／通道第一侧起点','对侧起点','第一侧终点','对侧终点']};
+for(const [tool,label] of labels){
+ assert.equal(patterns.isPattern(tool),true);
+ assert.equal(patterns.multi(tool),tool.startsWith('multi'));
+ assert.deepEqual(Array.from({length:5},(_,i)=>patterns.anchorHint(tool,i)),expectedHints[tool]);
+ assert.equal(patterns.patternSegmentName('pane-2-'+tool+'-003'),label+' · 线段 4');
+ for(let size=0;size<=8;size++){
+  const points=Array.from({length:size},(_,i)=>({time:i+1,price:10+i}));
+  const edges=tool==='flag'?[[0,1],[1,2],[1,3],[2,4]].filter(([,b])=>b<size):
+   points.slice(1).map((_,i)=>[i,i+1]);
+  const projected=patterns.patternSegments(tool,points);
+  assert.equal(projected.length,edges.length);
+  edges.forEach(([a,b],i)=>{
+   assert.equal(projected[i][0],points[a]);
+   assert.equal(projected[i][1],points[b]);
+  });
+  if(original){
+   assert.deepEqual(projected,original.patternSegments(tool,points));
+   assert.equal(patterns.anchorHint(tool,size),original.anchorHint(tool,size));
+  }
+ }
+}
+assert.equal(patterns.anchorHint('flag',5),undefined);
+for(const id of ['flag-1','a-flag--1','a-trend-1','a-multiTop-１','a-flag-1.5','a-flag-1x','a-flag-']){
+ assert.equal(patterns.patternSegmentName(id),undefined);
+}
+assert.equal(patterns.patternSegmentName('a-flag-1000000000000000000000'),'旗形 · 线段 1e+21');

@@ -110,6 +110,34 @@ fn signal_settings(d: &Value) -> Value {
     json!({"enabled":enabled,"enter":enter,"leave":leave,"confirm":confirm})
 }
 
+const OPENING_WIDTH: u64 = 2;
+const OPENING_STYLE: u64 = 2;
+
+fn opening_options(params: &Value) -> Value {
+    if !params.is_object() {
+        return json!({"error":"开盘高低线参数无效"});
+    }
+    let integer = |key: &str, fallback| {
+        if params[key].is_null() {
+            fallback
+        } else {
+            params[key].as_u64().unwrap_or(u64::MAX)
+        }
+    };
+    let width = integer("lineWidth", OPENING_WIDTH);
+    let style = integer("lineStyle", OPENING_STYLE);
+    if !(1..=4).contains(&width) || style > 2 {
+        return json!({"error":"线宽须为1–4，样式须为0/1/2"});
+    }
+    let extend = match params.get("extend") {
+        None => "day",
+        Some(v) if v == "day" || v == "regular" => string(v),
+        _ => return json!({"error":"延伸范围无效"}),
+    };
+    json!({"width":width,"style":style,"extend":extend,"showHigh":params["showHigh"]!=false,
+        "showLow":params["showLow"]!=false,"showLabels":params["showLabels"]!=false})
+}
+
 fn catalog() -> Value {
     let groups = json!([
      {"name":"MACD","keys":["fast","slow","signal"],"labels":["快线","慢线","信号"]},
@@ -121,7 +149,7 @@ fn catalog() -> Value {
     ]);
     // Pairs preserve insertion order in parameter JSON and in the form.
     let defaults = json!({
-       "ORB5":[["lineWidth",2],["lineStyle",2],["extend","day"],["showHigh",true],["showLow",true],["showLabels",true]],
+       "ORB5":[["lineWidth",OPENING_WIDTH],["lineStyle",OPENING_STYLE],["extend","day"],["showHigh",true],["showLow",true],["showLabels",true]],
        "EMA":[["periods",AVERAGES]],"SMA":[["periods",AVERAGES]],
        "MACD":[["fast",MACD[0]],["slow",MACD[1]],["signal",MACD[2]]],
        "VWAP":[["reset","session"]],"BBI":[["periods",[3,6,12,24]]],
@@ -235,6 +263,7 @@ pub extern "C" fn parameter_event() -> usize {
         let d: Value = serde_json::from_slice(b).unwrap_or_default();
         let result = match string(&d["op"]) {
             "catalog" => catalog(),
+            "opening" => opening_options(&d["params"]),
             "number" => numeric(&d),
             "periods" => periods(&d),
             "advanced" => advanced(&d),

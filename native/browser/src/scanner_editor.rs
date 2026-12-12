@@ -6,8 +6,107 @@ use crate::{
 };
 use serde_json::{json, Value};
 
+const DEFAULT_VALUE: u16 = 6;
+type Operand<'a> = (&'a str, &'a str, u16);
+type Signal = (
+    &'static str,
+    &'static str,
+    Operand<'static>,
+    &'static str,
+    Operand<'static>,
+);
+
+const fn operand<'a>(name: &'a str, line: &'a str) -> Operand<'a> {
+    (name, line, DEFAULT_VALUE)
+}
+
+const fn number(value: u16) -> Operand<'static> {
+    ("NUMBER", "", value)
+}
+
+// The order is visible in the watch dialog. Bind each operand's parameters
+// from the same ordered catalog as the scanner, without duplicating them here.
+#[rustfmt::skip]
+const WATCH_GROUPS: &[(&str, &[Signal])] = &[
+    ("MACD", &[
+        ("金叉", "DIF 上穿 DEA", operand("MACD", "macd"), "cross_above", operand("MACD", "signal")),
+        ("死叉", "DIF 下穿 DEA", operand("MACD", "macd"), "cross_below", operand("MACD", "signal")),
+        ("顶背离", "价格高点抬高，DIF 高点降低", operand("MACD", "顶背离"), "eq", number(1)),
+        ("底背离", "价格低点降低，DIF 低点抬高", operand("MACD", "底背离"), "eq", number(1)),
+        ("底部钝化", "收盘价创新低，DIF 低点未同步降低", operand("MACD", "底部钝化"), "eq", number(1)),
+        ("顶部钝化", "收盘价创新高，DIF 高点未同步抬高", operand("MACD", "顶部钝化"), "eq", number(1)),
+        ("底部结构", "底部钝化后，DIF 转升确认", operand("MACD", "底部结构"), "eq", number(1)),
+        ("顶部结构", "顶部钝化后，DIF 转降确认", operand("MACD", "顶部结构"), "eq", number(1)),
+        ("底部钝化消失", "DIF 跌破参考低点", operand("MACD", "底部钝化消失"), "eq", number(1)),
+        ("顶部钝化消失", "DIF 突破参考高点", operand("MACD", "顶部钝化消失"), "eq", number(1)),
+    ]),
+    ("KDJ", &[
+        ("超卖", "K 值 ≤ 20", operand("KDJ", "k"), "lte", number(20)),
+        ("超买", "K 值 ≥ 80", operand("KDJ", "k"), "gte", number(80)),
+        ("金叉", "K 线上穿 D 线", operand("KDJ", "k"), "cross_above", operand("KDJ", "d")),
+        ("死叉", "K 线下穿 D 线", operand("KDJ", "k"), "cross_below", operand("KDJ", "d")),
+    ]),
+    ("均线", &[
+        ("上穿均线", "收盘价上穿 MA20", operand("PRICE", "close"), "cross_above", operand("SMA", "main")),
+        ("下穿均线", "收盘价下穿 MA20", operand("PRICE", "close"), "cross_below", operand("SMA", "main")),
+    ]),
+    ("RSI", &[
+        ("超卖", "RSI ≤ 30", operand("RSI", "main"), "lte", number(30)),
+        ("超买", "RSI ≥ 70", operand("RSI", "main"), "gte", number(70)),
+    ]),
+    ("EMA", &[
+        ("上穿 EMA20", "收盘价上穿 EMA20", operand("PRICE", "close"), "cross_above", operand("EMA", "main")),
+        ("下穿 EMA20", "收盘价下穿 EMA20", operand("PRICE", "close"), "cross_below", operand("EMA", "main")),
+    ]),
+    ("布林带", &[
+        ("突破上轨", "收盘价上穿上轨", operand("PRICE", "close"), "cross_above", operand("BOLL", "upper")),
+        ("跌破下轨", "收盘价下穿下轨", operand("PRICE", "close"), "cross_below", operand("BOLL", "lower")),
+    ]),
+    ("肯特纳通道", &[
+        ("突破上轨", "收盘价上穿上轨", operand("PRICE", "close"), "cross_above", operand("KC", "upper")),
+        ("跌破下轨", "收盘价下穿下轨", operand("PRICE", "close"), "cross_below", operand("KC", "lower")),
+    ]),
+    ("成交量", &[
+        ("突破均量", "成交量上穿 20 根均量", operand("VOLUME", "volume"), "cross_above", operand("VOLUME", "average")),
+        ("跌破均量", "成交量下穿 20 根均量", operand("VOLUME", "volume"), "cross_below", operand("VOLUME", "average")),
+    ]),
+    ("DMI", &[
+        ("金叉", "+DI 上穿 −DI", operand("DMI", "plus_di"), "cross_above", operand("DMI", "minus_di")),
+        ("死叉", "+DI 下穿 −DI", operand("DMI", "plus_di"), "cross_below", operand("DMI", "minus_di")),
+    ]),
+    ("Vortex", &[
+        ("金叉", "VI+ 上穿 VI−", operand("VORTEX", "VI+"), "cross_above", operand("VORTEX", "VI-")),
+        ("死叉", "VI+ 下穿 VI−", operand("VORTEX", "VI+"), "cross_below", operand("VORTEX", "VI-")),
+    ]),
+    ("Aroon", &[
+        ("金叉", "Aroon Up 上穿 Aroon Down", operand("AROON", "up"), "cross_above", operand("AROON", "down")),
+        ("死叉", "Aroon Up 下穿 Aroon Down", operand("AROON", "up"), "cross_below", operand("AROON", "down")),
+    ]),
+    ("TRIX", &[
+        ("金叉", "TRIX 上穿 信号线", operand("TRIX", "main"), "cross_above", operand("TRIX", "signal")),
+        ("死叉", "TRIX 下穿 信号线", operand("TRIX", "main"), "cross_below", operand("TRIX", "signal")),
+    ]),
+    ("PPO", &[
+        ("金叉", "PPO 上穿 信号线", operand("PPO", "main"), "cross_above", operand("PPO", "signal")),
+        ("死叉", "PPO 下穿 信号线", operand("PPO", "main"), "cross_below", operand("PPO", "signal")),
+    ]),
+    ("MFI", &[
+        ("超买", "MFI ≥ 80", operand("MFI", "main"), "gte", number(80)),
+        ("超卖", "MFI ≤ 20", operand("MFI", "main"), "lte", number(20)),
+    ]),
+    ("AO", &[
+        ("上穿零轴", "动量柱由负转正或由零转正", operand("AO", "hist"), "cross_above", number(0)),
+        ("下穿零轴", "动量柱由正转负或由零转负", operand("AO", "hist"), "cross_below", number(0)),
+    ]),
+    ("六脉", &[
+        ("刚变六红", "红灯数达到 6", operand("SIXPULSE", "REDS"), "reach", number(6)),
+        ("刚变六绿", "绿灯数达到 6", operand("SIXPULSE", "GREENS"), "reach", number(6)),
+    ]),
+];
+
 fn entry(name: &str, label: &str, lines: &[&str], params: &[(&str, u16)]) -> Value {
-    json!({"name":name,"label":label,"lines":lines,"params":params,"line":lines.first().copied().unwrap_or_default()})
+    let default = operand(name, lines.first().copied().unwrap_or_default());
+    json!({"name":name,"label":label,"lines":lines,"params":params,"line":default.1,"value":default.2})
 }
 
 pub(super) fn view(d: &Value) -> Value {
@@ -181,9 +280,9 @@ pub(super) fn view(d: &Value) -> Value {
         ("rise_eq", "刚从下方升至等于"),
         ("fall_eq", "刚从上方降至等于"),
     ];
-    json!({"catalog":catalog,"operators":operators,"periods":PERIODS,
+    json!({"catalog":catalog,"watchGroups":WATCH_GROUPS,"operators":operators,"periods":PERIODS,
       "CN":choices("CN"),"US":choices("US"),
-      "defaults":{"left":"SIXPULSE","op":"reach","right":"NUMBER","value":6,"temporal":"current"},
+      "defaults":{"left":"SIXPULSE","op":"reach","right":"NUMBER","value":DEFAULT_VALUE,"temporal":"current"},
       "limits":{"rules":12,"offset":250,"parameter":500,"window":250,"lookback":50},
       "timing":[
         ["current","该根满足（可持续）",false,null],

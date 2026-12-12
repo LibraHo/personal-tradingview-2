@@ -111,6 +111,127 @@ fn preset(d: &Value) -> Value {
     json!({"rules":rules,"name":name,"period":d["period"]})
 }
 
+fn explicit_codes(input: &str) -> impl Iterator<Item = &str> {
+    input
+        .split(|c: char| c == ',' || c == '，' || c.is_whitespace() || c == '\u{feff}')
+        .filter(|s| !s.is_empty())
+}
+
+fn board_mode(scope: &str) -> bool {
+    matches!(scope, "members" | "sectors")
+}
+
+fn scope_view(d: &Value) -> Value {
+    let scope = string(&d["scope"]);
+    let market = string(&d["market"]);
+    let boards = board_mode(scope);
+    let etf = market == "US" && scope == "sectors";
+    let kind = match string(&d["kind"]) {
+        "etf" if !etf && boards => "industry",
+        value => value,
+    };
+    let path = boards.then(|| {
+        format!(
+            "/api/radar/catalog?market={}&kind={}",
+            query_field(market),
+            query_field(kind)
+        )
+    });
+    let picked = explicit_codes(string(&d["explicit"])).collect::<Vec<_>>();
+    let active = if scope == "all" {
+        items(&d["groups"])
+            .iter()
+            .map(|g| string(&g["id"]))
+            .collect::<Vec<_>>()
+    } else {
+        items(&d["chosen"]).iter().map(string).collect()
+    };
+    let checked = active.iter().copied().collect::<HashSet<_>>();
+    let groups = items(&d["groups"])
+        .iter()
+        .map(|g| {
+            let count = items(&g["symbols"])
+                .iter()
+                .map(string)
+                .collect::<HashSet<_>>()
+                .len();
+            json!({"count":count,"selected":checked.contains(string(&g["id"]))})
+        })
+        .collect::<Vec<_>>();
+    json!({"path":path,"etf":etf,"kind":kind,"watchlist":matches!(scope,"all"|"groups"),
+        "picked":picked,"active":active,"groups":groups})
+}
+
+fn scope_edit(d: &Value) -> Value {
+    match string(&d["op"]) {
+        "source" => {
+            let next = string(&d["next"]);
+            let boards = board_mode(string(&d["scope"]));
+            let mut edit = json!({"scope":next});
+            if (!boards && board_mode(next)) || (boards && next == "symbols") {
+                edit["explicit"] = json!("");
+            }
+            if next == "members" && d["kind"] == "etf" {
+                edit["kind"] = json!("industry")
+            }
+            edit
+        }
+        "all" => json!({"scope":"all","chosen":[]}),
+        "none" => json!({"scope":"groups","chosen":[]}),
+        "clear" => json!({"explicit":""}),
+        "group" | "board" => {
+            let id = string(&d["id"]);
+            let mut rows = items(&d["selected"]).iter().map(string).collect::<Vec<_>>();
+            if d["checked"] == true {
+                // Preserve first encounter order, including existing picks.
+                let mut seen = HashSet::new();
+                rows.push(id);
+                rows.retain(|&value| seen.insert(value));
+            } else {
+                rows.retain(|&value| value != id)
+            }
+            if d["op"] == "group" {
+                json!({"scope":"groups","chosen":rows})
+            } else {
+                json!({"explicit":rows.join(",")})
+            }
+        }
+        _ => Value::Null,
+    }
+}
+
+fn board_page(d: &Value) -> Value {
+    const SIZE: usize = 40;
+    let query = string(&d["query"]).to_lowercase();
+    let selected = items(&d["picked"])
+        .iter()
+        .map(string)
+        .collect::<HashSet<_>>();
+    let rows = items(&d["rows"]);
+    let matches = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| {
+            (query.is_empty()
+                || format!("{} {}", string(&row[0]), string(&row[1]))
+                    .to_lowercase()
+                    .contains(&query))
+            .then_some(i)
+        })
+        .collect::<Vec<_>>();
+    let total = matches.len();
+    let pages = total.div_ceil(SIZE).max(1);
+    let page = (d["page"].as_u64().unwrap_or_default() as usize).min(pages - 1);
+    let visible = matches
+        .iter()
+        .skip(page * SIZE)
+        .take(SIZE)
+        .map(|&i| json!({"index":i,"selected":selected.contains(string(&rows[i][1]))}))
+        .collect::<Vec<_>>();
+    json!({"rows":visible,"total":total,"page":page,"pages":pages,
+        "prev":page.checked_sub(1),"next":(page+1<pages).then_some(page+1)})
+}
+
 fn selection(d: &Value) -> Value {
     let mode = string(&d["scope"]);
     let chosen = items(&d["chosen"]);
@@ -140,9 +261,7 @@ fn selection(d: &Value) -> Value {
         }
         "groups" => json!({"kind":"groups","groups":chosen}),
         "members" | "symbols" | "sectors" => {
-            let codes: Vec<_> = string(&d["explicit"])
-                .split(|c: char| c == ',' || c == '，' || c.is_whitespace() || c == '\u{feff}')
-                .filter(|s| !s.is_empty())
+            let codes: Vec<_> = explicit_codes(string(&d["explicit"]))
                 .map(str::to_uppercase)
                 .collect();
             if mode == "sectors" {
@@ -496,6 +615,9 @@ impl Panel {
             }
             "next" => json!(self.next(string(&d["channel"]))),
             "read" => self.read(&d),
+            "scopeView" => scope_view(&d),
+            "scopeEdit" => scope_edit(&d),
+            "boardPage" => board_page(&d),
             "previewRows" => preview_rows(&d),
             "ready" => json!({"waiting":truth(&d["loading"])||d["key"]!=d["previewKey"],
                 "canSave":truth(&d["scope"])&&truth(&d["rules"])&&truth(&d["periods"])}),

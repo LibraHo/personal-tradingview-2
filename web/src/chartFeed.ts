@@ -8,6 +8,8 @@ type Engine = {
   chart_feed_event():number;
   chart_feed_numbers(size:number):number;
   chart_feed_select(mode:number):number;
+  chart_feed_date_window(utc:number,us:boolean):number;
+  chart_feed_extremes(from:number,to:number):number;
   chart_feed_indices():number;
   chart_feed_readout(time:number,outside:boolean,ready:boolean):number;
   chart_feed_align(source:number):number;
@@ -127,4 +129,26 @@ export function alignFormula(bars:Bar[],result:{time:number[];values:Lines}):Lin
   const output=scratch.chart_feed_align(result.time.length);
   const indices=new Uint32Array(scratch.memory.buffer,output,bars.length);
   return Object.fromEntries(Object.entries(result.values).map(([key,row])=>[key,Array.from(indices,i=>row[i]??null)]));
+}
+
+export function visibleExtremes(bars:Pick<Bar,'time'|'high'|'low'>[],from:number,to:number){
+  const wasm=scratch??=engine();
+  const ptr=wasm.chart_feed_numbers(bars.length*3);
+  const rows=new Float64Array(wasm.memory.buffer,ptr,bars.length*3);
+  for(let i=0;i<bars.length;i++){
+    rows[3*i]=bars[i].time;
+    rows[3*i+1]=bars[i].high;
+    rows[3*i+2]=bars[i].low;
+  }
+  const count=wasm.chart_feed_extremes(from,to);
+  return count?{high:rows[0],low:rows[1],count}:null;
+}
+export function marketDateWindow(date:string,isUS:boolean){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return null;
+  const utc=Date.parse(date+'T00:00:00Z');
+  if(!Number.isFinite(utc))return null;
+  const wasm=scratch??=engine();
+  const ptr=wasm.chart_feed_date_window(utc,isUS);
+  const [from,to]=new Float64Array(wasm.memory.buffer,ptr,2);
+  return {from,to};
 }
