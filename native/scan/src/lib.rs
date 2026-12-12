@@ -1381,6 +1381,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(broker_archive::archive_finite, module)?)?;
     module.add_function(wrap_pyfunction!(archive_sync::archive_schema, module)?)?;
+    module.add_function(wrap_pyfunction!(archive_sync::archive_request, module)?)?;
     module.add_function(wrap_pyfunction!(archive_sync::archive_status, module)?)?;
     module.add_function(wrap_pyfunction!(archive_sync::archive_enqueue, module)?)?;
     module.add_function(wrap_pyfunction!(archive_sync::archive_start, module)?)?;

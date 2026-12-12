@@ -1,6 +1,6 @@
 """Replay the durable broker worker against V1 with a local journal and fake provider."""
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import importlib.util
 import os
 from pathlib import Path
@@ -108,6 +108,30 @@ def replay(module, path):
 
 
 class ArchiveSyncParityTests(unittest.TestCase):
+    def test_queue_receipt_shares_the_write_transaction(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(ledger_broker, 'datetime', Clock):
+            statements = []
+
+            @contextmanager
+            def connect():
+                db = sqlite3.connect(Path(folder, 'queue.db'))
+                db.row_factory = sqlite3.Row
+                db.set_trace_callback(statements.append)
+                try:
+                    with db:
+                        yield db
+                finally:
+                    db.close()
+
+            worker = ledger_broker.Sync(connect, config=BrokerConfig('fixture', frozenset({'archive'}), object))
+            today = Clock.now(ledger_broker.ET).date()
+            self.assertEqual(worker.queue(today - timedelta(days=89), today)['state'], 'queued')
+            self.assertEqual(statements[-1], 'COMMIT')
+            self.assertEqual(statements.count('BEGIN IMMEDIATE'), 1)
+            with self.assertRaises(ledger_broker.HTTPException) as error:
+                worker.queue(today - timedelta(days=90), today)
+            self.assertEqual(error.exception.status_code, 422)
+
     def test_durable_queues_cursors_errors_and_restart(self):
         root = os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE')
         if not root:

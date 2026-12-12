@@ -1,5 +1,7 @@
 //! The provider-specific journal shares the caller's SQLite transaction. Reads of
 //! initialized status rows do not acquire a writer lock.
+use crate::{python_db::with_connection, settings::http_error};
+use chrono::NaiveDate;
 use nas_market_storage::archive_status as journal;
 use pyo3::{
     prelude::*,
@@ -86,13 +88,72 @@ pub fn archive_enqueue(
     begin(db)?;
     archive_schema(db, provider)?;
     let row = one(db, journal::READ_RANGE, provider)?;
-    let state = row.get_item("state")?;
-    if state.eq("queued")? || state.eq("running")? {
-        return Ok(start.is_none()
-            || (row.get_item("range_start")?.eq(start)? && row.get_item("range_end")?.eq(end)?));
+    let state: String = row.get_item("state")?.extract()?;
+    let first: Option<String> = row.get_item("range_start")?.extract()?;
+    let last: Option<String> = row.get_item("range_end")?.extract()?;
+    match journal::queue_action(&state, (first.as_deref(), last.as_deref()), (start, end)) {
+        journal::QueueAction::Conflict => Ok(false),
+        journal::QueueAction::Reuse => Ok(true),
+        journal::QueueAction::Enqueue => {
+            db.call_method1("execute", (journal::ENQUEUE, (start, end, provider)))?;
+            Ok(true)
+        }
     }
-    db.call_method1("execute", (journal::ENQUEUE, (start, end, provider)))?;
-    Ok(true)
+}
+
+fn day(value: &Bound<'_, PyAny>) -> PyResult<NaiveDate> {
+    value
+        .call_method0("isoformat")?
+        .extract::<String>()?
+        .parse()
+        .map_err(|_| http_error(value.py(), 422, Some(journal::BAD_RANGE)))
+}
+
+#[pyfunction]
+#[pyo3(signature=(worker,enqueue=false,start=None,end=None))]
+pub fn archive_request<'py>(
+    worker: &Bound<'py, PyAny>,
+    enqueue: bool,
+    start: Option<&Bound<'py, PyAny>>,
+    end: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = worker.py();
+    let provider: String = worker.getattr("provider")?.extract()?;
+    if !worker.getattr("enabled")?.is_truthy()? {
+        if enqueue {
+            return Err(http_error(py, 409, Some(journal::DISABLED)));
+        }
+        let out = PyDict::new(py);
+        out.set_item("provider", provider)?;
+        out.set_item("state", "disabled")?;
+        out.set_item("message", journal::DISABLED)?;
+        out.set_item("accounts", PyList::empty(py))?;
+        out.set_item("last_success", py.None())?;
+        out.set_item("interval_seconds", 0)?;
+        return Ok(out);
+    }
+    let module = py.import("app.ledger_broker")?;
+    let interval = module.getattr("INTERVAL")?.extract()?;
+    let (start, end) = if enqueue && (start.is_some() || end.is_some()) {
+        let today = module
+            .getattr("datetime")?
+            .call_method1("now", (module.getattr("ET")?,))?
+            .call_method0("date")?;
+        let (a, b) = (start.map(day).transpose()?, end.map(day).transpose()?);
+        if !journal::valid_bounds(a, b, day(&today)?) {
+            return Err(http_error(py, 422, Some(journal::BAD_RANGE)));
+        }
+        (a.map(|v| v.to_string()), b.map(|v| v.to_string()))
+    } else {
+        (None, None)
+    };
+    // Keep the receipt and the pending range in the same SQLite transaction.
+    with_connection(&worker.getattr("connect")?, |db| {
+        if enqueue && !archive_enqueue(db, &provider, start.as_deref(), end.as_deref())? {
+            return Err(http_error(py, 409, Some(journal::CONFLICT)));
+        }
+        archive_status(py, db, &provider, interval)
+    })
 }
 
 #[pyfunction]
@@ -238,12 +299,14 @@ pub fn archive_account(
         &provider
     };
     let account = format!("{name}:REAL:{account_id}");
-    let cursor = worker.call_method1("_cursor", (&account,))?;
+    let connect = worker.getattr("connect")?;
+    let cursor =
+        with_connection(&connect, |db| archive_cursor(py, db, &provider, &account))?.into_bound(py);
     let today = now
         .call_method1("astimezone", (module.getattr("ET")?,))?
         .call_method0("date")?;
     let delta = module.getattr("timedelta")?;
-    let chunk = delta.call1((89,))?;
+    let chunk = delta.call1((journal::WINDOW_DAYS - 1,))?;
     let explicit = bounds.is_truthy()?;
     let (mut start, end) = if explicit {
         (bounds.get_item(0)?, bounds.get_item(1)?)
@@ -259,10 +322,11 @@ pub fn archive_account(
         (start, today)
     };
     let positions = broker.call_method1("archive_positions", (account_id,))?;
-    let stamp = module
+    let stamp: String = module
         .getattr("_utcnow")?
         .call0()?
-        .call_method0("isoformat")?;
+        .call_method0("isoformat")?
+        .extract()?;
     while start.le(&end)? {
         if stopping.call_method0("is_set")?.is_truthy()? {
             return Err(PyErr::from_value(
@@ -287,12 +351,14 @@ pub fn archive_account(
             ),
         )?;
         // Only a committed automatic import can advance its account cursor.
-        let through = if explicit {
-            py.None().into_bound(py)
+        let through: Option<String> = if explicit {
+            None
         } else {
-            last.call_method0("isoformat")?
+            Some(last.call_method0("isoformat")?.extract()?)
         };
-        worker.call_method1("_checkpoint", (&account, through, &stamp))?;
+        with_connection(&connect, |db| {
+            archive_checkpoint(db, &provider, &account, through.as_deref(), &stamp)
+        })?;
         start = last.add(delta.call1((1,))?)?;
         if start.le(&end)?
             && stopping
@@ -348,10 +414,12 @@ pub fn archive_once(
         Some(s) if s.is_truthy()? => s.clone(),
         _ => module.getattr("threading")?.call_method0("Event")?,
     };
-    let bounds = worker.call_method1(
-        "_journal",
-        (module.getattr("archive_start")?, module.getattr("date")?),
-    )?;
+    let provider: String = worker.getattr("provider")?.extract()?;
+    let connect = worker.getattr("connect")?;
+    let bounds = with_connection(&connect, |db| {
+        archive_start(py, db, &provider, &module.getattr("date")?)
+    })?
+    .into_bound(py);
     let now = module.getattr("_utcnow")?.call0()?;
     let problems = PyList::empty(py);
     let mut broker = None;
@@ -366,7 +434,15 @@ pub fn archive_once(
                         module.getattr("WorkerStopping")?.call0()?,
                     ));
                 }
-                worker.call_method1("_account", (&*broker, &account, &bounds, &now, &stopping))?;
+                archive_account(
+                    py,
+                    worker,
+                    broker,
+                    &account.extract::<String>()?,
+                    &bounds,
+                    &now,
+                    &stopping,
+                )?;
                 Ok(())
             })();
             if let Err(error) = result {
@@ -394,7 +470,7 @@ pub fn archive_once(
                 .value(py)
                 .is_instance(&module.getattr("WorkerStopping")?)?
             {
-                worker.call_method1("_journal", (module.getattr("archive_pause")?,))?;
+                with_connection(&connect, |db| archive_pause(db, &provider))?;
                 return Ok(false);
             }
             if !error.is_instance_of::<pyo3::exceptions::PyException>(py) {
@@ -414,14 +490,9 @@ pub fn archive_once(
         }
     }
     if outcome? {
-        worker.call_method1(
-            "_journal",
-            (
-                module.getattr("archive_finish")?,
-                problems,
-                module.getattr("_utcnow")?,
-            ),
-        )?;
+        with_connection(&connect, |db| {
+            archive_finish(db, &provider, &problems, &module.getattr("_utcnow")?)
+        })?;
     }
     Ok(())
 }

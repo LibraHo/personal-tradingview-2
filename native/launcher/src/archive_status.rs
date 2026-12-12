@@ -33,7 +33,7 @@ impl Provider {
             journal::read(db, &self.source, self.interval_seconds)?
         } else {
             json!({"provider":self.source,"state":"disabled","accounts":[],"interval_seconds":0,
-                "last_success":null,"message":"当前未启用券商账户归档"})
+                "last_success":null,"message":journal::DISABLED})
         };
         Ok(json_reply(&data))
     }
@@ -77,20 +77,13 @@ impl Provider {
             return self.status(db, query).map(Some);
         }
         if !self.enabled {
-            return Ok(Some(Reply::detail(409, "当前未启用券商账户归档")));
+            return Ok(Some(Reply::detail(409, journal::DISABLED)));
         }
         let Some(today) = local(crate::trade_http::now(), market_zone(true)) else {
             return Ok(None);
         };
-        match (start, end) {
-            (None, None) => {}
-            (Some(a), Some(b)) if a <= b && b <= today.date_naive() && (b - a).num_days() < 90 => {}
-            _ => {
-                return Ok(Some(Reply::detail(
-                    422,
-                    "请选择不超过 90 天、截至美东今天的完整起止日期",
-                )))
-            }
+        if !journal::valid_bounds(start, end, today.date_naive()) {
+            return Ok(Some(Reply::detail(422, journal::BAD_RANGE)));
         }
         let start = start.map(|d| d.to_string());
         let end = end.map(|d| d.to_string());
@@ -101,15 +94,18 @@ impl Provider {
             db.query_row(journal::READ_RANGE, [&self.source], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
-        if matches!(state.as_str(), "queued" | "running") {
-            if start.is_some() && (start != first || end != last) {
-                return Ok(Some(Reply::detail(
-                    409,
-                    "已有同步任务，请等待完成后再补拉指定日期",
-                )));
+        match journal::queue_action(
+            &state,
+            (first.as_deref(), last.as_deref()),
+            (start.as_deref(), end.as_deref()),
+        ) {
+            journal::QueueAction::Conflict => {
+                return Ok(Some(Reply::detail(409, journal::CONFLICT)))
             }
-        } else {
-            db.execute(journal::ENQUEUE, rusqlite::params![start, end, self.source])?;
+            journal::QueueAction::Reuse => {}
+            journal::QueueAction::Enqueue => {
+                db.execute(journal::ENQUEUE, rusqlite::params![start, end, self.source])?;
+            }
         }
         self.status(db, query).map(Some)
     }

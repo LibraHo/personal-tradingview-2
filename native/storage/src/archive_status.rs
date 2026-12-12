@@ -1,4 +1,5 @@
 //! Read the broker's durable sync journal without constructing a broker client.
+use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Result};
 use serde_json::{json, Value};
 
@@ -21,6 +22,42 @@ pub const READ_SYNC: &str =
     "SELECT state,message,last_success FROM ledger_broker_sync WHERE provider=?";
 pub const READ_ACCOUNTS: &str =
     "SELECT account,through,as_of FROM ledger_broker_accounts WHERE provider=? ORDER BY account";
+
+pub const DISABLED: &str = "当前未启用券商账户归档";
+pub const BAD_RANGE: &str = "请选择不超过 90 天、截至美东今天的完整起止日期";
+pub const CONFLICT: &str = "已有同步任务，请等待完成后再补拉指定日期";
+pub const WINDOW_DAYS: i64 = 90;
+
+pub fn valid_bounds(start: Option<NaiveDate>, end: Option<NaiveDate>, today: NaiveDate) -> bool {
+    match (start, end) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a <= b && b <= today && (b - a).num_days() < WINDOW_DAYS,
+        _ => false,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum QueueAction {
+    Enqueue,
+    Reuse,
+    Conflict,
+}
+
+/// Compare inside the same immediate transaction that persists the range.
+/// An automatic refresh can reuse a running backfill but cannot replace it.
+pub fn queue_action(
+    state: &str,
+    current: (Option<&str>, Option<&str>),
+    requested: (Option<&str>, Option<&str>),
+) -> QueueAction {
+    if !matches!(state, "queued" | "running") {
+        QueueAction::Enqueue
+    } else if requested.0.is_none() || current == requested {
+        QueueAction::Reuse
+    } else {
+        QueueAction::Conflict
+    }
+}
 
 fn has_table(db: &Connection, name: &str) -> Result<bool> {
     db.query_row(

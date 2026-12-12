@@ -10,10 +10,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
-from nasmarket_scan_native import (
-    archive_schema as schema, archive_status, archive_enqueue, archive_start,
-    archive_cursor, archive_checkpoint, archive_pause, archive_finish, archive_account, archive_once,
-)
+from nasmarket_scan_native import archive_schema as schema, archive_request, archive_once
 
 from .broker_provider import ArchiveError, BrokerRejected, broker_config
 from .ledger import ingest_broker
@@ -56,38 +53,10 @@ class Sync:
             yield db
 
     def status(self):
-        if not self.enabled:
-            return {'provider': self.provider, 'state':'disabled', 'accounts':[], 'interval_seconds':0,
-                    'last_success':None, 'message':'当前未启用券商账户归档'}
-        with self.connect() as db:
-            return archive_status(db, self.provider, INTERVAL)
+        return archive_request(self)
 
     def queue(self, start=None, end=None):
-        if not self.enabled:
-            raise HTTPException(409, '当前未启用券商账户归档')
-        if bool(start) != bool(end) or start and (
-                start > end or end > datetime.now(ET).date() or (end-start).days >= 90):
-            raise HTTPException(422, '请选择不超过 90 天、截至美东今天的完整起止日期')
-        bounds = (str(start), str(end)) if start else (None, None)
-        with self.connect() as db:
-            if not archive_enqueue(db, self.provider, *bounds):
-                raise HTTPException(409, '已有同步任务，请等待完成后再补拉指定日期')
-        return self.status()
-
-    def _cursor(self, account):
-        with self.connect() as db:
-            return archive_cursor(db, self.provider, account)
-
-    def _checkpoint(self, account, through, stamp):
-        with self.connect() as db:
-            archive_checkpoint(db, self.provider, account, through, stamp)
-
-    def _account(self, broker, account_id, bounds, now, stopping):
-        archive_account(self, broker, account_id, bounds, now, stopping)
-
-    def _journal(self, operation, *args):
-        with self.connect() as db:
-            return operation(db, self.provider, *args)
+        return archive_request(self, True, start, end)
 
     def once(self, stopping=None):
         archive_once(self, stopping)
