@@ -267,6 +267,29 @@ def install(app, service):
 
     async def scanner_dispatch(method, args):
         """Private calls from the chart listener share this event loop and its queue."""
+        if method == 'health':
+            status = await asyncio.to_thread(service.main.status)
+            return status, service.worker is not None and not service.worker.done()
+        if method in ('status', 'retry_quote', 'depth', 'order_flow', 'capital_flow',
+                      'classified_vwap', 'option_volume_profile', 'search_symbols', 'chip_summary'):
+            return await asyncio.to_thread(getattr(service.main, method), *args)
+        if method == 'quotes':
+            return await service.main.quotes(*args)
+        if method == 'bars':
+            symbol, period, market = args
+            rows = await invoke(service.load, symbol, period)
+            return rows, service.market_sources(market).get(market, {})
+        if method in ('radar', 'sector'):
+            feature, *params = args
+            if feature not in ('catalog', 'heatmap', 'members', 'emotion'):
+                raise HTTPException(404, '记录不存在')
+            query = app.state.radar_query if method == 'radar' else radar_query
+            return await query(getattr(service.radar, feature), *params)
+        if method == 'analytics':
+            return await invoke(analytics.get, *args)
+        if method == 'limit_board':
+            result = await limit_board(*args)
+            return LimitBoardSnapshot.model_validate(result).model_dump(exclude_unset=True)
         if method == 'run':
             ident, request_id, force, reuse_seconds, source = args
             plan = await invoke(service.get, 'plans', ident)

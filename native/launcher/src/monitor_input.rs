@@ -108,3 +108,17 @@ pub fn edit(id: &str, body: &[u8], stored: &str) -> Option<Vec<u8>> {
     }
     serde_json::to_vec(&("edit", (id, patch))).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn edits_do_not_send_unspecified_fields() {
+        let prior = r#"{"plan_id":"p","enabled":true,"name":"updated by another client"}"#;
+        let request = edit("m", br#"{"enabled":false}"#, prior).unwrap();
+        let decoded: Value = serde_json::from_slice(&request).unwrap();
+        assert_eq!(decoded, serde_json::json!(["edit",["m",{"enabled":false}]]));
+        assert!(edit("m", br#"{"interval_seconds":29}"#, prior).is_none());
+        assert!(edit("m", br#"{"request_id":"invalid"}"#, prior).is_none());
+    }
+}

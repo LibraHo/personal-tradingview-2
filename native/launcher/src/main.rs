@@ -20,6 +20,7 @@ mod ledger_import;
 mod ledger_routes;
 mod legacy_json;
 mod market_forward;
+mod market_read;
 mod market_stream;
 mod monitor_input;
 mod notification_backlog;

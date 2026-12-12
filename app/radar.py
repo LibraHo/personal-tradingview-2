@@ -201,6 +201,8 @@ def install(app, bridge, connect_db, external=None, opend_radar=None):
         except Exception as exc:
             raise HTTPException(503, f'板块数据暂不可用：{exc}') from exc
 
+    app.state.radar_query = invoke
+
     @app.get('/api/chart/time-grid')
     async def time_grid(symbol: str, period: str, mode: str, day: date, label: str = 'start'):
         from .chart_projection import chart_grid

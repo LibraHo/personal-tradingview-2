@@ -1,0 +1,294 @@
+//! Browser and scoped market reads. Provider handles and calendar caches belong
+//! to the long-lived worker, while the public query and response belong here.
+use crate::http_reply::boolean;
+use hyper::Method;
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::RawValue, Value};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::Path,
+};
+
+pub struct Query {
+    pub request: Vec<u8>,
+    shape: Shape,
+}
+enum Shape {
+    Direct,
+    Health,
+    Bars,
+    Filter(String),
+}
+
+impl Query {
+    pub fn parse(method: &Method, path: &str, args: &str) -> Option<Self> {
+        if !(method == Method::GET || (method == Method::POST && path == "/api/quote/retry")) {
+            return None;
+        }
+        let name = path.strip_prefix("/api/")?;
+        if name == "quote/retry" && method != Method::POST {
+            return None;
+        }
+        let params: HashMap<_, _> = form_urlencoded::parse(args.as_bytes()).collect();
+        let get = |key: &str| params.get(key).map(|v| v.as_ref());
+        let number = |key: &str| -> Option<Option<f64>> {
+            let Some(raw) = get(key) else {
+                return Some(None);
+            };
+            let n = raw.parse::<f64>().ok()?;
+            n.is_finite().then_some(Some(n))
+        };
+        let integer = |key: &str, default: i64| -> Option<i64> {
+            get(key)
+                .map(str::parse)
+                .transpose()
+                .ok()
+                .map(|v| v.unwrap_or(default))
+        };
+        let market = get("market").unwrap_or("CN");
+        let kind = get("kind").unwrap_or("industry");
+        let page = get("page").unwrap_or("");
+        let symbol = get("symbol");
+        let mut shape = Shape::Direct;
+        let command = match name {
+            "scanner/health" | "v1/health" => {
+                shape = Shape::Health;
+                json!(["health", []])
+            }
+            "status" => json!(["status", [get("market").unwrap_or("US")]]),
+            "quote/retry" => json!(["retry_quote", [symbol?]]),
+            "quotes" | "v1/quotes" => json!(["quotes", [get("symbols")?]]),
+            "depth" => json!(["depth", [symbol?]]),
+            "order-flow" => json!(["order_flow", [symbol?]]),
+            "capital-flow" => json!([
+                "capital_flow",
+                [symbol?, get("cycle").unwrap_or("intraday")]
+            ]),
+            "classified-vwap" => json!([
+                "classified_vwap",
+                [
+                    symbol?,
+                    number("small")?,
+                    number("medium")?,
+                    number("large")?,
+                    get("direction").unwrap_or("all")
+                ]
+            ]),
+            "option-profile" => json!([
+                "option_volume_profile",
+                [symbol?, get("expiry").unwrap_or("")]
+            ]),
+            "symbols/search" => json!([
+                "search_symbols",
+                [get("q").unwrap_or(""), market, integer("limit", 12)?]
+            ]),
+            "chips/summary" => json!([
+                "chip_summary",
+                [get("market")?, integer("offset", 0)?, integer("limit", 20)?]
+            ]),
+            "v1/bars" => {
+                let code = symbol?;
+                let market = if code.to_uppercase().starts_with("US.") {
+                    "US"
+                } else {
+                    "CN"
+                };
+                shape = Shape::Bars;
+                json!(["bars", [code, get("period").unwrap_or("1d"), market]])
+            }
+            "radar/limit-up" | "v1/limit-up" => json!(["limit_board", [get("day")]]),
+            "radar/analytics" | "v1/emotion/analytics" => json!([
+                "analytics",
+                [market, boolean(get("refresh").unwrap_or("false"))?]
+            ]),
+            "v1/sectors" | "v1/sectors/heatmap" | "v1/sectors/members" | "v1/emotion"
+            | "radar/catalog" | "radar/heatmap" | "radar/members" | "radar/emotion" => {
+                let api = name.starts_with("v1/");
+                let target = if api { "sector" } else { "radar" };
+                if name == "v1/sectors" {
+                    if let Some(q) = get("q").filter(|q| !q.is_empty()) {
+                        shape = Shape::Filter(q.to_lowercase())
+                    }
+                }
+                match name {
+                    "v1/sectors/members" | "radar/members" => json!([target, ["members", symbol?]]),
+                    "v1/emotion" | "radar/emotion" => {
+                        json!([target, ["emotion", market, symbol.unwrap_or("")]])
+                    }
+                    "v1/sectors" if kind != "theme" => json!([target, ["catalog", market, kind]]),
+                    "radar/catalog" => json!([target, ["catalog", market, kind]]),
+                    _ => json!([target, ["heatmap", market, kind, page]]),
+                }
+            }
+            _ => return None,
+        };
+        Some(Self {
+            request: serde_json::to_vec(&command).ok()?,
+            shape,
+        })
+    }
+
+    pub async fn project(&self, db: &Path, raw: Vec<u8>) -> Option<Vec<u8>> {
+        match &self.shape {
+            Shape::Direct => Some(raw),
+            Shape::Health => {
+                let db = db.to_owned();
+                tokio::task::spawn_blocking(move || health(&db, &raw))
+                    .await
+                    .ok()?
+            }
+            Shape::Bars => tokio::task::spawn_blocking(move || bars(&raw)).await.ok()?,
+            Shape::Filter(q) => {
+                let q = q.clone();
+                tokio::task::spawn_blocking(move || filter(&raw, &q))
+                    .await
+                    .ok()?
+            }
+        }
+    }
+}
+
+fn filter(raw: &[u8], q: &str) -> Option<Vec<u8>> {
+    let mut data: IndexMap<String, Box<RawValue>> = serde_json::from_slice(raw).ok()?;
+    let rows: Vec<&RawValue> = serde_json::from_str(data.get("rows")?.get()).ok()?;
+    #[derive(Deserialize)]
+    struct Board {
+        name: String,
+        symbol: String,
+    }
+    let mut selected = Vec::new();
+    for row in rows {
+        let Board { name, symbol } = serde_json::from_str(row.get()).ok()?;
+        if format!("{name} {symbol}").to_lowercase().contains(q) {
+            selected.push(row)
+        }
+    }
+    let replacement = serde_json::value::to_raw_value(&selected).ok()?;
+    data.insert("rows".into(), replacement);
+    serde_json::to_vec(&data).ok()
+}
+
+fn bars(raw: &[u8]) -> Option<Vec<u8>> {
+    #[derive(Deserialize)]
+    struct Bar {
+        provider: Option<String>,
+        adjustment: Option<String>,
+    }
+    #[derive(Serialize)]
+    struct Series<'a> {
+        bars: &'a RawValue,
+        source: Option<String>,
+        bar_providers: BTreeSet<String>,
+        adjustment: Option<String>,
+        session: &'static str,
+        market_sources: &'a RawValue,
+    }
+    let (bars, market_sources): (&RawValue, &RawValue) = serde_json::from_slice(raw).ok()?;
+    let route: Value = serde_json::from_str(market_sources.get()).ok()?;
+    let history = serde_json::from_str::<Vec<Bar>>(bars.get()).ok()?;
+    let last = history.last();
+    let present = |v: &str| !v.is_empty();
+    let source = route["history"]
+        .as_str()
+        .filter(|v| present(v))
+        .map(str::to_owned)
+        .or_else(|| last?.provider.clone());
+    let adjustment = last
+        .and_then(|b| b.adjustment.as_deref())
+        .filter(|v| present(v))
+        .or_else(|| route["adjustment"].as_str())
+        .filter(|v| present(v))
+        .map(str::to_uppercase);
+    let bar_providers = history
+        .into_iter()
+        .filter_map(|b| b.provider)
+        .filter(|v| present(v))
+        .collect();
+    serde_json::to_vec(&Series {
+        bars,
+        source,
+        bar_providers,
+        adjustment,
+        session: "regular",
+        market_sources,
+    })
+    .ok()
+}
+
+fn health(db: &Path, raw: &[u8]) -> Option<Vec<u8>> {
+    let (mut data, running): (IndexMap<String, Box<RawValue>>, bool) =
+        serde_json::from_slice(raw).ok()?;
+    let mut db =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    let tx = db.transaction().ok()?;
+    let last: String = tx
+        .query_row(
+            "SELECT json_quote(coalesce(MAX(json_extract(payload,'$.finished')),0))
+        FROM scan_jobs WHERE json_extract(payload,'$.status')='completed'",
+            [],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let mut stmt = tx
+        .prepare(nas_market_storage::scan_schedule::MONITORS)
+        .ok()?;
+    let mut errors = Vec::new();
+    let mut count = 0;
+    for row in stmt.query_map([], |row| row.get::<_, String>(0)).ok()? {
+        let m: Value = serde_json::from_str(&row.ok()?).ok()?;
+        count += 1;
+        if m["last_error"].as_str().is_some_and(|v| !v.is_empty()) {
+            errors.push(json!({"id":m["id"],"error":m["last_error"]}));
+        }
+    }
+    data.insert(
+        "scheduler_running".into(),
+        serde_json::value::to_raw_value(&running).ok()?,
+    );
+    data.insert(
+        "last_successful_scan".into(),
+        RawValue::from_string(last).ok()?,
+    );
+    data.insert(
+        "monitor_count".into(),
+        serde_json::value::to_raw_value(&count).ok()?,
+    );
+    data.insert(
+        "errors".into(),
+        serde_json::value::to_raw_value(&errors).ok()?,
+    );
+    serde_json::to_vec(&data).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_preserve_prices_and_use_last_adjustment() {
+        let raw=br#"[[{"provider":"z","close":1.23000000000000001},{"provider":"a","adjustment":"none"}],{"history":"cache","adjustment":"qfq"}]"#;
+        let output = bars(raw).unwrap();
+        assert!(std::str::from_utf8(&output)
+            .unwrap()
+            .contains("1.23000000000000001"));
+        let data: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(data["source"], "cache");
+        assert_eq!(data["bar_providers"], json!(["a", "z"]));
+        assert_eq!(data["adjustment"], "NONE");
+        assert_eq!(data["session"], "regular");
+    }
+
+    #[test]
+    fn sector_filter_keeps_page_and_row_metadata() {
+        let raw = r#"{"page":"next","rows":[{"name":"电子","symbol":"SH.BK02","net":4},{"name":"银行","symbol":"SH.BK01"}]}"#;
+        let output = filter(raw.as_bytes(), "bk02").unwrap();
+        let data: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(data["page"], "next");
+        assert_eq!(
+            data["rows"],
+            json!([{"name":"电子","symbol":"SH.BK02","net":4}])
+        );
+    }
+}

@@ -277,7 +277,9 @@ impl Chart {
             }
         }
         if !req.headers().contains_key(UPGRADE) {
-            if let Some(route) = crate::scanner_worker::Route::parse(req.method(), path) {
+            if let Some(route) = crate::scanner_worker::Route::parse(
+                req.method(), path, req.uri().query().unwrap_or(""),
+            ) {
                 match self.access(&req) {
                     Some(Access::Allow) => {
                         if let Some(res) = route.serve(&self.config.database, &self.socket, &mut req).await {

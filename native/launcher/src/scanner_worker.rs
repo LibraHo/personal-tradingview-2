@@ -17,6 +17,7 @@ use serde_json::{json, value::RawValue};
 use std::path::Path;
 
 enum Action {
+    Query(crate::market_read::Query),
     Run,
     Retry,
     Control(&'static str),
@@ -78,7 +79,17 @@ fn failed() -> Response<Body> {
 }
 
 impl Route {
-    pub fn parse(method: &Method, path: &str) -> Option<Self> {
+    pub fn parse(method: &Method, path: &str, args: &str) -> Option<Self> {
+        if let Some(query) = crate::market_read::Query::parse(method, path, args) {
+            let scope = path
+                .starts_with("/api/v1/")
+                .then(|| scopes::required(method.as_str(), path, false));
+            return Some(Self {
+                action: Action::Query(query),
+                id: String::new(),
+                scope,
+            });
+        }
         let (prefix, api) = if path.starts_with("/api/v1/") {
             ("/api/v1/", true)
         } else {
@@ -156,6 +167,7 @@ impl Route {
         };
         let id = &self.id;
         let message = match self.action {
+            Action::Query(ref query) => return Some(Ok(query.request.clone())),
             Action::Create | Action::Stock => {
                 return crate::monitor_input::create(&body, matches!(self.action, Action::Stock))
                     .map(Ok)
@@ -312,9 +324,58 @@ impl Route {
         // Once sent, even a lost reply may represent a committed write. Never proxy it again.
         Some(
             match exchange(&socket.with_file_name("scanner.sock"), &command).await {
+                Ok((200, data)) if matches!(self.action, Action::Query(_)) => {
+                    let Action::Query(read) = &self.action else {
+                        unreachable!()
+                    };
+                    match read.project(db, data).await {
+                        Some(payload) => response(StatusCode::OK, "application/json", payload),
+                        None => failed(),
+                    }
+                }
                 Ok((code, data)) => self.reply(code, data).unwrap_or_else(failed),
                 Err(_) => failed(),
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scanner_run_and_retry_have_distinct_pause_contracts() {
+        let paused = br#"{"complete":false,"status":"paused"}"#;
+        for (path, status) in [
+            ("/api/scanner/plans/x/run", 200),
+            ("/api/v1/jobs/x/retry", 202),
+        ] {
+            let route = Route::parse(&Method::POST, path, "").unwrap();
+            assert_eq!(route.reply(200, paused.to_vec()).unwrap().status(), status);
+            let pending = route
+                .reply(
+                    200,
+                    br#"{"complete":false,"status":"running","retry_after_seconds":5}"#.to_vec(),
+                )
+                .unwrap();
+            assert_eq!(pending.status(), 202);
+            assert_eq!(pending.headers()[RETRY_AFTER], "5");
+        }
+    }
+
+    #[test]
+    fn scoped_reads_and_writes_are_distinct_from_browser_routes() {
+        for (method, path, scope) in [
+            (Method::GET, "/api/v1/monitors", Some("read")),
+            (Method::GET, "/api/v1/bars", Some("read")),
+            (Method::PUT, "/api/v1/monitors/m", Some("manage")),
+            (Method::POST, "/api/v1/jobs/j/cancel", Some("manage")),
+            (Method::POST, "/api/scanner/jobs/j/cancel", None),
+        ] {
+            assert_eq!(
+                Route::parse(&method, path, "symbol=US.A").unwrap().scope,
+                scope
+            );
+        }
     }
 }
