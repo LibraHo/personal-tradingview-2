@@ -546,6 +546,7 @@ impl Trade {
                         req.uri().path(),
                         req.uri().query().unwrap_or(""),
                         cookie,
+                        self.broker_source.as_deref() == Some("opend"),
                     ).await {
                         return reply;
                     }

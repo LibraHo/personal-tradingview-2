@@ -42,3 +42,29 @@ class WorkerDispatchTests(unittest.IsolatedAsyncioTestCase):
         state.time_grid.assert_awaited_once_with('US.X', '1m', 'all', date(2025, 9, 5), 5)
         await market_dispatch(host, 'monitors', ['a'])
         state.scanner_dispatch.assert_awaited_once_with('monitors', ['a'])
+
+    async def test_login_channel_uses_the_registered_gate_and_never_calls_broker_rpc(self):
+        from app.opend_login_api import register_opend_login
+        import asyncio
+        from fastapi import FastAPI
+        from unittest.mock import patch
+
+        app = FastAPI()
+        register_opend_login(app, '/unused', asyncio.Lock())
+        rpc = AsyncMock()
+        reads, writes = app.state.opend_reads, app.state.opend_writes
+        request = '{"action":"request_captcha","revision":"1234567890123456"}'
+        with patch('app.opend_login_api.exchange', side_effect=lambda body: body) as exchange:
+            for method, action in [('opend_status', 'status'), ('opend_captcha', 'captcha_image')]:
+                result = await broker_read_dispatch(rpc, reads, None, method, [])
+                self.assertEqual(result, {'action': action})
+            result = await broker_write_dispatch(rpc, None, writes, 'opend_input', [request])
+            self.assertEqual(result, {'action': 'request_captcha', 'revision': '1234567890123456', 'value': ''})
+            for channels, body, code in [(writes, '{"value":"private"}', 422), (writes, 'x'*4097, 413),
+                                         ({}, request, 422)]:
+                with self.assertRaises(HTTPException) as caught:
+                    await broker_write_dispatch(rpc, None, channels, 'opend_input', [body])
+                self.assertEqual(caught.exception.status_code, code)
+                self.assertNotIn('private', caught.exception.detail)
+            self.assertEqual(exchange.call_count, 3)
+        rpc.assert_not_called()

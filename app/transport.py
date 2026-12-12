@@ -137,17 +137,17 @@ def market_worker(main):
     return partial(market_dispatch, main)
 
 
-async def broker_read_socket(path, rpc, strategy_reads):
+async def broker_read_socket(path, rpc, broker_reads):
     from functools import partial
     from pydantic import TypeAdapter
     from nasmarket_scan_native import broker_read_dispatch
-    return await worker_socket(path, partial(broker_read_dispatch, rpc, strategy_reads, TypeAdapter(float)))
+    return await worker_socket(path, partial(broker_read_dispatch, rpc, broker_reads, TypeAdapter(float)))
 
 
-async def broker_command_socket(path, rpc, strategies, strategy_writes):
+async def broker_command_socket(path, rpc, strategies, broker_writes):
     from functools import partial
     from nasmarket_scan_native import broker_write_dispatch
-    return await worker_socket(path, partial(broker_write_dispatch, rpc, strategies, strategy_writes))
+    return await worker_socket(path, partial(broker_write_dispatch, rpc, strategies, broker_writes))
 
 
 async def serve(role, host, port):
@@ -158,7 +158,8 @@ async def serve(role, host, port):
         from .trade_api import app
         app_prepare, app_logout, app_rpc = app.state.prepare_login, app.state.finish_logout, app.state.broker_rpc
         strategies = app.state.strategies
-        strategy_reads, strategy_writes = app.state.strategy_reads, app.state.strategy_writes
+        broker_reads = {**app.state.strategy_reads, **getattr(app.state, 'opend_reads', {})}
+        broker_writes = {**app.state.strategy_writes, **getattr(app.state, 'opend_writes', {})}
         broker_source = app.state.engine.config.source_id
         if not socket:
             options.update(ssl_cert=Path(os.getenv('TRADING_TLS_CERT','/tls/cert.pem')),
@@ -221,8 +222,8 @@ async def serve(role, host, port):
         async with (
             await worker_socket(analysis_path, analysis),
             await login_reset_socket(Path(socket).with_name('login-reset.sock'), app_prepare, app_logout),
-            await broker_read_socket(Path(socket).with_name('broker-read.sock'), app_rpc, strategy_reads),
-            await broker_command_socket(Path(socket).with_name('broker-command.sock'), app_rpc, strategies, strategy_writes),
+            await broker_read_socket(Path(socket).with_name('broker-read.sock'), app_rpc, broker_reads),
+            await broker_command_socket(Path(socket).with_name('broker-command.sock'), app_rpc, strategies, broker_writes),
         ):
             await server.serve()
     elif socket:

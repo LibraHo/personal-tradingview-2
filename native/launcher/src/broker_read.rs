@@ -24,8 +24,10 @@ struct Query {
     shape: Shape,
 }
 impl Query {
-    fn route(path: &str) -> Option<Self> {
+    fn route(path: &str, opend: bool) -> Option<Self> {
         let (method, fields, shape): (_, &[_], _) = match path.strip_prefix("/api/trade/")? {
+            "opend/status" if opend => ("opend_status", &[], Shape::Value),
+            "opend/captcha" if opend => ("opend_captcha", &[], Shape::Value),
             "strategies" => ("strategy_list", &[], Shape::Value),
             "strategies/events" => ("strategy_events", &["id"], Shape::Value),
             "state" => ("state", &[], Shape::Value),
@@ -86,8 +88,14 @@ pub(super) async fn exchange(socket: &Path, request: &[u8]) -> io::Result<(u16, 
     Ok((status, bytes))
 }
 
-pub async fn read(socket: &Path, path: &str, query: &str, cookie: &str) -> Option<Response<Body>> {
-    let operation = Query::route(path)?;
+pub async fn read(
+    socket: &Path,
+    path: &str,
+    query: &str,
+    cookie: &str,
+    opend: bool,
+) -> Option<Response<Body>> {
+    let operation = Query::route(path, opend)?;
     let params: HashMap<_, _> = form_urlencoded::parse(query.as_bytes()).collect();
     let mut args = Vec::new();
     if operation.method == "state" {
@@ -156,7 +164,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("http.sock");
         let listener = UnixListener::bind(dir.path().join("broker-read.sock")).unwrap();
+        assert!(Query::route("/api/trade/opend/status", false).is_none());
         let fixtures = [
+            (
+                "opend/status",
+                "",
+                serde_json::json!(["opend_status", []]),
+                "{}",
+                "{}",
+            ),
+            (
+                "opend/captcha",
+                "",
+                serde_json::json!(["opend_captcha", []]),
+                "{}",
+                "{}",
+            ),
             (
                 "strategies/events",
                 "id=first&id=second",
@@ -211,7 +234,7 @@ mod tests {
                 conn.write_u16(200).await.unwrap();
                 conn.write_all(raw.as_bytes()).await.unwrap();
             };
-            let (res, ()) = tokio::join!(read(&socket, &route, query, "fixture"), worker);
+            let (res, ()) = tokio::join!(read(&socket, &route, query, "fixture", true), worker);
             let res = res.unwrap();
             assert_eq!(res.headers()["cache-control"], "no-store");
             assert_eq!(
@@ -220,9 +243,15 @@ mod tests {
             );
         }
         // Missing required inputs never reach the broker.
-        let res = read(&socket, "/api/trade/options/nearest", "code=x", "fixture")
-            .await
-            .unwrap();
+        let res = read(
+            &socket,
+            "/api/trade/options/nearest",
+            "code=x",
+            "fixture",
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(res.status(), 422);
     }
 }

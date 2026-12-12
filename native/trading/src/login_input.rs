@@ -1,6 +1,10 @@
 //! Fields accepted by the gateway forwarding to the existing OpenD login adapter.
 use serde_json::Value;
 
+pub const MAX_BYTES: usize = 4096;
+pub const TOO_LARGE: &str = "登录请求过大";
+pub const INVALID: &str = "登录字段或格式不正确，请勿输入换行或控制字符";
+
 pub struct Input {
     pub action: String,
     pub revision: String,

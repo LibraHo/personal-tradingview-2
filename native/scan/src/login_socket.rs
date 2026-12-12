@@ -65,7 +65,7 @@ pub fn opend_login_input(
 ) -> PyResult<(String, String, String)> {
     // No Python call or GIL release while reading the request buffer.
     let input = nas_market_trading::login_input::parse(unsafe { raw.as_bytes() })
-        .ok_or_else(|| exception(error, 422, "登录字段或格式不正确，请勿输入换行或控制字符"))?;
+        .ok_or_else(|| exception(error, 422, nas_market_trading::login_input::INVALID))?;
     Ok((input.action, input.revision, input.value))
 }
 

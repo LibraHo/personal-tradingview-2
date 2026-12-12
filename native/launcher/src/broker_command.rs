@@ -8,10 +8,12 @@ use crate::{
 use http_body_util::BodyExt;
 use hyper::{Method, Request, Response, StatusCode};
 use indexmap::IndexMap;
+use nas_market_trading::login_input;
 use serde_json::value::RawValue;
 use std::path::Path;
 
 pub enum Command {
+    Login,
     Lock,
     Unlock,
     Preview,
@@ -44,6 +46,7 @@ impl Command {
             (&Method::POST, "strategies/delete") => Some(Self::Strategy("strategy_delete")),
             (&Method::POST, "strategies/arm") => Some(Self::Strategy("strategy_arm")),
             (&Method::POST, "strategies/disarm") => Some(Self::Strategy("strategy_disarm")),
+            (&Method::POST, "opend/input") => Some(Self::Login),
             (&Method::POST, "lock") => Some(Self::Lock),
             (&Method::POST, "unlock") => Some(Self::Unlock),
             (&Method::POST, "preview") => Some(Self::Preview),
@@ -59,6 +62,14 @@ impl Command {
     fn parse(&self, body: &[u8], source: &str, owner: &str) -> Parsed {
         use Parsed::*;
         let invalid = || Reject(422, "请求字段或格式不正确");
+        if matches!(self, Self::Login) {
+            // Preserve the bytes for the worker's shared login model. No
+            // request field selects a worker method or a broker operation.
+            return match std::str::from_utf8(body) {
+                Ok(data) => Call("opend_input", vec![string(data)]),
+                Err(_) => Reject(422, login_input::INVALID),
+            };
+        }
         if matches!(self, Self::Lock) {
             return Call("lock", vec![]);
         }
@@ -67,7 +78,7 @@ impl Command {
         };
         let with_default = |key: &str| fields.get(key).cloned().unwrap_or_else(|| string(""));
         match self {
-            Self::Lock => unreachable!(),
+            Self::Login | Self::Lock => unreachable!(),
             Self::Strategy(method) => {
                 let raw = serde_json::value::to_raw_value(&fields).expect("strategy object");
                 let mut args = vec![raw];
@@ -146,6 +157,22 @@ impl Command {
     ) -> Option<Response<Body>> {
         let bytes = if matches!(self, Self::Lock) {
             bytes::Bytes::new()
+        } else if matches!(self, Self::Login) {
+            if source != "opend" {
+                return None;
+            }
+            // Bound chunked bodies as well as those with a declared length.
+            let limit = http_body_util::Limited::new(
+                std::mem::replace(req.body_mut(), full("")),
+                login_input::MAX_BYTES,
+            );
+            match limit.collect().await {
+                Ok(body) => body.to_bytes(),
+                Err(e) if e.is::<http_body_util::LengthLimitError>() => {
+                    return Some(secure_error(413, login_input::TOO_LARGE))
+                }
+                Err(_) => return Some(secure_error(422, login_input::INVALID)),
+            }
         } else {
             if !small_json(req) {
                 return None;
@@ -184,6 +211,37 @@ impl Command {
 mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;
+    #[tokio::test]
+    async fn login_is_provider_specific_and_bounds_raw_input() {
+        let route = Command::route(&Method::POST, "/api/trade/opend/input").unwrap();
+        let socket = Path::new("unused");
+        let mut req = Request::new(full(vec![b'x'; 4097]));
+        assert!(route
+            .serve(&mut req, socket, "fixture", "owner")
+            .await
+            .is_none());
+        let res = route
+            .serve(&mut req, socket, "opend", "owner")
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 413);
+        let mut req = Request::new(full(vec![255]));
+        let res = route
+            .serve(&mut req, socket, "opend", "owner")
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 422);
+        let raw = r#"{"action":"request_sms","revision":"1234567890123456"}"#;
+        let Parsed::Call("opend_input", fields) = route.parse(raw.as_bytes(), "opend", "owner")
+        else {
+            panic!()
+        };
+        assert_eq!(
+            serde_json::from_str::<String>(fields[0].get()).unwrap(),
+            raw
+        );
+    }
+
     #[test]
     fn strategy_arm_uses_the_session_owner() {
         let route = "/api/trade/strategies/arm";

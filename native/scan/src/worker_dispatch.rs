@@ -109,6 +109,7 @@ pub fn broker_read_dispatch<'py>(
 ) -> PyResult<Obj<'py>> {
     let py = rpc.py();
     let count = match method {
+        "opend_status" | "opend_captcha" if reads.contains(method)? => 0,
         "strategy_list" | "accounts" | "preferences" => 0,
         "strategy_events" | "state" | "quote" => 1,
         "journal" | "snapshot" | "option_chain" => 2,
@@ -117,7 +118,10 @@ pub fn broker_read_dispatch<'py>(
         _ => return Err(invalid(py)),
     };
     let args = validated(values, count)?;
-    if matches!(method, "strategy_list" | "strategy_events") {
+    if matches!(
+        method,
+        "strategy_list" | "strategy_events" | "opend_status" | "opend_captcha"
+    ) {
         return reads.get_item(method)?.call1(args.to_tuple());
     }
     if matches!(method, "option_chain" | "nearest_option" | "option_size") {
@@ -152,6 +156,7 @@ pub fn broker_write_dispatch<'py>(
     values: &Obj<'py>,
 ) -> PyResult<Obj<'py>> {
     let count = match method {
+        "opend_input" if writes.contains(method)? => 1,
         "lock" => 0,
         "reconcile" | "preferences" | "strategy_save" | "strategy_test" | "strategy_start"
         | "strategy_delete" | "strategy_disarm" => 1,
@@ -160,6 +165,23 @@ pub fn broker_write_dispatch<'py>(
         _ => return Err(invalid(rpc.py())),
     };
     let args = validated(values, count)?;
+    if method == "opend_input" {
+        use nas_market_trading::login_input;
+        let py = rpc.py();
+        let raw = args.get_item(0)?;
+        let raw = raw
+            .downcast::<PyString>()
+            .map_err(|_| invalid(py))?
+            .to_cow()?;
+        if raw.len() > login_input::MAX_BYTES {
+            return Err(http_error(py, 413, Some(login_input::TOO_LARGE)));
+        }
+        let input = login_input::parse(raw.as_bytes())
+            .ok_or_else(|| http_error(py, 422, Some(login_input::INVALID)))?;
+        return writes
+            .get_item(method)?
+            .call1((input.action, input.revision, input.value));
+    }
     if method.starts_with("strategy_") {
         return writes.get_item(method)?.call1(args.to_tuple());
     }

@@ -56,6 +56,9 @@ def register_opend_login(app, root, trade_gate):
             action, revision, value = opend_login_input(raw, HTTPException)
         finally:
             raw.clear()
+        return await apply_input(action, revision, value)
+
+    async def apply_input(action, revision, value):
         async with guard:
             if action == 'restart':
                 opend_restart_allowed(app.state, HTTPException)
@@ -87,3 +90,8 @@ def register_opend_login(app, root, trade_gate):
                 # A browser closing must not release the broker gate while restart is running.
                 return await asyncio.shield(task)
             return await asyncio.to_thread(exchange, {'action': action, 'revision': revision, 'value': value})
+
+    # The private Rust command channel must use the same broker gate, restart
+    # task and generation observations as a framework request.
+    app.state.opend_reads = {'opend_status': status, 'opend_captcha': captcha}
+    app.state.opend_writes = {'opend_input': apply_input}

@@ -192,6 +192,43 @@ sys.stdout.buffer.write(JSONResponse(jsonable_encoder(scoped_inventory(secure, m
     print(f"{len(inventory['items'])} installed API operations matched the original inventory")
 
 
+def check_analysis_gateway(http, chart, trade, cookie, csrf):
+    """Exercise both job registries with AI and all providers disabled."""
+    public = chart + '/api/market-analysis'
+    secure = trade + '/api/trade/market-analysis'
+    auth = {'Cookie': cookie, 'Origin': trade, 'X-CSRF-Token': csrf}
+    chart_body = {'symbol': 'US.SPY', 'period': '1d'}
+
+    def call(url, status, headers=None, body=None):
+        req = Request(url, data=None if body is None else json.dumps(body).encode(),
+                      headers={'Content-Type': 'application/json', **(headers or {})})
+        try:
+            res = http.open(req, timeout=5)
+        except HTTPError as error:
+            res = error
+        with res:
+            assert res.code == status, (url, res.code, status)
+            if status == 200 or headers == auth:
+                assert res.headers['Cache-Control'] == 'no-store'
+            return json.load(res)
+
+    call(secure + '/jobs', 403, body=chart_body)
+    call(secure + '/jobs', 401, {'Origin': trade}, chart_body)
+    call(secure + '/jobs', 403, {'Cookie': cookie, 'Origin': trade}, chart_body)
+    failure = call(secure, 409, auth, chart_body)
+    assert 'AI' in failure['detail']
+    for prefix, headers, other, other_headers in [(public, {}, secure, auth), (secure, auth, public, {})]:
+        key = call(prefix + '/jobs', 202, headers, chart_body)['id']
+        call(other + '/jobs/' + key, 404, other_headers)
+        for _ in range(50):
+            outcome = call(prefix + '/jobs/' + key, 200, headers)
+            if outcome['state'] != 'running':
+                break
+            time.sleep(.02)
+        assert outcome == {'state': 'failed', 'message': failure['detail']}
+    print('Analysis job isolation, CSRF, error mapping and polling matched')
+
+
 def check(launcher, kind, *, force_protocol=True):
     with tempfile.TemporaryDirectory() as storage:
         root = Path(storage)
@@ -207,6 +244,7 @@ def check(launcher, kind, *, force_protocol=True):
                 return response.read()
         env = {**os.environ,'DB_PATH':str(root/'market.sqlite3'),'TRADING_DATA_DIR':str(root/'trade'),
                'TRADING_TLS_KEY':str(key),'TRADING_TLS_CERT':str(cert),'MARKET_DATA_PROVIDER':'disabled',
+               'OPENCLAW_BASE_URL':'', 'OPENCLAW_GATEWAY_TOKEN':'',
                'TRUSTED_USER_HEADER':'', 'TRADING_URL':'https://Example.TEST:443/discard',
                'BROKER_PROVIDER':'disabled','MARKET_DATA_ROUTES':'{}','MARKET_INTERNAL_URL':'http://127.0.0.1:8000'}
         chart = 'http://127.0.0.1:8000'
@@ -296,6 +334,7 @@ def check(launcher, kind, *, force_protocol=True):
                         return json.load(res)
                 assert status(cookie)=={'setup_required':False,'authenticated':True,'csrf':session['csrf']}
                 if kind == 'pkcs8':
+                    check_analysis_gateway(http,chart,trade,cookie,session['csrf'])
                     check_market_gateway(http,chart,trade,cookie,session['csrf'])
                     check_inventory(http,chart,trade,cookie,{**env,'TRADING_DATA_DIR':str(root/'schema-reference')})
                 asyncio.run(compare_streams(tls,cookie))
