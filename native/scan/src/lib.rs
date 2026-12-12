@@ -106,6 +106,7 @@ mod order_normalize;
 mod order_numbers;
 mod order_preview;
 mod plan_autofill;
+mod plan_backfill;
 mod plan_calendar;
 mod plan_daily_review;
 mod plan_defense;
@@ -114,6 +115,7 @@ mod plan_journal;
 mod plan_observation;
 mod plan_persist;
 mod plan_schedule;
+mod plan_tracker;
 mod protection;
 mod python_db;
 mod quote_http;
@@ -761,6 +763,13 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(plan_journal::plan_store_day, module)?)?;
     module.add_function(wrap_pyfunction!(plan_journal::plan_report, module)?)?;
     module.add_function(wrap_pyfunction!(plan_journal::plan_persist_db, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_backfill::plan_backfill, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        plan_backfill::plan_tracking_worker,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(plan_tracker::tracker_sweep, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_tracker::tracker_check, module)?)?;
     module.add_function(wrap_pyfunction!(plan_schedule::plan_pending, module)?)?;
     module.add_function(wrap_pyfunction!(
         plan_schedule::plan_reference_request,

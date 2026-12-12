@@ -6,14 +6,14 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from nasmarket_scan_native import (
-    DailyReview, plan_observe_day, plan_reference_sessions, plan_reference_request,
-    plan_complete_days, plan_prior_day, plan_store_day, plan_report,
+    plan_backfill, plan_tracking_worker, plan_observe_day, plan_store_day, plan_report,
     plan_session as _native_session, plan_slots as _native_slots,
     plan_reference as _native_reference, plan_series as _native_series,
     plan_outcome as _native_outcome, plan_summary as _native_summary,
 )
 
 from . import ledger
+from .scan_io import drive
 from .plan_follow import defense_value
 
 LOG = logging.getLogger(__name__)
@@ -80,73 +80,12 @@ def report(connect,market,ident,expected,error):
 
 
 async def sweep(connect, calendar, load_bars, clock=None, *, long_only=False):
-    now = clock or datetime.now(timezone.utc)
-    calendars, cache = {}, {}
-    async def history(symbol,period,mode):
-        key = symbol,period,mode
-        if key not in cache:
-            window = {} if period in ('1d','1w','1mo','240m','120m','60m') else {'days': LOOKBACK+10}
-            response = await load_bars(symbol,period,mode,limit=10000,refresh=True,**window)
-            if response.get('stale') or response.get('revalidate'):
-                raise ValueError('行情尚未更新，等待重试')
-            cache[key] = sorted(response['bars'],key=lambda b:b['time'])
-        return cache[key]
     from .plan_tracking import enabled_plans
-    for market,plan in await asyncio.to_thread(enabled_plans,connect):
-        versions = plan['history']
-        if long_only and (plan.get('details') or {}).get('tracking_period') not in ('1w','1mo'):
-            continue
-        ident,symbol = plan['id'],plan['symbol']
-        review = DailyReview()
-        try:
-            if market not in calendars:
-                calendars[market] = await asyncio.to_thread(calendar.days,symbol)
-            days = calendars[market]
-            today = now.astimezone(ZONES[market]).date()
-            with ledger.transaction(connect) as db:
-                complete = plan_complete_days(db, market, ident)
-            missing = review.schedule(market, days, versions, complete, today-timedelta(days=LOOKBACK),
-                                      today, now.timestamp(), long_only, session)
-            if not missing:
-                continue
-            daily = {b['trade_date']:b for b in await history(symbol,'1d','regular')}
-            issues = []
-            for day,version,previous in missing:
-                if day not in daily:
-                    issues.append(day+' 缺少日线')
-                    continue
-                request = plan_reference_request(version, market, True)
-                refs = []
-                if request:
-                    period, mode = request
-                    try:
-                        refs = await history(symbol,period,mode)
-                    except Exception:
-                        refs = []
-                    refs = plan_reference_sessions(refs, mode)
-                with ledger.transaction(connect) as db:
-                    prior = plan_prior_day(db, market, ident, previous)
-                row = await asyncio.to_thread(observation, version, market, day, days, daily[day], refs, previous, prior)
-                await asyncio.to_thread(store_day,connect,market,ident,row,plan['revision'])
-                if request and (row['close_stop'] is None or (row['full_session'] and row['open_stop'] is None)):
-                    issues.append(day+' 跟随点位待确认')
-            report(connect,market,ident,review.expected,'、'.join(issues) or None)
-        except Exception as exc:
-            LOG.warning('Plan daily check %s failed (%s)',ident,type(exc).__name__)
-            report(connect,market,ident,review.expected,'行情或交易日历暂不可用，等待重试')
+    return await drive(plan_backfill(sys.modules[__name__], connect, calendar, load_bars,
+                                     clock or datetime.now(timezone.utc), long_only, enabled_plans))
 
 
-async def run(connect,calendar,load_bars,database_path=None):
+async def run(connect, calendar, load_bars, database_path=None):
     from .plan_tracking import Tracker
-    tracker = Tracker(connect,calendar,load_bars,database_path)
-    loop = asyncio.get_running_loop()
-    next_long = 0
-    while True:
-        try:
-            await tracker.sweep()
-            if loop.time()>=next_long:
-                await sweep(connect,calendar,load_bars,long_only=True)
-                next_long = loop.time()+1800
-        except Exception:
-            LOG.exception('Plan tracking worker failed')
-        await asyncio.sleep(60)
+    tracker = Tracker(connect, calendar, load_bars, database_path)
+    await drive(plan_tracking_worker(sys.modules[__name__], tracker, asyncio.get_running_loop()))
