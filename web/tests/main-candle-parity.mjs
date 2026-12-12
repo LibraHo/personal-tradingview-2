@@ -926,6 +926,49 @@ async function checkPriceGestures(charts){
  return count;
 }
 
+function checkSeriesInputs(charts){
+ const dev='_private__timeScale' in charts[0].timeScale();
+ const [layerKey,set,update]=dev?['_private__dataLayer','_internal_setSeriesData','_internal_updateSeriesData']:['ub','og','pg'];
+ const limit=Number.MAX_SAFE_INTEGER/100;
+ let count=0;
+ for(const type of [LineSeries,HistogramSeries,AreaSeries,BaselineSeries,BarSeries,CandlestickSeries,'custom']){
+  const series=charts.map(chart=>type==='custom'?chart.addCustomSeries({
+   defaultOptions:()=>({...customSeriesDefaultOptions,color:'#555555'}),priceValueBuilder:()=>[1],
+   isWhitespace:()=>false,update(){},renderer:()=>({draw(){}}),
+  }):chart.addSeries(type));
+  const originals=charts.map(c=>[c[layerKey][set],c[layerKey][update]]);
+  try{
+   // Stop at the first data-layer mutation, so invalid production inputs cannot corrupt
+   // the next case. Bulk/history tests below exercise the real writes and notifications.
+   for(const chart of charts){
+    chart[layerKey][set]=()=>{throw Error('accepted bulk')};
+    chart[layerKey][update]=(_,bar,historical)=>{throw Error('accepted update '+historical)};
+   }
+   const checked=(label,invoke)=>{
+    const values=series.map(v=>{try{invoke(v);return 'returned'}catch(e){return [e.name,e.message]}});
+    if(JSON.stringify(values[0])!==JSON.stringify(values[1]))throw Error('Series input '+label+' '+JSON.stringify(values));
+    count++;
+   };
+   for(const times of [[],[1],[1,2],[1,1],[2,1],['2024-01-01','2024-01-02'],
+      ['2024-01-02','2024-01-01'],[1,{year:1970,month:1,day:3}],[1,'invalid']]){
+    checked('time '+JSON.stringify(times),s=>s.setData(times.map(time=>({time,value:7}))));
+   }
+   for(const field of ['value','open','high','low','close']){
+    for(const value of [undefined,null,0,1.5,-1.5,limit,-limit,limit+1,-limit-1,NaN,Infinity,'12',{}]){
+     const row={time:12,value:1,open:1,high:2,low:0,close:1,[field]:value};
+     checked('bulk '+field+' '+String(value),s=>s.setData([{...row}]));
+     checked('update '+field+' '+String(value),s=>s.update({...row},true));
+    }
+   }
+   checked('whitespace',s=>s.update({time:10}));
+   checked('order first',s=>s.setData([{time:2,open:'bad',value:'bad'},{time:1}]));
+  }finally{
+   charts.forEach((c,i)=>{[c[layerKey][set],c[layerKey][update]]=originals[i];c.removeSeries(series[i])});
+  }
+ }
+ return count;
+}
+
 async function checkBulkSeries(charts){
  let count=0;
  const colors={color:'#009988',lineColor:'#11aa44',topColor:'#888800',bottomColor:'#226644',
@@ -1329,7 +1372,7 @@ async function checkTimeline(module,geometry){
    }
   }
   charts.forEach((c,i)=>{c[send]=originalSend[i]});
-  return steps.length*2+checkTimeScaleApi(module)+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkScaleLabels(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPublicPaneApi(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
+  return steps.length*2+checkTimeScaleApi(module)+await checkTimeWindow(module)+checkCrosshairPosition(charts)+await checkFrameUpdates(charts)+await checkFrameDispatch(charts)+await checkPaneTracking(charts)+await checkPaneMomentum(charts)+checkSeriesInputs(charts)+await checkBulkSeries(charts)+await checkTimeBounds(charts,main)+checkSeriesFormatters(charts)+await checkAxisFormatters(charts)+checkScaleLabels(charts)+checkSeriesRanges(charts)+checkSeriesStorage(charts)+await checkPriceGestures(charts)+await checkAutoScale(charts)+checkPublicPaneApi(charts)+checkPaneMembership(charts)+checkPaneSourceOrder(charts)+checkPaneHover(charts)+await checkWidgetLifecycle(charts,geometry);
  }finally{charts.forEach(c=>c.remove());parents.forEach(el=>el.remove())}
 }
 

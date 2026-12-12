@@ -278,3 +278,10 @@ pub extern "C" fn series_custom_extrema() -> *const f64 {
         s.extrema.as_ptr()
     })
 }
+
+/// Debug-build price input bounds, shared by OHLC and scalar series.
+#[no_mangle]
+pub extern "C" fn series_valid_input(value: f64) -> bool {
+    const LIMIT: f64 = 9_007_199_254_740_991.0 / 100.0;
+    (-LIMIT..=LIMIT).contains(&value)
+}
