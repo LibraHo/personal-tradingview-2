@@ -1,4 +1,9 @@
 {
+  "priceLine": {
+    "color": "#FF0000", "price": 0, "lineStyle": 2, "lineWidth": 1,
+    "lineVisible": true, "axisLabelVisible": true, "title": "",
+    "axisLabelColor": "", "axisLabelTextColor": ""
+  },
   "common": {
     "title": "", "visible": true, "hitTestTolerance": 3, "lastValueVisible": true,
     "priceLineVisible": true, "priceLineSource": 0, "priceLineWidth": 1,

@@ -1,3 +1,4 @@
+import {seriesInterface,type AutoRangeKernel} from './seriesApi';
 import {paneDefinition,candleSources,type PaneKernel} from './seriesPane';
 import {installSeriesStyles,type StyleKernel} from './seriesStyles';
 import {installSeriesPriceValues,type PriceValuesKernel} from './seriesPriceValues';
@@ -7,14 +8,13 @@ import {installPaneApi} from './paneApi';
 import {installPriceScaleApi} from './priceScaleApi';
 import {installSeriesFormatter,type FormatKernel} from './chartFormatters';
 import {installSeriesListeners} from './chartListeners';
-import type {plotGeometry} from './plotGeometry';
 import {installSeriesCommit,type CommitKernel} from './seriesCommit';
 import {installSeriesInput} from './seriesInput';
 import type {IChartApi} from 'lightweight-charts';
 
 type Host=Record<string,unknown>;
 type Row=Record<string,number|number[]>;
-type Kernel=ReturnType<typeof plotGeometry> & PaneKernel & FormatKernel & CommitKernel & PriceLineKernel & PriceValuesKernel & StyleKernel & {
+type Kernel=AutoRangeKernel & PaneKernel & FormatKernel & CommitKernel & PriceLineKernel & PriceValuesKernel & StyleKernel & {
  memory:WebAssembly.Memory;
  series_color_fields(kind:number):number;
  series_valid_input(value:number):boolean;
@@ -47,10 +47,11 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  installChartMouseEvents(chart,kernel,dev);
  const scaleApi=installPriceScaleApi(host,kernel,dev);
  installPaneApi(host,kernel,dev,scaleApi);
+ const handles=seriesInterface(host,module,kernel,dev);
  const sources=new WeakMap<Host,{id:number;dirty:boolean;refresh:()=>void}>();
  let sequence=0;
- function attach(api:Host){
-  const source=api[f.source] as Host;
+ function attach(bootstrap:Host){
+  const source=bootstrap[f.source] as Host;
   installHorizontalPriceLines(source,kernel,dev);
   const previous=(source[f.bars] as ()=>Host).call(source);
   if(source[f.data]!==previous)throw Error('Unsupported series data host');
@@ -133,6 +134,7 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
    [f.firstIndex]:()=>rows[0]?.[f.index]??null,[f.lastIndex]:()=>rows.at(-1)?.[f.index]??null,
    [f.indices]:()=>indices??=Array.from(new Float64Array(kernel.memory.buffer,kernel.series_indices(state.id),registeredCount)),
   };
+  const api=handles.bind(bootstrap,source,state.id,refresh);
   const publicRow=installSeriesInput(host,api,source,kernel,dev,chart.horzBehaviour());
   installSeriesStyles(source,kernel,dev,lookup,candleSources.has(source));
   installSeriesPriceValues(source,kernel,state.id,dev,()=>rows,refresh,lookup);
@@ -160,10 +162,8 @@ export function installChartSeries(chart:IChartApi,module:WebAssembly.Module,dev
  const wrap=paneDefinition(module,kernel,dev,source=>sources.get(source));
  host[f.add]=(definition:Host,...args:unknown[])=>attach(add.call(host,wrap(definition),...args));
  installSeriesCommit(host,kernel,dev,chart.horzBehaviour(),source=>sources.get(source));
- const remove=chart.removeSeries.bind(chart);
  chart.removeSeries=api=>{
-  const source=(api as unknown as Host)[f.source] as Host;
-  remove(api);
+  const source=handles.remove(api);
   const state=sources.get(source);
   if(state){kernel.series_drop(state.id);sources.delete(source)}
  };

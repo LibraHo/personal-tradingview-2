@@ -1,14 +1,15 @@
 import {plotGeometry} from './plotGeometry';
-import type {CandlestickStyleOptions,SeriesOptionsCommon,HistogramStyleOptions,LineStyleOptions} from 'lightweight-charts';
+import type {PriceLineOptions,CandlestickStyleOptions,SeriesOptionsCommon,HistogramStyleOptions,LineStyleOptions} from 'lightweight-charts';
 
 type Presets={
+ priceLine:PriceLineOptions;
  common:SeriesOptionsCommon;
  candle:CandlestickStyleOptions & {color:string};
  histogram:HistogramStyleOptions;
  line:LineStyleOptions;
 };
 const catalog=new WeakMap<WebAssembly.Module,Presets>();
-export function seriesPreset<T extends 'candle'|'histogram'|'line'>(module:WebAssembly.Module,name:T):SeriesOptionsCommon & Presets[T] {
+function readPresets(module:WebAssembly.Module){
  let presets=catalog.get(module);
  if(!presets){
   const engine=plotGeometry(module);
@@ -16,6 +17,13 @@ export function seriesPreset<T extends 'candle'|'histogram'|'line'>(module:WebAs
   presets=JSON.parse(new TextDecoder().decode(bytes)) as Presets;
   catalog.set(module,presets);
  }
+ return presets;
+}
+export function priceLinePreset(module:WebAssembly.Module){
+ return {...readPresets(module).priceLine};
+}
+export function seriesPreset<T extends 'candle'|'histogram'|'line'>(module:WebAssembly.Module,name:T):SeriesOptionsCommon & Presets[T] {
+ const presets=readPresets(module);
  const {common}=presets;
  return Object.assign({},common,{priceFormat:{...common.priceFormat}},presets[name]);
 }

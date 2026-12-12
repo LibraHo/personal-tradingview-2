@@ -99,7 +99,7 @@ async def outcome(debugger):
 
 
 @contextmanager
-def serve(bundle, port):
+def serve(bundle, port, entry="main-candle-parity"):
     if bundle == 'development':
         with process(['node_modules/.bin/vite', '--host', '127.0.0.1', '--port', str(port), '--strictPort']) as child:
             yield child
@@ -108,34 +108,40 @@ def serve(bundle, port):
         # Build the same test entry with the production dependency exports.
         build = """import { build } from 'vite';
         await build({logLevel:'warn',build:{target:'esnext',emptyOutDir:true,outDir:process.argv[1],
-                     rollupOptions:{input:'tests/main-candle-parity.html'}}});"""
-        subprocess.run(['node', '--input-type=module', '-e', build, dist], cwd=WEB, check=True)
+                     rollupOptions:{input:'tests/'+process.argv[2]+'.html'}}});"""
+        subprocess.run(['node', '--input-type=module', '-e', build, dist, entry], cwd=WEB, check=True)
         with process([sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1', '--directory', dist]) as child:
             yield child
 
 
-def check_bundle(bundle):
+def check_bundle(bundle, series_only=False):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
-    url = f'http://127.0.0.1:{port}/tests/main-candle-parity.html'
-    with serve(bundle, port) as vite:
+    entry = 'series-api' if series_only else 'main-candle-parity'
+    url = f'http://127.0.0.1:{port}/tests/{entry}.html'
+    with serve(bundle, port, entry) as vite:
         wait_until(lambda: urlopen(url, timeout=1).close(), vite)
-        for ratio in [1, 2]:
+        for ratio in ([1] if series_only else [1, 2]):
             flags = [f'--force-device-scale-factor={ratio}']
             if os.getuid() == 0 or os.getenv('CHROME_NO_SANDBOX') == '1':
                 flags.append('--no-sandbox')
             with browser_page(url, flags) as endpoint:
                 count = asyncio.run(outcome(endpoint))
-                print(f'{bundle} DPR {ratio}: {count} matched chart scenarios', flush=True)
+                if series_only:
+                    print(f'{bundle} series API passed', flush=True)
+                else:
+                    print(f'{bundle} DPR {ratio}: {count} matched chart scenarios', flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', choices=('development', 'production', 'both'), default='both')
-    bundle = parser.parse_args().bundle
+    parser.add_argument('--series-only', action='store_true', help='Check series binding and autoscale without the visual replay')
+    args = parser.parse_args()
+    bundle = args.bundle
     for mode in (('development', 'production') if bundle == 'both' else (bundle,)):
-        check_bundle(mode)
+        check_bundle(mode, args.series_only)
 
 
 if __name__ == '__main__':

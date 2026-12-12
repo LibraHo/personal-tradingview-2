@@ -76,8 +76,14 @@ function delegate(kernel:Kernel,f:typeof development){
 export function installSeriesListeners(series:Host,kernel:Kernel,dev:boolean){
   const f=dev?development:production;
   const key=dev?'_private__dataChangedDelegate':'Kg';
-  if(series[key]?.[f.has]()!==false)throw Error('Unexpected series subscription at startup');
-  series[key]=delegate(kernel,f);
+  const events:Host=delegate(kernel,f);
+  series[key]=events;
+  series[f.destroy]=events[f.destroy];
+  series.subscribeDataChanged=events[f.subscribe];
+  series.unsubscribeDataChanged=events[f.unsubscribe];
+  series[dev?'_private__onDataChanged':'Qg']=(kind:string)=>{
+    if(events[f.has]())events[f.fire](kind);
+  };
 }
 
 export function installChartListeners(chart:IChartApi,kernel:Kernel,dev:boolean){

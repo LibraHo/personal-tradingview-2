@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>主图序列接口</title>
+<div id="plot" style="width:760px;height:420px"></div>
+<script type="module">
+import {createMarketChart} from '../src/timeAxis';
+import {addMainCandles} from '../src/mainCandleSeries';
+import {addIndicatorPlot} from '../src/indicatorPlot';
+import {loadEngine} from '../src/rustCandleChart';
+
+function check(ok,what){if(!ok)throw Error(what)}
+(async()=>{
+try{
+ const engine=await loadEngine();
+ const chart=createMarketChart(document.querySelector('#plot'),engine,{width:760,height:420});
+ const events=[],base=addMainCandles(chart,engine,{});
+ const receive=event=>events.push(event);
+ base.subscribeDataChanged(receive);
+ const data=[10,15,11].map((close,i)=>({time:1700000000+60*i,close,open:12,high:close+4,low:close-4}));
+ base.setData(data.slice(0,2));base.update(data[2]);base.unsubscribeDataChanged(receive);
+ base.update(data[2]);
+ check(events.join(',')==='full,update','change subscription');
+ const price=base.createPriceLine({price:15,title:'pivot'});
+ price.applyOptions({price:18});
+ check(base.priceLines()[0].options().price===18,'price line update');
+ base.removePriceLine(price);
+ check(!base.priceLines().length,'price line removal');
+ let seen,detached=false,range;
+ const overlay={
+  attached({series}){seen=series},
+  detached(){detached=true},
+  autoscaleInfo(){return {priceRange:{minValue:-10,maxValue:35},margins:{above:3,below:7}}}
+ };
+ base.attachPrimitive(overlay);
+ base.applyOptions({autoscaleInfoProvider:measure=>range=measure()});
+ const line=addIndicatorPlot(chart,engine,false,{},1);
+ line.setData(data.map(({time,close})=>({time,value:close})));
+ chart.timeScale().fitContent();
+ chart.takeScreenshot();
+ check(seen===base&&base.getPane().getSeries()[0]===base,'public handle identity');
+ check(range?.priceRange.minValue===-10&&range.priceRange.maxValue===35&&range.margins.below===7,'overlay bounds');
+ check(Math.abs(base.coordinateToPrice(base.priceToCoordinate(12))-12)<1e-8,'price projection');
+ check(line.lastValueData(true).price===11,'last value');
+ check(line.priceScale().width()>=0,'scale handle');
+ const options=base.options();options.priceFormat.precision=9;
+ check(base.options().priceFormat.precision!==9,'options copy');
+ base.detachPrimitive(overlay);line.moveToPane(0);line.setSeriesOrder(0);
+ chart.takeScreenshot();
+ check(range.priceRange.minValue===6&&range.priceRange.maxValue===19,'candle bounds');
+ check(detached&&line.seriesOrder()===0&&line.getPane()===base.getPane(),'pane move');
+ chart.removeSeries(line);chart.removeSeries(base);chart.remove();
+ document.body.dataset.result='1';
+}catch(error){document.body.dataset.error=error.stack||String(error)}
+})();
+</script>

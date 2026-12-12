@@ -36,6 +36,7 @@ struct Series {
     segments: Vec<u32>,
     blocks: Vec<Bounds>,
     result: [f64; 2],
+    scale_range: [f64; 3],
     price_rows: [u32; 2],
     logical_range: [f64; 4],
     window: [u32; 4],
@@ -422,6 +423,38 @@ pub extern "C" fn series_extent(id: u32, start: f64, end: f64, mask: u32) -> *co
     SERIES.with_borrow_mut(|all| {
         all.get_mut(&id)
             .map_or(std::ptr::null(), |s| s.extent(start, end, mask))
+    })
+}
+
+/// Resolve a series before invoking overlay providers. A null pointer means
+/// no callbacks are eligible. A non-null empty range still accepts overlays.
+#[no_mangle]
+pub extern "C" fn series_auto_range(
+    id: u32,
+    start: f64,
+    end: f64,
+    kind: u32,
+    base: f64,
+) -> *const f64 {
+    SERIES.with_borrow_mut(|all| {
+        let Some(s) = all.get_mut(&id) else {
+            return std::ptr::null();
+        };
+        if s.rows.is_empty() || start.fract() != 0.0 || end.fract() != 0.0 {
+            return std::ptr::null();
+        }
+        // OHLC and custom price builders use low/high. Scalar plots use close.
+        let columns = if kind == 0 { 0b0110 } else { 0b1000 };
+        let empty = s.extent(start, end, columns).is_null();
+        let [lo, hi] = s.result;
+        let merge = crate::autoscale::price_range_merge;
+        s.scale_range = match (kind, empty) {
+            (2, true) => [1., base, base],
+            (2, false) => [1., merge(lo, base, true), merge(hi, base, false)],
+            (_, true) => [0.; 3],
+            (_, false) => [1., lo, hi],
+        };
+        s.scale_range.as_ptr()
     })
 }
 
