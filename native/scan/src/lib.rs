@@ -105,6 +105,7 @@ mod order_commit;
 mod order_normalize;
 mod order_numbers;
 mod order_preview;
+mod plan_autofill;
 mod plan_calendar;
 mod plan_daily_review;
 mod plan_defense;
@@ -717,6 +718,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
     module.add_function(wrap_pyfunction!(strategy::strategy_closed, module)?)?;
     module.add_function(wrap_pyfunction!(strategy::strategy_signal, module)?)?;
+    module.add_class::<plan_autofill::PlanFillRequests>()?;
+    module.add_function(wrap_pyfunction!(plan_autofill::plan_fill_suggest, module)?)?;
+    module.add_function(wrap_pyfunction!(plan_autofill::plan_fill_agent, module)?)?;
     module.add_function(wrap_pyfunction!(plan_fill::plan_fill_coverage, module)?)?;
     module.add_function(wrap_pyfunction!(plan_fill::plan_fill_facts, module)?)?;
     module.add_function(wrap_pyfunction!(plan_fill::plan_fill_claim, module)?)?;

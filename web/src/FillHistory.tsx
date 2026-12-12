@@ -1,3 +1,4 @@
+import {planDraftModel} from './planDraftModel';
 import {useEffect, useState} from 'react';
 import {ledgerRequest} from './tradeBookClient';
 import type {ReviewMarket} from './reviewClient';
@@ -10,8 +11,10 @@ function browserErrors(market:ReviewMarket,symbol:string):Run[]{
   try {return JSON.parse(localStorage.getItem(browserKey(market,symbol))||'[]')} catch{return []}
 }
 export function recordDeliveryError(market:ReviewMarket,symbol:string,id:string,started:number,error:string){
-  const run:Run = {id,started:new Date(started).toISOString(),finished:null,status:'unknown',provider:'browser',error};
-  try {localStorage.setItem(browserKey(market,symbol),JSON.stringify([run,...browserErrors(market,symbol)].slice(0,30)))} catch{}
+  const rows = planDraftModel<Run[]>('delivery_error', {
+    id, started:new Date(started).toISOString(), error, local:browserErrors(market,symbol),
+  });
+  try {localStorage.setItem(browserKey(market,symbol),JSON.stringify(rows))} catch{}
 }
 
 export default function FillHistory({market,symbol,revision}:{market:ReviewMarket;symbol:string;revision:number}) {
@@ -25,9 +28,8 @@ export default function FillHistory({market,symbol,revision}:{market:ReviewMarke
     ledgerRequest<{items:Run[]}>(market,'autofill/history?symbol='+encodeURIComponent(symbol),'GET',undefined,controller.signal)
       .then(({items})=>{
         if(controller.signal.aborted) return;
-        const received = new Set(items.map(row=>row.id));
-        const merged = [...items,...local.filter(row=>!received.has(row.id))].sort((a,b)=>b.started.localeCompare(a.started));
-        setRows(merged.slice(0,30));setNotice(merged.length?'':'暂无填表记录');
+        const merged = planDraftModel<Run[]>('fill_history', {items,local});
+        setRows(merged);setNotice(merged.length?'':'暂无填表记录');
       })
       .catch(error=>{if(!controller.signal.aborted){setRows(local);setNotice('服务器记录暂不可用 · '+error.message)}});
     return ()=>controller.abort();

@@ -109,3 +109,12 @@ class FormParity(unittest.TestCase):
             expected=self.replay(old,Path(root)/'old.sqlite')
             actual=self.replay(ledger,Path(root)/'new.sqlite')
             self.assertEqual(expected,actual)
+
+    def test_only_requested_fields_are_returned(self):
+        with patch.object(plan_autofill, 'complete', return_value='```JSON\n{"title":"保留原文","risk_note":"核实"}\n```') as complete:
+            self.assertEqual(plan_autofill.agent_text('', '', 'default', {}, ['risk_note']), {'risk_note':'核实'})
+            self.assertEqual(complete.call_args.args[-1], {'facts':{}, 'blanks':['risk_note']})
+            for complete.return_value in ['{}', '错误', '{"title":"无关字段"}']:
+                with self.assertRaises(HTTPException) as error:
+                    plan_autofill.agent_text('', '', 'default', {}, ['risk_note'])
+                self.assertEqual(error.exception.status_code, 502)

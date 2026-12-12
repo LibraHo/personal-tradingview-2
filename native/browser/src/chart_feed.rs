@@ -27,7 +27,7 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
-fn long_period(period: &str) -> bool {
+pub(crate) fn long_period(period: &str) -> bool {
     matches!(period, "1d" | "1w" | "1mo")
 }
 

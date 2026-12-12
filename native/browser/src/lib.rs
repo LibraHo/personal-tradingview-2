@@ -147,6 +147,12 @@ mod js_text;
 mod monitor_status;
 mod monitor_timing;
 mod plan_draft;
+mod plan_autofill;
+mod plan_editor;
+mod plan_import;
+#[path = "../../storage/src/ledger_instrument.rs"]
+#[allow(dead_code)]
+mod ledger_instrument;
 mod operator_login;
 mod scan_history;
 mod scan_history_html;

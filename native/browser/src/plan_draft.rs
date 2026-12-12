@@ -70,6 +70,8 @@ pub extern "C" fn plan_draft_output()->*const u8{
         let value=match data[0].as_str(){
             Some("defaults")=>defaults(data[1]["source"].as_str().unwrap_or(""),data[1]["exit"]==true),
             Some("label")=>Value::String(label(&data[1])),
+            Some("import"|"symbol")=>crate::plan_import::dispatch(data[0].as_str().unwrap(),&data[1]),
+            Some(action)=>crate::plan_autofill::dispatch(action,&data[1]),
             _=>Value::Null,
         };
         *output=serde_json::to_vec(&value).unwrap_or_default();output.as_ptr()

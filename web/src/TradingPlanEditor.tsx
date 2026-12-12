@@ -1,3 +1,4 @@
+import { planDraftModel } from './planDraftModel';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ChartNoAxesCombined, Check, Copy, Newspaper, Pencil, RefreshCw, Save, WandSparkles, Zap } from 'lucide-react';
 import type { Bar, Indicator } from './indicators';
@@ -26,8 +27,6 @@ import {
   structureLabels,
   structureReferences,
   planSources,
-  validTrendAnchors,
-  type PlanCondition,
   type PlanDetails,
   type PlanEstimate,
   type PlanRisk,
@@ -99,46 +98,22 @@ export default function TradingPlanEditor({
 }: Props) {
   const keyFor = (code:string, frame:PlanPeriod) => `market-plan-draft-v1:${market}:${plan?.id || code + ':' + frame + (limitUp ? ':limit-up' : '')}`;
   const [initial] = useState(() => {
-    const details = plan?.details
-      ? structuredClone(plan.details)
-      : newPlanDetails(plan?.period || period, market === 'CN' ? 'regular' : mode, indicators);
-    if (!plan && limitUp && market==='CN') {
-      details.strategy='limit_up';
-      details.entry.items=[];details.exit.items=[];
-    }
-    if (plan && !plan.details) {
-      details.entry.items = [];
-      details.exit.items = [];
-      details.entry_note = plan.trigger;
-    }
-    if (!plan && initialBars.length) details.risk.entry_price = initialBars.at(-1)!.close;
-    const value: Draft = {
-      symbol: plan?.symbol || symbol,
-      period: plan?.period || period,
-      side: plan?.side || 'BUY',
-      status: plan?.status || 'draft',
-      size: plan?.size || '',
-      stop: plan?.stop == null ? null : planPrice(plan.stop),
-      details,
-      ...(!plan && details.risk.entry_price!=null ? {autofilled:{entry_price:details.risk.entry_price}} : {}),
-    };
+    const code = plan?.symbol || symbol;
+    const frame = plan?.period || period;
+    let cached: unknown;
     try {
-      const cached = JSON.parse(localStorage.getItem(keyFor(value.symbol,value.period)) || 'null');
-      if (
-        cached?.version === 1 &&
-        cached.revision === (plan?.revision || 0) &&
-        cached.value?.symbol === value.symbol && (plan || cached.value.period === value.period) &&
-        cached.value.details?.version === 1
-      )
-        return {
-          value: cached.value as Draft,
-          key: String(cached.request_id || requestId()),
-          restored: true,
-        };
+      cached = JSON.parse(localStorage.getItem(keyFor(code,frame)) || 'null');
     } catch {
       /* Saving to NAS remains available when browser storage is unavailable. */
     }
-    return { value, key: requestId(), restored: false };
+    const initial = planDraftModel<{value: Draft; key?: string; restored: boolean}>('initial', {
+      symbol: code, period: frame, market, limitUp, cached, last: initialBars.at(-1)?.close,
+      stop: plan?.stop == null ? null : planPrice(plan.stop),
+      details: plan?.details ?? newPlanDetails(frame, market === 'CN' ? 'regular' : mode, indicators),
+      plan: plan && {side: plan.side, status: plan.status, size: plan.size, trigger: plan.trigger,
+        revision: plan.revision, details: !!plan.details || null},
+    });
+    return {...initial, key: String(initial.key || requestId())};
   });
   const [draft, setDraft] = useState(initial.value),
     [dirty, setDirty] = useState(initial.restored),
@@ -193,16 +168,15 @@ export default function TradingPlanEditor({
   } catch {
     /* A partially typed symbol is not a request. */
   }
-  const requestedPeriods = [
-    ...new Set([
-      draft.period, referencePeriod, ...(following ? [following.period] : []),
-      ...details.entry.items.map((item) => item.period),
-      ...details.exit.items.map((item) => item.period),
-    ]),
-  ]
-    .sort()
-    .join(',');
-  const dataKey = [canonical, draft.period, details.mode, requestedPeriods].join(':');
+  type QuoteRequest = {period: PlanPeriod; mode: PlanDetails['mode']; reuse: boolean};
+  const context = initialContext.current;
+  const quotes = planDraftModel<{periods: string; requests: QuoteRequest[]}>('quotes', {
+    details, period: draft.period, reference: referencePeriod, canonical, refresh,
+    context: {symbol: context.symbol, period: context.period, mode: context.mode, available: !!context.bars.length},
+  });
+  const dataKey = [canonical, draft.period, details.mode, quotes.periods].join(':');
+  // Keep the effect stable across text edits that do not change the requested bars.
+  const requests = JSON.stringify(quotes.requests);
 
   useEffect(() => {
     if (!dirty) return;
@@ -229,20 +203,11 @@ export default function TradingPlanEditor({
       const bars: Partial<Record<PlanPeriod, Bar[]>> = {},
         issues: Partial<Record<PlanPeriod, string>> = {};
       await Promise.all(
-        requestedPeriods.split(',').map(async (value) => {
-          const selected = value as PlanPeriod;
-          const context = initialContext.current;
-          if (
-            refresh === 0 &&
-            context.symbol === canonical &&
-            context.period === selected &&
-            context.bars.length &&
-            context.mode === details.mode
-          ) {
-            bars[selected] = context.bars;
+        (JSON.parse(requests) as QuoteRequest[]).map(async ({period: selected, mode: selectedMode, reuse}) => {
+          if (reuse) {
+            bars[selected] = initialContext.current.bars;
             return;
           }
-          const selectedMode = ['1d', '1w', '1mo'].includes(selected) ? 'regular' : details.mode;
           try {
             const response = await fetch(
               `/api/bars?symbol=${encodeURIComponent(canonical)}&period=${selected}&mode=${selectedMode}${refresh > 0 ? '&refresh=true' : ''}`,
@@ -263,7 +228,7 @@ export default function TradingPlanEditor({
     }
     void load();
     return () => controller.abort();
-  }, [canonical, dataKey, requestedPeriods, details.mode, refresh]);
+  }, [canonical, dataKey, requests, refresh]);
   const estimates = useMemo(() => {
     const output: Record<string, PlanEstimate> = {};
     if (data.key !== dataKey) return output;
@@ -302,11 +267,12 @@ export default function TradingPlanEditor({
   const candidateStructure = useMemo(() => referencePeriod === draft.period ? structure :
     structureReferences(data.key === dataKey ? data.bars[referencePeriod] || [] : [], referencePeriod),
     [structure,referencePeriod,draft.period,data,dataKey]);
-  const levels = { ...emptyPlanLevels, ...details.levels };
-  if (autoStructure) {
-    for (const key of Object.keys(structureLabels) as (keyof typeof structureLabels)[])
-      levels[key] = structure.find(row => row.label === structureLabels[key])?.price ?? null;
-  }
+  const snapshotDetails = useMemo(() => planDraftModel<PlanDetails & {levels: PlanLevels}>('snapshot', {
+    details, period: draft.period, canonical, reference: referencePeriod, structure, references,
+    labels: structureLabels, defaults: emptyPlanLevels,
+    prior: plan && {symbol: plan.symbol, period: plan.period, mode: plan.details?.mode},
+  }), [details, draft.period, canonical, referencePeriod, structure, references, plan]);
+  const levels = snapshotDetails.levels;
   const followedPrice = useMemo(() => {
     if (!following || data.key !== dataKey) return null;
     return followedDefense(data.bars[following.period] || [], following, details.risk.entry_price);
@@ -315,52 +281,30 @@ export default function TradingPlanEditor({
   const risk = planRiskValues(details.risk.entry_price, stop, details.risk.qty, details.risk.budget);
   const useDefense = (price: number, label: string, track?: PlanRisk['defense_reference']) =>
     patch({ stop: planPrice(price), details: { ...details, risk: { ...details.risk, defense_source: label, defense_reference: track || null } } });
-  const priorContext = plan?.symbol === canonical && plan.period === draft.period && plan.details?.mode === details.mode;
-  const snapshotReferences = !board && !references.length && priorContext
-    ? details.references.filter(row => row.period === referencePeriod && !Object.values(structureLabels).includes(row.label))
-    : references.map(({condition: _condition, ...row}) => row);
-  const snapshotDetails = { ...details, levels, references: [...snapshotReferences, ...(autoStructure ? structure : [])] };
   function changeContext(next:Partial<Pick<Draft,'period'|'symbol'|'side'>>, nextMode=details.mode) {
-    const nextPeriod = next.period || draft.period;
-    const shift = (group:PlanDetails['entry']) => ({...group,items:group.items.map(item=>{
-      const period = item.period === draft.period ? nextPeriod : item.period;
-      const resetTrend = item.source === 'TREND' && (next.symbol !== undefined || item.period !== period);
-      return {...item,period,...(resetTrend ? {params:{}} : {})};
-    })});
-    const generated = draft.autofilled || {};
-    const clean = (value:string, previous:string|undefined) => previous!==undefined && value===previous ? '' : value;
-    const generatedStop = generated.stop!==undefined && draft.stop===generated.stop && !following;
-    const cleanLevels = {...emptyPlanLevels,...details.levels};
-    if(generated.take_profit!==undefined && cleanLevels.take_profit===generated.take_profit) cleanLevels.take_profit=null;
-    if(details.structure_mode==='auto') for(const key of Object.keys(structureLabels) as (keyof typeof structureLabels)[]) cleanLevels[key]=null;
-    indicatorGroups.current={entry:shift(indicatorGroups.current.entry),exit:shift(indicatorGroups.current.exit)};
-    patch({...next,stop:generatedStop?null:draft.stop,size:clean(draft.size,generated.size),
-      autofilled:undefined,fillContext:undefined,
-      details:{...details,mode:nextMode,levels:cleanLevels,references:[],entry:shift(details.entry),exit:shift(details.exit),
-        title:clean(details.title,generated.title),entry_note:clean(details.entry_note,generated.entry_note),
-        exit_note:clean(details.exit_note,generated.exit_note),
-        risk:{...details.risk,note:clean(details.risk.note,generated.risk_note),
-          entry_price:generated.entry_price===details.risk.entry_price ? null : details.risk.entry_price,
-          defense_source:generatedStop?'手动填写':details.risk.defense_source}}});
-    if(next.period) setReferencePeriod(nextPeriod);
+    const edit = planDraftModel<{patch: Partial<Draft>; groups: typeof indicatorGroups.current}>('context', {
+      draft, next, mode: nextMode, groups: indicatorGroups.current, defaults: emptyPlanLevels,
+    });
+    indicatorGroups.current = edit.groups;
+    patch({...edit.patch, autofilled: undefined, fillContext: undefined});
+    if (next.period) setReferencePeriod(next.period);
     setFillFailure('');setAgentText('');setAgentInput('');setNotice('');
   }
   function clearForm() {
-    const blank = newPlanDetails(draft.period,details.mode);
-    blank.strategy=details.strategy;blank.structure_mode='manual';blank.entry.items=[];blank.exit.items=[];
-    patch({details:blank,stop:null,size:'',autofilled:undefined,fillContext:undefined});
-    indicatorGroups.current={entry:blank.entry,exit:blank.exit};
+    const cleared = planDraftModel<Pick<Draft,'details'|'stop'|'size'>>('clear', {
+      blank: newPlanDetails(draft.period, details.mode), strategy: details.strategy,
+    });
+    patch({...cleared, autofilled: undefined, fillContext: undefined});
+    indicatorGroups.current = {entry: cleared.details.entry, exit: cleared.details.exit};
     setBeforeClear(draft);setReferencePeriod(draft.period);setFillFailure('');setEditingStop(false);
     setAgentText('');setAgentInput('');setNotice('已清空当前表单，保存后才会更新 NAS。');
   }
   function changeStrategy(next: EntryStrategy) {
-    if (indicatorEntry) indicatorGroups.current.entry = details.entry;
-    if (!board) indicatorGroups.current.exit = details.exit;
-    const entry = next === 'indicator' ? indicatorGroups.current.entry : {...details.entry, items: []};
-    if (next === 'limit_up') {
-      patch({stop, details: {...details, strategy: next, entry,
-        exit: {...details.exit, items: []}, risk: {...details.risk, defense_source: following ? '固定价' : details.risk.defense_source, defense_reference: null}}});
-    } else patchDetails({strategy: next, entry, exit: indicatorGroups.current.exit});
+    const edit = planDraftModel<{patch: Partial<Draft>; groups: typeof indicatorGroups.current}>('strategy', {
+      details, next, stop, groups: indicatorGroups.current,
+    });
+    indicatorGroups.current = edit.groups;
+    patch(edit.patch);
   }
 
   async function save(event: FormEvent) {
@@ -369,30 +313,14 @@ export default function TradingPlanEditor({
     setBusy(true);
     setError('');
     try {
-      if (following && stop === null) throw Error('跟随的防守位暂无行情，请刷新或改为固定价。');
-      if (autoStructure && !data.bars[draft.period]?.length && plan?.details?.structure_mode === 'auto')
-        throw Error('计划周期行情未就绪，请刷新后保存，或切换为手动保留原价位。');
-      const names = details.entry.items.map(conditionLabel);
-      const trigger =
-        [names.join(details.entry.join === 'all' ? '，且 ' : '，或 '), details.entry_note]
-          .filter(Boolean)
-          .join('\n') || '待补充入场理由';
+      const prepared = planDraftModel<{error?: string; body: unknown}>('save', {
+        draft, stop, canonical: ledgerSymbol(draft.symbol, market), snapshot: snapshotDetails,
+        priorMode: plan?.details?.structure_mode, hasBars: !!data.bars[draft.period]?.length,
+        names: details.entry.items.map(conditionLabel), id: initial.key, revision: plan?.revision,
+      });
+      if (prepared.error) throw Error(prepared.error);
       const result = await ledgerRequest<Plan>(
-        market,
-        plan ? 'plans/' + plan.id : 'plans',
-        plan ? 'PUT' : 'POST',
-        {
-          symbol: ledgerSymbol(draft.symbol, market),
-          period: draft.period,
-          side: draft.side,
-          status: draft.status,
-          size: draft.size,
-          stop,
-          trigger: trigger.slice(0, 2000),
-          details: snapshotDetails,
-          request_id: initial.key,
-          ...(plan ? { revision: plan.revision } : {}),
-        },
+        market, plan ? 'plans/' + plan.id : 'plans', plan ? 'PUT' : 'POST', prepared.body,
       );
       try {
         const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
@@ -423,32 +351,18 @@ export default function TradingPlanEditor({
         {request_id:id,symbol:canonical,period:draft.period,side:draft.side,size:draft.size,stop,details:snapshotDetails,last_close:last?.close ?? null},
         controller.signal);
       if (controller.signal.aborted) return;
-      const f = result.fields;
-      if (!Object.keys(f).length) {
-        setNotice('现有内容已保留，暂无可补填的空项。');
-        return;
-      }
-      patch({
-        autofilled:{...draft.autofilled,...f},
-        fillContext:result.source==='openclaw'?{period:draft.period,symbol:canonical,coverage:result.coverage}:draft.fillContext,
-        size: draft.size || f.size || '', stop: following ? draft.stop : draft.stop ?? f.stop ?? null,
-        details: {...details,
-          title: details.title || f.title || '', entry_note: details.entry_note || f.entry_note || '',
-          exit_note: details.exit_note || f.exit_note || '',
-          levels:{...emptyPlanLevels,...details.levels,take_profit:details.levels?.take_profit ?? f.take_profit ?? null},
-          risk:{...details.risk,note:details.risk.note || f.risk_note || '',
-            entry_price:details.risk.entry_price ?? f.entry_price ?? null,
-            defense_source: f.stop!=null && draft.stop==null && !following ? f.defense_source || '固定价' : details.risk.defense_source},
-          author: result.source === 'openclaw' ? 'agent' : details.author}
+      const edit = planDraftModel<{patch?: Partial<Draft>; notice: string}>('fill', {
+        draft, result, canonical, keys: Object.keys(result.fields), defaults: emptyPlanLevels,
       });
-      const labels:Record<string,string>={title:'名称',entry_note:'入场条件',exit_note:'出场条件',risk_note:'风险说明',
-        entry_price:'入场参考价',stop:'防守价',take_profit:'止盈位',size:'仓位安排'};
-      setNotice((result.source==='openclaw'?'OpenClaw':'本地规则')+'已填入'+Object.keys(f).map(k=>labels[k]).filter(Boolean).join('、')+'。请核对后保存。');
+      if (edit.patch) patch(edit.patch);
+      setNotice(edit.notice);
     } catch (cause) {
       if (!controller.signal.aborted || controller.signal.reason==='timeout') {
-        const reason = controller.signal.reason==='timeout'?'等待响应超时，请查看填表记录核对结果':(cause as Error).message;
-        if(!reason.includes(id)) recordDeliveryError(market,canonical,id,started,reason);
-        setFillFailure(reason.includes(id)?reason:reason+' · 请求编号 '+id);
+        const failure = planDraftModel<{delivery?: string; message: string}>('fill_failure', {
+          id, timeout: controller.signal.reason === 'timeout', reason: (cause as Error).message,
+        });
+        if (failure.delivery !== undefined) recordDeliveryError(market, canonical, id, started, failure.delivery);
+        setFillFailure(failure.message);
       }
     } finally {
       window.clearTimeout(deadline);
@@ -460,9 +374,11 @@ export default function TradingPlanEditor({
   }
 
   async function copyForAgent() {
-    const guidance = board ? '这是打板计划，保留空指标列表，围绕首封、回封和炸板描述观察条件。'
-      : indicatorEntry ? '' : `入场方式为「${entryField.label}」，用文字记录待确认的触发条件，保留空的入场指标列表。`;
-    const text = `请帮我完善${market === 'CN' ? 'A 股' : '美股'} ${draft.symbol} 的交易计划，保留我已写的理由，补充入场、出场和风险考虑。${guidance}请返回 JSON 草稿，字段沿用下面的 details、size、stop，供我粘贴到交易计划编辑器。数值与指标来源请写在 notes 中。\n${JSON.stringify({ symbol: draft.symbol, period: draft.period, side: draft.side, size: draft.size, stop, details: snapshotDetails, ...(plan ? { id: plan.id, revision: plan.revision } : {}) }, null, 2)}`;
+    const guidance = planDraftModel<string>('guidance', {market, symbol: draft.symbol, strategy, label: entryField.label});
+    const text = guidance + '\n' + JSON.stringify({
+      symbol: draft.symbol, period: draft.period, side: draft.side, size: draft.size, stop, details: snapshotDetails,
+      ...(plan ? {id: plan.id, revision: plan.revision} : {}),
+    }, null, 2);
     setAgentText(text);
     try {
       await navigator.clipboard.writeText(text);
@@ -479,110 +395,19 @@ export default function TradingPlanEditor({
           .replace(/^```(?:json)?\s*/, '')
           .replace(/\s*```$/, ''),
       );
-      if (input.symbol && ledgerSymbol(input.symbol, market) !== ledgerSymbol(draft.symbol, market))
-        throw Error('草稿标的与当前计划不同，请先核对。');
-      const value = input.details ?? input;
-      if (value.version !== 1) throw Error('请粘贴包含 version 为 1 的 details 草稿。');
-      const normalized = {
-        ...newPlanDetails(draft.period, details.mode, indicators),
-        entry: details.entry,
-        exit: details.exit,
-        ...value,
-        risk: { ...details.risk, ...value.risk },
-        levels: { ...emptyPlanLevels, ...details.levels, ...value.levels },
-        author: 'agent' as const,
-        strategy: details.strategy || 'indicator',
-        structure_mode: details.structure_mode || 'manual',
-        tracking_period: details.tracking_period || null,
-      };
-      if (board && (normalized.entry?.items?.length || normalized.exit?.items?.length))
-        throw Error('打板计划请使用文字条件，清空指标列表。');
-      if (!indicatorEntry && normalized.entry?.items?.length)
-        throw Error('当前入场方式使用文字触发条件，请清空入场指标列表。');
-      normalized.risk.defense_reference = details.risk.defense_reference || null;
-      for (const group of [normalized.entry, normalized.exit]) {
-        if (!['all', 'any'].includes(group?.join) || !Array.isArray(group.items) || group.items.length > 12)
-          throw Error('草稿的条件列表格式不正确。');
-        group.items = group.items.map((item: PlanCondition) => {
-          if (
-            !Object.hasOwn(planSources, item.source) ||
-            !Object.hasOwn(periodNames, item.period) ||
-            !item.params ||
-            Array.isArray(item.params) ||
-            typeof item.params !== 'object'
-          )
-            throw Error('草稿的指标或周期无效。');
-          const defaults = newPlanConditionForImport(item);
-          return defaults;
-        });
-      }
-      for (const field of ['title', 'entry_note', 'exit_note', 'notes'])
-        if (typeof normalized[field as keyof PlanDetails] !== 'string')
-          throw Error('草稿的文字字段格式不正确。');
-      if (
-        typeof normalized.risk.note !== 'string' ||
-        typeof normalized.risk.defense_source !== 'string' ||
-        !['regular', 'extended', 'all'].includes(normalized.mode) ||
-        !Array.isArray(normalized.references)
-      )
-        throw Error('草稿的风险说明或行情时段无效。');
-      for (const field of ['entry_price', 'qty', 'budget', 'max_position_percent'] as const) {
-        const number = normalized.risk[field];
-        if (number !== null && (typeof number !== 'number' || !Number.isFinite(number) || number <= 0))
-          throw Error('草稿的风险数值无效。');
-      }
-      if (normalized.risk.max_position_percent !== null && normalized.risk.max_position_percent > 100)
-        throw Error('仓位上限不能超过 100%。');
-      for (const number of Object.values(normalized.levels))
-        if (number !== null && (typeof number !== 'number' || !Number.isFinite(number) || number <= 0))
-          throw Error('草稿的关键价位无效。');
-      if (normalized.levels.platform_high !== null && normalized.levels.platform_low !== null &&
-          normalized.levels.platform_high < normalized.levels.platform_low)
-        throw Error('前期平台上沿不能低于下沿。');
-      if (
-        input.stop != null &&
-        (typeof input.stop !== 'number' || !Number.isFinite(input.stop) || input.stop <= 0)
-      )
-        throw Error('草稿的防守价无效。');
-      patch({
-        details: normalized,
-        ...(Object.hasOwn(input, 'stop') ? { stop: input.stop } : {}),
-        ...(typeof input.size === 'string' ? { size: input.size } : {}),
+      const edit = planDraftModel<{patch: Partial<Draft> & {details: PlanDetails}; error?: string}>('import', {
+        market, value: input, symbol: draft.symbol, details,
+        defaults: newPlanDetails(draft.period, details.mode, indicators), sources: planSources, periods: periodNames,
       });
+      if (edit.error) throw Error(edit.error);
+      for (const group of [edit.patch.details.entry, edit.patch.details.exit]) {
+        for (const item of group.items) item.id = requestId();
+      }
+      patch(edit.patch);
       setNotice('已填入 Agent 草稿，可以继续修改后保存。');
     } catch (cause) {
       setError((cause as Error).message);
     }
-  }
-  function newPlanConditionForImport(item: PlanCondition): PlanCondition {
-    if (item.source === 'TREND' && !validTrendAnchors(item.params))
-      throw Error('趋势线需要两个不同时间的有效价格锚点。');
-    if (
-      !['reds', 'greens', 'above', 'below', 'bullish', 'bearish'].includes(item.signal) ||
-      !Number.isFinite(item.threshold) ||
-      !['main', 'upper', 'mid', 'lower'].includes(item.line) ||
-      !['close', 'live'].includes(item.confirmation)
-    )
-      throw Error('草稿的指标条件格式不正确。');
-    if (
-      item.source === 'BBI' &&
-      (!Array.isArray(item.params.periods) ||
-        item.params.periods.some((value) => !Number.isInteger(value) || value <= 0))
-    )
-      throw Error('BBI 周期格式不正确。');
-    const signals =
-      item.source === 'SIXPULSE'
-        ? ['reds', 'greens']
-        : item.source === 'MACD'
-          ? ['bullish', 'bearish']
-          : ['above', 'below'];
-    if (
-      !signals.includes(item.signal) ||
-      (item.source === 'SIXPULSE' &&
-        (!Number.isInteger(item.threshold) || item.threshold < 1 || item.threshold > 6))
-    )
-      throw Error('草稿的指标与判断方式不匹配。');
-    return { ...item, id: requestId() };
   }
 
   return (

@@ -1,3 +1,4 @@
+import {planDraftModel} from './planDraftModel';
 import {reviewRequest, type ReviewMarket} from './reviewClient';
 import type {PlanDetails} from './tradePlanAnalysis';
 
@@ -28,18 +29,9 @@ export type PlanPeriod=keyof typeof periodNames;
 export const statusNames={draft:'草稿',active:'进行中',skipped:'未交易',closed:'已结束'};
 export const sourceNames:Record<string,string>={manual:'手动录入',opend:'OpenD',screenshot:'截图同步',agent:'Agent'};
 export function ledgerSymbol(raw:string,market:ReviewMarket){
- let code=raw.trim().toUpperCase();
- if(market==='CN'){
-  if(/^\d{6}$/.test(code)){
-   const exchange=/^(?:[48]|92)/.test(code)?'BJ':/^[569]/.test(code)?'SH':'SZ';
-   code=exchange+'.'+code;
-  }
-  if(!/^(SH|SZ|BJ)\.\d{6}$/.test(code))throw Error('请输入六位股票代码或带交易所的代码，例如 SH.510050。');
- }else{
-  if(!code.startsWith('US.'))code='US.'+code;
-  if(!/^US\.[A-Z][A-Z0-9.\-]{0,15}$/.test(code)||/\d{6}[CP]\d+$/.test(code))throw Error('请输入美股标的代码，例如 US.AAPL。');
- }
- return code;
+ const result=planDraftModel<{error?:string;code:string}>('symbol',{raw,market});
+ if(result.error)throw Error(result.error);
+ return result.code;
 }
 export function unit(item:Instrument){return item.kind==='option'?'张':'股'}
 export function description(item:Instrument){
