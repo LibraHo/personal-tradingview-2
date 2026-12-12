@@ -490,6 +490,15 @@ impl Trade {
             }
         }
         let mut req = req.map(BodyExt::boxed_unsync);
+        if admitted && req.method() == Method::GET {
+            if let Some(cookie) = req.headers().get("cookie").and_then(|v| v.to_str().ok()).and_then(session_cookie) {
+                if let Some(reply) = crate::broker_read::read(
+                    &self.socket, req.uri().path(), req.uri().query().unwrap_or(""), cookie
+                ).await {
+                    return reply;
+                }
+            }
+        }
         if admitted
             && self.market_loopback
             && req.method() == Method::GET

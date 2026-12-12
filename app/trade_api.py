@@ -95,6 +95,7 @@ def create_app(data_dir=None, broker=None, session_directory=None):
 
     app = FastAPI(title='NAS Market Trading', docs_url=None, redoc_url=None,
                   openapi_url=None, lifespan=lifespan)
+    app.state.broker_rpc = rpc
     app.state.engine = engine
     app.state.sessions = sessions
 

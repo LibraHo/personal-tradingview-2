@@ -239,9 +239,13 @@ def replay(client, volume, database):
         fields = {'Origin':origin, 'content-type':'application/json', **(headers or {})}
         if cookie:
             fields.setdefault('Cookie',cookie)
+        issued = time.time()
         res = client.request(method, '/api/trade/'+path, headers=fields,
                              content=raw if raw is not None else json.dumps(body).encode() if method=='POST' else None)
         data = res.json()
+        if path == 'state' and res.status_code == 200:
+            assert issued <= data['server_time'] <= time.time()
+            data['server_time'] = '(request time)'
         if path in ('setup','login') and res.status_code==200:
             assert list(data)==['authenticated','csrf'] and data['authenticated']
             assert re.fullmatch('[A-Za-z0-9_-]{43}',data['csrf'])
@@ -278,6 +282,16 @@ def replay(client, volume, database):
     request('auth',method='GET')
     request('drawing-token',method='GET')
     request('drawing-token',method='GET',headers={'Host':'desk.example:8443'})
+    for query in ('state','accounts','presets','journal','journal?acc_id=fixture&env=SIMULATE',
+                  'snapshot?env=SIMULATE','snapshot?acc_id=fixture&env=SIMULATE',
+                  'quote','quote?code=&code=US.SPY','options?code=us.spy','options?code=us.ß&expiry=',
+                  'options/nearest?code=a&expiry=&direction=C','options/nearest?code=a&expiry=',
+                  'options/size?acc_id=f&env=SIMULATE&code=us.t&side=BUY&fraction=1&price=2.5',
+                  'options/size?acc_id=f&env=S&code=u&side=b&fraction=1&price=bad',
+                  'options/size?acc_id=f&env=S&code=u&side=b&fraction=1&price=NaN',
+                  'options/size?acc_id=f&env=S&code=u&side=b&fraction=1&price=1_000'):
+        request(query,method='GET',headers={'Cookie':'__Host-nmt-session=invalid'})
+        request(query,method='GET')
     outputs.extend(compare_operator_tokens(client,database,origin,cookie,csrf))
     outputs.extend(compare_notifications(client,database,origin,cookie,csrf))
     archive = '/api/trade/market-analysis/archive'
