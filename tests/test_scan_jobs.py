@@ -49,6 +49,33 @@ class ScanJobTests(unittest.IsolatedAsyncioTestCase):
         await self.service.stop()
         self.directory.cleanup()
 
+    async def test_concurrent_plan_revisions_use_one_write_transaction(self):
+        from threading import Barrier
+        saved = self.service.plan(plan())
+        ready = Barrier(2)
+        def edit(label):
+            ready.wait(timeout=5)
+            return self.service.plan(dict(plan(), name=label), saved['id'])
+        first, second = await asyncio.gather(*(asyncio.to_thread(edit, label) for label in ('A', 'B')))
+        self.assertEqual({first['version'], second['version']}, {2, 3})
+        latest = self.service.get('plans', saved['id'])
+        self.assertEqual(latest, max((first, second), key=lambda p: p['version']))
+
+    async def test_superseded_runner_cannot_remove_new_task(self):
+        async def run(*args):
+            return None
+        replacement = asyncio.get_running_loop().create_future()
+        with patch.object(self.service, 'get', return_value={}), patch.object(self.service, 'execute', run):
+            self.service.queue_job('same')
+            old = self.service.runners['same']
+            self.service.queue_job('same')
+            self.assertIs(self.service.runners['same'], old)
+            self.service.runners['same'] = replacement
+            await old
+            self.assertIs(self.service.runners.pop('same'), replacement)
+            self.assertNotIn(old, self.service.tasks)
+        replacement.cancel()
+
     async def state(self,ident,status):
         for attempt in range(150):
             job=self.service.get('jobs',ident)

@@ -159,6 +159,7 @@ mod scan_session_gate;
 mod scan_signals;
 mod scan_submission;
 mod scan_tail;
+mod scan_tasks;
 mod scanner_dispatch;
 mod scoped_api;
 mod session_compat;
@@ -623,6 +624,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         worker_dispatch::broker_write_dispatch,
+        module
+    )?)?;
+    scan_tasks::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        scan_scheduler::scan_schedule_loop,
         module
     )?)?;
     module.add_class::<scan_scheduler::ScanScheduleTick>()?;

@@ -370,6 +370,38 @@ async fn schedule_one(
     Ok(())
 }
 
+async fn run_tick(
+    io: &Io,
+    tick: Py<ScanScheduleTick>,
+    service: &Py<PyAny>,
+    app: &Py<PyAny>,
+) -> PyResult<()> {
+    while let Some((monitor, now)) = Python::with_gil(|py| {
+        tick.borrow(py)
+            .__next__(py)
+            .map(|v| v.map(|(m, n)| (m.unbind(), n.unbind())))
+    })? {
+        if let Err(error) = schedule_one(io, service, &monitor, &now).await {
+            if !Python::with_gil(|py| error.is_instance_of::<pyo3::exceptions::PyException>(py)) {
+                return Err(error);
+            }
+            Python::with_gil(|py| {
+                let app = app.bind(py);
+                ScanScheduleTick::failure(
+                    service.bind(py),
+                    monitor.bind(py),
+                    now.bind(py),
+                    error.value(py),
+                    &app.getattr("uid")?,
+                    &app.getattr("time")?.getattr("time")?,
+                    &app.getattr("dump")?,
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
 #[pyfunction]
 pub fn scan_schedule_run(
     tick: Py<ScanScheduleTick>,
@@ -377,30 +409,47 @@ pub fn scan_schedule_run(
     app: Py<PyAny>,
 ) -> ScanRequest {
     ScanRequest::new(move |io| async move {
-        while let Some((monitor, now)) = Python::with_gil(|py| {
-            tick.borrow(py)
-                .__next__(py)
-                .map(|v| v.map(|(m, n)| (m.unbind(), n.unbind())))
-        })? {
-            if let Err(error) = schedule_one(&io, &service, &monitor, &now).await {
-                if !Python::with_gil(|py| error.is_instance_of::<pyo3::exceptions::PyException>(py))
-                {
-                    return Err(error);
-                }
-                Python::with_gil(|py| {
-                    let app = app.bind(py);
-                    ScanScheduleTick::failure(
-                        service.bind(py),
-                        monitor.bind(py),
-                        now.bind(py),
-                        error.value(py),
-                        &app.getattr("uid")?,
-                        &app.getattr("time")?.getattr("time")?,
-                        &app.getattr("dump")?,
-                    )
-                })?;
-            }
-        }
+        run_tick(&io, tick, &service, &app).await?;
         Ok(Python::with_gil(|py| py.None()))
+    })
+}
+
+/// A tick owns only its snapshot. The timer is outside the failure handler,
+/// so cancellation and shutdown never start another scheduling cycle.
+#[pyfunction]
+pub fn scan_schedule_loop(service: Py<PyAny>, app: Py<PyAny>) -> ScanRequest {
+    ScanRequest::new(move |io| async move {
+        loop {
+            let tick = Python::with_gil(|py| {
+                service
+                    .bind(py)
+                    .call_method0("schedule_tick")?
+                    .extract::<Py<ScanScheduleTick>>()
+            });
+            let result = match tick {
+                Ok(tick) => run_tick(&io, tick, &service, &app).await,
+                Err(error) => Err(error),
+            };
+            let delay = Python::with_gil(|py| -> PyResult<_> {
+                if let Err(error) = result {
+                    if !error.is_instance_of::<pyo3::exceptions::PyException>(py) {
+                        return Err(error);
+                    }
+                    let kw = PyDict::new(py);
+                    kw.set_item("exc_info", error.value(py))?;
+                    py.import("logging")?.call_method(
+                        "exception",
+                        ("Scanner scheduler failed",),
+                        Some(&kw),
+                    )?;
+                }
+                Ok(app
+                    .bind(py)
+                    .getattr("asyncio")?
+                    .call_method1("sleep", (5,))?
+                    .unbind())
+            })?;
+            io.wait(delay).await?;
+        }
     })
 }

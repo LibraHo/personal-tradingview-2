@@ -11,7 +11,7 @@ use pyo3::{
         PyAttributeError, PyKeyError, PyOverflowError, PyRecursionError, PyTypeError, PyValueError,
     },
     prelude::*,
-    types::{PyBool, PyInt, PyString, PyTuple},
+    types::{PyBool, PyDict, PyInt, PyString, PyTuple},
     IntoPyObjectExt,
 };
 
@@ -172,6 +172,40 @@ impl ScanStore {
             &row.unwrap_or_else(|| py.NotImplemented().into_bound(py)),
             &self.clock(py)?,
         )
+    }
+
+    /// Allocate the plan revision under the same reserved lock as the write.
+    /// A concurrent browser edit must not overwrite the same version number.
+    fn plan<'py>(&self, service: &Obj<'py>, data: &Obj<'py>, id: &Obj<'py>) -> PyResult<Obj<'py>> {
+        let py = data.py();
+        let host = self.host.bind(py);
+        host.call_method1("validate_plan", (data,))?;
+        let edit = id.is_truthy()?;
+        let key = if edit {
+            id.clone()
+        } else {
+            host.call_method0("uid")?
+        };
+        let plan = PyDict::new(py);
+        plan.call_method1("update", (data,))?;
+        plan.set_item("id", &key)?;
+        let clock = self.clock(py)?;
+        let dump = host.getattr("dump")?;
+        with_connection(&service.getattr("db")?, |db| {
+            if !db.getattr("in_transaction")?.is_truthy()? {
+                db.call_method1("execute", ("BEGIN IMMEDIATE",))?;
+            }
+            let version = if edit {
+                scan_get_record(db, "plans", &key)?
+                    .get_item("version")?
+                    .add(1)?
+            } else {
+                1.into_bound_py_any(py)?
+            };
+            plan.set_item("version", version)?;
+            plan.set_item("updated", clock.call0()?)?;
+            scan_put_record(db, "plans", plan.as_any(), &clock, &dump)
+        })
     }
 
     fn put<'py>(&self, service: &Obj<'py>, kind: &str, value: &Obj<'py>) -> PyResult<Obj<'py>> {

@@ -7,19 +7,20 @@ from . import monitor_sessions, native_cache
 import time
 import uuid
 from dataclasses import replace
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from contextvars import ContextVar
 from .entry_urls import event_chart_url
 from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
-    scan_execution_session, scan_monitor_session, scan_schedule_run, scan_monitor_due,
+    scan_execution_session, scan_monitor_session, scan_schedule_loop, scan_monitor_due,
     scan_job_summary_row, scan_hydrate_job, scan_push_audit,
-    scan_monitor_markets, scan_visible_job, scan_runner, scan_control, ScanStore, scan_read_job,
+    scan_monitor_markets, scan_visible_job, scan_enqueue, scan_control, ScanStore, scan_read_job,
     scan_list_records, scan_monitor_deleted, scan_store_summary,
     ScanRun, scan_resolve, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
     scan_market_sources, scan_load, scan_evaluate_history, validate_schedule, scan_monitor_flags, scan_monitor_edit,
-    scan_monitor_delete, scan_monitor_create, scan_monitor_record,
+    scan_monitor_create, scan_monitor_record,
+    ScanPhase, scan_launch, scan_start, scan_shutdown, scan_delete_and_drain,
 )
 from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars
@@ -33,7 +34,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan
 
 
-from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch
+from nasmarket_scan_native import monitor_os_slot, scan_init, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch
 
 
 def dump(value): return json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -115,21 +116,11 @@ class ScanService:
     def save_progress(self, job, result=None):
         _store.save_progress(self, job, result)
 
-    @contextmanager
     def scan_phase(self, job, phase, symbol, period):
-        job.update(phase=phase, current_symbol=symbol, current_period=period, phase_started_at=time.time())
-        # Publish a slow operation while it is in flight. Fast operations already
-        # publish progress when the result is committed.
-        timer = asyncio.get_running_loop().call_later(0.25, self.save_progress, job)
-        try:
-            yield
-        finally:
-            timer.cancel()
+        return ScanPhase(self, job, phase, symbol, period, time.time)
 
     def plan(self, p, ident=None):
-        validate_plan(p)
-        version=self.get('plans',ident)['version']+1 if ident else 1
-        return self.put('plans',{**p,'id':ident or uid(),'version':version})
+        return _store.plan(self, p, ident)
 
     def watchlists(self, market=None, *, request=None):
         if market is not None and market not in ("US","CN"):raise ValueError("市场须为 US 或 CN")
@@ -143,9 +134,8 @@ class ScanService:
         return await drive(scan_resolve(targets, self, sys.modules[__name__],
                                         cached_names_only, market_available, frozen_boards))
 
-    def launch(self,coro):
-        t=asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard)
-        return t
+    def launch(self, coro):
+        return scan_launch(self, coro)
 
     def feed_identity(self):
         feed = getattr(self.main, 'market_data', None)
@@ -176,13 +166,7 @@ class ScanService:
         return scan_plan_results(self, plan, max_age_seconds, time.time)
 
     def queue_job(self, ident, monitor=None):
-        task = scan_runner(self, ident, monitor)
-        if task is None:
-            return
-        def finished(completed):
-            if self.runners.get(ident) is completed:
-                self.runners.pop(ident, None)
-        task.add_done_callback(finished)
+        scan_enqueue(self, ident, monitor)
 
     async def retry(self, ident, source):
         parent, monitor = scan_retry_request(self, ident, sys.modules[__name__])
@@ -249,16 +233,7 @@ class ScanService:
             return scan_monitor_flags(db, ident, changes, time.time, dump, JobConflict)
 
     async def delete_monitor(self, ident):
-        now = time.time()
-        with self.db() as db:
-            path = storage_path(db, self.job_store_path) if type(ident) is str else None
-            jobs = scan_monitor_delete(db, self, ident, now, dump, set_monitor_routes, path, native_cache.database_error)
-        tasks = [self.runners[job_id] for job_id in jobs if job_id in self.runners]
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks,return_exceptions=True)
-        return {'deleted':True,'id':ident}
+        return await drive(scan_delete_and_drain(self, ident, sys.modules[__name__]))
 
     def update_monitor(self, ident, body, changed):
         with self.db() as db:
@@ -284,21 +259,10 @@ class ScanService:
             return ScanScheduleTick(db, path, native_cache.database_error, time.time)
 
     async def schedule(self):
-        while True:
-            try:
-                await drive(scan_schedule_run(self.schedule_tick(), self, sys.modules[__name__]))
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                __import__('logging').exception('Scanner scheduler failed')
-            await asyncio.sleep(5)
+        await drive(scan_schedule_loop(self, sys.modules[__name__]))
 
     async def start(self):
-        self.init()
-        scan_restart(self, time.time)
-        self.worker = asyncio.create_task(self.schedule())
+        scan_start(self, time.time)
 
     async def stop(self):
-        if self.worker:self.worker.cancel()
-        for task in list(self.tasks):task.cancel()
-        await asyncio.gather(*self.tasks,*([self.worker] if self.worker else []),return_exceptions=True)
+        await drive(scan_shutdown(self))
