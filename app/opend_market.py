@@ -7,9 +7,8 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from nasmarket_scan_native import (
-    OpenDQuoteSession, opend_cached_names, opend_fetch_bars, opend_frame_bars, opend_kline,
-    opend_kline_update, opend_names, opend_push_frame, opend_release, opend_snapshot_cache,
-    opend_snapshot_frame, opend_snapshot_page, opend_subscribe, opend_watchlists,
+    OpenDQuoteSession, opend_cached_names, opend_frame_bars, opend_kline,
+    opend_kline_update, opend_names, opend_push_frame, opend_snapshot_page,
 )
 
 from .depth import DepthFeed
@@ -27,9 +26,7 @@ CN_TZ = ZoneInfo('Asia/Shanghai')
 HOST = os.getenv('OPEND_HOST','host.docker.internal')
 PORT = int(os.getenv('OPEND_PORT','11111'))
 MAX_STREAMS = int(os.getenv('MAX_ACTIVE_STREAMS','32'))
-MODES = {'all':'ALL','extended':'ETH','regular':'RTH'}
 PERIODS = {'1m': 'K_1M', '5m': 'K_5M', '15m': 'K_15M', '30m': 'K_30M', '60m': 'K_60M', '120m': 'K_120M', '240m': 'K_240M', '1d': 'K_DAY', '1w': 'K_WEEK', '1mo': 'K_MON'}
-LONG_PERIODS = {'1d','1w','1mo'}
 
 
 def subscription_key(key):
@@ -133,45 +130,6 @@ class OpenDMarket(OpenDQuoteSession):
         update.deliver(symbol, kind, self, opend_history._parse_time)
         return 0, frame
 
-    def fetch_bars(self, key, days, end_date, adjustment):
-        import moomoo
-        with self.lock:
-            self.check_permission(key[0])
-            try:
-                return opend_fetch_bars(sys.modules[__name__], self, key, days, end_date, adjustment, moomoo)
-            except QuotePermissionError:
-                raise
-            except Exception as exc:
-                self.reset(exc)
-                raise
-
-    def snapshots(self, symbols):
-        from moomoo import RET_OK
-        key = tuple(sorted(set(symbols)))
-        def fetch():
-            ctx = self.ensure()
-            self.rate_limit()
-            if (key and
-                    callable(getattr(type(ctx), '_get_sync_query_processor', None)) and
-                    callable(getattr(type(ctx), 'get_security_firm', None))):
-                from moomoo.common.utils import merge_qot_mkt_stock_str
-                def unpack(message):
-                    return opend_snapshot_page(message.SerializePartialToString(), merge_qot_mkt_stock_str)
-                query = ctx._get_sync_query_processor(pack_snapshot, unpack)
-                result, detail, rows = query(stock_list=list(key), conn_id=ctx.get_sync_conn_id(),
-                                             security_firm=ctx.get_security_firm())
-                if result != RET_OK:
-                    raise RuntimeError(str(detail))
-                return rows
-            ret, data = ctx.get_market_snapshot(list(key))
-            if ret != RET_OK:
-                raise RuntimeError(str(data))
-            return opend_snapshot_frame(data)
-
-        with self.lock:
-            return opend_snapshot_cache(self.snapshot_cache, key, time.monotonic, fetch,
-                                        lambda name, value: setattr(self, name, value))
-
     def depth(self, symbol):
         return self.depth_feed.read(symbol)
 
@@ -196,50 +154,3 @@ class OpenDMarket(OpenDQuoteSession):
 
     def names(self, symbols):
         return opend_names(self, symbols, time)
-
-    def watchlists(self):
-        from moomoo import UserSecurityGroupType
-        with self.lock:
-            return opend_watchlists(self, UserSecurityGroupType.ALL)
-
-    def subscribe(self, key):
-        from moomoo import SubType, Session, RET_OK
-        def open_channel(kind):
-            try:
-                ctx = self.ensure()
-                self.rate_limit()
-                session = Session.NONE if not key[0].startswith('US.') or key[1] in LONG_PERIODS else getattr(Session, MODES[key[2]])
-                ret, error = ctx.subscribe([key[0]], [getattr(SubType, kind)], session=session, subscribe_push=True)
-                if ret != RET_OK:
-                    self.raise_quote_error(key[0], error)
-            except QuotePermissionError:
-                raise
-            except Exception as exc:
-                self.reset(exc)
-                raise
-
-        with self.lock:
-            self.check_permission(key[0])
-            stamp = opend_subscribe(self.active, self.live_sessions, key, MAX_STREAMS, time.monotonic, open_channel)
-            if stamp is not None:
-                self.last_activity = stamp
-
-    def unsubscribe_unused(self):
-        if not self.active:
-            return
-        from moomoo import SubType
-
-        def close_channel(symbol, kind):
-            try:
-                self.rate_limit()
-                ret, error = self.ctx.unsubscribe([symbol], [getattr(SubType, kind)])
-                if ret != 0:
-                    raise RuntimeError(str(error))
-            except Exception as exc:
-                self.reset(exc)
-                return False
-            return True
-
-        with self.lock:
-            opend_release(self.active, self.live_sessions, self.listeners, time.monotonic, close_channel,
-                          lambda stamp: setattr(self, 'last_activity', stamp))

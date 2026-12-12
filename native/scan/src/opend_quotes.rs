@@ -1,9 +1,9 @@
 //! Watchlist quote projection and the fifteen-second stale-on-error snapshot cache.
 use nas_market_opend::snapshot;
 use pyo3::{
-    exceptions::{PyException, PyTypeError, PyValueError},
+    exceptions::{PyException, PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
-    types::{PyBytes, PyDict, PyFloat, PyList},
+    types::{PyBytes, PyDict, PyFloat, PyList, PyTuple},
 };
 
 #[pyfunction]
@@ -146,6 +146,23 @@ pub fn opend_snapshot_cache<'py>(
     fetch: &Bound<'py, PyAny>,
     status: &Bound<'py, PyAny>,
 ) -> PyResult<(Bound<'py, PyAny>, bool)> {
+    cached(
+        cache,
+        key,
+        clock,
+        || fetch.call0(),
+        |name, value| status.call1((name, value)).map(drop),
+    )
+}
+type Obj<'py> = Bound<'py, PyAny>;
+
+fn cached<'py>(
+    cache: &Bound<'py, PyDict>,
+    key: &Obj<'py>,
+    clock: &Obj<'py>,
+    fetch: impl FnOnce() -> PyResult<Obj<'py>>,
+    status: impl Fn(&str, Obj<'py>) -> PyResult<()>,
+) -> PyResult<(Obj<'py>, bool)> {
     let cached = cache.get_item(key)?;
     if let Some(item) = &cached {
         if clock.call0()?.extract::<f64>()? - item.get_item(0)?.extract::<f64>()? < 15. {
@@ -153,14 +170,14 @@ pub fn opend_snapshot_cache<'py>(
         }
     }
     let refresh = || {
-        let rows = fetch.call0()?;
+        let rows = fetch()?;
         cache.set_item(key, (clock.call0()?, &rows))?;
-        status.call1(("last_activity", clock.call0()?))?;
+        status("last_activity", clock.call0()?)?;
         Ok((rows, false))
     };
     match refresh() {
         Err(e) if PyErr::is_instance_of::<PyException>(&e, cache.py()) => {
-            status.call1(("last_error", e.value(cache.py()).str()?))?;
+            status("last_error", e.value(cache.py()).str()?.into_any())?;
             if let Some(item) = cached {
                 Ok((item.get_item(1)?, true))
             } else {
@@ -169,4 +186,74 @@ pub fn opend_snapshot_cache<'py>(
         }
         result => result,
     }
+}
+
+#[pyfunction]
+fn unpack_snapshot<'py>(message: &Obj<'py>) -> PyResult<(i32, String, Option<Bound<'py, PyList>>)> {
+    let py = message.py();
+    let bytes = message.call_method0("SerializePartialToString")?;
+    let symbol = py
+        .import("moomoo.common.utils")?
+        .getattr("merge_qot_mkt_stock_str")?;
+    opend_snapshot_page(py, bytes.downcast::<PyBytes>()?.as_bytes(), &symbol)
+}
+
+pub(crate) fn snapshots<'py>(
+    bridge: &Obj<'py>,
+    symbols: &Obj<'py>,
+    sdk: &Obj<'py>,
+    module: &Obj<'py>,
+) -> PyResult<(Obj<'py>, bool)> {
+    let py = bridge.py();
+    let mut codes: Vec<String> = symbols
+        .try_iter()?
+        .map(|s| s?.extract())
+        .collect::<PyResult<_>>()?;
+    codes.sort_unstable();
+    codes.dedup();
+    let key = PyTuple::new(py, &codes)?;
+    let clock = module.getattr("time")?.getattr("monotonic")?;
+    crate::python_db::with_manager(&bridge.getattr("lock")?, |_| {
+        cached(
+            bridge.getattr("snapshot_cache")?.downcast()?,
+            key.as_any(),
+            &clock,
+            || {
+                let ctx = bridge.call_method0("ensure")?;
+                bridge.call_method0("rate_limit")?;
+                let native = !codes.is_empty()
+                    && ["_get_sync_query_processor", "get_security_firm"]
+                        .iter()
+                        .all(|name| ctx.get_type().getattr(*name).is_ok_and(|m| m.is_callable()));
+                let stocks = PyList::new(py, &codes)?;
+                let result = if native {
+                    let query = ctx.call_method1(
+                        "_get_sync_query_processor",
+                        (
+                            module.getattr("pack_snapshot")?,
+                            wrap_pyfunction!(unpack_snapshot, py)?,
+                        ),
+                    )?;
+                    let args = PyDict::new(py);
+                    args.set_item("stock_list", stocks)?;
+                    args.set_item("conn_id", ctx.call_method0("get_sync_conn_id")?)?;
+                    args.set_item("security_firm", ctx.call_method0("get_security_firm")?)?;
+                    query.call((), Some(&args))?
+                } else {
+                    ctx.call_method1("get_market_snapshot", (stocks,))?
+                };
+                if result.get_item(0)?.ne(sdk.getattr("RET_OK")?)? {
+                    return Err(PyRuntimeError::new_err(
+                        result.get_item(1)?.str()?.to_string(),
+                    ));
+                }
+                if native {
+                    result.get_item(2)
+                } else {
+                    Ok(opend_snapshot_frame(&result.get_item(1)?)?.into_any())
+                }
+            },
+            |name, value| bridge.setattr(name, value),
+        )
+    })
 }

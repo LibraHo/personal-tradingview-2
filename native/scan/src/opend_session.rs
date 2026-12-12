@@ -74,6 +74,27 @@ fn us_hour(key: &Obj<'_>, period: &Obj<'_>) -> PyResult<bool> {
         && (period.eq("120m")? || period.eq("240m")?))
 }
 
+fn sdk(py: Python<'_>) -> PyResult<Obj<'_>> {
+    py.import("importlib")?
+        .call_method1("import_module", ("moomoo",))
+}
+
+pub(crate) fn reset_on_failure<T>(
+    bridge: &Obj<'_>,
+    operation: impl FnOnce() -> PyResult<T>,
+) -> PyResult<T> {
+    let py = bridge.py();
+    match operation() {
+        Err(err) if err.is_instance_of::<PyException>(py) => {
+            if !err.is_instance(py, &market(py)?.getattr("QuotePermissionError")?) {
+                bridge.call_method1("reset", (err.value(py),))?;
+            }
+            Err(err)
+        }
+        result => result,
+    }
+}
+
 #[pyclass(subclass)]
 pub struct OpenDQuoteSession;
 
@@ -83,6 +104,73 @@ impl OpenDQuoteSession {
     #[pyo3(signature=(*_args, **_kwargs))]
     fn new(_args: &Bound<'_, PyTuple>, _kwargs: Option<&Bound<'_, PyDict>>) -> Self {
         Self
+    }
+    fn subscribe<'py>(slf: &Bound<'py, Self>, key: &Obj<'py>) -> PyResult<()> {
+        let py = slf.py();
+        let sdk = sdk(py)?;
+        with_manager(&slf.getattr("lock")?, |_| {
+            crate::opend_streams::subscribe_channel(
+                slf.as_any(),
+                &sdk,
+                key,
+                market(py)?.getattr("MAX_STREAMS")?.extract()?,
+                &clock(py)?.getattr("monotonic")?,
+            )
+        })
+    }
+    fn unsubscribe_unused(slf: &Bound<'_, Self>) -> PyResult<()> {
+        if !slf.getattr("active")?.is_truthy()? {
+            return Ok(());
+        }
+        let py = slf.py();
+        let sdk = sdk(py)?;
+        with_manager(&slf.getattr("lock")?, |_| {
+            crate::opend_streams::release_channels(
+                slf.as_any(),
+                &sdk,
+                &clock(py)?.getattr("monotonic")?,
+            )
+        })
+    }
+    fn snapshots<'py>(slf: &Bound<'py, Self>, symbols: &Obj<'py>) -> PyResult<(Obj<'py>, bool)> {
+        crate::opend_quotes::snapshots(
+            slf.as_any(),
+            symbols,
+            &sdk(slf.py())?,
+            market(slf.py())?.as_any(),
+        )
+    }
+    fn fetch_bars<'py>(
+        slf: &Bound<'py, Self>,
+        key: &Obj<'py>,
+        days: &Obj<'py>,
+        end_date: &Obj<'py>,
+        adjustment: &Obj<'py>,
+    ) -> PyResult<Obj<'py>> {
+        let py = slf.py();
+        let sdk = sdk(py)?;
+        with_manager(&slf.getattr("lock")?, |_| {
+            slf.call_method1("check_permission", (key.get_item(0)?,))?;
+            reset_on_failure(slf.as_any(), || {
+                crate::opend_history::opend_fetch_bars(
+                    market(py)?.as_any(),
+                    slf.as_any(),
+                    key,
+                    days,
+                    end_date,
+                    adjustment,
+                    &sdk,
+                )
+            })
+        })
+    }
+    fn watchlists<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyList>> {
+        let all = sdk(slf.py())?
+            .getattr("UserSecurityGroupType")?
+            .getattr("ALL")?;
+        with_manager(&slf.getattr("lock")?, |_| {
+            opend_watchlists(slf.as_any(), &all)
+        })
     }
     fn close_if_idle(slf: &Bound<'_, Self>) -> PyResult<()> {
         with_manager(&slf.getattr("lock")?, |_| {

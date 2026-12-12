@@ -265,17 +265,7 @@ pub fn opend_fetch_bars<'py>(
         .downcast_into::<pyo3::types::PyString>()?;
     kwargs.set_item("autype", sdk.getattr("AuType")?.getattr(basis)?)?;
     kwargs.set_item("max_count", 1000)?;
-    let session = sdk.getattr("Session")?;
-    let session = if module.getattr("LONG_PERIODS")?.contains(&period)? || !us {
-        session.getattr("NONE")?
-    } else {
-        let mode = module
-            .getattr("MODES")?
-            .get_item(key.get_item(2)?)?
-            .downcast_into::<pyo3::types::PyString>()?;
-        session.getattr(mode)?
-    };
-    kwargs.set_item("session", session)?;
+    kwargs.set_item("session", crate::opend_streams::session(sdk, key)?)?;
     let history = module.getattr("opend_history")?;
     let native = history.call_method1("supported", (&ctx,))?.is_truthy()?;
     let mut cursor = py.None().into_bound(py);
