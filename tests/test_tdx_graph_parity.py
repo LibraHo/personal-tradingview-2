@@ -39,3 +39,52 @@ class TdxGraphParity(unittest.TestCase):
                         for key in got:
                             for i,(a,b) in enumerate(zip(got[key],expected[key],strict=True)):
                                 self.assertEqual((type(a),json.dumps(a)),(type(b),json.dumps(b)),(key,i))
+
+    def test_arbitrary_graph_types_sessions_and_errors(self):
+        old = importlib.import_module(legacy().__package__+'.tdx_indicators')
+        def observe(func, *args):
+            try:
+                value = func(*args)
+            except Exception as exc:
+                return (type(exc).__name__, str(exc))
+            return ('value', json.dumps(value, ensure_ascii=False))
+        operations = [
+            ('ma',['volume',2]),('sum',['volume',2]),('hhv',['high',2]),('llv',['low',2]),
+            ('smooth',['close',.3]),('dma',['close','open']),('ref',['close',2]),('filter',['close',2]),
+            ('latch',['volume','open']),('barscount',[]),('cn_volume',[]),('date_gate',[]),
+            ('available',['volume']),('if',['open','high','low']),('cross',['open','close']),
+            ('abs',['close']),('ceil',['close']),('not',['close']),
+            ('session_volume_ratio',['volume',2]),('session_volume_ratio',['volume',2,36000,39600]),
+            *[(op,['close','open']) for op in ('add','sub','mul','div','mod','max','min','gt','ge','lt','le','eq','and','or')],
+        ]
+        for style in ('ordinary','gaps','big','noise','missing','wrong_type'):
+            bars=[]
+            for i in range(9):
+                close=[2,0,-1,3.25,1,2.5,0,5,1][i]
+                bar=dict(close=close,open=i%2,high=4,low=-3,volume=i+1,symbol='SH.6１２３４５',
+                         time=i//2*86400+7200+i%2*3600,turnover=0 if i%2 else 84)
+                if style=='gaps' and i%3:bar.update(close=None,volume=None,time=None)
+                if style=='big':bar.update(close=10**37+int(close),volume=10**35+i)
+                if style=='noise' and i==4:bar.update(open=math.nan,volume=math.inf,turnover=True)
+                if style=='missing' and i==5:del bar['open']
+                if style=='wrong_type' and i==3:bar['close']='quote'
+                bars.append(bar)
+            for op,args in operations+[('unsupported',['close']),('add',['unavailable','open'])]:
+                nodes=[['first',op,args],['last','available',['first']]]
+                with self.subTest(style=style,op=op,args=args):
+                    self.assertEqual(observe(current.evaluate_graph,tuple(bars),nodes),observe(old.evaluate_graph,tuple(bars),nodes))
+        rows=[dict(open=2,high=3,low=1,close=2,volume=10,time=0,symbol='SH.6１２３４５',period='1d')]*15
+        for name in [*current.NAMES,'unknown']:
+            for bars in (tuple(rows),rows,[{**r,'period':'2m'} for r in rows]):
+                self.assertEqual(observe(current.calculate_tdx,bars,name),observe(old.calculate_tdx,bars,name),name)
+
+        malformed = [
+            [[]], [['out','abs']], [['out','abs',[],None]],
+            *[[['out',op,args]] for op in ('dma','latch','smooth','available','filter')
+              for args in ([],['volume'],['open','close','volume'])],
+        ]
+        for count in (0,1,2):
+            for nodes in malformed:
+                with self.subTest(count=count,nodes=nodes):
+                    self.assertEqual(observe(current.evaluate_graph,rows[:count],nodes),
+                                     observe(old.evaluate_graph,rows[:count],nodes))

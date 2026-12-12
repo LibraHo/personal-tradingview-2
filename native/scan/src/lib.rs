@@ -137,6 +137,7 @@ mod strategy_store;
 mod symbol_search;
 mod symbol_snapshot;
 mod tdx;
+mod tdx_compat;
 mod tencent_archive;
 mod trade_log;
 mod trade_sessions;
@@ -1081,6 +1082,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(quote_streams::routed_subscribe, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::quote_bars, module)?)?;
     module.add_function(wrap_pyfunction!(market_data::fetch_quote_history, module)?)?;
+    module.add_function(wrap_pyfunction!(tdx_compat::evaluate_graph, module)?)?;
     module.add_class::<tdx::TdxGraph>()?;
     module.add_class::<trade_sessions::TradingSessions>()?;
     module.add_function(wrap_pyfunction!(trade_sessions::trading_owner, module)?)?;
