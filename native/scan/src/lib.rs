@@ -101,6 +101,7 @@ mod scan_cache_coverage;
 mod scan_calendar_input;
 mod scan_decisions;
 mod scan_evaluate;
+mod scan_history_evaluation;
 mod scan_history_rows;
 mod scan_operand;
 mod scan_plan;
@@ -536,6 +537,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(quote_http::quote_codes, module)?)?;
     module.add_function(wrap_pyfunction!(quote_http::quote_snapshot_result, module)?)?;
     module.add_class::<opend_broker::OpenDBrokerAdapter>()?;
+    module.add_class::<scan_history_evaluation::ScanHistoryEvaluation>()?;
     module.add_class::<opend_session::OpenDQuoteSession>()?;
     module.add_function(wrap_pyfunction!(
         opend_session::opend_connect_quote,

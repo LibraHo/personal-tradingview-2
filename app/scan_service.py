@@ -1,4 +1,5 @@
 """Durable scan jobs, versioned plans, monitoring and incremental signal events."""
+import sys
 import asyncio
 import hashlib
 import json
@@ -14,7 +15,7 @@ from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from datetime import datetime
 from nasmarket_scan_native import (
-    ScanCacheCoverage, validate_schedule, scan_monitor_flags, scan_monitor_edit,
+    ScanCacheCoverage, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
 from .scan_engine import validate_plan, evaluate, HistoryShortage
@@ -683,42 +684,18 @@ class ScanService:
         raise ValueError(f'重新读取后仍未覆盖应有的收盘行情 {label}（{period} K 线缺失或延迟）')
 
     async def evaluate_history(self,data,plan,period,monitor,symbol):
-        since=None
-        checkpoint=0
-        if monitor:
-            with self.db() as db:
-                saved=db.execute('SELECT payload FROM scan_checkpoints WHERE monitor_id=? AND symbol=? AND period=?',
-                                 (monitor['id'],symbol,period)).fetchone()
-            state=json.loads(saved[0]) if saved else {}
-            if (state.get('plan_id'),state.get('plan_version'),state.get('market_feed',''))==(plan['id'],plan['version'],self.feed_identity()):
-                checkpoint=state.get('time',0)
-            since=checkpoint or monitor.get('activated_at')
-        lookback=plan.get('lookback',1)
-        if monitor and monitor.get('backfill') and not checkpoint:
-            lookback=max(lookback,50)
-        requested={**plan,'lookback':lookback}
-        periods={period,*[r['period'] for r in plan['rules'] if r.get('period')]}
-        revalidated=set()
+        request = ScanHistoryEvaluation(self, sys.modules[__name__], data, plan, period, monitor, symbol)
         while True:
-            for key in periods:
-                rows=data[key]
-                if isinstance(rows,ScanBars):
-                    rows.check()
-                    if time.time()>=rows.valid_until:
-                        if key in revalidated:
-                            raise ValueError(f'{key} 行情已进入下一周期，请重新检查')
-                        revalidated.add(key)
-                        data[key]=await self.load(symbol,key,live=plan.get('live',True),mode=rows.mode,session_end=rows.session_end)
+            while refresh := request.refresh():
+                key, pending = refresh
+                data[key] = await pending
             try:
-                if checkpoint and data[period][0]['time']>checkpoint:
-                    raise HistoryShortage(period,len(data[period])+1,len(data[period]))
-                result=await asyncio.to_thread(evaluate,data,requested,period,len(data[period]) if monitor else None,
-                                               strict=True,since=since)
-                if all(time.time()<getattr(data[key],'valid_until',float('inf')) for key in periods):
+                result = await request.evaluate()
+                if request.current():
                     return result
             except HistoryShortage as shortage:
-                rows=data[shortage.period]
-                if not isinstance(rows,ScanBars) or not await rows.older(shortage.needed):
+                page = request.older(shortage)
+                if page is None or not await page:
                     raise ValueError(f'{shortage}；可用历史已到边界') from shortage
 
     async def execution_session(self, job, market):
