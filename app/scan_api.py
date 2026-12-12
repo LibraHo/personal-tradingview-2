@@ -265,7 +265,7 @@ def install(app, service):
         with service.db() as db:
             return scan_monitor_views(db, ident, time.time, service.schedule_state)
 
-    async def scanner_dispatch(method, args, *, receipt=False):
+    async def scanner_dispatch(method, args):
         """Private calls from the chart listener share this event loop and its queue."""
         if method == 'health':
             status = await asyncio.to_thread(service.main.status)
@@ -309,13 +309,13 @@ def install(app, service):
             except JobConflict as error:
                 raise HTTPException(409, str(error)) from error
             if not found:
-                return None if receipt else []
+                return []
         else:
             commands = {'retry': service.retry, 'control': service.control, 'delete': service.delete_monitor}
             if method not in commands:
                 raise HTTPException(404, '记录不存在')
             return await invoke(commands[method], *args)
-        return ident if receipt else await asyncio.to_thread(monitor_rows, ident)
+        return await asyncio.to_thread(monitor_rows, ident)
 
     app.state.scanner_dispatch = scanner_dispatch
 

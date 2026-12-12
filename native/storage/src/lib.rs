@@ -6,6 +6,7 @@ pub mod archive_status;
 pub mod chart_grid;
 pub mod jobs;
 pub mod monitor_clock;
+pub mod monitor_notice;
 pub mod monitor_schedule;
 pub mod scan_submit;
 pub mod scan_schedule;

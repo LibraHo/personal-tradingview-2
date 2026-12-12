@@ -57,7 +57,7 @@ fn valid(key: &str, v: &Value) -> bool {
     }
 }
 
-pub fn create(body: &[u8], stock: bool) -> Option<Vec<u8>> {
+pub fn create(body: &[u8], stock: bool) -> Option<Object> {
     let mut input: Object = serde_json::from_slice(body).ok()?;
     let mut fields: Object =
         serde_json::from_str(if stock { STOCK_DEFAULTS } else { DEFAULTS }).ok()?;
@@ -78,13 +78,19 @@ pub fn create(body: &[u8], stock: bool) -> Option<Vec<u8>> {
                 "event_mode" if !matches!(value.as_str(), Some("on_enter" | "each_bar")) => {
                     return None
                 }
-                "plan" => *field = crate::scanner_plans::watch_plan(field)?,
                 _ => {}
             }
         }
     }
-    let method = if stock { "stock" } else { "create" };
-    serde_json::to_vec(&(method, (fields,))).ok()
+    if stock {
+        let symbol: String = serde_json::from_str(fields.get("symbol")?.get()).ok()?;
+        if !nas_market_storage::scan_scope::radar_symbol(&symbol, true) {
+            return None;
+        }
+        let plan = crate::scanner_plans::watch_plan(fields.get("plan")?, &symbol)?;
+        fields.insert("plan".into(), plan);
+    }
+    Some(fields)
 }
 
 /// Validate the merged shape under the write lock and keep only supplied keys.

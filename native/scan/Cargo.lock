@@ -441,6 +441,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "socket2",
  "subtle",
@@ -462,7 +463,6 @@ dependencies = [
  "nas-market-storage",
  "nas-market-trading",
  "pyo3",
- "sha1",
  "ureq",
 ]
 

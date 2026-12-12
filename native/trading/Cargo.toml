@@ -10,6 +10,7 @@ hex = "0.4"
 pbkdf2 = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+sha1 = "0.10"
 sha2 = "0.10"
 subtle = "2.6"
 tempfile = "3"

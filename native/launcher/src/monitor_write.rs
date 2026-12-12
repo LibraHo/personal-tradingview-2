@@ -15,10 +15,15 @@ use serde_json::{
 };
 use std::{path::Path, time::SystemTime};
 
+mod create;
+
 type Fields = IndexMap<String, Box<RawValue>>;
 // No runner is cancelled by a pause. The scheduler observes these flags on its
 // next tick. Never delegate a write after the update could have committed.
 pub enum Outcome {
+    Created(String),
+    Deleted,
+    NeedsRunner,
     Updated,
     Rejected(crate::http_reply::Reply),
     Unsupported,
@@ -70,6 +75,8 @@ pub(super) fn toggle_locked(
 }
 
 pub enum Change {
+    Create(bytes::Bytes, bool),
+    Delete,
     Enable(bool),
     Edit(bytes::Bytes),
 }
@@ -87,7 +94,7 @@ fn raw(v: impl serde::Serialize) -> Box<RawValue> {
 
 // Existing subscriptions keep their signal cursor. Newly selected profiles start
 // at the journal tail. Legacy subscribers also retain the old confirmation filter.
-fn bind(db: &Connection, id: &str, ids: &Value) -> Result<(), Outcome> {
+fn bind(db: &Connection, id: &str, ids: &Value) -> Result<Vec<String>, Outcome> {
     let ids = ids
         .as_array()
         .ok_or_else(|| reject(422, "推送方案列表无效"))?;
@@ -130,6 +137,15 @@ fn bind(db: &Connection, id: &str, ids: &Value) -> Result<(), Outcome> {
         };
         bindings.insert(key.into(), rule);
     }
+    let active = bindings
+        .keys()
+        .filter(|key| {
+            profiles
+                .iter()
+                .any(|p| p["id"] == key.as_str() && p["enabled"] == true)
+        })
+        .cloned()
+        .collect();
     let payload = raw(bindings);
     db.execute(
         "INSERT OR REPLACE INTO monitor_push_routes VALUES(?,?)",
@@ -143,7 +159,7 @@ fn bind(db: &Connection, id: &str, ids: &Value) -> Result<(), Outcome> {
             params![now(), payload.get(), format!("started:{id}"), id],
         )?;
     }
-    Ok(())
+    Ok(active)
 }
 
 fn edit_locked(db: &mut Connection, id: &str, body: &[u8]) -> Result<(), Outcome> {
@@ -185,7 +201,7 @@ fn edit_locked(db: &mut Connection, id: &str, body: &[u8]) -> Result<(), Outcome
         return Err(reject(409, "此监控已失效，请先修改有效期"));
     }
     if patch.shift_remove("push_channel_ids").is_some() {
-        bind(&tx, id, &values["push_channel_ids"])?
+        bind(&tx, id, &values["push_channel_ids"])?;
     }
     let plan_changed = patch.contains_key("plan_id");
     if plan_changed {
@@ -265,12 +281,53 @@ fn edit_locked(db: &mut Connection, id: &str, body: &[u8]) -> Result<(), Outcome
     Ok(())
 }
 
+// Decide under the same lock used by job submission. A live or paused job
+// requires scheduler cancellation. In that case release the lock without writing.
+fn delete_idle(db: &mut Connection, id: &str) -> Result<(), Outcome> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let active: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scan_job_history
+        WHERE json_extract(payload,'$.monitor_id')=? AND status IN
+        ('queued','running','pausing','paused','cancelling'))",
+        [id],
+        |r| r.get(0),
+    )?;
+    if active {
+        return Err(Outcome::NeedsRunner);
+    }
+    if tx.execute("DELETE FROM scan_monitors WHERE id=?", [id])? == 0 {
+        let removed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM scan_deleted_monitors WHERE id=?)",
+            [id],
+            |r| r.get(0),
+        )?;
+        return if removed {
+            Ok(())
+        } else {
+            Err(reject(404, "记录不存在"))
+        };
+    }
+    tx.execute("INSERT INTO scan_deleted_monitors VALUES(?)", [id])?;
+    bind(&tx, id, &json!([]))?;
+    tx.execute("DELETE FROM scan_checkpoints WHERE monitor_id=?", [id])?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub async fn apply(db: &Path, id: &str, change: Change) -> Outcome {
     let path = db.to_owned();
     let id = id.to_owned();
     tokio::task::spawn_blocking(move || {
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         match change {
+            Change::Create(bytes, stock) => Ok(match create::insert(&mut db, &bytes, stock) {
+                Ok(id) => Outcome::Created(id),
+                Err(result) => result,
+            }),
+            Change::Delete => Ok(match delete_idle(&mut db, &id) {
+                Ok(()) => Outcome::Deleted,
+                Err(reason) => reason,
+            }),
             Change::Enable(enabled) => toggle_locked(&mut db, &id, enabled),
             Change::Edit(bytes) => Ok(match edit_locked(&mut db, &id, &bytes) {
                 Ok(()) => Outcome::Updated,
@@ -315,6 +372,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn delete_is_idempotent_and_defers_live_tasks() {
+        let mut db = fixture();
+        assert!(matches!(
+            delete_idle(&mut db, "m"),
+            Err(Outcome::NeedsRunner)
+        ));
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM scan_monitors WHERE id='m'", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        for _ in 0..2 {
+            assert!(delete_idle(&mut db, "x").is_ok())
+        }
+        assert_eq!(
+            db.query_row(
+                "SELECT bindings FROM monitor_push_routes WHERE monitor_id='x'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "{}"
+        );
+    }
     #[test]
     fn editing_plan_and_delivery_is_atomic() {
         let mut db = fixture();

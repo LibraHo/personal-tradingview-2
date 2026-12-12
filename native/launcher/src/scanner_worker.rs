@@ -174,11 +174,7 @@ impl Route {
         let message = match self.action {
             Action::Chart(command) => return command.encode(&body).map(Ok),
             Action::Query(ref query) => return Some(Ok(query.request.clone())),
-            Action::Create | Action::Stock => {
-                return crate::monitor_input::create(&body, matches!(self.action, Action::Stock))
-                    .map(Ok)
-            }
-            Action::Edit | Action::Enable(_) => return None,
+            Action::Create | Action::Stock | Action::Edit | Action::Enable(_) => return None,
             Action::Run => {
                 // Serde also accepts positional struct arrays. This API requires an object.
                 if body.trim_ascii_start().starts_with(b"[") {
@@ -322,17 +318,33 @@ impl Route {
         }
         use crate::monitor_write::{self, Change, Outcome};
         let change = match self.action {
+            Action::Create | Action::Stock => Some(Change::Create(
+                bytes.clone(),
+                matches!(self.action, Action::Stock),
+            )),
+            Action::Delete => Some(Change::Delete),
             Action::Enable(enabled) => Some(Change::Enable(enabled)),
             Action::Edit => Some(Change::Edit(bytes.clone())),
             _ => None,
         };
         if let Some(change) = change {
-            return match monitor_write::apply(db, &self.id, change).await {
-                Outcome::Updated => Some(self.committed_monitor(db, socket, self.id.clone()).await),
-                Outcome::Rejected(reply) => Some(reject(reply)),
-                Outcome::Failed => Some(failed()),
-                Outcome::Unsupported => None,
-            };
+            match monitor_write::apply(db, &self.id, change).await {
+                Outcome::Created(id) => return Some(self.committed_monitor(db, socket, id).await),
+                Outcome::Updated => {
+                    return Some(self.committed_monitor(db, socket, self.id.clone()).await)
+                }
+                Outcome::Rejected(reply) => return Some(reject(reply)),
+                Outcome::Failed => return Some(failed()),
+                Outcome::Unsupported => return None,
+                Outcome::Deleted => {
+                    return self.reply(
+                        200,
+                        serde_json::to_vec(&json!({"deleted":true,"id":self.id}))
+                            .expect("monitor deletion reply"),
+                    )
+                }
+                Outcome::NeedsRunner => {}
+            }
         }
         let command = match self.command(bytes, key)? {
             Ok(cmd) => cmd,
@@ -344,13 +356,6 @@ impl Route {
         // Once sent, even a lost reply may represent a committed write. Never proxy it again.
         Some(
             match exchange(&socket.with_file_name("scanner.sock"), &command).await {
-                Ok((200, data)) if matches!(self.action, Action::Create | Action::Stock) => {
-                    match serde_json::from_slice::<Option<String>>(&data) {
-                        Ok(Some(id)) => self.committed_monitor(db, socket, id).await,
-                        Ok(None) => reject(Reply::detail(404, "记录不存在")),
-                        Err(_) => failed(),
-                    }
-                }
                 Ok((200, data)) if matches!(self.action, Action::Query(_)) => {
                     let Action::Query(read) = &self.action else {
                         unreachable!()

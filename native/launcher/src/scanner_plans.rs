@@ -236,20 +236,35 @@ impl Plan {
     }
 }
 
-// The stock-watch worker substitutes the single-symbol scope before applying
-// rule validation. Use exactly the plan request defaults here for its receipt.
-pub(crate) fn watch_plan(raw: &RawValue) -> Option<Box<RawValue>> {
+pub(crate) fn watch_plan(raw: &RawValue, symbol: &str) -> Option<Box<RawValue>> {
     let shape: Value = serde_json::from_str(raw.get()).ok()?;
-    if shape["rules"].as_array()?.iter().any(|rule| {
-        !rule.is_object() || !rule["left"].is_object() || !rule["right"].is_object()
-    }) {
+    if shape["rules"]
+        .as_array()?
+        .iter()
+        .any(|rule| !rule.is_object() || !rule["left"].is_object() || !rule["right"].is_object())
+    {
         return None;
     }
     let plan: Plan = serde_json::from_str(raw.get()).ok()?;
     if !plan.schema() {
         return None;
     }
-    serde_json::value::to_raw_value(&plan).ok()
+    let mut plan = plan;
+    let market = if symbol.starts_with("US.") {
+        "US"
+    } else {
+        "CN"
+    };
+    // The validated plan is part of the V1 request digest. Preserve its key order.
+    let scope = IndexMap::from([
+        ("kind", raw_value(&"symbols")),
+        ("symbols", raw_value(&[symbol])),
+        ("market", raw_value(&market)),
+        ("selection", raw_value(&"watch")),
+    ]);
+    plan.scope = raw_value(&scope);
+    plan.validate().ok()?;
+    Some(raw_value(&plan))
 }
 
 pub enum Edit {
