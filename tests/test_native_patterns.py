@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from app import analysis_drawings, chart_patterns
 from test_chart_patterns import sample
+from nasmarket_scan_native import chart_patterns_exact
 
 
 def shapes():
@@ -34,7 +35,7 @@ def shapes():
 
 class NativePatternTests(unittest.TestCase):
     def test_shapes_and_drawing_ids(self):
-        reference = chart_patterns._python_patterns
+        reference = chart_patterns_exact
         if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
             spec = importlib.util.spec_from_file_location('price_pattern_reference', Path(root)/'app/chart_patterns.py')
             module = importlib.util.module_from_spec(spec)
@@ -48,6 +49,7 @@ class NativePatternTests(unittest.TestCase):
             actual = chart_patterns.chart_patterns(bars, turns)
             expected = reference(bars, turns)
             self.assertEqual(json.dumps(actual), json.dumps(expected))
+            self.assertEqual(json.dumps(chart_patterns_exact(bars, turns)), json.dumps(expected))
             drawings = analysis_drawings.pattern_proposals(bars)
             with patch.object(analysis_drawings, 'chart_patterns', reference):
                 self.assertEqual(json.dumps(drawings), json.dumps(analysis_drawings.pattern_proposals(bars)))
@@ -59,4 +61,12 @@ class NativePatternTests(unittest.TestCase):
         for rows, turns in [(bars, [(4, 3), (10, 3)]), (sample([(0,100),(23,101)]), [(12, 2), (8, 3)])]:
             if chart_patterns._native_patterns:
                 self.assertIsNone(chart_patterns._native_patterns(rows, turns))
-            self.assertEqual(chart_patterns.chart_patterns(rows, turns), chart_patterns._python_patterns(rows, turns))
+            self.assertEqual(chart_patterns.chart_patterns(rows, turns), [])
+
+        # A double bottom survives even though all prices round to the same float.
+        base = 10**50
+        rows = sample([(0,110),(4,98),(9,108),(14,98),(18,104)])
+        rows = [[r[0], *(base + round(x*100) for x in r[1:5]), 100] for r in rows]
+        shape, = chart_patterns.chart_patterns(rows, [(4, 3), (9, 2), (14, 3)])
+        self.assertEqual(shape['label'], 'W 底')
+        self.assertEqual(shape['paths'][-1], ((4, base+10835), (18, base+10835)))

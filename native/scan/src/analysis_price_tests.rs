@@ -5,11 +5,11 @@ use pyo3::{prelude::*, types::PyList};
 type Obj<'py> = Bound<'py, PyAny>;
 type Hit<'py> = (usize, usize, usize, Obj<'py>);
 
-struct Sample<'py> {
-    rows: &'py Obj<'py>,
+struct Sample<'a, 'py> {
+    rows: &'a Obj<'py>,
 }
 
-impl<'py> Sample<'py> {
+impl<'py> Sample<'_, 'py> {
     fn at(&self, index: usize, col: usize) -> PyResult<Obj<'py>> {
         self.rows.get_item(index)?.get_item(col)
     }
@@ -223,7 +223,7 @@ impl<'py> Sample<'py> {
 }
 
 #[pyfunction]
-pub fn analysis_price_ranges<'py>(rows: &'py Obj<'py>) -> PyResult<Obj<'py>> {
+pub fn analysis_price_ranges<'py>(rows: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = rows.py();
     if let Some(result) = analysis_ranges::range_tests(py, rows)? {
         return Ok(result.into_pyobject(py)?.into_any());
@@ -239,7 +239,7 @@ pub fn analysis_price_ranges<'py>(rows: &'py Obj<'py>) -> PyResult<Obj<'py>> {
 }
 
 #[pyfunction]
-pub fn analysis_price_levels<'py>(rows: &'py Obj<'py>, reference: &Obj<'py>) -> PyResult<Obj<'py>> {
+pub fn analysis_price_levels<'py>(rows: &Obj<'py>, reference: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = rows.py();
     if let Some(result) = analysis_levels::level_tests(py, rows, reference)? {
         return Ok(result.into_pyobject(py)?.into_any());
