@@ -1,0 +1,311 @@
+//! Advance one scan between async host calls. Never hold a database transaction
+//! or a Python borrow across an await.
+use super::{Obj, ScanExecution};
+use crate::{
+    scan_batch::{scan_job_save_row, scan_job_settle},
+    session_compat::monitor_symbol_market,
+};
+use pyo3::{
+    prelude::*,
+    types::{PyDict, PyList},
+};
+use std::collections::VecDeque;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Select,
+    BeforeLoad,
+    Load,
+    BeforeEvaluation,
+    Evaluate,
+    Confirm,
+}
+
+type Step = (Option<&'static str>, String, String);
+
+#[pyclass]
+pub struct ScanWork {
+    batch: Py<PyAny>,
+    targets: Py<PyList>,
+    next: usize,
+    phase: Phase,
+    symbol: String,
+    period: String,
+    loads: VecDeque<String>,
+    evaluations: VecDeque<String>,
+    data: Py<PyDict>,
+    errors: Py<PyDict>,
+    row: Py<PyDict>,
+    session: Py<PyAny>,
+    evaluated: Py<PyAny>,
+    triggered: Py<PyAny>,
+}
+
+impl ScanWork {
+    fn select(&mut self, py: Python<'_>) -> PyResult<bool> {
+        while self.loads.is_empty() && self.evaluations.is_empty() {
+            let targets = self.targets.bind(py);
+            if self.next >= targets.len() || self.triggered.bind(py).is_truthy()? {
+                return Ok(false);
+            }
+            let target = targets.get_item(self.next)?;
+            self.next += 1;
+            self.symbol = target.get_item("symbol")?.extract()?;
+            let (remaining, needed): (Vec<String>, Vec<String>) = self
+                .batch
+                .bind(py)
+                .call_method1("work", (&self.symbol,))?
+                .extract()?;
+            if remaining.is_empty() {
+                continue;
+            }
+            self.loads = needed.into();
+            self.evaluations = remaining.into();
+            // Separate dictionaries per symbol: history evaluators may retain their inputs.
+            self.data = PyDict::new(py).unbind();
+            self.errors = PyDict::new(py).unbind();
+        }
+        if let Some(period) = self.loads.pop_front() {
+            self.period = period;
+            self.phase = Phase::BeforeLoad;
+        } else if let Some(period) = self.evaluations.pop_front() {
+            self.period = period;
+            self.phase = Phase::BeforeEvaluation;
+        }
+        Ok(true)
+    }
+
+    fn prepare(&mut self, session: &Obj<'_>) -> PyResult<()> {
+        let py = session.py();
+        self.session = session.clone().unbind();
+        if self.phase == Phase::BeforeLoad {
+            self.phase = Phase::Load;
+        } else {
+            let target = self.targets.bind(py).get_item(self.next - 1)?;
+            self.row = ScanExecution::row(
+                target.downcast()?,
+                &target.get_item("symbol")?,
+                &self.period,
+                session,
+            )?
+            .unbind();
+            self.phase = Phase::Evaluate;
+        }
+        Ok(())
+    }
+
+    fn record<'py>(
+        &mut self,
+        run: &ScanExecution,
+        service: &Obj<'py>,
+        clock: &Obj<'py>,
+    ) -> PyResult<bool> {
+        let py = service.py();
+        let row = self.row.bind(py);
+        let (recorded, receipt) = run.receipt(
+            self.batch.bind(py),
+            service,
+            row,
+            self.data.bind(py),
+            self.evaluated.bind(py).downcast()?,
+            self.session.bind(py),
+            clock,
+        )?;
+        if recorded {
+            let rejected = receipt.is(&false.into_pyobject(py)?);
+            self.triggered = receipt.clone().unbind();
+            if rejected {
+                return Ok(false);
+            }
+            if receipt.is_truthy()? {
+                row.call_method1("update", (receipt,))?;
+                row.set_item("status", "matched")?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn failed(&self, job: &Obj<'_>, error: &Obj<'_>, clock: &Obj<'_>) -> PyResult<()> {
+        let row = self.row.bind(job.py());
+        row.set_item("status", "failed")?;
+        row.set_item("error", error.str()?)?;
+        row.set_item("detected_at", clock.call0()?)?;
+        job.get_item("failures")?.call_method1("append", (row,))?;
+        Ok(())
+    }
+}
+
+#[pymethods]
+impl ScanWork {
+    #[new]
+    fn new(py: Python<'_>, targets: Py<PyList>, batch: Py<PyAny>) -> Self {
+        Self {
+            batch,
+            targets,
+            next: 0,
+            phase: Phase::Select,
+            symbol: String::new(),
+            period: String::new(),
+            loads: VecDeque::new(),
+            evaluations: VecDeque::new(),
+            data: PyDict::new(py).unbind(),
+            errors: PyDict::new(py).unbind(),
+            row: PyDict::new(py).unbind(),
+            session: py.None(),
+            evaluated: py.None(),
+            triggered: py.None(),
+        }
+    }
+
+    fn request<'py>(&self, run: &ScanExecution, service: &Obj<'py>) -> PyResult<Obj<'py>> {
+        let py = service.py();
+        let plan = run.plan.bind(py);
+        match self.phase {
+            Phase::Load => {
+                let options = ScanExecution::load_options(self.session.bind(py), &self.period)?;
+                options.set_item("live", plan.call_method1("get", ("live", true))?)?;
+                service.call_method("load", (&self.symbol, &self.period), Some(&options))
+            }
+            Phase::Evaluate => {
+                self.batch
+                    .bind(py)
+                    .call_method1("check_inputs", (&self.period, self.errors.bind(py)))?;
+                service.call_method1(
+                    "evaluate_history",
+                    (
+                        self.data.bind(py),
+                        plan,
+                        &self.period,
+                        run.monitor.bind(py),
+                        &self.symbol,
+                    ),
+                )
+            }
+            Phase::BeforeLoad | Phase::BeforeEvaluation | Phase::Confirm => {
+                let market =
+                    monitor_symbol_market(pyo3::types::PyString::new(py, &self.symbol).as_any())?;
+                service.call_method1("execution_session", (run.job.bind(py), market))
+            }
+            Phase::Select => Err(pyo3::exceptions::PyRuntimeError::new_err(
+                "no pending scan operation",
+            )),
+        }
+    }
+
+    fn advance<'py>(
+        &mut self,
+        run: &ScanExecution,
+        service: &Obj<'py>,
+        clock: &Obj<'py>,
+        validity: &Obj<'py>,
+        value: &Obj<'py>,
+        error: &Obj<'py>,
+    ) -> PyResult<Option<Step>> {
+        let py = service.py();
+        let job = run.job.bind(py);
+        let monitor = run.monitor.bind(py);
+        let halt = || service.call_method1("halt_requested", (job,))?.is_truthy();
+        match self.phase {
+            Phase::Select => {}
+            Phase::BeforeLoad | Phase::BeforeEvaluation => {
+                if !error.is_none() {
+                    return Err(PyErr::from_value(error.clone()));
+                }
+                if value.is_truthy()? {
+                    self.prepare(value)?;
+                    return Ok(Some(self.step()));
+                }
+                if self.phase == Phase::BeforeLoad {
+                    self.loads.clear()
+                } else {
+                    self.evaluations.clear()
+                }
+            }
+            Phase::Load => {
+                if error.is_none() {
+                    self.data.bind(py).set_item(&self.period, value)?;
+                } else {
+                    let detail = py
+                        .import("builtins")?
+                        .call_method1("getattr", (error, "detail", error))?;
+                    self.errors.bind(py).set_item(&self.period, detail.str()?)?;
+                }
+                if halt()? {
+                    return Ok(None);
+                }
+            }
+            Phase::Evaluate | Phase::Confirm => {
+                // After a slow evaluation, recheck the session before recording any signal.
+                if self.phase == Phase::Evaluate && error.is_none() {
+                    if halt()? {
+                        return Ok(None);
+                    }
+                    self.evaluated = value.clone().unbind();
+                    if monitor.is_truthy()? {
+                        self.phase = Phase::Confirm;
+                        return Ok(Some(self.step()));
+                    }
+                }
+                let result = if !error.is_none() {
+                    Err(PyErr::from_value(error.clone()))
+                } else if self.phase == Phase::Confirm && !value.is_truthy()? {
+                    Ok(false)
+                } else {
+                    self.record(run, service, clock)
+                };
+                let save = match result {
+                    Ok(accepted) => accepted,
+                    Err(failure) => {
+                        if !failure.is_instance_of::<pyo3::exceptions::PyException>(py) {
+                            return Err(failure);
+                        }
+                        if halt()? {
+                            return Ok(None);
+                        }
+                        self.failed(job, failure.value(py).as_any(), clock)?;
+                        true
+                    }
+                };
+                self.evaluated = py.None();
+                if !save
+                    || scan_job_save_row(
+                        service,
+                        job.downcast()?,
+                        self.row.bind(py),
+                        self.triggered.bind(py),
+                    )?
+                {
+                    self.evaluations.clear();
+                }
+            }
+        }
+        if !self.select(py)? {
+            if !halt()? {
+                scan_job_settle(
+                    service,
+                    job.downcast()?,
+                    monitor,
+                    self.triggered.bind(py),
+                    clock,
+                    validity,
+                )?;
+            }
+            return Ok(None);
+        }
+        if !monitor.is_truthy()? {
+            self.prepare(&py.None().into_bound(py))?
+        }
+        Ok(Some(self.step()))
+    }
+}
+
+impl ScanWork {
+    fn step(&self) -> Step {
+        let phase = match self.phase {
+            Phase::Load => Some("loading"),
+            Phase::Evaluate => Some("evaluating"),
+            _ => None,
+        };
+        (phase, self.symbol.clone(), self.period.clone())
+    }
+}

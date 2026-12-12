@@ -16,7 +16,7 @@ from nasmarket_scan_native import (
     scan_execution_window, scan_execution_deadline, scan_job_summary_row, scan_hydrate_job, scan_push_audit,
     scan_visible_job, scan_runner, scan_control, scan_halt, scan_read_job, scan_get_record,
     scan_list_records, scan_monitor_deleted, scan_store_summary, scan_put_record, scan_progress, scan_write_progress,
-    ScanExecution, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
+    ScanExecution, ScanWork, ScanSubmission, scan_job_fingerprint, scan_retry_request, scan_job_summaries, scan_plan_results,
     scan_market_sources, ScanLoadPlan, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
@@ -31,7 +31,7 @@ from .ledger import storage_path
 from .scan_audit import execution_plan, scope_snapshot
 
 
-from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
+from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, ScanBatch as _native_batch, scan_job_start, scan_job_abort
 
 
 def dump(value): return json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -355,7 +355,6 @@ class ScanService:
                     return
                 j = scan_job_start(self, j['id'], time.time)
                 run = ScanExecution(j, monitor, targets, ZONES)
-                p, raw_prices = run.plan, run.raw_prices
                 async def available(market):
                     return await self.execution_session(j,market)
                 eligible_markets = set()
@@ -371,59 +370,17 @@ class ScanService:
                 if self.halt_requested(j):
                     return
                 self.put('jobs', j)
-                triggered = None
-                for target in targets:
-                    if triggered:
-                        break
-                    symbol = target['symbol']
-                    remaining, needed = batch.work(symbol)
-                    if not remaining:
-                        continue
-                    data, errors = {}, {}
-                    for period in needed:
-                        current_session = await available(market_of(symbol)) if monitor else None
-                        if monitor and not current_session:
-                            break
-                        options = run.load_options(current_session, period)
-                        try:
-                            with self.scan_phase(j, 'loading', symbol, period):
-                                with self.main.chart_prices(symbol, 'none') if raw_prices else nullcontext():
-                                    data[period] = await self.load(symbol, period, live=p.get('live', True), **options)
-                        except Exception as error:
-                            errors[period] = str(getattr(error, 'detail', error))
-                        if self.halt_requested(j):
-                            return
-                    for period in remaining:
-                        current_session = await available(market_of(symbol)) if monitor else None
-                        if monitor and not current_session:
-                            break
-                        row = run.row(target, symbol, period, current_session)
-                        try:
-                            batch.check_inputs(period, errors)
-                            with self.scan_phase(j, 'evaluating', symbol, period):
-                                with self.main.chart_prices(symbol, 'none') if raw_prices else nullcontext():
-                                    values = await self.evaluate_history(data,p,period,monitor,symbol)
-                            if self.halt_requested(j):
-                                return
-                            if monitor and not await available(market_of(symbol)):
-                                break
-                            recorded, receipt = run.receipt(batch, self, row, data, values, current_session, time.time)
-                            if recorded:
-                                triggered = receipt
-                                if triggered is False:
-                                    break
-                                if triggered:
-                                    row.update(triggered, status='matched')
-                        except Exception as error:
-                            if self.halt_requested(j):
-                                return
-                            row.update(status='failed', error=str(error), detected_at=time.time())
-                            j['failures'].append(row)
-                        if scan_job_save_row(self, j, row, triggered):
-                            break
-                if self.halt_requested(j):
-                    return
-                scan_job_settle(self, j, monitor, triggered, time.time, validity_status)
+                work = ScanWork(targets, batch)
+                value = failure = None
+                while step := work.advance(run, self, time.time, validity_status, value, failure):
+                    phase, symbol, period = step
+                    value = failure = None
+                    try:
+                        with self.scan_phase(j, phase, symbol, period) if phase else nullcontext():
+                            with self.main.chart_prices(symbol, 'none') if phase and run.raw_prices else nullcontext():
+                                value = await work.request(run, self)
+                    except Exception as error:
+                        failure = error
         except asyncio.CancelledError:
             scan_job_abort(self, j, True, None, time.time)
             raise

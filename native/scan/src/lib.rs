@@ -883,6 +883,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_class::<scan_execution::ScanExecution>()?;
+    module.add_class::<scan_execution::work::ScanWork>()?;
     module.add_function(wrap_pyfunction!(scan_execution::needs_raw_prices, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
     module.add_function(wrap_pyfunction!(

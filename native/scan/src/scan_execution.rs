@@ -1,4 +1,7 @@
 //! Scope resolution and monitor eligibility for one resumed or freshly submitted scan.
+#[path = "scan_work.rs"]
+pub mod work;
+
 use crate::{
     python_db::with_connection,
     scan_execution_scope::{
