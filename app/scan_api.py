@@ -6,11 +6,12 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
-from nasmarket_scan_native import (scan_monitor_views, scan_cached_days, allowed_scopes, scoped_require, scoped_token_read as token_scopes,
+from nasmarket_scan_native import (scan_monitor_views, scanner_dispatch as dispatch, allowed_scopes, scoped_require, scoped_token_read as token_scopes,
                                    scoped_token_issue, scoped_token_list, scoped_token_revoke)
 from .entry_urls import event_chart_url
 from nasmarket_scan_native import scan_market_menu
 from .scan_service import JobConflict, dump
+from .scan_io import drive
 from .monitor_validity import MAX_EXPIRY
 
 
@@ -240,7 +241,7 @@ def install(app, service):
 
     @both('/jobs/{ident}/retry',['POST'])
     async def retry(ident:str, request:Request, response:Response):
-        job = await invoke(service.retry, ident, 'browser' if '/api/scanner/' in request.url.path else 'api')
+        job = await scanner_dispatch("retry", (ident, 'browser' if '/api/scanner/' in request.url.path else 'api'))
         response.status_code = 200 if job['complete'] else 202
         if job.get('retry_after_seconds'):
             response.headers['Retry-After'] = str(job['retry_after_seconds'])
@@ -248,15 +249,15 @@ def install(app, service):
 
     @both('/jobs/{ident}/cancel',['POST'])
     async def cancel(ident:str):
-        return await invoke(service.control, ident, 'cancel')
+        return await scanner_dispatch('control', (ident, 'cancel'))
 
     @both('/jobs/{ident}/pause',['POST'])
     async def pause(ident:str):
-        return await invoke(service.control, ident, 'pause')
+        return await scanner_dispatch('control', (ident, 'pause'))
 
     @both('/jobs/{ident}/resume',['POST'])
     async def resume(ident:str):
-        return await invoke(service.control, ident, 'resume')
+        return await scanner_dispatch('control', (ident, 'resume'))
 
     from .notifications import Notifications
     notification_service = Notifications(service.db)
@@ -266,56 +267,8 @@ def install(app, service):
             return scan_monitor_views(db, ident, time.time, service.schedule_state)
 
     async def scanner_dispatch(method, args):
-        """Private calls from the chart listener share this event loop and its queue."""
-        if method == 'health':
-            status = await asyncio.to_thread(service.main.status)
-            return status, service.worker is not None and not service.worker.done()
-        if method == 'bars':
-            symbol, period, market = args
-            rows = await invoke(service.load, symbol, period)
-            return rows, service.market_sources(market).get(market, {})
-        if method in ('radar', 'sector'):
-            feature, *params = args
-            if feature not in ('catalog', 'heatmap', 'members', 'emotion'):
-                raise HTTPException(404, '记录不存在')
-            query = app.state.radar_query if method == 'radar' else radar_query
-            return await query(getattr(service.radar, feature), *params)
-        if method == 'analytics':
-            return await invoke(analytics.get, *args)
-        if method == 'limit_board':
-            result = await limit_board(*args)
-            return LimitBoardSnapshot.model_validate(result).model_dump(exclude_unset=True)
-        if method == 'run':
-            ident, request_id, force, reuse_seconds, source = args
-            plan = await invoke(service.get, 'plans', ident)
-            return await invoke(service.submit, plan, None, request_id, force, reuse_seconds, source)
-        if method == "monitor_calendar":
-            return scan_cached_days(service, *args)
-        if method == 'monitors':
-            return await asyncio.to_thread(monitor_rows, *args)
-        if method in ('create', 'stock'):
-            if method == 'stock':
-                monitor = await invoke(asyncio.to_thread, service.create_stock_watch, args[0])
-            else:
-                monitor = await invoke(service.create_monitor, args[0])
-            ident = monitor['id']
-        elif method == 'edit':
-            ident, updates = args
-            await invoke(service.update_monitor, ident, updates, set(updates))
-        elif method == 'enabled':
-            ident, enabled = args
-            try:
-                found = service.set_monitor_flags(ident, enabled=enabled, next_run=0, force_run=enabled)
-            except JobConflict as error:
-                raise HTTPException(409, str(error)) from error
-            if not found:
-                return []
-        else:
-            commands = {'retry': service.retry, 'control': service.control, 'delete': service.delete_monitor}
-            if method not in commands:
-                raise HTTPException(404, '记录不存在')
-            return await invoke(commands[method], *args)
-        return await asyncio.to_thread(monitor_rows, ident)
+        return await drive(dispatch(service, app.state, analytics, monitor_rows,
+                                    LimitBoardSnapshot, JobConflict, method, tuple(args)))
 
     app.state.scanner_dispatch = scanner_dispatch
 
@@ -361,7 +314,7 @@ def install(app, service):
 
     @both('/monitors/{ident}',['DELETE'])
     async def delete_monitor(ident:str):
-        return await invoke(service.delete_monitor,ident)
+        return await scanner_dispatch('delete', (ident,))
 
     @both('/monitors/{ident}/{action}',['POST'])
     async def monitor_action(ident:str,action:str):
@@ -400,53 +353,41 @@ def install(app, service):
     def markets():
         return scan_market_menu(service.market_sources())
 
-    async def radar_query(method, *args):
-        try:
-            return await asyncio.to_thread(method, *args)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        except (OSError, RuntimeError, ImportError) as exc:
-            raise HTTPException(503, str(exc)) from exc
-
     @api.get('/sectors')
     async def sectors(market:str='CN',kind:str='industry',page:str='',q:str=''):
         if kind == 'theme':
-            r = await radar_query(service.radar.heatmap, market, kind, page)
+            r = await scanner_dispatch('sector', ('heatmap', market, kind, page))
         else:
-            r = await radar_query(service.radar.catalog, market, kind)
+            r = await scanner_dispatch('sector', ('catalog', market, kind))
         if q:r={**r,'rows':[x for x in r['rows'] if q.lower() in (x['name']+' '+x['symbol']).lower()]}
         return r
 
     @api.get('/sectors/heatmap')
     async def heatmap(market:str='CN',kind:str='industry',page:str=''):
-        return await radar_query(service.radar.heatmap, market, kind, page)
+        return await scanner_dispatch('sector', ('heatmap', market, kind, page))
 
     @api.get('/sectors/members')
     async def members(symbol:str):
-        return await radar_query(service.radar.members, symbol)
+        return await scanner_dispatch('sector', ('members', symbol))
 
     @api.get('/emotion')
     async def emotion(market:str='CN',symbol:str=''):
-        return await radar_query(service.radar.emotion, market, symbol)
+        return await scanner_dispatch('sector', ('emotion', market, symbol))
 
     @api.get('/limit-up', summary='沪深 A 股打板行情', response_model=LimitBoardSnapshot, response_model_exclude_unset=True)
     @app.get('/api/radar/limit-up', summary='沪深 A 股打板行情', response_model=LimitBoardSnapshot, response_model_exclude_unset=True)
     async def limit_board(day:str|None=Query(default=None, description='最近五个交易日之一，格式 YYYY-MM-DD，默认最新交易日')):
         """返回去重的封板和炸板名单。行情缺失字段为 null；上游失败时，可用的同日缓存会标记 stale 并附 error。"""
-        try:
-            return await __import__('asyncio').to_thread(analytics.limit_board,day)
-        except (ValueError, OSError, KeyError, TypeError) as exc:
-            raise HTTPException(422 if str(exc)=='请选择最近五个交易日' else 503,str(exc)) from exc
+        return await scanner_dispatch('limit_board', (day,))
 
     @api.get('/emotion/analytics')
     @app.get('/api/radar/analytics')
-    async def emotion_analytics(market:str='CN',refresh:bool=False):return await invoke(analytics.get,market,refresh)
+    async def emotion_analytics(market:str='CN',refresh:bool=False):return await scanner_dispatch('analytics', (market, refresh))
 
     @api.get('/bars')
     async def bars(symbol:str, period:str='1d'):
-        rows = await invoke(service.load, symbol, period)
         market = 'US' if symbol.upper().startswith('US.') else 'CN'
-        route = service.market_sources(market).get(market, {})
+        rows, route = await scanner_dispatch('bars', (symbol, period, market))
         last = rows[-1] if rows else {}
         basis = last.get('adjustment') or route.get('adjustment')
         providers = sorted({row['provider'] for row in rows if row.get('provider')})

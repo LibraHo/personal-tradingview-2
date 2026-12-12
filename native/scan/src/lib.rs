@@ -153,6 +153,7 @@ mod scan_session_gate;
 mod scan_signals;
 mod scan_submission;
 mod scan_tail;
+mod scanner_dispatch;
 mod scoped_api;
 mod session_compat;
 mod settings;
@@ -656,6 +657,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<broker_rpc::BrokerRpc>()?;
     module.add_function(wrap_pyfunction!(
         strategy_monitor::strategy_monitor,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        scanner_dispatch::scanner_dispatch,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(worker_dispatch::market_dispatch, module)?)?;
