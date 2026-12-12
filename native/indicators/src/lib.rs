@@ -21,6 +21,7 @@ pub mod msigm8;
 mod plan_analysis;
 pub mod sixpulse;
 pub mod sixpulse_price;
+pub mod swings;
 pub mod tdx;
 
 #[derive(Clone, Copy)]

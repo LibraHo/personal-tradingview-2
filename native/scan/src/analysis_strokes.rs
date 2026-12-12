@@ -1,4 +1,5 @@
 //! Chan inclusion merges and alternating fractal paths. Anchors reference original wick rows.
+use nas_market_indicators::swings;
 use pyo3::{
     prelude::*,
     types::{PyFloat, PyInt, PyList, PyTuple},
@@ -248,7 +249,7 @@ pub fn wick_pivots(
     let Some(rows) = wick_rows(bars)? else {
         return Ok(None);
     };
-    Ok(Some(py.allow_threads(|| turns(&rows))?))
+    Ok(Some(py.allow_threads(|| swings::pivots(&rows))))
 }
 
 fn turns<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<(usize, usize)>> {
@@ -299,33 +300,7 @@ pub fn swing_chain(
     let Ok(items) = turns.extract::<Vec<(usize, usize)>>() else {
         return Ok(None);
     };
-    if items
-        .iter()
-        .any(|&(i, c)| i >= rows.len() || !matches!(c, 2 | 3))
-    {
-        return Ok(None);
-    }
-    Ok(Some(py.allow_threads(|| {
-        let mut chain: Vec<(usize, usize)> = Vec::new();
-        for (index, column) in items {
-            let Some(&(last, kind)) = chain.last() else {
-                chain.push((index, column));
-                continue;
-            };
-            let (high, low) = rows[index];
-            let (prev_high, prev_low) = rows[last];
-            if column == kind {
-                if (column == 2 && high >= prev_high) || (column == 3 && low <= prev_low) {
-                    *chain.last_mut().unwrap() = (index, column);
-                }
-            } else if index >= last + 4
-                && ((column == 2 && high > prev_low) || (column == 3 && low < prev_high))
-            {
-                chain.push((index, column));
-            }
-        }
-        chain.split_off(chain.len().saturating_sub(7))
-    })))
+    Ok(py.allow_threads(|| swings::chain(&rows, items)))
 }
 
 #[pyfunction]

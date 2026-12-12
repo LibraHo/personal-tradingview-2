@@ -85,6 +85,7 @@ impl Config {
         let params: HashMap<_, _> = form_urlencoded::parse(args.as_bytes()).collect();
         let get = |name: &str| params.get(name).map(|s| s.as_ref());
         let recent = endpoint == "/api/bars";
+        let fib = endpoint == crate::chart_fibonacci::PATH;
         let preview = recent && boolean(get("prefer_cache").unwrap_or("false"))?;
         let indicator = if endpoint == "/api/indicators" {
             Some(self.indicators.request(
@@ -95,7 +96,7 @@ impl Config {
         } else {
             None
         };
-        if !recent && (get("mode").is_none() || get("period").is_none()) {
+        if !recent && ((!fib && get("mode").is_none()) || get("period").is_none()) {
             return None;
         }
         let symbol = get("symbol")?;
@@ -109,18 +110,23 @@ impl Config {
         let us = symbol.starts_with("US.");
         let market = if us { "US" } else { "CN" };
         let period = get("period").unwrap_or("5m");
-        let mode = get("mode").unwrap_or("all");
+        let mode = get("mode").unwrap_or(if fib { "regular" } else { "all" });
         let long = matches!(period, "1d" | "1w" | "1mo");
         if !PERIODS.contains(&period)
             || !matches!(mode, "all" | "extended" | "regular")
-            || ((long || !us) && mode != "regular")
+            || (!fib && (long || !us) && mode != "regular")
         {
             return None;
         }
+        let mode = if fib && (long || !us) {
+            "regular"
+        } else {
+            mode
+        };
         let routes: serde_json::Value = serde_json::from_str(manifest).ok()?;
         let route = &routes[market];
         let provider = route["history"].as_str()?;
-        let basis = match get("adjustment").filter(|_| indicator.is_none()) {
+        let basis = match get("adjustment").filter(|_| indicator.is_none() && !fib) {
             None if indicator.as_ref().is_some_and(|i| i.unadjusted()) => "none",
             Some("none") => "none",
             None => route["adjustment"].as_str()?,
@@ -194,24 +200,28 @@ impl Config {
                     limit,
                 }
             }
-            "/api/bars" | "/api/indicators" => {
+            "/api/bars" | "/api/indicators" | crate::chart_fibonacci::PATH => {
                 let forced = recent && boolean(get("refresh").unwrap_or("false"))?;
                 if forced && !preview {
                     return None;
                 }
-                let limit = get("limit")
-                    .filter(|_| recent)
-                    .unwrap_or("5000")
-                    .parse::<i64>()
-                    .ok()?
-                    .clamp(1, 10000);
-                let days = get("days")
-                    .map(str::parse::<i64>)
-                    .transpose()
-                    .ok()?
-                    .unwrap_or(spec.default_days)
-                    .max(1)
-                    .min(spec.retention_days);
+                let (limit, days) = if fib {
+                    crate::chart_fibonacci::window(us, period)?
+                } else {
+                    let limit = get("limit")
+                        .filter(|_| recent)
+                        .unwrap_or("5000")
+                        .parse::<i64>()
+                        .ok()?
+                        .clamp(1, 10000);
+                    let days = get("days")
+                        .map(str::parse::<i64>)
+                        .transpose()
+                        .ok()?
+                        .unwrap_or(spec.default_days);
+                    (limit, days)
+                };
+                let days = days.max(1).min(spec.retention_days);
                 // V1 subtracts whole New York calendar days even for Shanghai bars.
                 let zone = market_zone(true);
                 let wall = local(now, zone)?
@@ -259,6 +269,17 @@ impl Config {
         drop(tx);
         if (recent || indicator.is_some()) && table.rows.is_empty() {
             return None;
+        }
+        if fib {
+            return crate::chart_fibonacci::calculate(
+                table,
+                provider,
+                &spec.label,
+                us,
+                long,
+                mode,
+                offline,
+            );
         }
         if let Some(request) = indicator {
             let out = request.calculate(table, provider, &spec.label, us, long)?;
@@ -420,6 +441,63 @@ fn fields(out: &mut String, text: &str) -> Option<()> {
 mod tests {
     use super::*;
     use http_body_util::BodyExt;
+
+    #[tokio::test]
+    async fn fibonacci_uses_confirmed_session_bars_and_its_own_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chart.db");
+        nas_market_history::lifecycle::initialize(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        let config: Config = serde_json::from_str(r#"{
+            "refresh":120,"lookback":3650,
+            "series":{"US:1m:none":{"default_days":1,"retention_days":30,"label":"end","metadata":{}}}
+        }"#).unwrap();
+        let start = chrono::DateTime::parse_from_rfc3339("2026-03-09T09:30:00-04:00")
+            .unwrap()
+            .timestamp();
+        let now = start + 720;
+        let read = |time: i64| {
+            config.read(
+                &path,
+                crate::chart_fibonacci::PATH,
+                r#"{"US":{"history":"opend","adjustment":"none"}}"#,
+                "symbol=US.SPY&period=1m&days=1&limit=1&adjustment=qfq",
+                time as f64,
+            )
+        };
+        // End-labelled 09:30 is premarket. The last candle would invalidate the high.
+        for (i, price) in [300, 108, 106, 101, 104, 108, 112, 116, 119, 117, 115, 10000]
+            .into_iter()
+            .enumerate()
+        {
+            db.execute(
+                "INSERT INTO bars(scope,symbol,period,mode,time,open,high,low,close)
+                VALUES('opend/none/stable','US.SPY','1m','regular',?1,?2,?2+1,?2-1,?2)",
+                rusqlite::params![start + i as i64 * 60, price],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO cache_sync VALUES('opend/none/stable','US.SPY','1m','regular',5,?)",
+            [now - 1],
+        )
+        .unwrap();
+        assert!(read(now).is_none());
+        db.execute("UPDATE cache_sync SET requested_days=6", [])
+            .unwrap();
+        let bytes = read(now).unwrap().collect().await.unwrap().to_bytes();
+        let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let grid = &result["fibonacci"];
+        assert_eq!(
+            grid["points"],
+            serde_json::json!([
+            {"time":start+180,"price":100.0},{"time":start+480,"price":120.0}])
+        );
+        assert_eq!(grid["levels"][4]["price"], 107.64);
+        assert_eq!(grid["extend_by_default"], false);
+        assert_eq!(result["stale"], false);
+        assert!(read(now + 120).is_none());
+    }
 
     #[tokio::test]
     async fn offline_archive_reports_coverage_and_keeps_cached_bars() {

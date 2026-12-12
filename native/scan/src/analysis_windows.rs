@@ -1,4 +1,5 @@
 //! Confirmed-candle samples, retracement levels and progressive Chan stroke lookbacks.
+use nas_market_indicators::swings::{EXTENSIONS, RETRACEMENTS};
 use pyo3::{
     prelude::*,
     types::{PyDict, PyFloat, PyInt, PyList, PySlice},
@@ -68,10 +69,12 @@ pub fn analysis_retracement<'py>(
     // Keep integer endpoints (and large integer differences) for stable JSON drawing IDs.
     let back = a.sub(&b)?;
     let levels = PyList::empty(py);
-    for ratio in (0, 0.236, 0.382, 0.5, 0.618, 0.786, 1)
-        .into_pyobject(py)?
-        .iter()
-    {
+    for weight in RETRACEMENTS {
+        let ratio = if weight == 0. || weight == 1. {
+            (weight as i32).into_pyobject(py)?.into_any()
+        } else {
+            weight.into_pyobject(py)?.into_any()
+        };
         levels.append(level(&ratio, b.add(back.mul(&ratio)?)?)?)?;
     }
     let delta = b.sub(&a)?;
@@ -93,7 +96,8 @@ pub fn analysis_retracement<'py>(
         None => false,
     };
     let extensions = PyList::empty(py);
-    for ratio in (1.272, 1.618).into_pyobject(py)?.iter() {
+    for weight in EXTENSIONS {
+        let ratio = weight.into_pyobject(py)?.into_any();
         let price = a.add(delta.mul(&ratio)?)?;
         if price.gt(0)? {
             extensions.append(level(&ratio, price)?)?;

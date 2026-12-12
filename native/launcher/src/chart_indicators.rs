@@ -368,15 +368,7 @@ impl Request<'_> {
         long: bool,
     ) -> Option<String> {
         let column = |key: &str| table.columns.iter().position(|s| s == key);
-        let (time, open, high, low, close, volume) = (
-            column("time")?,
-            column("open")?,
-            column("high")?,
-            column("low")?,
-            column("close")?,
-            column("volume")?,
-        );
-        let (source, extra) = (column("origin")?, column("extra_fields")?);
+        let columns = CandleColumns::new(&table)?;
         let count = table.rows.len();
         let program = if let Formula::Tdx(program) = &self.formula {
             let first = table.rows.first()?;
@@ -402,37 +394,21 @@ impl Request<'_> {
         let vwap = matches!(&self.formula,Formula::Basic(name) if name=="VWAP");
         let mut out = String::from("{\"time\":[");
         for (i, row) in table.rows.into_iter().enumerate() {
-            match &row[source] {
-                Value::Null => (),
-                Value::Text(id) if id.is_empty() || id == provider => (),
-                _ => return None,
-            }
-            let fields = match &row[extra] {
-                Value::Null => Json::Null,
-                Value::Text(s) if s.is_empty() => Json::Null,
-                Value::Text(s) => {
-                    let v: Json = serde_json::from_str(s).ok()?;
-                    if !v.is_object() {
-                        return None;
-                    }
-                    v
-                }
-                _ => return None,
-            };
-            let Value::Integer(stamp) = row[time] else {
-                return None;
-            };
-            let number = |i: usize| match row[i] {
-                Value::Real(v) if v.is_finite() => Some(v),
-                _ => None,
-            };
+            let Candle {
+                stamp,
+                open,
+                high,
+                low,
+                close,
+                volume,
+                fields,
+            } = columns.read(&row, provider)?;
             let bar = Bar {
-                high: number(high)?,
-                low: number(low)?,
-                close: number(close)?,
-                volume: number(volume)?,
+                high,
+                low,
+                close,
+                volume: volume?,
             };
-            let open = number(open)?;
             if let Some((program, mainland, turnover)) = program {
                 graph_rows.push(program.row(
                     mainland,
@@ -494,5 +470,91 @@ impl Request<'_> {
         }
         out.push_str("},\"stale\":false}");
         Some(out)
+    }
+}
+
+/// Shared SQLite decoding. A missing volume is valid for swing analysis but
+/// indicator formulas keep their original requirement for a numeric volume.
+pub(crate) struct Candle {
+    pub stamp: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: Option<f64>,
+    fields: Json,
+}
+pub(crate) struct CandleColumns {
+    time: usize,
+    open: usize,
+    high: usize,
+    low: usize,
+    close: usize,
+    volume: usize,
+    source: usize,
+    extra: usize,
+}
+impl CandleColumns {
+    pub fn new(table: &Table) -> Option<Self> {
+        let column = |key: &str| table.columns.iter().position(|s| s == key);
+        Some(Self {
+            time: column("time")?,
+            open: column("open")?,
+            high: column("high")?,
+            low: column("low")?,
+            close: column("close")?,
+            volume: column("volume")?,
+            source: column("origin")?,
+            extra: column("extra_fields")?,
+        })
+    }
+    pub fn read(&self, row: &[Value], provider: &str) -> Option<Candle> {
+        let Self {
+            time,
+            open,
+            high,
+            low,
+            close,
+            volume,
+            source,
+            extra,
+        } = *self;
+        match &row[source] {
+            Value::Null => (),
+            Value::Text(id) if id.is_empty() || id == provider => (),
+            _ => return None,
+        }
+        let fields = match &row[extra] {
+            Value::Null => Json::Null,
+            Value::Text(s) if s.is_empty() => Json::Null,
+            Value::Text(s) => {
+                let v: Json = serde_json::from_str(s).ok()?;
+                if !v.is_object() {
+                    return None;
+                }
+                v
+            }
+            _ => return None,
+        };
+        let Value::Integer(stamp) = row[time] else {
+            return None;
+        };
+        let number = |i: usize| match row[i] {
+            Value::Real(v) if v.is_finite() => Some(v),
+            _ => None,
+        };
+
+        Some(Candle {
+            stamp,
+            open: number(open)?,
+            high: number(high)?,
+            low: number(low)?,
+            close: number(close)?,
+            volume: match row[volume] {
+                Value::Null => None,
+                _ => Some(number(volume)?),
+            },
+            fields,
+        })
     }
 }

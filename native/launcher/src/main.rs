@@ -12,6 +12,7 @@ mod cache_status;
 mod chart_cache;
 mod chart_cache_opening;
 mod chart_command;
+mod chart_fibonacci;
 mod chart_http;
 mod chart_indicators;
 mod chart_stream;
