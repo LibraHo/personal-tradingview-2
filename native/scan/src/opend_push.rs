@@ -1,5 +1,5 @@
 use crate::opend_history::normalized_bar;
-use nas_market_opend::push;
+use nas_market_opend::{kline, push};
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
@@ -67,21 +67,7 @@ impl KlineUpdate {
         bridge: &Bound<'_, PyAny>,
         parse: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        if self.0.rows.is_empty()
-            || !matches!(
-                kind,
-                "K_1M"
-                    | "K_5M"
-                    | "K_15M"
-                    | "K_30M"
-                    | "K_60M"
-                    | "K_120M"
-                    | "K_240M"
-                    | "K_DAY"
-                    | "K_WEEK"
-                    | "K_MON"
-            )
-        {
+        if self.0.rows.is_empty() || !kline::PERIODS.iter().any(|&(_, channel)| channel == kind) {
             return Ok(());
         }
         deliver(
@@ -167,7 +153,6 @@ pub fn opend_push_frame<'py>(
     bridge: &Bound<'py, PyAny>,
     message: &Bound<'py, PyAny>,
     data: &Bound<'py, PyAny>,
-    market: &Bound<'py, PyAny>,
     parse: &Bound<'py, PyAny>,
 ) -> PyResult<()> {
     for group in data
@@ -175,15 +160,14 @@ pub fn opend_push_frame<'py>(
         .try_iter()?
     {
         let ((symbol, kind), frame): ((String, Bound<PyAny>), Bound<PyAny>) = group?.extract()?;
-        let period = market.call_method1("period_from_push", (kind,))?;
-        if !period.is_truthy()? {
+        let Some(period) = crate::opend_streams::period_from_push(&kind)? else {
             continue;
-        }
-        let channel: String = market.getattr("PERIODS")?.get_item(period)?.extract()?;
+        };
+        let channel = crate::opend_streams::opend_kline("", period)?;
         deliver(
             bridge,
             &symbol,
-            &channel,
+            channel,
             || message.getattr("s2c")?.getattr("rehabType")?.eq(1),
             || crate::opend_history::opend_frame_bars(&frame, &symbol, parse),
         )?;
@@ -200,4 +184,45 @@ pub fn opend_kline_update(
         Ok(update) => Ok((0, String::new(), Some(Py::new(py, KlineUpdate(update))?))),
         Err(msg) => Ok((-1, msg, None)),
     }
+}
+
+/// Keep the exact DataFrame return expected by the SDK, but distribute the
+/// decoded bars directly so no adapter reads the frame back into Rust.
+pub(super) fn receive<'py>(
+    bridge: &Bound<'py, PyAny>,
+    message: &Bound<'py, PyAny>,
+    parse: &Bound<'py, PyAny>,
+) -> PyResult<(i32, Bound<'py, PyAny>)> {
+    let py = bridge.py();
+    let wire = message.call_method0("SerializePartialToString")?;
+    let update =
+        match push::decode(wire.extract()?).map_err(|e| PyValueError::new_err(e.to_string()))? {
+            Err(msg) => return Ok((-1, msg.into_pyobject(py)?.into_any())),
+            Ok(update) => KlineUpdate(update),
+        };
+    let (market, code, period) = update.metadata();
+    let (valid, kind): (bool, Bound<PyAny>) = py
+        .import("moomoo.common.constant")?
+        .getattr("KLType")?
+        .call_method1("to_string", (period,))?
+        .extract()?;
+    if !valid {
+        return Ok((-1, "kline push error kltype".into_pyobject(py)?.into_any()));
+    }
+    let kind: String = kind.extract()?;
+    let symbol: String = py
+        .import("moomoo.common.utils")?
+        .call_method1("merge_qot_mkt_stock_str", (market, code))?
+        .extract()?;
+    let columns = update.columns(py, &symbol, &kind)?;
+    let frame = py.import("pandas")?.getattr("DataFrame")?;
+    let result = if update.0.rows.is_empty() {
+        let opts = PyDict::new(py);
+        opts.set_item("columns", columns.keys())?;
+        frame.call((), Some(&opts))?
+    } else {
+        frame.call1((columns,))?
+    };
+    update.deliver(py, &symbol, &kind, bridge, parse)?;
+    Ok((0, result))
 }

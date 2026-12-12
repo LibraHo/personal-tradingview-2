@@ -254,12 +254,10 @@ pub fn opend_fetch_bars<'py>(
     kwargs.set_item("code", &symbol)?;
     kwargs.set_item("start", start.str()?)?;
     kwargs.set_item("end", end.str()?)?;
-    let kind = module.call_method1("opend_kline", (&symbol, &period))?;
-    kwargs.set_item(
-        "ktype",
-        sdk.getattr("KLType")?
-            .getattr(kind.downcast_into::<pyo3::types::PyString>()?)?,
-    )?;
+    let security = symbol.extract::<String>()?;
+    let span = period.extract::<String>()?;
+    let kind = crate::opend_streams::opend_kline(&security, &span)?;
+    kwargs.set_item("ktype", sdk.getattr("KLType")?.getattr(kind)?)?;
     let basis = adjustment
         .call_method0("upper")?
         .downcast_into::<pyo3::types::PyString>()?;
@@ -294,17 +292,13 @@ pub fn opend_fetch_bars<'py>(
             break;
         }
     }
-    if module
-        .call_method1("is_us_hour", (&symbol, &period))?
-        .is_truthy()?
-    {
+    if nas_market_opend::kline::hourly_source(&security, &span) {
         if bridge.getattr("sinks")?.contains(key)? && end_date.is_none() && adjustment.eq("qfq")? {
             bridge.call_method1("remember_hours", (key, &bars))?;
         }
-        bars = module.call_method1(
-            "aggregate_hours",
-            (&bars, period, bridge.getattr("bar_label")?),
-        )?;
+        bars =
+            crate::hour_bars::market_hour_bars(py, &bars, &period, &bridge.getattr("bar_label")?)?
+                .into_any();
     }
     bridge.setattr(
         "last_activity",

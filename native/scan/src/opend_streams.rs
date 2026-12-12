@@ -1,4 +1,5 @@
 //! Logical chart subscriptions can share a single native OpenD kline channel.
+use nas_market_opend::kline;
 use pyo3::{
     exceptions::{PyKeyError, PyRuntimeError},
     prelude::*,
@@ -8,21 +9,36 @@ use std::collections::HashMap;
 
 #[pyfunction]
 pub fn opend_kline(symbol: &str, period: &str) -> PyResult<&'static str> {
-    Ok(match period {
-        "1m" => "K_1M",
-        "5m" => "K_5M",
-        "15m" => "K_15M",
-        "30m" => "K_30M",
-        "60m" => "K_60M",
-        "120m" | "240m" if symbol.starts_with("US.") => "K_60M",
-        "240m" if symbol.starts_with("SH.") || symbol.starts_with("SZ.") => "K_DAY",
-        "120m" => "K_120M",
-        "240m" => "K_240M",
-        "1d" => "K_DAY",
-        "1w" => "K_WEEK",
-        "1mo" => "K_MON",
-        _ => return Err(PyKeyError::new_err(period.to_owned())),
-    })
+    kline::channel(symbol, period).ok_or_else(|| PyKeyError::new_err(period.to_owned()))
+}
+
+#[pyfunction]
+pub fn opend_periods(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    let periods = PyDict::new(py);
+    for (period, kind) in kline::PERIODS {
+        periods.set_item(period, kind)?;
+    }
+    Ok(periods)
+}
+
+#[pyfunction]
+pub fn period_from_push(value: &Bound<'_, PyAny>) -> PyResult<Option<&'static str>> {
+    Ok(kline::push_period(&value.str()?.to_string()))
+}
+
+#[pyfunction]
+pub fn subscription_key(key: &Bound<'_, PyAny>) -> PyResult<(String, &'static str)> {
+    let symbol: String = key.get_item(0)?.extract()?;
+    let kind = opend_kline(&symbol, &key.get_item(1)?.extract::<String>()?)?;
+    Ok((symbol, kind))
+}
+
+#[pyfunction]
+pub fn push_matches(key: &Bound<'_, PyAny>, symbol: &str, period: &str) -> PyResult<bool> {
+    if !key.get_item(0)?.eq(symbol)? {
+        return Ok(false);
+    }
+    Ok(opend_kline(symbol, &key.get_item(1)?.extract::<String>()?)? == opend_kline("", period)?)
 }
 
 type Key = (String, String, String);

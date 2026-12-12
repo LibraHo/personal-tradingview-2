@@ -3,6 +3,7 @@ use crate::{
     hour_bars::{market_hour_bars, market_hour_bucket},
     python_db::with_manager,
 };
+use nas_market_opend::kline::hourly_source;
 use pyo3::{
     exceptions::{PyException, PyRuntimeError, PyValueError},
     prelude::*,
@@ -67,11 +68,10 @@ fn permission_error(message: &Obj<'_>) -> PyResult<PyErr> {
 }
 
 fn us_hour(key: &Obj<'_>, period: &Obj<'_>) -> PyResult<bool> {
-    Ok(key
-        .get_item(0)?
-        .call_method1("startswith", ("US.",))?
-        .is_truthy()?
-        && (period.eq("120m")? || period.eq("240m")?))
+    Ok(hourly_source(
+        &key.get_item(0)?.extract::<String>()?,
+        &period.extract::<String>()?,
+    ))
 }
 
 fn sdk(py: Python<'_>) -> PyResult<Obj<'_>> {
@@ -104,6 +104,67 @@ impl OpenDQuoteSession {
     #[pyo3(signature=(*_args, **_kwargs))]
     fn new(_args: &Bound<'_, PyTuple>, _kwargs: Option<&Bound<'_, PyDict>>) -> Self {
         Self
+    }
+    #[pyo3(signature=(symbol,period))]
+    fn cache_revision(
+        slf: &Bound<'_, Self>,
+        symbol: &str,
+        period: Option<&str>,
+    ) -> PyResult<String> {
+        if hourly_source(symbol, period.unwrap_or_default()) {
+            Ok(format!("hours2-{}", slf.getattr("bar_label")?.str()?))
+        } else {
+            Ok(String::new())
+        }
+    }
+    fn time_label<'py>(slf: &Bound<'py, Self>, symbol: &str, period: &str) -> PyResult<Obj<'py>> {
+        if hourly_source(symbol, period) {
+            Ok("start".into_pyobject(slf.py())?.into_any())
+        } else {
+            slf.getattr("bar_label")
+        }
+    }
+    fn _receive_update<'py>(
+        slf: &Bound<'py, Self>,
+        message: &Obj<'py>,
+    ) -> PyResult<(i32, Obj<'py>)> {
+        let parse = market(slf.py())?
+            .getattr("opend_history")?
+            .getattr("_parse_time")?;
+        crate::opend_push::receive(slf.as_any(), message, &parse)
+    }
+    fn chip_summary<'py>(
+        slf: &Bound<'py, Self>,
+        market: &Obj<'py>,
+        offset: &Obj<'py>,
+        limit: &Obj<'py>,
+    ) -> PyResult<Obj<'py>> {
+        slf.getattr("chip_pages")?
+            .call_method1("get", (market, offset, limit, slf.getattr("_fetch_chips")?))
+    }
+    fn _fetch_chips<'py>(
+        slf: &Bound<'py, Self>,
+        exchange: &Obj<'py>,
+        offset: &Obj<'py>,
+        limit: &Obj<'py>,
+    ) -> PyResult<Obj<'py>> {
+        with_manager(&slf.getattr("lock")?, |_| {
+            slf.call_method0("rate_limit")?;
+            let ctx = slf.call_method0("ensure")?;
+            let page =
+                market(slf.py())?.call_method1("request_page", (ctx, exchange, offset, limit))?;
+            slf.setattr("last_activity", clock(slf.py())?.call_method0("monotonic")?)?;
+            Ok(page)
+        })
+    }
+    fn cached_names<'py>(
+        slf: &Bound<'py, Self>,
+        symbols: &Obj<'py>,
+    ) -> PyResult<(Bound<'py, PyDict>, Bound<'py, PyList>)> {
+        crate::opend_names::opend_cached_names(slf.as_any(), symbols, &clock(slf.py())?)
+    }
+    fn names<'py>(slf: &Bound<'py, Self>, symbols: &Obj<'py>) -> PyResult<Obj<'py>> {
+        crate::opend_names::opend_names(slf.as_any(), symbols, &clock(slf.py())?)
     }
     fn subscribe<'py>(slf: &Bound<'py, Self>, key: &Obj<'py>) -> PyResult<()> {
         let py = slf.py();

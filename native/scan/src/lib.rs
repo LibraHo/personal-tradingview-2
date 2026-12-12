@@ -1072,6 +1072,10 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(opend_chips::stock_screen_request, module)?)?;
     module.add_function(wrap_pyfunction!(opend_chips::stock_screen_page, module)?)?;
     module.add_function(wrap_pyfunction!(opend_streams::opend_kline, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_streams::opend_periods, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_streams::period_from_push, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_streams::subscription_key, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_streams::push_matches, module)?)?;
     module.add_function(wrap_pyfunction!(opend_streams::opend_subscribe, module)?)?;
     module.add_function(wrap_pyfunction!(opend_streams::opend_release, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_drawings::analysis_point, module)?)?;
