@@ -4,6 +4,24 @@ use rusqlite::{params, Connection, OptionalExtension, Result, TransactionBehavio
 use serde_json::{json, Value};
 use std::path::Path;
 
+pub const LINKED: &str="SELECT 1 FROM ledger_fills WHERE market=? AND alias_of IS NULL AND json_extract(value,'$.plan_id')=? LIMIT 1";
+pub const HAS_REFS: &str =
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_ledger_refs'";
+pub const REFERENCED: &str =
+    "SELECT 1 FROM review_ledger_refs WHERE market=? AND kind='plan' AND record_id=? LIMIT 1";
+pub const FORGET: &str =
+    "DELETE FROM ledger_requests WHERE market=? AND kind IN ('plan','plan-edit') AND record_id=?";
+pub const RECEIPT: &str =
+    "SELECT fingerprint,record_id FROM ledger_requests WHERE market=? AND kind=? AND request_id=?";
+pub const REMEMBER: &str = "INSERT INTO ledger_requests VALUES(?,?,?,?,?)";
+pub const INSERT: &str = "INSERT INTO ledger_plans VALUES(?,?,?,?,?,?)";
+pub const DELETE_PLAN: [&str; 4] = [
+    "DELETE FROM ledger_plan_bars WHERE market=? AND id=?",
+    "DELETE FROM ledger_plan_daily WHERE market=? AND id=?",
+    "DELETE FROM ledger_plan_daily_status WHERE market=? AND id=?",
+    "DELETE FROM ledger_plans WHERE market=? AND id=?",
+];
+
 fn read_plan(db: &Connection, market: &str, id: &str) -> Result<RuleResult> {
     Ok(match plan(db, market, id)? {
         Some(Value::Null) => RuleResult::Invalid(404, "计划不存在"),
@@ -20,25 +38,17 @@ pub fn delete(path: &Path, market: &str, id: &str) -> Result<RuleResult> {
         return Ok(found);
     }
     let exists = |sql| tx.query_row(sql, [market, id], |_| Ok(())).optional();
-    if exists("SELECT 1 FROM ledger_fills WHERE market=? AND alias_of IS NULL AND json_extract(value,'$.plan_id')=? LIMIT 1")?.is_some() {
-        return Ok(RuleResult::Invalid(409,"计划已关联成交，请先解除关联"));
+    if exists(LINKED)?.is_some() {
+        return Ok(RuleResult::Invalid(409, "计划已关联成交，请先解除关联"));
     }
-    if tx.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_ledger_refs'", [], |_| Ok(())).optional()?.is_some() &&
-       exists("SELECT 1 FROM review_ledger_refs WHERE market=? AND kind='plan' AND record_id=? LIMIT 1")?.is_some() {
-        return Ok(RuleResult::Invalid(409,"计划已被复盘引用，请先移除引用"));
+    if tx.query_row(HAS_REFS, [], |_| Ok(())).optional()?.is_some() && exists(REFERENCED)?.is_some()
+    {
+        return Ok(RuleResult::Invalid(409, "计划已被复盘引用，请先移除引用"));
     }
-    for table in [
-        "ledger_plan_bars",
-        "ledger_plan_daily",
-        "ledger_plan_daily_status",
-        "ledger_plans",
-    ] {
-        tx.execute(
-            &format!("DELETE FROM {table} WHERE market=? AND id=?"),
-            [market, id],
-        )?;
+    for query in DELETE_PLAN {
+        tx.execute(query, [market, id])?;
     }
-    tx.execute("DELETE FROM ledger_requests WHERE market=? AND kind IN ('plan','plan-edit') AND record_id=?", [market,id])?;
+    tx.execute(FORGET, [market, id])?;
     tx.commit()?;
     Ok(RuleResult::Saved(json!({"deleted":true,"id":id})))
 }
@@ -74,9 +84,15 @@ pub fn save<E>(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let kind = if id.is_some() { "plan-edit" } else { "plan" };
     if let Some(key) = request {
-        let receipt = tx.query_row("SELECT fingerprint,record_id FROM ledger_requests WHERE market=? AND kind=? AND request_id=?",
-            [market,kind,key], |r| Ok(r.get_ref(0)?.as_str().ok().zip(r.get_ref(1)?.as_str().ok())
-                .map(|(fp, id)| (fp.to_owned(), id.to_owned())))).optional()?;
+        let receipt = tx
+            .query_row(RECEIPT, [market, kind, key], |r| {
+                Ok(r.get_ref(0)?
+                    .as_str()
+                    .ok()
+                    .zip(r.get_ref(1)?.as_str().ok())
+                    .map(|(fp, id)| (fp.to_owned(), id.to_owned())))
+            })
+            .optional()?;
         if let Some(receipt) = receipt {
             let Some((prior, record)) = receipt else {
                 return Ok(Ok(RuleResult::Legacy));
@@ -89,10 +105,7 @@ pub fn save<E>(
     }
     let remember = |id: &str| -> Result<()> {
         if let Some(key) = request {
-            tx.execute(
-                "INSERT INTO ledger_requests VALUES(?,?,?,?,?)",
-                [market, kind, key, fingerprint, id],
-            )?;
+            tx.execute(REMEMBER, [market, kind, key, fingerprint, id])?;
         }
         Ok(())
     };
@@ -169,7 +182,7 @@ pub fn save<E>(
         Err(e) => return Ok(Err(e)),
     };
     tx.execute(
-        "INSERT INTO ledger_plans VALUES(?,?,?,?,?,?)",
+        INSERT,
         params![
             market,
             ident,

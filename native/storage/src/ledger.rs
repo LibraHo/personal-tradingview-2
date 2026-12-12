@@ -150,21 +150,50 @@ pub(super) fn fill_view(db: &Connection, mut fill: Value) -> Result<Option<Value
     Ok(Some(fill))
 }
 
+pub const ACCOUNTS: &str =
+    "SELECT account,as_of,complete,source FROM ledger_accounts WHERE market=? ORDER BY account";
+pub struct BookQueries {
+    pub plans: String,
+    pub fills: String,
+    pub positions: String,
+}
+pub fn book_queries(symbol: bool, kind: bool, paged: bool) -> BookQueries {
+    let mut filter = if symbol {
+        "market=? AND symbol=?"
+    } else {
+        "market=?"
+    }
+    .to_owned();
+    let paging = if paged { " LIMIT ? OFFSET ?" } else { "" };
+    let plans=format!("SELECT id,MAX(effective) last FROM ledger_plans WHERE {filter} GROUP BY id ORDER BY last DESC,id{paging}");
+    if kind {
+        filter.push_str(" AND json_extract(value,'$.kind')=?");
+    }
+    let fills=format!("SELECT value FROM ledger_fills WHERE {filter} AND alias_of IS NULL ORDER BY at DESC,id{paging}");
+    let positions=format!("SELECT value FROM ledger_positions WHERE {filter} AND json_extract(value,'$.qty')<>0 ORDER BY account,code");
+    BookQueries {
+        plans,
+        fills,
+        positions,
+    }
+}
+
 pub fn book(db: &Connection, page: Page<'_>) -> Result<Option<Value>> {
-    let mut filter = "market=?".to_owned();
+    let queries = book_queries(
+        page.symbol.is_some_and(|s| !s.is_empty()),
+        page.kind.is_some(),
+        page.limit.is_some(),
+    );
     let mut args = vec![Cell::from(page.market.to_owned())];
     if let Some(symbol) = page.symbol.filter(|s| !s.is_empty()) {
-        filter.push_str(" AND symbol=?");
         args.push(symbol.to_owned().into());
     }
-    let mut paging = String::new();
     let mut page_args = Vec::new();
     if let Some(limit) = page.limit {
-        paging.push_str(" LIMIT ? OFFSET ?");
         page_args.extend([Cell::Integer(limit as i64 + 1), Cell::Integer(page.offset)]);
     }
     let ids = {
-        let mut stmt=db.prepare(&format!("SELECT id,MAX(effective) last FROM ledger_plans WHERE {filter} GROUP BY id ORDER BY last DESC,id{paging}"))?;
+        let mut stmt = db.prepare(&queries.plans)?;
         let rows = stmt.query_map(params_from_iter(args.iter().chain(&page_args)), |r| {
             r.get::<_, String>(0)
         })?;
@@ -182,13 +211,12 @@ pub fn book(db: &Connection, page: Page<'_>) -> Result<Option<Value>> {
         plans.push(latest);
     }
     if let Some(kind) = page.kind {
-        filter.push_str(" AND json_extract(value,'$.kind')=?");
         args.push(kind.to_owned().into());
     }
     let mut fills = Vec::new();
     let mut more = ids.len() > limit;
     {
-        let mut stmt=db.prepare(&format!("SELECT value FROM ledger_fills WHERE {filter} AND alias_of IS NULL ORDER BY at DESC,id{paging}"))?;
+        let mut stmt = db.prepare(&queries.fills)?;
         let mut rows = stmt.query(params_from_iter(args.iter().chain(&page_args)))?;
         while let Some(row) = rows.next()? {
             if fills.len() == limit {
@@ -204,13 +232,11 @@ pub fn book(db: &Connection, page: Page<'_>) -> Result<Option<Value>> {
             fills.push(projected);
         }
     }
-    let sql=format!("SELECT value FROM ledger_positions WHERE {filter} AND json_extract(value,'$.qty')<>0 ORDER BY account,code");
+    let sql = queries.positions;
     let Some(positions) = values(db, &sql, &args)? else {
         return Ok(None);
     };
-    let mut stmt = db.prepare(
-        "SELECT account,as_of,complete,source FROM ledger_accounts WHERE market=? ORDER BY account",
-    )?;
+    let mut stmt = db.prepare(ACCOUNTS)?;
     let mut accounts = Vec::new();
     let mut rows = stmt.query([page.market])?;
     while let Some(row) = rows.next()? {

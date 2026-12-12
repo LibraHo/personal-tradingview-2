@@ -16,6 +16,10 @@ from nasmarket_scan_native import (
     ledger_fill_data as fill_data, ledger_write_fill, ledger_fill_view,
     ledger_broker_source as broker_source, ledger_candidate_pair as candidate_pair,
     ledger_condition, ledger_condition_ids, ledger_levels, ledger_quantity,
+    ledger_embedded_book, ledger_embedded_plan, ledger_embedded_delete, ledger_embedded_link,
+    ledger_embedded_positions, ledger_embedded_executions,
+    ledger_embedded_review, ledger_embedded_reconcile,
+    ledger_new_fill, ledger_embedded_manual, ledger_receipt, ledger_remember,
     ledger_schema, ledger_validate_symbol as validate_symbol, ledger_check_instrument,
     ledger_manual_fields, ledger_trade_fields, ledger_plan_fields as plan_fields, ledger_snapshot_rows,
     ledger_book as _native_book, ledger_detail as _native_detail,
@@ -24,6 +28,9 @@ from nasmarket_scan_native import (
     ledger_group_review as _native_group_review, ledger_reconcile as _native_reconcile, ledger_archive as _native_archive,
 )
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+
+_host = sys.modules[__name__]
 
 
 def storage_path(db, path):
@@ -305,16 +312,11 @@ def reference_exists(db, market, kind, ident):
 
 
 def request_record(db, market, kind, key, value):
-    fingerprint = digest(value)
-    row = db.execute('SELECT fingerprint,record_id FROM ledger_requests WHERE market=? AND kind=? AND request_id=?',
-                     (market, kind, key)).fetchone()
-    if row and row[0] != fingerprint:
-        fail('相同请求编号已用于不同内容', 409)
-    return row[1] if row else None
+    return ledger_receipt(_host, db, market, kind, key, value)
 
 
 def remember(db, market, kind, key, value, ident):
-    db.execute('INSERT INTO ledger_requests VALUES(?,?,?,?,?)', (market, kind, key, digest(value), ident))
+    ledger_remember(_host, db, market, kind, key, value, ident)
 
 
 def write_fill(db, fill):
@@ -322,40 +324,20 @@ def write_fill(db, fill):
 
 
 def trade_fields(raw):
-    return ledger_trade_fields(raw, sys.modules[__name__])
+    return ledger_trade_fields(raw, _host)
 
 
 def new_fill(db, market, account, fields, source, broker_id, plan_id=None, allocate=None):
-    result = {**fields, 'id': (allocate or uuid.uuid4)().hex, 'market': market, 'account': account,
-              'broker_id': broker_id, 'source': source, 'broker_status': 'OK', 'revision': 1,
-              'plan_id': plan_id or None, 'plan_snapshot': snapshot_plan(db, market, plan_id, fields['symbol'], fields['at'], fields['side']),
-              'review': None}
-    write_fill(db, result)
-    return result
+    return ledger_new_fill(_host, db, market, account, fields, source, broker_id, plan_id, allocate)
 
 
 def manual_fields(market, body):
-    return ledger_manual_fields(market, body, sys.modules[__name__])
+    return ledger_manual_fields(market, body, _host)
 
 
 def save_manual(db, market, body, prepared=None, allocate=None):
     fields, payload = prepared or manual_fields(market, body)
-    old_id = request_record(db, market, 'fill', body.request_id, payload)
-    if old_id:
-        return fill_data(db, market, old_id)
-    existing = db.execute('SELECT value FROM ledger_fills WHERE market=? AND account=? AND broker_id=?',
-                          (market, body.account, body.broker_id)).fetchone()
-    if existing:
-        result = json.loads(existing[0])
-        if any(result[k] != v for k, v in fields.items()) or (body.plan_id and result['plan_id'] != body.plan_id):
-            fail('此账户的成交编号已存在，但明细不同，请核对', 409)
-    else:
-        if market == 'US' and body.broker_id and db.execute('SELECT 1 FROM ledger_cancelled WHERE account=? AND broker_id=?',
-                                                             (body.account, body.broker_id)).fetchone():
-            fail('此券商成交编号已撤销，请先核对记录', 409)
-        result = new_fill(db, market, body.account, fields, body.source, body.broker_id, body.plan_id, allocate)
-    remember(db, market, 'fill', body.request_id, payload, result['id'])
-    return result
+    return ledger_embedded_manual(_host, db, market, body, fields, payload, allocate)
 
 
 def fill_view(db, fill):
@@ -363,62 +345,36 @@ def fill_view(db, fill):
 
 
 def snapshot_rows(market, body, source):
-    return ledger_snapshot_rows(market, body, source, sys.modules[__name__])
+    return ledger_snapshot_rows(market, body, source, _host)
 
 
 def save_snapshot(db, market, body, source, prepared=None):
     as_of, account, rows = prepared or snapshot_rows(market, body, source)
-    fingerprint = None
-    if not broker_source(source):
-        fingerprint = digest([as_of, body.complete, source, rows])
-        receipt = db.execute('SELECT result FROM ledger_snapshot_receipts WHERE market=? AND account=? AND fingerprint=?',
-                             (market, account, fingerprint)).fetchone()
-        if receipt:
-            return {**json.loads(receipt[0]), 'status': 'already_imported'}
-    previous = db.execute('SELECT * FROM ledger_accounts WHERE market=? AND account=?', (market, account)).fetchone()
-    if previous and previous['as_of'] > as_of:
-        if broker_source(source):
-            return {'status': 'older_snapshot', 'as_of': previous['as_of']}
-        fail('该账户已有更新的持仓记录，请核对截图时间', 409)
-    same_stamp = previous and previous['as_of'] == as_of
-    if same_stamp:
-        known = {r['code']: json.loads(r['value']) for r in db.execute(
-            'SELECT code,value FROM ledger_positions WHERE market=? AND account=? AND as_of=?', (market, account, as_of))}
-        for code, item in rows.items():
-            if (code in known and item != known[code]) or (previous['complete'] and item['qty'] and code not in known):
-                fail('相同时间的持仓记录存在差异，请核对', 409)
-        if body.complete and any(code not in rows and item['qty'] for code, item in known.items()):
-            fail('同一时刻的完整与局部记录不一致', 409)
-    if body.complete:
-        db.execute('DELETE FROM ledger_positions WHERE market=? AND account=?', (market, account))
-    for code, row in rows.items():
-        # Retain explicit zeroes internally so conflicting screenshots at the same timestamp are detected.
-        db.execute('INSERT OR REPLACE INTO ledger_positions VALUES(?,?,?,?,?,?)',
-                   (market, account, code, row['symbol'], as_of, dump(row)))
-    complete = body.complete or bool(same_stamp and previous['complete'])
-    db.execute('INSERT OR REPLACE INTO ledger_accounts VALUES(?,?,?,?,?)', (market, account, as_of, complete, source))
-    result = {'status': 'ok', 'account': account, 'as_of': as_of, 'complete': complete, 'rows': len(rows)}
-    if fingerprint:
-        db.execute('INSERT INTO ledger_snapshot_receipts VALUES(?,?,?,?)', (market, account, fingerprint, dump(result)))
-    return result
+    fingerprint = snapshot_fingerprint(as_of, body.complete, source, rows)
+    return ledger_embedded_positions(_host, db, market, account, as_of, body.complete, source, rows, fingerprint)
+
+
+def snapshot_fingerprint(as_of, complete, source, rows):
+    return None if broker_source(source) else digest([as_of, complete, source, rows])
+
+
+def classify_execution(raw):
+    if raw.get('broker_status') == 'CANCELLED':
+        return Cancelled(broker_id=raw.get('broker_id')).broker_id, 'CANCELLED', None
+    item = BrokerFill.model_validate(raw)
+    item.check('US')
+    return item.broker_id, item.broker_status, item
 
 
 def archive_snapshot(path, db, market, body, source, prepared, fills, allocate):
     from .native_cache import database_error
     as_of, account, rows = prepared
-    fingerprint = None if broker_source(source) else digest([as_of, body.complete, source, rows])
+    fingerprint = snapshot_fingerprint(as_of, body.complete, source, rows)
     timeout = db.execute('PRAGMA busy_timeout').fetchone()[0]
     entries = [(code, row['symbol'], dump(row)) for code, row in rows.items()]
 
-    def classify(raw):
-        if raw.get('broker_status') == 'CANCELLED':
-            return Cancelled(broker_id=raw.get('broker_id')).broker_id, 'CANCELLED', None
-        item = BrokerFill.model_validate(raw)
-        item.check('US')
-        return item.broker_id, item.broker_status, item
-
     status, raw = _native_archive(path, market, account, as_of, body.complete, source, entries, fingerprint,
-        timeout, fills, classify, lambda broker: dump(trade_fields(broker)), allocate, canonical_json, database_error)
+        timeout, fills, classify_execution, lambda broker: dump(trade_fields(broker)), allocate, canonical_json, database_error)
     if status == 200:
         return json.loads(raw)
     if status:
@@ -433,7 +389,6 @@ def ingest_opend(connect_db, account, as_of, rows, fills):
 def ingest_broker(connect_db, account, as_of, rows, fills, *, provider, database_path=None):
     source = 'opend' if provider == 'opend' else 'broker:' + provider
     snapshot = Snapshot(account=account, as_of=as_of, complete=True, rows=rows)
-    counts = {'inserted': 0, 'updated': 0, 'unchanged': 0}
     with connect_db() as db:
         schema(db)
         path = storage_path(db, database_path()) if database_path else None
@@ -458,69 +413,11 @@ def ingest_broker(connect_db, account, as_of, rows, fills, *, provider, database
 
         db.execute('BEGIN IMMEDIATE')
         positions = save_snapshot(db, 'US', snapshot, source, prepared)
-        for raw in fills:
-            cancelled = raw.get('broker_status') == 'CANCELLED'
-            if cancelled:
-                broker_id = Cancelled(broker_id=raw.get('broker_id')).broker_id
-                db.execute('INSERT OR IGNORE INTO ledger_cancelled VALUES(?,?)', (account, broker_id))
-            else:
-                broker = BrokerFill.model_validate(raw)
-                broker.check('US')
-                broker_id = broker.broker_id
-                if db.execute('SELECT 1 FROM ledger_cancelled WHERE account=? AND broker_id=?', (account, broker_id)).fetchone():
-                    counts['unchanged'] += 1
-                    continue
-            row = db.execute("SELECT value FROM ledger_fills WHERE market='US' AND account=? AND broker_id=?", (account, broker_id)).fetchone()
-            if not row and cancelled:
-                counts['unchanged'] += 1
-                continue
-            if not row:
-                item = new_fill(db, 'US', account, trade_fields(broker), source, broker_id, allocate=allocate)
-                if broker.broker_status != 'OK':
-                    write_fill(db, {**item, 'broker_status': broker.broker_status})
-                counts['inserted'] += 1
-                continue
-            old = json.loads(row[0])
-            if not cancelled and old['broker_status'] == 'CHANGED' and broker.broker_status == 'OK':
-                counts['unchanged'] += 1
-                continue
-            corrected = {'broker_status': 'CANCELLED'} if cancelled else {**trade_fields(broker), 'broker_status': broker.broker_status}
-            updated = {**old, **corrected, 'source': source}
-            if updated != old:
-                if old['plan_id']:
-                    try:
-                        updated['plan_snapshot'] = snapshot_plan(db, 'US', old['plan_id'], updated['symbol'], updated['at'], updated['side'], review_link=True)
-                    except HTTPException:
-                        updated['plan_id'] = updated['plan_snapshot'] = None
-                write_fill(db, {**updated, 'revision': old['revision'] + 1})
-                counts['updated'] += 1
-            else:
-                counts['unchanged'] += 1
-    return {**counts, 'positions': positions, 'status': 'ok'}
+        return ledger_embedded_executions(_host, db, account, source, positions, fills, allocate)
 
 
 def get_book(db, market, symbol=None, limit=None, offset=0, kind=None):
-    where, params = 'market=?', [market]
-    if symbol:
-        validate_symbol(symbol, market)
-        where += ' AND symbol=?'
-        params.append(symbol)
-    page, page_args = (' LIMIT ? OFFSET ?', [limit + 1, offset]) if limit is not None else ('', [])
-    plans = db.execute(f'SELECT id,MAX(effective) last FROM ledger_plans WHERE {where} GROUP BY id ORDER BY last DESC,id' + page,
-                       [*params, *page_args]).fetchall()
-    if kind:
-        where += " AND json_extract(value,'$.kind')=?"
-        params.append(kind)
-    fills = db.execute(f'SELECT value FROM ledger_fills WHERE {where} AND alias_of IS NULL ORDER BY at DESC,id' + page,
-                       [*params, *page_args]).fetchall()
-    positions = [json.loads(r[0]) for r in db.execute(
-        f'SELECT value FROM ledger_positions WHERE {where} AND json_extract(value,\'$.qty\')<>0 ORDER BY account,code', params)]
-    accounts = [{**dict(r), 'complete': bool(r['complete'])} for r in db.execute(
-        'SELECT account,as_of,complete,source FROM ledger_accounts WHERE market=? ORDER BY account', (market,))]
-    more = limit is not None and (len(plans) > limit or len(fills) > limit)
-    return {'plans': [plan_record(db, market, r[0]) for r in plans[:limit]],
-            'fills': [fill_view(db, json.loads(r[0])) for r in fills[:limit]],
-            'positions': positions, 'accounts': accounts, 'next_offset': offset + limit if more else None}
+    return ledger_embedded_book(_host, db, market, symbol, limit, offset, kind)
 
 
 def export_book(db, market):
@@ -531,150 +428,23 @@ def export_book(db, market):
 def save_plan(db, market, ident, body, fields=None):
     if fields is None:
         fields = plan_fields(market, body)
-    if ident:
-        update_input = {**fields, 'revision': body.revision, 'id': ident}
-        if body.request_id and request_record(db, market, 'plan-edit', body.request_id, update_input):
-            return plan_record(db, market, ident)
-        prior = plan_record(db, market, ident)
-        if prior['revision'] != body.revision:
-            fail('交易计划已更新，请读取最新版本', 409)
-        if prior['symbol'] != body.symbol or prior['side'] != body.side:
-            fail('修改计划不能变更标的或交易方向')
-        revision, created = body.revision + 1, prior['created_at']
-        if body.request_id:
-            remember(db, market, 'plan-edit', body.request_id, update_input, ident)
-        if 'details' not in body.model_fields_set and 'details' in prior:
-            fields['details'] = prior['details']
-            if fields['details'] and body.trigger != prior['trigger']:
-                fields['details'] = {**fields['details'], 'entry_note': body.trigger}
-    else:
-        prior_id = request_record(db, market, 'plan', body.request_id, fields)
-        if prior_id:
-            return plan_record(db, market, prior_id)
-        ident, revision, created = uuid.uuid4().hex, 1, now()
-        remember(db, market, 'plan', body.request_id, fields, ident)
-    effective = created if revision == 1 else now()
-    plan = {**fields, 'id': ident, 'market': market, 'revision': revision, 'created_at': created, 'updated_at': effective}
-    db.execute('INSERT INTO ledger_plans VALUES(?,?,?,?,?,?)', (market, ident, body.symbol, revision, effective, dump(plan)))
-    return plan_record(db, market, ident)
+    return ledger_embedded_plan(_host, db, market, ident, body, fields)
 
 
 def delete_plan(db, market, ident):
-    plan_record(db, market, ident)
-    linked = db.execute("SELECT 1 FROM ledger_fills WHERE market=? AND alias_of IS NULL AND json_extract(value,'$.plan_id')=? LIMIT 1", (market, ident)).fetchone()
-    if linked:
-        fail('计划已关联成交，请先解除关联', 409)
-    # Daily and weekly journal references are stored in the same SQLite database.
-    refs_table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_ledger_refs'").fetchone()
-    if refs_table and db.execute("SELECT 1 FROM review_ledger_refs WHERE market=? AND kind='plan' AND record_id=? LIMIT 1", (market, ident)).fetchone():
-        fail('计划已被复盘引用，请先移除引用', 409)
-    db.execute('DELETE FROM ledger_plan_bars WHERE market=? AND id=?',(market,ident))
-    db.execute('DELETE FROM ledger_plan_daily WHERE market=? AND id=?', (market, ident))
-    db.execute('DELETE FROM ledger_plan_daily_status WHERE market=? AND id=?', (market, ident))
-    db.execute('DELETE FROM ledger_plans WHERE market=? AND id=?', (market, ident))
-    db.execute("DELETE FROM ledger_requests WHERE market=? AND kind IN ('plan','plan-edit') AND record_id=?", (market, ident))
-    return {'deleted': True, 'id': ident}
+    return ledger_embedded_delete(db, market, ident)
 
 
 def link_plan_fill(db, market, plan_id, fill_id, body, unlink=False):
-    plan_record(db, market, plan_id)
-    fill = fill_data(db, market, fill_id)
-    if fill['revision'] != body.revision:
-        fail('成交已更新，请读取最新版本', 409)
-    if unlink:
-        if fill.get('plan_id') != plan_id:
-            fail('该成交没有关联此计划', 409)
-        fill['plan_id'] = None
-        fill['plan_snapshot'] = None
-    else:
-        if fill.get('broker_status') == 'CANCELLED':
-            fail('成交已撤销')
-        if fill.get('plan_id') not in (None, plan_id):
-            fail('成交已关联其他计划，请先解除关联', 409)
-        fill['plan_snapshot'] = snapshot_plan(db, market, plan_id, fill['symbol'], fill['at'], fill['side'], review_link=True)
-        fill['plan_id'] = plan_id
-    fill['revision'] += 1
-    write_fill(db, fill)
-    return fill_view(db, fill)
+    return ledger_embedded_link(_host, db, market, plan_id, fill_id, body, unlink)
 
 
 def save_review(db, market, ident, body):
-    primary = fill_data(db, market, ident)
-    if body.revision != primary['revision']:
-        fail('成交或复盘已更新，请读取最新版本', 409)
-    if 'plan_id' in body.model_fields_set:
-        primary['plan_snapshot'] = snapshot_plan(db, market, body.plan_id, primary['symbol'], primary['at'], primary['side'], review_link=True)
-        primary['plan_id'] = body.plan_id or None
-    requested = body.group_ids if 'group_ids' in body.model_fields_set else (primary['review'] or {}).get('group_ids', [])
-    peers = {item['id']: item for item in (fill_data(db, market, gid) for gid in requested)}
-    peers.pop(primary['id'], None)
-    previous_ids = {resolve_fill_id(db, market, gid) for gid in (primary['review'] or {}).get('group_ids', [])}
-    previous_ids.discard(primary['id'])
-    group = {primary['id']: primary, **peers}
-    for peer_id, peer in peers.items():
-        if peer['account'] != primary['account'] or peer['symbol'] != primary['symbol']:
-            fail('合并复盘只支持同账户、同标的的成交')
-        expected = body.group_revisions.get(peer_id)
-        if expected is not None and peer['revision'] != expected:
-            fail('选中的成交已更新，请刷新后核对', 409)
-        if peer['review'] and peer_id not in previous_ids:
-            if peer['review']['group_ids'] or expected is None:
-                fail('选中的成交已有复盘，请先核对其版本及分组', 409)
-    for removed in previous_ids - peers.keys():
-        peer = fill_data(db, market, removed)
-        if removed in body.group_revisions and peer['revision'] != body.group_revisions[removed]:
-            fail('移出分组的成交已更新，请刷新后核对', 409)
-        if peer['review']:
-            peer['review'] = {**peer['review'], 'group_ids': []}
-            peer['revision'] += 1
-            write_fill(db, peer)
-    text = body.model_dump(include={'execution', 'quality', 'note'})
-    for peer_id, peer in group.items():
-        peer['review'] = {**text, 'group_ids': [gid for gid in group if gid != peer_id]}
-        peer['revision'] += 1
-        write_fill(db, peer)
-    return fill_view(db, primary)
+    return ledger_embedded_review(_host, db, market, ident, body)
 
 
 def reconcile(db, market, body):
-    if market != 'US':
-        fail('此操作仅用于核对美股券商成交')
-    manual = fill_data(db, market, body.manual_id)
-    broker = fill_data(db, market, body.broker_fill_id)
-    if manual['id'] == broker['id']:
-        if body.manual_id == body.broker_fill_id:
-            fail('请分别选择手工记录与券商记录')
-        return fill_view(db, manual)
-    if not candidate_pair(manual, broker):
-        fail('成交记录未匹配，请核对账户、合约、方向、数量、价格及时间', 409)
-    peer_groups = []
-    for row in (manual, broker):
-        review = row['review'] or {}
-        ids = {resolve_fill_id(db, market, gid) for gid in review.get('group_ids', [])}
-        peer_groups.append(ids - {manual['id'], broker['id']})
-    if manual['review'] and broker['review']:
-        if any(manual['review'][k] != broker['review'][k] for k in ('execution', 'quality', 'note')):
-            fail('两条记录已有不同复盘，请核对并处理后合并', 409)
-        if all(peer_groups) and peer_groups[0] != peer_groups[1]:
-            fail('两条记录位于不同的复盘组，请先核对分组', 409)
-    if manual['plan_id'] and broker['plan_id'] and manual['plan_id'] != broker['plan_id']:
-        fail('两条记录关联的计划不同，请核对', 409)
-    plan_id = manual['plan_id'] or broker['plan_id']
-    merged = {**broker, 'id': manual['id'], 'plan_id': plan_id,
-              'plan_snapshot': snapshot_plan(db, market, plan_id, broker['symbol'], broker['at'], broker['side'], review_link=True),
-              'review': manual['review'] or broker['review'], 'revision': max(manual['revision'], broker['revision'])+1}
-    # Keep the losing ID addressable for all old plan/diary references.
-    db.execute('UPDATE ledger_fills SET alias_of=?,broker_id=NULL WHERE id=?', (manual['id'], broker['id']))
-    if merged['review']:
-        peer_ids = peer_groups[0] | peer_groups[1]
-        merged['review'] = {**merged['review'], 'group_ids': sorted(peer_ids)}
-        for pid in peer_ids:
-            peer = fill_data(db, market, pid)
-            peer['review']['group_ids'] = sorted((peer_ids | {merged['id']}) - {pid})
-            peer['revision'] += 1
-            write_fill(db, peer)
-    write_fill(db, merged)
-    return fill_view(db, merged)
+    return ledger_embedded_reconcile(_host, db, market, body)
 
 
 def install(app, agent, connect_db, read_path=None):

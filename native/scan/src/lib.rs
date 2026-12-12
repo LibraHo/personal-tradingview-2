@@ -49,6 +49,8 @@ mod indicator_input;
 mod indicator_worker;
 mod job_store;
 mod ledger_conditions;
+mod ledger_embedded;
+mod ledger_import;
 mod ledger_input;
 mod ledger_records;
 mod limit_feedback;
@@ -1123,6 +1125,15 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(ledger_input::ledger_plan_fields, module)?)?;
+    ledger_embedded::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_import::ledger_embedded_positions,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        ledger_import::ledger_embedded_executions,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(review::ledger_schema, module)?)?;
     module.add_function(wrap_pyfunction!(review_db::review_rule_db, module)?)?;
     module.add_function(wrap_pyfunction!(review_db::review_rules_db, module)?)?;

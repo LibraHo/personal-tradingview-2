@@ -13,6 +13,19 @@ use std::{
     time::Duration,
 };
 
+pub const RECEIPT: &str =
+    "SELECT result FROM ledger_snapshot_receipts WHERE market=? AND account=? AND fingerprint=?";
+pub const ACCOUNT: &str = "SELECT as_of,complete FROM ledger_accounts WHERE market=? AND account=?";
+pub const POSITIONS: &str =
+    "SELECT code,value FROM ledger_positions WHERE market=? AND account=? AND as_of=?";
+pub const CLEAR: &str = "DELETE FROM ledger_positions WHERE market=? AND account=?";
+pub const PUT_POSITION: &str = "INSERT OR REPLACE INTO ledger_positions VALUES(?,?,?,?,?,?)";
+pub const PUT_ACCOUNT: &str = "INSERT OR REPLACE INTO ledger_accounts VALUES(?,?,?,?,?)";
+pub const PUT_RECEIPT: &str = "INSERT INTO ledger_snapshot_receipts VALUES(?,?,?,?)";
+pub const CANCEL: &str = "INSERT OR IGNORE INTO ledger_cancelled VALUES(?,?)";
+pub const BROKER_FILL: &str =
+    "SELECT value FROM ledger_fills WHERE market='US' AND account=? AND broker_id=?";
+
 pub struct Snapshot<'a> {
     pub market: &'a str,
     pub account: &'a str,
@@ -61,8 +74,11 @@ fn save_positions<E>(
 ) -> Outcome<Value, E> {
     let (market, account, at) = (s.market, s.account, s.at);
     if let Some(fp) = s.fingerprint {
-        let receipt=db.query_row("SELECT result FROM ledger_snapshot_receipts WHERE market=? AND account=? AND fingerprint=?",
-            [market,account,fp],|r|Ok(read_json(r.get_ref(0)?))).optional()?;
+        let receipt = db
+            .query_row(RECEIPT, [market, account, fp], |r| {
+                Ok(read_json(r.get_ref(0)?))
+            })
+            .optional()?;
         if let Some(receipt) = receipt {
             let mut v = receipt.ok_or(Failure::Legacy)?;
             if !v.is_object() {
@@ -73,17 +89,13 @@ fn save_positions<E>(
         }
     }
     let previous = db
-        .query_row(
-            "SELECT as_of,complete FROM ledger_accounts WHERE market=? AND account=?",
-            [market, account],
-            |r| {
-                Ok(r.get_ref(0)?
-                    .as_str()
-                    .ok()
-                    .zip(r.get_ref(1)?.as_i64().ok())
-                    .map(|(t, c)| (t.to_owned(), c != 0)))
-            },
-        )
+        .query_row(ACCOUNT, [market, account], |r| {
+            Ok(r.get_ref(0)?
+                .as_str()
+                .ok()
+                .zip(r.get_ref(1)?.as_i64().ok())
+                .map(|(t, c)| (t.to_owned(), c != 0)))
+        })
         .optional()?;
     let previous = match previous {
         Some(record) => Some(record.ok_or(Failure::Legacy)?),
@@ -103,9 +115,7 @@ fn save_positions<E>(
     let same = previous.as_ref().is_some_and(|(stamp, _)| stamp == at);
     let was_complete = previous.as_ref().is_some_and(|(_, complete)| *complete);
     if same {
-        let mut select = db.prepare(
-            "SELECT code,value FROM ledger_positions WHERE market=? AND account=? AND as_of=?",
-        )?;
+        let mut select = db.prepare(POSITIONS)?;
         let mut records = select.query([market, account, at])?;
         let mut known = HashMap::new();
         while let Some(row) = records.next()? {
@@ -139,27 +149,24 @@ fn save_positions<E>(
         }
     }
     if s.complete {
-        db.execute(
-            "DELETE FROM ledger_positions WHERE market=? AND account=?",
-            [market, account],
-        )?;
+        db.execute(CLEAR, [market, account])?;
     }
     {
-        let mut put = db.prepare("INSERT OR REPLACE INTO ledger_positions VALUES(?,?,?,?,?,?)")?;
+        let mut put = db.prepare(PUT_POSITION)?;
         for (code, symbol, raw) in s.rows {
             put.execute(params![market, account, code, symbol, at, raw])?;
         }
     }
     let complete = s.complete || (same && was_complete);
     db.execute(
-        "INSERT OR REPLACE INTO ledger_accounts VALUES(?,?,?,?,?)",
+        PUT_ACCOUNT,
         params![market, account, at, complete, s.source],
     )?;
     let result =
         json!({"status":"ok","account":account,"as_of":at,"complete":complete,"rows":s.rows.len()});
     if let Some(fp) = s.fingerprint {
         db.execute(
-            "INSERT INTO ledger_snapshot_receipts VALUES(?,?,?,?)",
+            PUT_RECEIPT,
             params![
                 market,
                 account,
@@ -195,16 +202,9 @@ fn archive<E, F: FnOnce() -> Result<String, E>>(
         let Execution { id, status, fields } = item.map_err(Failure::Codec)?;
         let cancelled = status == "CANCELLED";
         if cancelled {
-            db.execute(
-                "INSERT OR IGNORE INTO ledger_cancelled VALUES(?,?)",
-                [s.account, &id],
-            )?;
+            db.execute(CANCEL, [s.account, &id])?;
         } else if db
-            .query_row(
-                "SELECT 1 FROM ledger_cancelled WHERE account=? AND broker_id=?",
-                [s.account, &id],
-                |_| Ok(()),
-            )
+            .query_row(crate::ledger_fills::CANCELLED, [s.account, &id], |_| Ok(()))
             .optional()?
             .is_some()
         {
@@ -212,11 +212,9 @@ fn archive<E, F: FnOnce() -> Result<String, E>>(
             continue;
         }
         let prior = db
-            .query_row(
-                "SELECT value FROM ledger_fills WHERE market='US' AND account=? AND broker_id=?",
-                [s.account, &id],
-                |r| Ok(read_json(r.get_ref(0)?)),
-            )
+            .query_row(BROKER_FILL, [s.account, &id], |r| {
+                Ok(read_json(r.get_ref(0)?))
+            })
             .optional()?;
         let Some(prior) = prior else {
             if cancelled {

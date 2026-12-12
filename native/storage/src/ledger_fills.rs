@@ -67,6 +67,10 @@ fn plan_record<E>(db: &Connection, market: &str, id: &str) -> Outcome<Value, E> 
     Ok(record)
 }
 
+pub const EXISTING: &str =
+    "SELECT value FROM ledger_fills WHERE market=? AND account=? AND broker_id=?";
+pub const CANCELLED: &str = "SELECT 1 FROM ledger_cancelled WHERE account=? AND broker_id=?";
+pub const ALIAS: &str = "UPDATE ledger_fills SET alias_of=?,broker_id=NULL WHERE id=?";
 pub const WRITE_FILL: &str = "INSERT INTO ledger_fills(id,market,account,symbol,code,at,broker_id,value) VALUES(?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET account=excluded.account,symbol=excluded.symbol,code=excluded.code,
         at=excluded.at,broker_id=excluded.broker_id,value=excluded.value";
@@ -188,11 +192,9 @@ fn apply<E>(
                 return fill_record(db, market, &id);
             }
             let existing = db
-                .query_row(
-                    "SELECT value FROM ledger_fills WHERE market=? AND account=? AND broker_id=?",
-                    params![market, account, broker],
-                    |r| Ok(read_json(r.get_ref(0)?)),
-                )
+                .query_row(EXISTING, params![market, account, broker], |r| {
+                    Ok(read_json(r.get_ref(0)?))
+                })
                 .optional()?;
             let plan = plan.filter(|p| !p.is_empty());
             let result = if let Some(existing) = existing {
@@ -218,11 +220,7 @@ fn apply<E>(
                 if market == "US"
                     && broker.is_some()
                     && db
-                        .query_row(
-                            "SELECT 1 FROM ledger_cancelled WHERE account=? AND broker_id=?",
-                            params![account, broker],
-                            |_| Ok(()),
-                        )
+                        .query_row(CANCELLED, params![account, broker], |_| Ok(()))
                         .optional()?
                         .is_some()
                 {
@@ -550,10 +548,7 @@ fn reconcile<E>(
         .max(broker["revision"].as_i64().ok_or(Failure::Legacy)?)
         .into();
     increment(&mut merged)?;
-    db.execute(
-        "UPDATE ledger_fills SET alias_of=?,broker_id=NULL WHERE id=?",
-        [m, b],
-    )?;
+    db.execute(ALIAS, [m, b])?;
     if has_review(&merged)? {
         peers.extend(others);
         merged["review"]["group_ids"] = Value::from(peers.iter().cloned().collect::<Vec<_>>());
