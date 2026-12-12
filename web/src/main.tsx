@@ -560,7 +560,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
      if(params.showAdhesion!==false){
       const segments=kdjAdhesion(values,params.adhesionSpread??adhesionDefaults.spread,params.adhesionBars??adhesionDefaults.bars);
       if(segments.length){
-       const primitive=adhesionBackground(segments,filtered);
+       const primitive=adhesionBackground(segments,filtered,geometry);
        s.attachPrimitive(primitive);
        sessionPrimitives.push({series:s,primitive});
        const markers=segments.map(({first,last,side}):SeriesMarker<Time>=>{

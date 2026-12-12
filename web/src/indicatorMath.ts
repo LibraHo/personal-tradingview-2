@@ -4,6 +4,9 @@ import wasm from './wasm/indicators.wasm?url&inline';
 type Series = (number | null)[];
 interface Engine {
   memory: WebAssembly.Memory;
+  kdj_adhesion_input(count:number):number;
+  kdj_adhesion_scan(spread:number,length:number):number;
+  kdj_adhesion_spans():number;
   macd_event_rows(size: number): number;
   macd_events(operation: number): number;
   macd_event_count(): number;

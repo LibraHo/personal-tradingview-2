@@ -5,6 +5,7 @@ import type {ExtremeGeometry} from './VisibleExtremes';
 import type {DrawingGeometry} from './trendGeometry';
 
 type Geometry = ExtremeGeometry & DrawingGeometry & import('./OpeningRange').OpeningGeometry & {
+ kdj_band_edges(start:number,end:number,half:number,width:number):number;
  drag_start(x:number,y:number):void;
  drag_offset(x:number,y:number,spacing:number,offset:number):number;
  drag_end():void;
