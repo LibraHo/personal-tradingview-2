@@ -1,3 +1,4 @@
+import {chartInput} from './chartInput';
 import {paneSurface} from './paneSurface';
 import {priceWidgets} from './priceWidget';
 import {chartPainter} from './chartPainter';
@@ -55,12 +56,11 @@ function separator(kernel:Kernel, f:typeof development, host:Host, model:Host, u
         upper[f.state]()[f.setStretch](a);lower[f.state]()[f.setStretch](b);model[f.invalidate]();
       };
       const release=()=>{if(kernel.pane_separator_end(id))backdrop!.style.display='none'};
-      const MouseInput=upper[f.mouse].constructor;
-      input=new MouseInput(handle,{
+      input=chartInput(handle,{
         [f.enter]:()=>{if(handle)handle.style.backgroundColor=options().separatorHoverColor},
         [f.leave]:()=>{if(handle&&!kernel.pane_separator_dragging(id))handle.style.backgroundColor=''},
         [f.press]:press,[f.touch]:press,[f.move]:move,[f.swipe]:move,[f.up]:release,[f.end]:release,
-      },{[f.vertical]:()=>false,[f.horizontal]:()=>true});
+      },{[f.vertical]:()=>false,[f.horizontal]:()=>true},kernel,f===development);
     }
   }
   const bitmap=()=>({width:upper[f.bitmap]().width,height:window.devicePixelRatio});
@@ -74,12 +74,10 @@ function separator(kernel:Kernel, f:typeof development, host:Host, model:Host, u
   };
 }
 
-// All pane canvases use the same factory. Only the low-level mouse and touch
-// adapter is shared with the detached initializer.
+// All pane canvases and separators use V2 input and sizing rules.
 export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolean){
   const f=dev?development:production;
   const widgets:Host[]=host[f.widgets],separators:Host[]=host[f.separators];
-  const Input=widgets[0][f.mouse].constructor;
   const Credit=widgets[0][dev?'_private__attributionLogoWidget':'Wm']?.constructor;
   let credited:Host|undefined,credit:Host|undefined;
   function updateCredit(){
@@ -92,7 +90,7 @@ export function installPaneWidgets(host:Host,model:Host,kernel:Kernel,dev:boolea
     }
     credit?.[f.update]();
   }
-  const surface=paneSurface(host,model,Input,kernel,dev);
+  const surface=paneSurface(host,model,kernel,dev);
   const painter=chartPainter(host,model,kernel,dev);
   const bindAxes=priceWidgets(model,kernel,dev);
   function create(pane:Host){

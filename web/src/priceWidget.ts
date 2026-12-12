@@ -1,3 +1,4 @@
+import {chartInput} from './chartInput';
 import {chartLayers} from './chartCanvas';
 import {createTextCache} from './textMeasurements';
 import type {plotGeometry} from './plotGeometry';
@@ -73,15 +74,14 @@ export function priceWidgets(model:Host,kernel:Kernel,dev:boolean){
   };
   widget[key('reset','Os')]=()=>{if(widget[scale])model[key('resetPriceScale','au')](pane[state](),widget[scale])};
   const start=(e:Host)=>process(0,e),move=(e:Host)=>process(1,e),end=()=>process(2),reset=()=>process(3);
-  const Input=pane[mouse].constructor;
-  widget[mouse]=new Input(layers.overlay.canvasElement,{
+  widget[mouse]=chartInput(layers.overlay.canvasElement,{
    [key('mouseDownEvent','Fp')]:start,[key('touchStartEvent','Op')]:start,
    [key('pressedMouseMoveEvent','Dp')]:move,[key('touchMoveEvent','Tp')]:move,
    [key('mouseDownOutsideEvent','Wp')]:end,[key('mouseUpEvent','Ep')]:end,[key('touchEndEvent','Vp')]:end,
    [key('mouseDoubleClickEvent','fp')]:reset,[key('doubleTapEvent','_p')]:reset,
    [key('mouseEnterEvent','bp')]:()=>process(4),[key('mouseLeaveEvent','Zp')]:()=>{cell.style.cursor='default'},
   },{[key('treatVertTouchDragAsPageScroll','Pp')]:()=>!settings.handleScroll.vertTouchDrag,
-     [key('treatHorzTouchDragAsPageScroll','kp')]:()=>true});
+     [key('treatHorzTouchDragAsPageScroll','kp')]:()=>true},kernel,dev);
   function unbind(){
    widget[scale]?.[marks]()[key('unsubscribeAll','u')](widget);
    widget[scale]=null;dragging=false;

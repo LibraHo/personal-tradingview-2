@@ -1,3 +1,4 @@
+import {chartInput} from './chartInput';
 import type {IChartApi,IHorzScaleBehavior,Time} from 'lightweight-charts';
 import {chartCanvas,chartLayers} from './chartCanvas';
 import {createTextCache} from './textMeasurements';
@@ -117,11 +118,10 @@ export function installTimeWidget(chart:IChartApi,behavior:IHorzScaleBehavior<Ti
  widget[key('mouseDoubleClickEvent','fp')]=widget[key('doubleTapEvent','_p')]=()=>input(3);
  widget[key('mouseEnterEvent','bp')]=()=>input(4);
  widget[key('mouseLeaveEvent','Zp')]=()=>{cells[1].style.cursor='default'};
- const Input=previous[mouse].constructor;
- widget[mouse]=new Input(layers.overlay.canvasElement,widget,{
+ widget[mouse]=chartInput(layers.overlay.canvasElement,widget,{
   [key('treatVertTouchDragAsPageScroll','Pp')]:()=>true,
   [key('treatHorzTouchDragAsPageScroll','kp')]:()=>!settings.handleScroll.horzTouchDrag,
- });
+ },kernel,dev);
  widget[destroy]=()=>{
   signals[unsubscribe](widget);
   widget[mouse][destroy]();

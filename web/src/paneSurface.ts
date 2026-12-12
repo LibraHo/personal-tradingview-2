@@ -1,12 +1,12 @@
+import {chartInput} from './chartInput';
 import {chartLayers} from './chartCanvas';
 import {chartDelegate} from './chartListeners';
 import type {plotGeometry} from './plotGeometry';
 
 type Host=Record<string,any>;
-type Input=new(canvas:HTMLCanvasElement,events:Host,scroll:Host)=>Host;
 type Kernel=ReturnType<typeof plotGeometry>;
 
-export function paneSurface(chart:Host,model:Host,Input:Input,kernel:Kernel,dev:boolean){
+export function paneSurface(chart:Host,model:Host,kernel:Kernel,dev:boolean){
  const key=(name:string,min:string)=>dev?'_internal_'+name:min;
  const slot=(name:string,min:string)=>dev?'_private__'+name:min;
  const state=slot('state','Jm'),cell=slot('paneCell','tw'),area=slot('size','nm'),sizing=slot('isSettingSize','lm');
@@ -99,14 +99,14 @@ export function paneSurface(chart:Host,model:Host,Input:Input,kernel:Kernel,dev:
   widget[key('pinchStartEvent','$p')]=()=>{pinch=1;stop()};
   widget[key('pinchEvent','jp')]=(center:Host,value:number)=>{
    if(!config.handleScale.pinch)return;
-   const delta=(value-pinch)*5;
+   const delta=kernel.chart_pinch_delta(pinch,value);
    pinch=value;
    model[key('zoomTime','Wd')](center[key('x','_t')],delta);
   };
-  widget[mouse]=new Input(layers.overlay.canvasElement,widget,{
+  widget[mouse]=chartInput(layers.overlay.canvasElement,widget,{
    [key('treatVertTouchDragAsPageScroll','Pp')]:()=>!widget[anchor]&&!config.handleScroll.vertTouchDrag,
    [key('treatHorzTouchDragAsPageScroll','kp')]:()=>!widget[anchor]&&!config.handleScroll.horzTouchDrag,
-  });
+  },kernel,dev);
   widget[destroy]=()=>{
    release();
    widget[mouse][destroy]();

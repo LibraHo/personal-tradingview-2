@@ -71,6 +71,10 @@ type Engine=FormatKernel & {
  frame_next(stage:number,level:number,pendingFull:boolean):number;
  pane_drag_unit(total:number,height:number):number;
  pane_drag_top(top:number,total:number,unit:number,delta:number):number;
+ chart_drag_target(stage:number,dx:number,dy:number,touch:boolean,pageX:boolean,pageY:boolean):number;
+ chart_click_kind(touch:boolean,cancelled:boolean,age:number,dx:number,dy:number):number;
+ chart_pinch_distance(dx:number,dy:number):number;
+ chart_pinch_delta(previous:number,current:number):number;
  pane_pointer_actions(event:number,attached:boolean):number;
  pane_touch_action(event:number,attached:boolean,tracking:boolean,visible:boolean,exit:boolean,onEnd:boolean):number;
  pane_track_coordinate(original:number,anchor:number,current:number):number;

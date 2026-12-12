@@ -188,10 +188,22 @@ try{
  chart.subscribeClick(e=>hits.push(e));
  const x=axis.timeToCoordinate(long[53].time);
  for(const type of ['mouseenter','mousedown','mouseup']){
-  hitCanvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,view:window,button:0,sourceCapabilities:new InputDeviceCapabilities({firesTouchEvents:false}),
+  hitCanvas.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,view:window,button:0,
    clientX:rect.left+x,clientY:rect.top+30}));
  }
  check(hits.length===1&&hits[0].time===long[53].time&&hits[0].paneIndex===0,'canvas mouse click '+JSON.stringify([hits.map(h=>[h.time,h.paneIndex]),x,rect.width]));
+ const taps=[];
+ chart.subscribeDblClick(e=>taps.push(e));
+ for(const type of ['mousedown','mouseup']){
+  hitCanvas.dispatchEvent(new MouseEvent(type,{bubbles:true,button:0,clientX:rect.left+x,clientY:rect.top+30}));
+ }
+ check(taps.length===1&&hits.length===1,'second press fires one double click');
+ for(const type of ['touchstart','touchend']){
+  const point=new Touch({identifier:10,target:hitCanvas,clientX:rect.left+x,clientY:rect.top+40});
+  const touches=type==='touchend'?[]:[point];
+  hitCanvas.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,touches,changedTouches:[point],targetTouches:touches}));
+ }
+ check(hits.length===2&&hits[1].time===long[53].time,'canvas touch tap');
  const extra=chart.addPane(true),extraPlot=addIndicatorPlot(chart,engine,true,{},extra.paneIndex());
  extraPlot.setData([{time:long.at(-1).time+60,value:8}]);
  let releases=0;
