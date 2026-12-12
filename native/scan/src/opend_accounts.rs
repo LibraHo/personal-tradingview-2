@@ -112,3 +112,107 @@ pub fn opend_account_selection(
     }
     Ok(None)
 }
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+fn rejected(py: Python<'_>, detail: &str) -> PyResult<PyErr> {
+    Ok(crate::order_preview::denied(
+        &py.import("app.broker_provider")?
+            .getattr("BrokerRejected")?,
+        &detail.chars().take(600).collect::<String>(),
+    ))
+}
+
+pub(super) fn checked<'py>(response: Obj<'py>) -> PyResult<Obj<'py>> {
+    if response.get_item(0)?.is_truthy()? {
+        return Err(rejected(
+            response.py(),
+            &response.get_item(1)?.str()?.to_cow()?,
+        )?);
+    }
+    Ok(response)
+}
+
+#[pyfunction]
+pub fn opend_refresh_accounts<'py>(ctx: &Obj<'py>) -> PyResult<Obj<'py>> {
+    let py = ctx.py();
+    let module = py.import("app.opend_accounts")?;
+    let decode = py
+        .import("functools")?
+        .call_method1("partial", (module.getattr("_unpack")?, ctx))?;
+    let query = ctx.call_method1(
+        "_get_sync_query_processor",
+        (module.getattr("_pack")?, decode),
+    )?;
+    let args = PyDict::new(py);
+    args.set_item("user_id", ctx.call_method0("get_login_user_id")?)?;
+    args.set_item("conn_id", ctx.call_method0("get_sync_conn_id")?)?;
+    for field in ["trd_category", "need_general_sec_acc"] {
+        args.set_item(
+            field,
+            ctx.getattr(format!("_OpenTradeContextBase__{field}"))?,
+        )?;
+    }
+    let result = checked(query.call((), Some(&args))?)?.get_item(2)?;
+    ctx.setattr("_OpenTradeContextBase__last_acc_list", result.get_item(0)?)?;
+    Ok(result)
+}
+
+#[pyfunction]
+pub fn opend_select_account<'py>(
+    ctx: &Obj<'py>,
+    account: &Obj<'py>,
+    environment: &Obj<'py>,
+) -> PyResult<(Obj<'py>, Obj<'py>)> {
+    let py = ctx.py();
+    let cache = opend_refresh_accounts(ctx)?.get_item(0)?;
+    if let Some((id, market)) = opend_account_selection(
+        cache.downcast::<PyList>()?,
+        account,
+        &environment.extract::<String>()?,
+    )? {
+        return Ok((
+            id.into_pyobject(py)?.into_any(),
+            market.into_pyobject(py)?.into_any(),
+        ));
+    }
+    if account.is_truthy()? {
+        return Err(rejected(
+            py,
+            &format!("ERROR. Nonexisting acc_id {account}!"),
+        )?);
+    }
+    let kind = if environment.eq("REAL")? {
+        "real"
+    } else {
+        "paper"
+    };
+    let firm = py.import("moomoo.common.constant")?.call_method1(
+        "get_string_by_securityFirm",
+        (ctx.getattr("_OpenTradeContextBase__security_firm")?,),
+    )?;
+    let name = ctx.get_type().getattr("__name__")?;
+    Err(rejected(py,&format!("No available {kind} accounts with US market authority in {firm}, please check the input parameters 'security_firm' and 'filter_trdmarket' of {name}."))?)
+}
+
+#[pyfunction]
+pub fn opend_authorized<'py>(
+    ctx: &Obj<'py>,
+    account: &Obj<'py>,
+    environment: &Obj<'py>,
+) -> PyResult<(Obj<'py>, Obj<'py>)> {
+    // Preserve context-specific overrides. The SDK can select a different firm
+    // on refresh, so always use the market from the authorized account.
+    checked(ctx.call_method1("_check_trd_env", (environment,))?)?;
+    if ctx
+        .py()
+        .import("app.opend_accounts")?
+        .call_method1("supported", (ctx,))?
+        .is_truthy()?
+    {
+        return opend_select_account(ctx, account, environment);
+    }
+    let reply =
+        checked(ctx.call_method1("_check_acc_id_and_acc_index", (environment, account, 0))?)?;
+    Ok((reply.get_item(2)?, reply.get_item(3)?.get_item(0)?))
+}

@@ -3,7 +3,7 @@ import json
 import os
 import re
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import lru_cache
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -12,7 +12,8 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from nasmarket_scan_native import (alpaca_history, alpaca_bucket, alpaca_pages, alpaca_quotes,
-    alpaca_ticker, alpaca_assets, alpaca_names, alpaca_search, alpaca_watchlists, alpaca_calendar, alpaca_days)
+    alpaca_ticker, alpaca_names, alpaca_search, alpaca_watchlists, alpaca_days, alpaca_environment,
+    alpaca_config, alpaca_year, alpaca_sessions, alpaca_trading_days, alpaca_directory)
 
 
 ET = ZoneInfo('America/New_York')
@@ -45,14 +46,8 @@ class AlpacaData:
     bar_label = 'start'
 
     def __init__(self, key, secret, *, feed='iex', overnight=False, paper=True):
-        if not key or not secret:
-            raise ValueError('Alpaca 行情需要配置 APCA_API_KEY_ID 和 APCA_API_SECRET_KEY')
-        if feed not in {'iex', 'sip'}:
-            raise ValueError('ALPACA_DATA_FEED 须为 iex 或 sip')
-        self.source_id = 'alpaca_' + feed + ('_boats' if overnight else '')
+        self.source_id, self.data_url, self.reference_url = alpaca_config(key, secret, feed, overnight, paper)
         self.feed, self.overnight = feed, overnight
-        self.data_url = 'https://data.alpaca.markets'
-        self.reference_url = 'https://paper-api.alpaca.markets' if paper else 'https://api.alpaca.markets'
         self._headers = {'APCA-API-KEY-ID': key, 'APCA-API-SECRET-KEY': secret, 'Accept': 'application/json'}
         self._http = build_opener(NoRedirect())
         self._assets_lock = threading.Lock()
@@ -77,21 +72,14 @@ class AlpacaData:
 
     @lru_cache(maxsize=32)
     def _calendar_year(self, year, checked_on):
-        rows = self._get(self.reference_url, '/v2/calendar', {
-            'start': f'{year}-01-01', 'end': f'{year}-12-31'})
-        return alpaca_calendar(rows, year)
+        return alpaca_year(self, year)
 
     def _sessions(self, start, end):
-        today = datetime.now(ET).date()
-        sessions = {}
-        for year in range(start.year, end.year + 1):
-            sessions.update(self._calendar_year(year, today))
-        return sessions
+        return alpaca_sessions(self, start, end, datetime.now(ET).date())
 
     def trading_days(self, symbol):
         ticker(symbol)
-        today = datetime.now(ET).date()
-        return self.trading_days_between(symbol, today - timedelta(days=100), today + timedelta(days=40))
+        return alpaca_trading_days(self, symbol, datetime.now(ET).date())
 
     def trading_days_between(self, symbol, start, end):
         ticker(symbol)
@@ -108,13 +96,7 @@ class AlpacaData:
         return alpaca_quotes(self, symbols, TICKER, local_time)
 
     def _directory(self):
-        today = datetime.now(ET).date()
-        with self._assets_lock:
-            if self._assets_day != today:
-                rows = self._get(self.reference_url, '/v2/assets', {'asset_class':'us_equity', 'status':'active'})
-                self._assets = alpaca_assets(rows, TICKER)
-                self._assets_day = today
-            return self._assets
+        return alpaca_directory(self, datetime.now(ET).date(), TICKER)
 
     def names(self, symbols):
         return alpaca_names(self._directory(), symbols)
@@ -127,9 +109,7 @@ class AlpacaData:
 
 
 def factory():
-    paper = os.getenv('ALPACA_ACCOUNT_ENV', 'paper').lower()
-    night = os.getenv('ALPACA_OVERNIGHT', 'false').lower()
-    if paper not in ('paper', 'live') or night not in ('true', 'false'):
-        raise ValueError('ALPACA_ACCOUNT_ENV 须为 paper/live；ALPACA_OVERNIGHT 须为 true/false')
+    paper, overnight = alpaca_environment(os.getenv('ALPACA_ACCOUNT_ENV', 'paper'),
+                                         os.getenv('ALPACA_OVERNIGHT', 'false'))
     return AlpacaData(os.getenv('APCA_API_KEY_ID'), os.getenv('APCA_API_SECRET_KEY'),
-                      feed=os.getenv('ALPACA_DATA_FEED','iex').lower(), overnight=night=='true', paper=paper=='paper')
+                      feed=os.getenv('ALPACA_DATA_FEED', 'iex').lower(), overnight=overnight, paper=paper)

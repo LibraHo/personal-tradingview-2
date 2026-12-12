@@ -100,6 +100,7 @@ mod opend_options;
 mod opend_order_flow;
 mod opend_orders;
 mod opend_packet;
+mod opend_portfolio;
 mod opend_positions;
 mod opend_push;
 mod opend_query;
@@ -109,7 +110,9 @@ mod opend_session;
 mod opend_socket;
 mod opend_static;
 mod opend_streams;
+mod opend_submit;
 mod opend_trade_quote;
+mod opend_trade_wire;
 mod opend_transport;
 mod opening_range;
 mod opening_session;
@@ -488,6 +491,54 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(
+        opend_trade_wire::opend_pack_accounts,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_wire::opend_pack_positions,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_wire::opend_pack_orders,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_wire::opend_pack_fills,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_wire::opend_pack_funds,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_trade_wire::opend_pack_capacity,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_portfolio::opend_read_positions,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_portfolio::opend_read_funds, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_portfolio::opend_read_orders,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_portfolio::opend_read_fills, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_portfolio::opend_read_capacity,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_portfolio::opend_selected_orders,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_submit::opend_pack_place, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_submit::opend_pack_modify, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_submit::opend_pack_lock, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_submit::opend_set_lock, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_submit::opend_submit_modify, module)?)?;
+    module.add_function(wrap_pyfunction!(opend_submit::opend_submit_place, module)?)?;
+    module.add_function(wrap_pyfunction!(
         opend_commands::opend_modify_request,
         module
     )?)?;
@@ -518,6 +569,15 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(opend_funds::opend_funds_request, module)?)?;
     module.add_function(wrap_pyfunction!(opend_funds::opend_funds_page, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_accounts::opend_refresh_accounts,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        opend_accounts::opend_select_account,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(opend_accounts::opend_authorized, module)?)?;
     module.add_function(wrap_pyfunction!(
         opend_accounts::opend_account_selection,
         module
@@ -1287,6 +1347,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         opend_history::opend_history_request,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(login_socket::opend_restart_safe, module)?)?;
     module.add_function(wrap_pyfunction!(login_socket::opend_restart_check, module)?)?;
     module.add_function(wrap_pyfunction!(login_socket::opend_login_input, module)?)?;
     module.add_function(wrap_pyfunction!(
@@ -1363,6 +1424,21 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(trade_sessions::public_entry_html, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_forward, module)?)?;
     module.add_function(wrap_pyfunction!(trade_sessions::chart_review_day, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        alpaca_reference::alpaca_environment,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_config, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_year, module)?)?;
+    module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_sessions, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        alpaca_reference::alpaca_directory,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        alpaca_reference::alpaca_trading_days,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_history, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_quotes, module)?)?;
     module.add_function(wrap_pyfunction!(alpaca_reference::alpaca_ticker, module)?)?;
@@ -1729,6 +1805,12 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(analysis_sample::analysis_sample, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_report::analysis_options, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_report::analysis_fibonacci,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(analysis_report::analysis_enqueue, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_report::analysis_report, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_report::analysis_watch, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_sample::analysis_labels, module)?)?;

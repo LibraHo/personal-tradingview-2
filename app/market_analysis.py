@@ -1,7 +1,10 @@
 """On-demand multi-timeframe chart analysis for the authenticated chart."""
 import json
 import sys
-from nasmarket_scan_native import analysis_labels, analysis_watch, analysis_report, analysis_periods, analysis_recent, analysis_indicator_snapshot, analysis_sample
+from nasmarket_scan_native import (
+    analysis_enqueue, analysis_fibonacci, analysis_indicator_snapshot, analysis_labels,
+    analysis_options, analysis_periods, analysis_recent, analysis_report, analysis_sample, analysis_watch,
+)
 import os
 from datetime import datetime, timezone
 from typing import Literal, get_args
@@ -86,30 +89,22 @@ def watch_draft(body, generate):
 
 def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True, *, archive_path=None, market_db=False):
 
+    host = sys.modules[__name__]
+
     def config():
         with transaction(connect_db) as db:
             return active_config(db)
 
     @app.get(path, summary='查看盘面分析可用状态和参考周期')
     def options(symbol: str, period: PlanPeriod):
-        if not SYMBOL.fullmatch(symbol):
-            raise HTTPException(422, '无效的图表标的')
-        higher, defaults = reference_periods(Chart(symbol=symbol, period=period))
-        provider, url, token, _ = config()
-        return {'enabled': provider == 'openclaw' and bool(url and token),
-                'higher': higher, 'defaults': defaults, 'indicators': INDICATOR_LABELS}
+        return analysis_options(host, symbol, period, config)
 
     @app.get(path + '/fibonacci', summary='计算指定周期最近确认波段的斐波那契回撤')
     def fibonacci(symbol: str, period: PlanPeriod, mode: Literal['regular','extended','all'] = 'regular'):
-        if not SYMBOL.fullmatch(symbol):
-            raise HTTPException(422, '无效的图表标的')
-        frame = sample(Chart(symbol=symbol, period=period, mode=mode), period, 80)
-        if not frame['bars']:
-            raise HTTPException(503, frame['issue'])
-        return {'fibonacci': fibonacci_for_frame(frame), 'stale': frame['stale']}
+        return analysis_fibonacci(host, symbol, period, mode)
 
     def analyze(body: AnalysisRequest):
-        return analysis_report(sys.modules[__name__], body, config)
+        return analysis_report(host, body, config)
 
     # Keep the original authenticated API for existing callers. Browser jobs also
     # work through remote-access proxies with short response timeouts.
@@ -133,10 +128,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
 
     @app.post(path + '/jobs', status_code=202, summary='开始盘面分析')
     def submit(body: AnalysisRequest, owner: str | None = Header(None, alias='X-Analysis-Archive', pattern=r'^[a-f0-9]{64}$')):
-        if owner and not body.drawing_focus and not body.watch_instruction:
-            started = timestamp()
-            return jobs.submit(analyze, body, lambda key, result: archive.save(owner, key, body, started, result))
-        return jobs.submit(analyze, body)
+        return analysis_enqueue(host, jobs, archive, analyze, body, owner)
 
     @app.get(path + '/jobs/{job_id}', summary='读取本次盘面分析')
     def poll(job_id: str):

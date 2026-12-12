@@ -6,6 +6,121 @@ use pyo3::{
 };
 type Obj<'py> = Bound<'py, PyAny>;
 
+fn configured(config: &Obj<'_>) -> PyResult<bool> {
+    Ok(config.get_item(0)?.eq("openclaw")?
+        && config.get_item(1)?.is_truthy()?
+        && config.get_item(2)?.is_truthy()?)
+}
+
+fn read_chart<'py>(app: &Obj<'py>, symbol: &str, period: &str, mode: &str) -> PyResult<Obj<'py>> {
+    if !app
+        .getattr("SYMBOL")?
+        .call_method1("fullmatch", (symbol,))?
+        .is_truthy()?
+    {
+        return Err(http_error(app.py(), 422, Some("无效的图表标的")));
+    }
+    let fields = PyDict::new(app.py());
+    fields.set_item("symbol", symbol)?;
+    fields.set_item("period", period)?;
+    fields.set_item("mode", mode)?;
+    app.getattr("Chart")?.call((), Some(&fields))
+}
+
+#[pyfunction]
+pub fn analysis_options<'py>(
+    app: &Obj<'py>,
+    symbol: &str,
+    period: &str,
+    config: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let chart = read_chart(app, symbol, period, "regular")?;
+    let periods = app.call_method1("reference_periods", (chart,))?;
+    let result = PyDict::new(app.py());
+    result.set_item("enabled", configured(&config.call0()?)?)?;
+    result.set_item("higher", periods.get_item(0)?)?;
+    result.set_item("defaults", periods.get_item(1)?)?;
+    result.set_item("indicators", app.getattr("INDICATOR_LABELS")?)?;
+    Ok(result)
+}
+
+#[pyfunction]
+pub fn analysis_fibonacci<'py>(
+    app: &Obj<'py>,
+    symbol: &str,
+    period: &str,
+    mode: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let chart = read_chart(app, symbol, period, mode)?;
+    let frame = app.call_method1("sample", (chart, period, 80))?;
+    if !frame.get_item("bars")?.is_truthy()? {
+        return Err(PyErr::from_value(
+            app.call_method1("HTTPException", (503, frame.get_item("issue")?))?,
+        ));
+    }
+    let result = PyDict::new(app.py());
+    result.set_item(
+        "fibonacci",
+        app.call_method1("fibonacci_for_frame", (&frame,))?,
+    )?;
+    result.set_item("stale", frame.get_item("stale")?)?;
+    Ok(result)
+}
+
+#[pyclass(frozen)]
+struct SaveReport {
+    archive: Py<PyAny>,
+    owner: Py<PyAny>,
+    body: Py<PyAny>,
+    started: Py<PyAny>,
+}
+
+#[pymethods]
+impl SaveReport {
+    fn __call__<'py>(&self, key: &Obj<'py>, report: &Obj<'py>) -> PyResult<Obj<'py>> {
+        let py = key.py();
+        self.archive.bind(py).call_method1(
+            "save",
+            (
+                self.owner.bind(py),
+                key,
+                self.body.bind(py),
+                self.started.bind(py),
+                report,
+            ),
+        )
+    }
+}
+
+#[pyfunction]
+pub fn analysis_enqueue<'py>(
+    app: &Obj<'py>,
+    jobs: &Obj<'py>,
+    archive: &Obj<'py>,
+    analyze: &Obj<'py>,
+    body: &Obj<'py>,
+    owner: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    // A drawing proposal or a watch draft is transient even when the browser
+    // supplies its archive key. Timestamp only full reports before queueing.
+    if !owner.is_truthy()?
+        || body.getattr("drawing_focus")?.is_truthy()?
+        || body.getattr("watch_instruction")?.is_truthy()?
+    {
+        return jobs.call_method1("submit", (analyze, body));
+    }
+    let save = Py::new(
+        app.py(),
+        SaveReport {
+            archive: archive.clone().unbind(),
+            owner: owner.clone().unbind(),
+            body: body.clone().unbind(),
+            started: app.call_method0("timestamp")?.unbind(),
+        },
+    )?;
+    jobs.call_method1("submit", (analyze, body, save))
+}
+
 #[pyclass]
 struct OlderFrame {
     app: Py<PyAny>,
@@ -34,11 +149,10 @@ pub fn analysis_report<'py>(
 ) -> PyResult<Obj<'py>> {
     let py = app.py();
     let config = config.call0()?;
-    let provider = config.get_item(0)?;
     let url = config.get_item(1)?;
     let token = config.get_item(2)?;
     let agent = config.get_item(3)?;
-    if !provider.eq("openclaw")? || !url.is_truthy()? || !token.is_truthy()? {
+    if !configured(&config)? {
         return Err(http_error(py, 409, Some("请先在设置中启用并配置 AI 助手")));
     }
     let ask = || -> PyResult<Obj<'py>> {

@@ -141,12 +141,22 @@ pub fn opend_placed_order<'py>(
     id: &str,
     lookup: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyList>> {
+    placed_order(py, id, |id| {
+        Ok(lookup.call1((id,))?.downcast_into::<PyList>()?)
+    })
+}
+
+pub(super) fn placed_order<'py>(
+    py: Python<'py>,
+    id: &str,
+    lookup: impl Fn(&str) -> PyResult<Bound<'py, PyList>>,
+) -> PyResult<Bound<'py, PyList>> {
     let row = PyDict::new(py);
     row.set_item("order_id", id)?;
     let mut source = row;
     // The command has already been acknowledged. Only the order-list read may repeat.
     for _ in 0..3 {
-        let rows = lookup.call1((id,))?.downcast_into::<PyList>()?;
+        let rows = lookup(id)?;
         if !rows.is_empty() {
             source = rows.get_item(0)?.downcast_into::<PyDict>()?;
             break;

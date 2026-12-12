@@ -340,3 +340,117 @@ pub fn alpaca_quotes<'py>(
         false,
     ))
 }
+
+type Obj<'py> = Bound<'py, PyAny>;
+
+#[pyfunction]
+pub fn alpaca_environment(paper: &str, night: &str) -> PyResult<(bool, bool)> {
+    let paper = paper.to_ascii_lowercase();
+    let night = night.to_ascii_lowercase();
+    if !matches!(paper.as_str(), "paper" | "live") || !matches!(night.as_str(), "true" | "false") {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "ALPACA_ACCOUNT_ENV 须为 paper/live；ALPACA_OVERNIGHT 须为 true/false",
+        ));
+    }
+    Ok((paper == "paper", night == "true"))
+}
+
+#[pyfunction]
+pub fn alpaca_config(
+    key: &Obj<'_>,
+    secret: &Obj<'_>,
+    feed: &Obj<'_>,
+    overnight: &Obj<'_>,
+    paper: &Obj<'_>,
+) -> PyResult<(String, &'static str, &'static str)> {
+    if !key.is_truthy()? || !secret.is_truthy()? {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Alpaca 行情需要配置 APCA_API_KEY_ID 和 APCA_API_SECRET_KEY",
+        ));
+    }
+    feed.hash()?;
+    if !feed.eq("iex")? && !feed.eq("sip")? {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "ALPACA_DATA_FEED 须为 iex 或 sip",
+        ));
+    }
+    let suffix = if overnight.is_truthy()? { "_boats" } else { "" };
+    let reference = if paper.is_truthy()? {
+        "https://paper-api.alpaca.markets"
+    } else {
+        "https://api.alpaca.markets"
+    };
+    Ok((
+        format!("alpaca_{feed}{suffix}"),
+        "https://data.alpaca.markets",
+        reference,
+    ))
+}
+
+fn reference<'py>(
+    provider: &Obj<'py>,
+    path: &str,
+    params: &Bound<'py, PyDict>,
+) -> PyResult<Obj<'py>> {
+    provider.call_method1("_get", (provider.getattr("reference_url")?, path, params))
+}
+
+#[pyfunction]
+pub fn alpaca_year<'py>(provider: &Obj<'py>, year: &Obj<'py>) -> PyResult<Bound<'py, PyDict>> {
+    let params = PyDict::new(provider.py());
+    params.set_item("start", format!("{year}-01-01"))?;
+    params.set_item("end", format!("{year}-12-31"))?;
+    let rows = reference(provider, "/v2/calendar", &params)?;
+    alpaca_calendar(&rows, year)
+}
+
+#[pyfunction]
+pub fn alpaca_sessions<'py>(
+    provider: &Obj<'py>,
+    start: &Obj<'py>,
+    end: &Obj<'py>,
+    today: &Obj<'py>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let sessions = PyDict::new(provider.py());
+    let first = start.getattr("year")?.extract::<i32>()?;
+    let last = end.getattr("year")?.extract::<i32>()?;
+    // A single New York date anchors all annual cache keys in the request.
+    for year in first..=last {
+        let rows = provider.call_method1("_calendar_year", (year, today))?;
+        sessions.call_method1("update", (rows,))?;
+    }
+    Ok(sessions)
+}
+
+#[pyfunction]
+pub fn alpaca_trading_days<'py>(
+    provider: &Obj<'py>,
+    symbol: &Obj<'py>,
+    today: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    let delta = provider.py().import("datetime")?.getattr("timedelta")?;
+    let start = today.sub(delta.call1((100,))?)?;
+    let end = today.add(delta.call1((40,))?)?;
+    provider.call_method1("trading_days_between", (symbol, start, end))
+}
+
+#[pyfunction]
+pub fn alpaca_directory<'py>(
+    provider: &Obj<'py>,
+    today: &Obj<'py>,
+    pattern: &Obj<'py>,
+) -> PyResult<Obj<'py>> {
+    crate::python_db::with_manager(&provider.getattr("_assets_lock")?, |_| {
+        if provider.getattr("_assets_day")?.ne(today)? {
+            let params = PyDict::new(provider.py());
+            params.set_item("asset_class", "us_equity")?;
+            params.set_item("status", "active")?;
+            let rows = reference(provider, "/v2/assets", &params)?;
+            // Leave the cache untouched on upstream or decoding errors.
+            let directory = alpaca_assets(&rows, pattern)?;
+            provider.setattr("_assets", directory)?;
+            provider.setattr("_assets_day", today)?;
+        }
+        provider.getattr("_assets")
+    })
+}

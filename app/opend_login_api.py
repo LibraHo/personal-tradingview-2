@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from nasmarket_scan_native import (
     opend_login_input, opend_login_request, opend_restart_allowed,
-    opend_restart_begin, opend_restart_check, opend_restart_observed,
+    opend_restart_begin, opend_restart_safe, opend_restart_observed,
 )
 
 
@@ -21,11 +21,7 @@ def exchange(body):
 
 
 def ensure_restart_safe(app, root):
-    if app.state.engine.grant:
-        raise HTTPException(409, '请先锁定交易，再重启 OpenD 登录')
-    error = opend_restart_check(Path(root))
-    if error:
-        raise HTTPException(409, error)
+    opend_restart_safe(app.state, Path(root), HTTPException)
 
 
 def register_opend_login(app, root, trade_gate):

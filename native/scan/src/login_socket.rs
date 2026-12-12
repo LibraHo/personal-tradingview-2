@@ -138,11 +138,31 @@ fn recovered(state: &Bound<'_, PyAny>, result: &Bound<'_, PyAny>) -> PyResult<bo
         Some("account" | "password" | "sms" | "captcha" | "ready")
     ))
 }
-#[pyfunction]
-pub fn opend_restart_allowed(state: &Bound<'_, PyAny>, error: &Bound<'_, PyAny>) -> PyResult<()> {
+fn locked(state: &Bound<'_, PyAny>, error: &Bound<'_, PyAny>) -> PyResult<()> {
     if state.getattr("engine")?.getattr("grant")?.is_truthy()? {
         return Err(exception(error, 409, "请先锁定交易，再重启 OpenD 登录"));
     }
+    Ok(())
+}
+
+// Run again under the broker gate. An order, grant or strategy could have
+// changed while the login adapter was reading its current process revision.
+#[pyfunction]
+pub fn opend_restart_safe(
+    state: &Bound<'_, PyAny>,
+    root: PathBuf,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    locked(state, error)?;
+    if let Some(message) = opend_restart_check(state.py(), root) {
+        return Err(exception(error, 409, message));
+    }
+    Ok(())
+}
+
+#[pyfunction]
+pub fn opend_restart_allowed(state: &Bound<'_, PyAny>, error: &Bound<'_, PyAny>) -> PyResult<()> {
+    locked(state, error)?;
     if state.getattr("opend_restarting")?.is_truthy()? {
         return Err(exception(
             error,
