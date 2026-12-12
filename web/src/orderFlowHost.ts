@@ -1,12 +1,13 @@
 import {browserInstance} from './browserModel';
 import type {FlowRead} from './flowOptionsHost';
 
-type Core={memory:WebAssembly.Memory;flow_card_input(n:number):number;flow_card_reply(ok:boolean):void;
+type Core={memory:WebAssembly.Memory;flow_card_input(n:number):number;flow_card_begin(hidden:boolean):number;
+ flow_card_reply(ticket:number,ok:boolean,timeout:boolean):number;flow_card_timeout():number;
  flow_card_select():void;flow_card_tab(footprint:boolean):void;flow_card_render(shell:boolean):number;flow_card_size():number};
 
 export function mountOrderFlow(root:HTMLElement,symbol:string,read:FlowRead,lastTab:{current:boolean}){
  const core=browserInstance() as unknown as Core,encoder=new TextEncoder(),decoder=new TextDecoder();
- let active=true,timer:number|undefined,request:AbortController|undefined,body='';
+ let timer:number|undefined,request:AbortController|undefined,body='';
  function input(text:string){
   const bytes=encoder.encode(text),ptr=core.flow_card_input(bytes.length);
   new Uint8Array(core.memory.buffer,ptr,bytes.length).set(bytes);
@@ -64,19 +65,31 @@ export function mountOrderFlow(root:HTMLElement,symbol:string,read:FlowRead,last
   input(event.target.value);core.flow_card_select();paint();
  }
  async function poll(){
-  if(!document.hidden){
-   const controller=new AbortController();request=controller;
-   const timeout=window.setTimeout(()=>controller.abort(),10000);
-   try{
-    const data=await read('order-flow',{symbol},controller.signal);
-    if(active){input(JSON.stringify(data));core.flow_card_reply(true);paint()}
-   }catch(error){
-    if(active){input(error instanceof Error?error.message:'逐笔行情读取失败');core.flow_card_reply(false);paint()}
-   }finally{clearTimeout(timeout)}
-  }
-  if(active)timer=window.setTimeout(poll,1000);
+  clearTimeout(timer);
+  const ticket=core.flow_card_begin(document.hidden);
+  request?.abort();
+  if(!ticket)return;
+  const controller=request=new AbortController();
+  const timeout=window.setTimeout(()=>controller.abort(),core.flow_card_timeout());
+  let ok=false;
+  try{
+   const data=await read('order-flow',{symbol},controller.signal);
+   input(JSON.stringify(data));ok=true;
+  }catch(error){
+   input(error instanceof Error?error.message:String(error));
+  }finally{clearTimeout(timeout)}
+  const delay=core.flow_card_reply(ticket,ok,controller.signal.aborted);
+  if(!delay)return;
+  request=undefined;
+  paint();
+  timer=window.setTimeout(poll,delay);
  }
  tabs.addEventListener('click',tab);root.addEventListener('change',change);
+ document.addEventListener('visibilitychange',poll);
  paint();void poll();
- return ()=>{active=false;clearTimeout(timer);request?.abort();tabs.removeEventListener('click',tab);root.removeEventListener('change',change)};
+ return ()=>{
+  document.removeEventListener('visibilitychange',poll);
+  core.flow_card_begin(true);clearTimeout(timer);request?.abort();
+  tabs.removeEventListener('click',tab);root.removeEventListener('change',change);
+ };
 }

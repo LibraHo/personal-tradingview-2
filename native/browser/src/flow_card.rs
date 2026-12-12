@@ -21,6 +21,8 @@ struct Card {
     error: String,
     footprint: bool,
     selected: String,
+    ticket: u32,
+    pending: bool,
 }
 thread_local! {static CARD:RefCell<Card>=RefCell::default();}
 
@@ -184,17 +186,49 @@ pub extern "C" fn flow_card_input(n: usize) -> *mut u8 {
         s.input.as_mut_ptr()
     })
 }
+// A hidden page cancels the in-flight ticket without dropping the last
+// snapshot. An old response cannot clear an error or restart a second poller.
 #[no_mangle]
-pub extern "C" fn flow_card_reply(ok: bool) {
+pub extern "C" fn flow_card_begin(hidden: bool) -> u32 {
     CARD.with_borrow_mut(|s| {
-        if ok {
+        s.pending = !hidden;
+        if hidden {
+            return 0;
+        }
+        s.ticket = s.ticket.wrapping_add(1).max(1);
+        s.ticket
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn flow_card_timeout() -> u32 {
+    10000
+}
+
+#[no_mangle]
+pub extern "C" fn flow_card_reply(ticket: u32, ok: bool, timeout: bool) -> u32 {
+    CARD.with_borrow_mut(|s| {
+        if !s.pending || ticket != s.ticket {
+            return 0;
+        }
+        s.pending = false;
+        if timeout {
+            s.error = "逐笔行情读取超时".into()
+        } else if ok {
             let payload: Value = serde_json::from_slice(&s.input).unwrap_or_default();
-            s.update(payload["ticks"].as_array().map_or(&[], Vec::as_slice));
-            s.error.clear();
+            if let Some(ticks) = payload["ticks"].as_array() {
+                s.update(ticks);
+                s.error.clear();
+            } else {
+                s.error = "逐笔行情数据不完整".into()
+            }
+        } else if s.input.is_empty() {
+            s.error = "逐笔行情读取失败".into()
         } else {
             s.error = String::from_utf8_lossy(&s.input).into_owned()
         }
-    });
+        1000
+    })
 }
 #[no_mangle]
 pub extern "C" fn flow_card_select() {

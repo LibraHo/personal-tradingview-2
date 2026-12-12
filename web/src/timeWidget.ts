@@ -53,8 +53,9 @@ export function installTimeWidget(chart:IChartApi,behavior:IHorzScaleBehavior<Ti
    metrics[key('paddingTop','A')]=metrics[key('paddingBottom','I')]=kernel.time_axis_padding(n,0);
    metrics[key('paddingHorizontal','tn')]=kernel.time_axis_padding(n,1);
    metrics[key('labelBottomOffset','Zw')]=kernel.time_axis_padding(n,2);
+   // The five edge-tick measurements age out in insertion order. Only
+   // the pointer badge cache follows renderer font changes in V1.
    cache[key('reset','Os')]();
-   widget[slot('widthCache','rm')][key('reset','Os')]();
   }
   return metrics;
  };
@@ -62,14 +63,15 @@ export function installTimeWidget(chart:IChartApi,behavior:IHorzScaleBehavior<Ti
   [slot('leftStub','Lw'),key('leftStub','$w'),'leftPriceScale'],
   [slot('rightStub','zw'),key('rightStub','jw'),'rightPriceScale'],
  ];
- function createCorner(left:boolean,side:string){
+ function createCorner(left:boolean){
   const box=document.createElement('div');
   Object.assign(box.style,{width:'25px',height:'100%',position:'relative',overflow:'hidden'});
   const corner:Host={
    [size]:{width:0,height:0},[dirty]:true,[config]:settings,[cell]:box,[element]:()=>box,
    [slot('isLeft','dm')]:left,[slot('rendererOptionsProvider','bd')]:{[key('options','N')]:()=>model[key('priceAxisRendererOptions','Js')]()},
    [slot('bottomColor','Aw')]:()=>model[key('backgroundBottomColor','af')](),
-   [slot('borderVisible','Ew')]:()=>settings[side].borderVisible&&settings.timeScale.borderVisible,
+   // V1 uses the left border toggle for both joins with the time axis.
+   [slot('borderVisible','Ew')]:()=>settings.leftPriceScale.borderVisible&&settings.timeScale.borderVisible,
   };
   const layer=chartCanvas(box,1,()=>{corner[dirty]=true;redraw()});
   corner[base]=layer.binding;
@@ -85,7 +87,7 @@ export function installTimeWidget(chart:IChartApi,behavior:IHorzScaleBehavior<Ti
   corners.forEach(([field,,side],index)=>{
    const visible=settings[side].visible;
    if(visible&&!widget[field]){
-    const corner=widget[field]=createCorner(index===0,side);
+    const corner=widget[field]=createCorner(index===0);
     cells[index*2].append(corner[element]());
    }else if(!visible&&widget[field]){
     widget[field][destroy]();

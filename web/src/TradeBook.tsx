@@ -1,3 +1,4 @@
+import {useReviewReceipt} from './useReviewReceipt';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,ArrowUpRight,ChartCandlestick,Check,ChevronRight,Plus,RefreshCw,Search} from 'lucide-react';
 import {marketToday,type ReviewMarket} from './reviewClient';
@@ -146,7 +147,13 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
  const [book,setBook]=useState<BookPage>(emptyBook),[error,setError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(false);
  const [planBusy,setPlanBusy]=useState(false);
  const [offset,setOffset]=useState(0),[reload,setReload]=useState(0),[search,setSearch]=useState(''),[symbol,setSymbol]=useState(''),[asset,setAsset]=useState('all');
+ const receipt=useReviewReceipt(market,area,selection?.id??'',form,offset);
  function refresh(){setOffset(0);setReload(n=>n+1)}
+ function afterWrite(apply:()=>void){
+  const result=receipt();
+  if(result.apply)apply();
+  if(result.reload)refresh();
+ }
  function openRecord(next:RecordTarget){
   setArea(next.kind==='plan'?'plans':'fills');setForm(null);setDetail(null);select(next);setNotice('');
  }
@@ -173,13 +180,13 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
   void load();return()=>ctl.abort();
  },[market,selection,reload]);
  function saved(next?:RecordTarget){
-  setForm(null);if(next)openRecord(next);setNotice('已保存到 NAS');refresh();
+  afterWrite(()=>{setForm(null);if(next)openRecord(next);setNotice('已保存到 NAS')});
  }
  async function removePlan(plan:Plan){
   if(!window.confirm(`删除 ${plan.symbol} 的交易计划及全部版本？`))return;
   setPlanBusy(true);setDetailError('');
-  try{await ledgerRequest(market,`plans/${plan.id}`,'DELETE');select(null);setDetail(null);setNotice('交易计划已删除');refresh()}
-  catch(e){setDetailError((e as Error).message)}finally{setPlanBusy(false)}
+  try{await ledgerRequest(market,`plans/${plan.id}`,'DELETE');afterWrite(()=>{select(null);setDetail(null);setNotice('交易计划已删除')})}
+  catch(e){if(receipt().apply)setDetailError((e as Error).message)}finally{setPlanBusy(false)}
  }
  function switchArea(next:Area){
   setArea(next);setForm(null);select(null);setDetail(null);setNotice('');
@@ -231,7 +238,7 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
    <PlanSummary plan={plan}/>
    <PlanDailyHistory key={market+plan.id+reload} market={market} id={plan.id} period={plan.details?.tracking_period}/>
    {plan.history?.length>0&&<details><summary>计划版本（{plan.history.length}）</summary>{plan.history.map(v=><section className="book-version" key={v.revision}><strong>版本 {v.revision} · {displayTime(market,v.updated_at)}</strong><PlanSummary plan={v}/></section>)}</details>}
-   <PlanFillManager market={market} plan={plan} onChange={refresh} openRecord={openRecord}/>
+   <PlanFillManager market={market} plan={plan} onChange={()=>{if(receipt().reload)refresh()}} openRecord={openRecord}/>
   </article>}
   {fill&&!form&&<article className="book-detail">
    <header><div><h3>{description(fill)}</h3><small>{displayTime(market,fill.at)} · {sourceName(fill.source)} · {fill.account}</small></div><div className="book-actions"><ChartButton symbol={fill.symbol} onChart={onChart}/><button className="review-primary" onClick={()=>setForm('review')}>{fill.review?'修改复盘':'写逐笔复盘'}</button></div></header>

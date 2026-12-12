@@ -29,6 +29,10 @@ struct Feed {
     retry: u32,
     request: u32,
     loading: bool,
+    // A provider may recover while the socket stays open, or while an older
+    // HTTP snapshot is in flight. Coalesce the missing interval per tile.
+    pending_recovery: bool,
+    pending_revision: Option<String>,
 }
 
 fn text(v: &Value) -> &str {
@@ -131,6 +135,9 @@ impl Feed {
         let changed = !self.revision.is_empty() && self.revision != revision;
         let first = !self.initialized || changed;
         self.revision = revision.to_owned();
+        if self.pending_revision.as_deref() == Some(revision) {
+            self.pending_revision = None;
+        }
         if changed {
             self.navigation = None;
         }
@@ -172,20 +179,25 @@ impl Feed {
                 self.supported = false;
                 json!({"live":false,"disconnect":true})
             }
-            "status" if msg["connected"] == true => {
-                self.live = true;
-                self.retry = NORMAL_RETRY;
-                let reload = self.opened && !self.historic;
-                self.opened = true;
-                json!({"live":true,"reload":reload})
-            }
             "heartbeat" | "status" => {
-                self.live = msg["connected"] == true;
-                json!({"live":self.live})
+                let connected = msg["connected"] == true;
+                let recovered = connected && !self.live && self.opened && !self.historic;
+                self.live = connected;
+                if connected {
+                    self.retry = NORMAL_RETRY;
+                    self.opened = true;
+                }
+                if recovered && self.loading {
+                    self.pending_recovery = true;
+                }
+                json!({"live":connected,"reload":recovered && !self.loading})
             }
             "bar" if !self.historic => {
                 let revision = text(&msg["series_revision"]);
                 if !revision.is_empty() && revision != self.revision {
+                    if self.loading {
+                        self.pending_revision = Some(revision.to_owned());
+                    }
                     json!({"reload":!self.loading})
                 } else {
                     json!({"append":true})
@@ -353,6 +365,8 @@ impl Feed {
             "begin" => {
                 self.request = self.request.wrapping_add(1);
                 self.loading = true;
+                self.pending_recovery = false;
+                self.pending_revision = None;
                 let refresh = if e["force"] == true {
                     "&refresh=true"
                 } else {
@@ -363,11 +377,17 @@ impl Feed {
             }
             "snapshot" => self.snapshot(e),
             "finish" => {
-                let current = e["id"] == self.request;
+                let current = self.loading && e["id"] == self.request;
+                let active = current && !self.historic;
+                let reload = active
+                    && self.supported
+                    && (self.pending_recovery || self.pending_revision.is_some());
                 if current {
                     self.loading = false;
+                    self.pending_recovery = false;
+                    self.pending_revision = None;
                 }
-                json!(current && !self.historic)
+                json!({"active":active,"reload":reload})
             }
             "window" => json!(self.window_url(
                 e["from"].as_i64().unwrap_or_default(),
@@ -397,7 +417,7 @@ impl Feed {
                 self.historic = false;
                 Value::Null
             }
-            "stream" if self.supported => {
+            "stream" if self.supported && e["waiting"] != true => {
                 let prefix = if self.secure { "market/" } else { "" };
                 json!(format!("/api/{prefix}stream?{q}"))
             }

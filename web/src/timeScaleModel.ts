@@ -13,8 +13,8 @@ export type TimeModelKernel={
 const development={
  model:'_private__model',settings:'_private__options',options:'_internal_options',apply:'_internal_applyOptions',
  locale:'_private__localizationOptions',localize:'_internal_applyLocalizationOptions',axis:'_private__horzScaleBehavior',
- date:'_internal_formatDateTime',ticks:'_private__tickMarks',uniform:'_internal_setUniformDistribution',
- labels:'_private__formattedByWeight',cache:'_private__timeMarksCache',reindex:'_internal_recalculateIndicesWithData',
+ date:'_internal_formatDateTime',
+ labels:'_private__formattedByWeight',clearTicks:'_private__invalidateTickMarks',cache:'_private__timeMarksCache',
  points:'_private__points',point:'_internal_indexToTimeScalePoint',stamp:'_internal_indexToTime',has:'_internal_hasPoints',
  first:'_private__firstIndex',last:'_private__lastIndex',width:'_private__width',readWidth:'_internal_width',
  origin:'_private__baseIndexOrNull',base:'_internal_baseIndex',setBase:'_internal_setBaseIndex',empty:'_internal_isEmpty',
@@ -34,8 +34,8 @@ const development={
  reset:'_internal_restoreDefault',latest:'_internal_scrollToRealTime',animate:'_internal_scrollToOffsetAnimated',
 };
 const production:typeof development={
- model:'sn',settings:'yn',options:'N',apply:'vr',locale:'Do',localize:'fc',axis:'Pu',date:'rn',ticks:'Ku',uniform:'Eu',
- labels:'Gu',cache:'sc',reindex:'dc',points:'Yu',point:'en',stamp:'Rn',has:'gc',first:'yc',last:'Pc',width:'k_',readWidth:'nn',
+ model:'sn',settings:'yn',options:'N',apply:'vr',locale:'Do',localize:'fc',axis:'Pu',date:'rn',
+ labels:'Gu',clearTicks:'vc',cache:'sc',points:'Yu',point:'en',stamp:'Rn',has:'gc',first:'yc',last:'Pc',width:'k_',readWidth:'nn',
  origin:'qu',base:'Dc',setBase:'Hc',empty:'Zi',invalid:'Xu',publish:'hd',current:'Zu',update:'bc',logical:'Sc',strict:'Ee',
  times:'xc',dates:'Cc',floats:'$u',integers:'Uu',left:'Na',right:'bi',equals:'Ze',barsChanged:'Ju',logicalChanged:'Qu',
  applied:'tc',barsEvent:'Zc',logicalEvent:'Xc',settingsEvent:'Jc',fire:'p',spacing:'oc',getSpace:'ml',space:'Ms',bound:'Tc',
@@ -147,14 +147,19 @@ export function installTimeScaleModel(time:Host,engine:TimeModelKernel,dev:boole
   invalidate();time[f.space](options.barSpacing);
   time[f.setOffset](options.rightOffsetPixels===undefined?options.rightOffset:options.rightOffsetPixels/time[f.spacing]);
  };
- function refreshLabels(){
+ // A formatter may invalidate ticks while a label is being calculated.
+ time[f.clearTicks]=()=>{
   time[f.cache]=null;
   time[f.labels].clear();
+ };
+ function refreshLabels(){
+  time[f.clearTicks]();
   time[f.axis].updateFormatter(locale);
  }
  time[f.localize]=(patch:Host)=>{mergeChartOptions(locale,patch);refreshLabels()};
  time[f.apply]=(patch:Host)=>{
-  const gaps=options.ignoreWhitespaceIndices;
+  // V1 sets the tick distribution on construction and updates the sparse
+  // index on data commits. A style patch must not create a data revision.
   mergeChartOptions(options,patch);
   fixLeft();
   if(options.fixRightEdge){time[f.adjust]();time[f.bound]()}
@@ -162,8 +167,6 @@ export function installTimeScaleModel(time:Host,engine:TimeModelKernel,dev:boole
   if(patch.rightOffset!==undefined)model[f.setOffset](patch.rightOffset);
   if(patch.rightOffsetPixels!==undefined)model[f.setOffset](patch.rightOffsetPixels/(patch.barSpacing||time[f.spacing]));
   if(patch.minBarSpacing!==undefined||patch.maxBarSpacing!==undefined)model[f.space](patch.barSpacing??time[f.spacing]);
-  if(gaps!==options.ignoreWhitespaceIndices)time[f.reindex]();
-  if(patch.uniformDistribution!==undefined)time[f.ticks][f.uniform](options.uniformDistribution);
   refreshLabels();
   time[f.applied][f.fire]();
  };

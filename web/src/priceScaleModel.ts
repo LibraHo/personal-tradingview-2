@@ -52,7 +52,8 @@ export function priceScaleFactory(kernel:Kernel,dev:boolean,layout:Host,locale:H
   axis[f.changed]??=chartDelegate(kernel,dev);
   axis[f.name]=()=>name;
   axis[f.settings]=config;
-  axis[f.options]=()=>config;
+  const options=()=>axis[f.settings];
+  axis[f.options]=options;
   axis[f.font]=()=>layout.fontSize;
   axis[f.color]=()=>colors;
   axis[f.locale]=locale;
@@ -60,16 +61,16 @@ export function priceScaleFactory(kernel:Kernel,dev:boolean,layout:Host,locale:H
   axis[f.inner]=null;
   axis[f.above]=axis[f.below]=0;
   axis[f.height]=()=>axis[f.pixels];
-  axis[f.auto]=()=>config.autoScale;
-  axis[f.log]=()=>config.mode===1;
-  axis[f.percentage]=()=>config.mode===2;
-  axis[f.indexed]=()=>config.mode===3;
-  axis[f.inverted]=()=>config.invertScale;
+  axis[f.auto]=()=>options().autoScale;
+  axis[f.log]=()=>options().mode===1;
+  axis[f.percentage]=()=>options().mode===2;
+  axis[f.indexed]=()=>options().mode===3;
+  axis[f.inverted]=()=>options().invertScale;
   axis[f.getLog]=()=>axis[f.formula];
   axis[f.formula]={[f.digits]:4,[f.offset]:.0001};
   axis[f.modeChanged]=()=>axis[f.changed];
   axis[f.apply]=(patch:Host)=>{
-   mergeChartOptions(config,patch);
+   mergeChartOptions(options(),patch);
    axis[f.refresh]();
    if(patch.mode!==undefined)axis[f.setMode]({[f.mode]:patch.mode});
    if(patch.scaleMargins===undefined)return;
@@ -104,7 +105,7 @@ export function priceScaleFactory(kernel:Kernel,dev:boolean,layout:Host,locale:H
    const range=axis[f.range]();
    return !axis[f.pixels]||!range||range[f.empty]();
   };
-  axis[f.flip]=(y:number)=>config.invertScale?y:axis[f.pixels]-1-y;
+  axis[f.flip]=(y:number)=>options().invertScale?y:axis[f.pixels]-1-y;
   axis[f.toPrice]=(y:number,base:number)=>axis[f.absolute](axis[f.logical](y,base),base);
   const sources:Host[]=axis[f.sources]=[];
   let sorted:Host[]|undefined;
@@ -144,17 +145,17 @@ export function priceScaleFactory(kernel:Kernel,dev:boolean,layout:Host,locale:H
   };
   axis[f.format]=()=>{if(!axis[f.formatter])axis[f.refresh]();return axis[f.formatter]};
   axis[f.source]=null;
-  axis[f.edges]=()=>config.ensureEdgeTickMarksVisible&&config.autoScale;
+  axis[f.edges]=()=>options().ensureEdgeTickMarksVisible&&options().autoScale;
   axis[f.padding]=()=>layout.fontSize/2;
   axis[f.move]=()=>{
    const source=axis[f.source];
-   return kernel.axis_minimum_move(config.mode,source&&config.mode<2?source[f.base]():1,!!source);
+   return kernel.axis_minimum_move(options().mode,source&&options().mode<2?source[f.base]():1,!!source);
   };
   axis[f.snapshot]=null;
   for(const pan of [true,false]){
    const start=pan?f.pan:f.zoom;
    axis[start]=null;
-   const allowed=(begin:boolean)=>kernel.axis_gesture(pan,config.mode,config.autoScale,begin,
+   const allowed=(begin:boolean)=>kernel.axis_gesture(pan,options().mode,options().autoScale,begin,
     axis[start]!==null,axis[f.snapshot]!==null);
    axis[pan?f.startPan:f.startZoom]=(y:number)=>{
     if(!allowed(true)||axis[f.empty]())return;

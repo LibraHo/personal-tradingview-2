@@ -124,11 +124,9 @@ export function installChartModel(model:Host,kernel:ReturnType<typeof plotGeomet
  const fire=()=>model[slot('priceScalesOptionsChanged','md')][method('fire','p')]();
  const full=method('fullUpdate','ka'),apply=method('applyOptions','vr'),applyScale=method('applyScaleOptions','z_');
  model[apply]=(patch:Host)=>{
-  const skipGaps=options.timeScale.ignoreWhitespaceIndices;
   mergeChartOptions(options,patch);
   panes.forEach(p=>p[applyScale](patch));
   if(patch.timeScale!==undefined)time[apply](patch.timeScale);
-  if(skipGaps!==options.timeScale.ignoreWhitespaceIndices)time[method('recalculateIndicesWithData','dc')]();
   if(patch.localization!==undefined)time[method('applyLocalizationOptions','fc')](patch.localization);
   if(patch.leftPriceScale||patch.rightPriceScale)fire();
   model[top]=background(0);

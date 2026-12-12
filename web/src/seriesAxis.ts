@@ -87,7 +87,14 @@ export function seriesAxis(source:Host,kernel:Kernel,dev:boolean){
  let font=-1;
  function priceView(resolve:()=>Label|null,paneView?:Host){
   let current:Label|null=null,rendered:number|undefined;
-  const refresh=()=>current=resolve();
+  // Keep the last measured width through an empty frame. Rendering and
+  // hit testing still use the live label, so no stale price is displayed.
+  let measuredText='';
+  function refresh(){
+   current=resolve();
+   if(current&&(!paneView||current.visible))measuredText=current.text;
+   return current;
+  }
   function render(caption:boolean,axis:Host):Host{
    const label=refresh(),padding=label?.padding??0;
    const text=caption?label?.caption:label?.text;
@@ -118,7 +125,7 @@ export function seriesAxis(source:Host,kernel:Kernel,dev:boolean){
   }
   return {
    [f.update](){current=null},
-   [f.text]:()=>refresh()?.text??'',
+   [f.text](){refresh();return measuredText},
    [f.coordinate]:()=>refresh()?.coordinate??0,
    [f.getFixed]:()=>current?.fixed??null,
    [f.getRender]:()=>current?.fixed??rendered??refresh()?.coordinate??0,

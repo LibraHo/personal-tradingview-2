@@ -1,3 +1,4 @@
+import {useReviewReceipt} from './useReviewReceipt';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {BookOpen,Check,ChevronLeft,ChevronRight,Download,Plus,Save,Target} from 'lucide-react';
 import {acknowledgeReviewDraft,draftDecision,reviewJournal,reviewModel,type ReviewSymbol,readReviewDraft,marketToday,normalizeReviewSymbol,reviewLinks,reviewRequest,journalRequest,shiftDay,type DailyDraft,type DailyEntry,type Discipline,type ReviewDashboard,type ReviewMarket,type WeeklyDraft,type WeeklyEntry} from './reviewClient';
@@ -178,7 +179,12 @@ export default function DailyReview({market,currentSymbol,names,onMarketChange,o
   window.addEventListener('nas-ledger-open',openRecord);return()=>window.removeEventListener('nas-ledger-open',openRecord);
  },[market]);
  const [data,setData]=useState<ReviewDashboard|null>(null),[error,setError]=useState(''),[reload,setReload]=useState(0),[loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[exporting,setExporting]=useState(false);
- const refresh=()=>{setNotice('已保存到 NAS');setReload(n=>n+1)};
+ const receipt=useReviewReceipt(market,tab,day);
+ const refresh=()=>{
+  const {apply,reload}=receipt();
+  if(apply)setNotice('已保存到 NAS');
+  if(reload)setReload(n=>n+1);
+ };
  useEffect(()=>{
   const controller=new AbortController();
   let pending=false;
@@ -202,8 +208,8 @@ export default function DailyReview({market,currentSymbol,names,onMarketChange,o
   window.addEventListener('focus',sync);
   return()=>{controller.abort();window.clearInterval(timer);window.removeEventListener('focus',sync)};
  },[market,day,reload]);
- useEffect(()=>{setNotice('')},[day,tab]);
- async function exportRecords(){setExporting(true);try{const result=await journalRequest('export',market);const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=`${market}-交易复盘-${marketToday(market)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice('已导出全部已保存记录（不包含草稿）')}catch(e){setError((e as Error).message)}finally{setExporting(false)}}
+ useEffect(()=>{setNotice('')},[market,day,tab]);
+ async function exportRecords(){setExporting(true);try{const result=await journalRequest('export',market);const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=`${market}-交易复盘-${marketToday(market)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);if(receipt().apply)setNotice('已导出全部已保存记录（不包含草稿）')}catch(e){if(receipt().apply)setError((e as Error).message)}finally{setExporting(false)}}
  const current=data?.market===market&&data.day===day?data:null;
  return <section ref={section} className="daily-review" aria-label="每日复盘"><div className="review-page-header"><div className="review-page-title"><span className="review-title-icon"><BookOpen size={23}/></span><div><span className="review-eyebrow">TRADING JOURNAL</span><h1>每日复盘</h1><p>记录每一次偏离，让改进有迹可循。</p></div></div><button disabled={exporting} onClick={exportRecords}><Download size={15}/>{exporting?'导出中…':'导出记录'}</button></div>
   <div className="review-controls"><div className="review-market-switch" role="group" aria-label="复盘市场"><button aria-pressed={market==='CN'} onClick={()=>onMarketChange('CN')}>A 股</button><button aria-pressed={market==='US'} onClick={()=>onMarketChange('US')}>美股</button></div>{tab!=='ledger'&&<><div className="review-date-picker"><button aria-label="前一天" onClick={()=>setDay(shiftDay(day,-1))}><ChevronLeft size={16}/></button><input aria-label="复盘日期" type="date" min="2000-01-01" max="2099-12-31" value={day} onChange={e=>{if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)&&e.target.validity.valid)setDay(e.target.value)}}/><button aria-label="后一天" onClick={()=>setDay(shiftDay(day,1))}><ChevronRight size={16}/></button><button onClick={()=>setDay(marketToday(market))}>今天</button></div><span className="review-timezone">{market==='CN'?'按北京时间记录':'按美东日期记录'} · 支持补录</span></>}</div>

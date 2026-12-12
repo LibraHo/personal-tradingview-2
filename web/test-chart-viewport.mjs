@@ -27,4 +27,55 @@ received.length=0;now=799;links.range(1,range,true);assert.deepEqual(received,[]
 links.ready(2,false);now=800;links.range(1,range,true);assert.deepEqual(received,[[0,range]]);
 links.set(0,tile(0));links.ready(0,true);received.length=0;now=900;links.range(0,range,true);assert.deepEqual(received,[]);
 links.delete(1);links.ready(2,true);now=1150;links.range(0,range,true);assert.deepEqual(received,[[2,range]],'replacement and removed panes');
-console.log('Viewport ranges, all-pane reset, linked readiness, reload and delayed feedback passed.');
+
+// Crosshairs require a live source but do not wait for the range fit timer.
+const group=createChartLinks(module,()=>now),events=[],move={time:30,point:{x:12,y:20}};
+const pane=(id,x,price,onProject=()=>{})=>({
+ chart:{
+  timeScale:()=>({timeToCoordinate:t=>{assert.equal(t,30);return x},setVisibleRange:()=>events.push([id,'range'])}),
+  setCrosshairPosition:(p,t)=>{events.push([id,p,t]);onProject()},
+  clearCrosshairPosition:()=>events.push([id,'clear'])
+ },
+ candle:{coordinateToPrice:y=>{assert.equal(y,20);return price}},
+ showFreeCrosshair:x=>events.push([id,'show',x])
+});
+group.set(0,pane(0,10,10));
+group.set(1,pane(1,null,45));
+group.set(2,pane(2,7,NaN));
+group.set(3,pane(3,0,0,()=>{
+ assert.equal(group.busy(),true);
+ group.cross(3,move);group.range(3,range,true);
+}));
+for(const id of [1,2,3])group.ready(id,true);
+group.cross(0,move);group.cross(9,move);
+assert.deepEqual(events,[],'loading and removed sources cannot drive other panes');
+group.ready(0,true);
+group.cross(0,move);
+assert.deepEqual(events.splice(0),[
+ [1,'clear'],[1,'show',null],[2,'clear'],[2,'show',null],[3,0,30],[3,'show',0]
+],'unmatched timestamps and invalid prices clear only affected panes');
+assert.equal(group.busy(),false);
+group.ready(1,false);
+group.get(1).chart.timeScale=()=>{events.push('probed unready pane');throw Error('loading')};
+group.get(2).chart.timeScale=()=>{throw Error('different calendar')};
+now+=350;
+group.cross(0,move);
+assert.deepEqual(events.splice(0),[
+ [1,'clear'],[1,'show',null],[2,'clear'],[2,'show',null],[3,0,30],[3,'show',0]
+],'an exception in a changing calendar does not interrupt later panes or allow reentry');
+group.cross(0,{});
+assert.deepEqual(events.splice(0),[1,2,3].flatMap(id=>[[id,'clear'],[id,'show',null]]));
+
+// Recreating a later pane during synchronous notification must not deliver
+// the old event to the new owner of the same index.
+group.set(1,pane(1,8,51,()=>{
+ group.set(3,pane(3,22,99));group.ready(3,true);
+}));
+group.ready(1,true);group.delete(2);
+group.cross(0,move);
+assert.deepEqual(events.splice(0),[[1,51,30],[1,'show',8]]);
+group.delete(1);group.cross(0,move);
+assert.deepEqual(events.splice(0),[[3,99,30],[3,'show',22]]);
+group.defer(0);now+=349;group.range(0,range,true);assert.deepEqual(events,[]);
+now++;group.range(0,range,true);assert.deepEqual(events,[[3,'range']]);
+console.log('Viewport ranges, linked readiness, reload, delayed feedback and crosshair isolation passed.');

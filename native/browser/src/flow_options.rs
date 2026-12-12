@@ -14,6 +14,28 @@ struct Options {
     date_error: String,
     error: String,
     ticket: u32,
+    pending: Option<Read>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Read {
+    Dates,
+    Profile,
+}
+
+impl Options {
+    fn begin(&mut self, kind: Read) -> u32 {
+        self.ticket = self.ticket.wrapping_add(1).max(1);
+        self.pending = Some(kind);
+        self.ticket
+    }
+    fn accept(&mut self, ticket: u32, kind: Read) -> bool {
+        if self.ticket != ticket || self.pending != Some(kind) {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
 }
 thread_local! { static CARD:RefCell<Options>=RefCell::default(); }
 
@@ -25,23 +47,75 @@ pub extern "C" fn flow_options_input(n: usize) -> *mut u8 {
     })
 }
 
+// A failed initial lookup has no expiry. Refresh must retry the calendar,
+// while a confirmed empty calendar remains distinct from a failed request.
 #[no_mangle]
-pub extern "C" fn flow_options_dates(ok: bool) {
-    CARD.with_borrow_mut(|s| {
-        if ok {
-            let payload: Value = serde_json::from_slice(&s.input).unwrap_or_default();
-            s.dates = payload["expirations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|d| d.as_str().map(str::to_owned))
-                .collect();
-            s.expiry = s.dates.first().cloned().unwrap_or_default();
-            s.loaded = true;
+pub extern "C" fn flow_options_refresh() -> u8 {
+    CARD.with_borrow(|s| {
+        if !s.date_error.is_empty() {
+            1
+        } else if !s.expiry.is_empty() {
+            2
         } else {
-            s.date_error = String::from_utf8_lossy(&s.input).into_owned()
+            0
         }
-    });
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn flow_options_begin_dates() -> u32 {
+    CARD.with_borrow_mut(|s| {
+        s.loaded = false;
+        s.dates.clear();
+        s.expiry.clear();
+        s.profile = None;
+        s.error.clear();
+        s.date_error.clear();
+        s.begin(Read::Dates)
+    })
+}
+
+fn failure(input: &[u8], timeout: bool) -> String {
+    if timeout {
+        return "期权行情读取超时，请刷新重试".into();
+    }
+    if input.is_empty() {
+        return "期权行情读取失败".into();
+    }
+    String::from_utf8_lossy(input).into_owned()
+}
+
+#[no_mangle]
+pub extern "C" fn flow_options_timeout() -> u32 {
+    30000
+}
+
+#[no_mangle]
+pub extern "C" fn flow_options_dates(ticket: u32, ok: bool, timeout: bool) -> bool {
+    CARD.with_borrow_mut(|s| {
+        if !s.accept(ticket, Read::Dates) {
+            return false;
+        }
+        if ok && !timeout {
+            let payload: Value = serde_json::from_slice(&s.input).unwrap_or_default();
+            if let Some(dates) = payload["expirations"].as_array() {
+                s.dates = dates
+                    .iter()
+                    .filter_map(|v| v.as_str().filter(|v| !v.is_empty()).map(str::to_owned))
+                    .collect();
+                if s.dates.len() == dates.len() {
+                    s.expiry = s.dates.first().cloned().unwrap_or_default();
+                    s.loaded = true;
+                    return true;
+                }
+                s.dates.clear();
+            }
+            s.date_error = "期权到期日数据不完整".into();
+        } else {
+            s.date_error = failure(&s.input, timeout)
+        }
+        true
+    })
 }
 
 #[no_mangle]
@@ -49,44 +123,37 @@ pub extern "C" fn flow_options_request(change: bool, refresh: bool) -> u32 {
     CARD.with_borrow_mut(|s| {
         if change {
             let next = String::from_utf8_lossy(&s.input).into_owned();
-            s.error.clear();
-            if next == s.expiry {
+            if next == s.expiry || !s.dates.contains(&next) {
                 return 0;
             }
             s.expiry = next;
         }
+        if s.expiry.is_empty() {
+            return 0;
+        }
+        s.error.clear();
         if refresh {
-            s.error.clear();
             s.profile = None
         }
-        s.ticket = s.ticket.wrapping_add(1).max(1);
-        if s.expiry.is_empty() {
-            0
-        } else {
-            s.ticket
-        }
+        s.begin(Read::Profile)
     })
 }
 
 #[no_mangle]
-pub extern "C" fn flow_options_reply(ticket: u32, ok: bool) -> bool {
+pub extern "C" fn flow_options_reply(ticket: u32, ok: bool, timeout: bool) -> bool {
     CARD.with_borrow_mut(|s| {
-        if ticket == 0 || ticket != s.ticket {
+        if !s.accept(ticket, Read::Profile) {
             return false;
         }
-        if ok {
+        if ok && !timeout {
             let mut payload: Value = serde_json::from_slice(&s.input).unwrap_or_default();
-            let rows = payload["rows"].take();
-            s.profile = Some((
-                s.expiry.clone(),
-                if let Value::Array(rows) = rows {
-                    rows
-                } else {
-                    vec![]
-                },
-            ));
+            if let Some(Value::Array(rows)) = payload.get_mut("rows").map(Value::take) {
+                s.profile = Some((s.expiry.clone(), rows));
+            } else {
+                s.error = "期权成交量数据不完整".into();
+            }
         } else {
-            s.error = String::from_utf8_lossy(&s.input).into_owned()
+            s.error = failure(&s.input, timeout)
         }
         true
     })

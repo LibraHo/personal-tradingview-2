@@ -72,6 +72,20 @@ assert.equal(reviewModel('refresh',{...dirty,complete:true}),null);
 assert.equal(reviewModel('refresh',{market,day,complete:true,resultDay:day,resultMarket:'CN'}).apply,false);
 assert.equal(reviewModel('request',{kind:'weekly',key:day,market}).path,'weeks/'+day+'?market=US');
 assert.equal(reviewModel('initial',{kind:'daily',entry:null}).traded,true);
+// Stale acknowledgements must not switch a record or close a new editor.
+const daily={kind:'journal',market,page:'daily',record:day},form={kind:'ledger',market,page:'fills',record:'fill-a',form:'review'};
+const receipt=(origin,current,sameVisit=false)=>reviewModel('writeReceipt',{origin,current,sameVisit});
+const ignored={apply:false,reload:false};
+assert.deepEqual(receipt(daily,daily,true),{apply:true,reload:true});
+assert.deepEqual(receipt(daily,{...daily,record:'2024-04-01'}),ignored);
+assert.deepEqual(receipt(daily,daily),ignored); // away and back
+assert.deepEqual(receipt(form,form,true),{apply:true,reload:true});
+assert.deepEqual(receipt(form,null),ignored);
+assert.deepEqual(receipt(form,{...form,record:'fill-b'}),ignored);
+const list={...form,record:'',form:null};
+assert.deepEqual(receipt(form,list),{apply:false,reload:true});
+assert.deepEqual(receipt(form,{...list,offset:50}),ignored);
+assert.deepEqual(receipt(form,{...list,market:'CN'}),ignored);
 const history=reviewModel('history',{day,history:[{day,lesson:'<b>"&',violation_count:3}]});
 assert.match(history,/data-month="2024-02-29"/);
 assert.match(history,/data-month="2024-04-01"/);

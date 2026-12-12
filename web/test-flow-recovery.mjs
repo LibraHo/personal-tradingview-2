@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import {loadTS} from './test-load-ts.mjs';
+
+const {browserInstance}=await loadTS('browserModel');
+const core=browserInstance();
+const encoder=new TextEncoder(),decoder=new TextDecoder();
+function input(write,value){
+ const bytes=encoder.encode(typeof value==='string'?value:JSON.stringify(value));
+ const ptr=write(bytes.length);
+ new Uint8Array(core.memory.buffer,ptr,bytes.length).set(bytes);
+}
+const read=(ptr,length)=>decoder.decode(new Uint8Array(core.memory.buffer,ptr,length));
+const profile=(part=3)=>read(core.flow_options_render(part),core.flow_options_size());
+const flow=()=>read(core.flow_card_render(false),core.flow_card_size());
+
+const refused=core.flow_options_begin_dates();
+assert.equal(core.flow_options_refresh(),0);
+input(core.flow_options_input,'未授权 <error>');
+assert.ok(core.flow_options_dates(refused,false,false));
+assert.match(profile(),/未授权 &lt;error&gt;/);
+assert.equal(core.flow_options_refresh(),1);
+const retry=core.flow_options_begin_dates();
+assert.equal(core.flow_options_refresh(),0);
+input(core.flow_options_input,{expirations:['2026-12-18','2026-12-24']});
+assert.equal(core.flow_options_dates(refused,true,false),0);
+assert.ok(core.flow_options_dates(retry,true,false));
+assert.equal(profile(2),'2026-12-18');
+assert.equal(core.flow_options_refresh(),2);
+assert.doesNotMatch(profile(),/未授权/);
+const old=core.flow_options_request(false,false);
+input(core.flow_options_input,'2026-12-24');
+const changed=core.flow_options_request(true,false);
+assert.equal(core.flow_options_reply(old,false,false),0);
+assert.ok(core.flow_options_reply(changed,false,true));
+assert.match(profile(),/超时/);
+const current=core.flow_options_request(false,true);
+input(core.flow_options_input,{rows:[{strike:100,call:75,put:0}]});
+assert.ok(core.flow_options_reply(current,true,false));
+assert.match(profile(),/flow-strikes/);
+assert.doesNotMatch(profile(),/超时/);
+const empty=core.flow_options_begin_dates();
+input(core.flow_options_input,{expirations:[]});
+assert.ok(core.flow_options_dates(empty,true,false));
+assert.equal(core.flow_options_refresh(),0);
+assert.match(profile(),/暂无可用到期日/);
+
+const first=core.flow_card_begin(false);
+input(core.flow_card_input,{ticks:[{sequence:'1',time:'2026-12-11 09:30:00',direction:'BUY',price:100,volume:3}]});
+assert.equal(core.flow_card_reply(first,true,false),1000);
+assert.match(flow(),/CVD 3/);
+const hidden=core.flow_card_begin(false);
+assert.equal(core.flow_card_begin(true),0);
+const resumed=core.flow_card_begin(false);
+assert.equal(core.flow_card_reply(hidden,false,true),0);
+assert.equal(core.flow_card_reply(resumed,false,true),1000);
+assert.match(flow(),/更新暂停.*读取超时/);
+assert.match(flow(),/CVD 3/);
+const again=core.flow_card_begin(false);
+input(core.flow_card_input,{ticks:[]});
+assert.equal(core.flow_card_reply(again,true,false),1000);
+assert.equal(core.flow_card_reply(again,false,true),0);
+assert.doesNotMatch(flow(),/更新暂停/);

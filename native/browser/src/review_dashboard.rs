@@ -145,6 +145,23 @@ fn refresh(d: &Value) -> Value {
     json!({"path":format!("dashboard?market={}&day={}",query_field(string(&d["market"])),query_field(string(&d["day"]))),"loading":!background})
 }
 
+// Only the originating visit may navigate, close a form or show a notice.
+// A late ledger mutation can still refresh the same market's read-only list.
+fn write_receipt(d: &Value) -> Value {
+    let origin = &d["origin"];
+    let current = &d["current"];
+    let same_market = current.is_object() && origin["market"] == current["market"];
+    let apply = same_market && origin == current && d["sameVisit"] == true;
+    // A background refresh replaces the first page. Preserve all loaded
+    // pages when a write from a closed editor finishes after "load more".
+    let list = current["kind"] == "ledger"
+        && current["form"].is_null()
+        && current["record"] == ""
+        && current["offset"].as_u64().unwrap_or(0) == 0;
+    let reload = apply || (same_market && origin["kind"] == "ledger" && list);
+    json!({"apply":apply,"reload":reload})
+}
+
 pub(super) fn dispatch(action: &str, d: &Value) -> Value {
     match action {
         "shift" => day(d)
@@ -156,6 +173,7 @@ pub(super) fn dispatch(action: &str, d: &Value) -> Value {
         "initial" => initial(d),
         "request" => request(d),
         "refresh" => refresh(d),
+        "writeReceipt" => write_receipt(d),
         "failure" => {
             if d["detail"].is_string() {
                 d["detail"].clone()

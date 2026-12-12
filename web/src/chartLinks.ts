@@ -13,9 +13,10 @@ type Engine={
  link_ready(id:number,ready:boolean,now:number):void;
  link_defer(id:number,now:number):void;
  link_busy():boolean;
- link_enter():boolean;
+ link_enter_cross(id:number):boolean;
+ link_cross_action(target:number,x:number,price:number):0|1|2;
  link_enter_range(id:number,interaction:boolean,now:number):boolean;
- link_receive_range(source:number,target:number,now:number):boolean;
+ link_receive_range(target:number,now:number):boolean;
  link_can_project(target:number):boolean;
  link_leave():void;
 };
@@ -32,18 +33,27 @@ export function createChartLinks(module:WebAssembly.Module,now=()=>performance.n
   defer(id:number){state.link_defer(id,now())},
   busy:()=>Boolean(state.link_busy()),
   cross(source:number,event:MouseEventParams<Time>){
-   if(!state.link_enter())return;
+   if(!state.link_enter_cross(source))return;
    try{
     for(const [id,target] of targets){
-     if(id===source)continue;
-     const x=event.time===undefined?null:target.chart.timeScale().timeToCoordinate(event.time);
-     const price=event.point&&state.link_can_project(id)?target.candle.coordinateToPrice(event.point.y):null;
-     if(price!==null&&x!==null&&event.time!==undefined){
-      target.chart.setCrosshairPosition(price,event.time,target.candle);
-      target.showFreeCrosshair(x);
-     }else{
-      target.chart.clearCrosshairPosition();target.showFreeCrosshair(null);
+     let x=NaN,price=NaN;
+     if(event.point&&event.time!==undefined&&state.link_can_project(id)){
+      try{
+       x=target.chart.timeScale().timeToCoordinate(event.time)??NaN;
+       if(Number.isFinite(x))price=target.candle.coordinateToPrice(event.point.y)??NaN;
+      }catch{/* The target's scale may be rebuilding. */}
      }
+     const action=state.link_cross_action(id,x,price);
+     if(!action)continue;
+     if(action===2&&event.time!==undefined){
+      try{
+       target.chart.setCrosshairPosition(price,event.time,target.candle);
+       target.showFreeCrosshair(x);
+       continue;
+      }catch{/* Clear this pane without interrupting other targets. */}
+     }
+     try{target.chart.clearCrosshairPosition()}catch{}
+     target.showFreeCrosshair(null);
     }
    }finally{state.link_leave()}
   },
@@ -51,7 +61,7 @@ export function createChartLinks(module:WebAssembly.Module,now=()=>performance.n
    if(!range||!state.link_enter_range(source,interaction,now()))return;
    try{
     for(const [id,target] of targets){
-     if(state.link_receive_range(source,id,now())){
+     if(state.link_receive_range(id,now())){
       // The target may be changing to a dated series with another calendar.
       try{target.chart.timeScale().setVisibleRange(range)}catch{}
      }

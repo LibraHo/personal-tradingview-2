@@ -308,7 +308,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
       pushes.clear();pendingHistoryJump.current=null;
       setLoadingOlder(false);setHasMore(true);setHistoryError('');
     }
-    if(!next.supported){clearTimeout(timer);ws?.close();setLive(false)}
+    if(!next.supported){clearTimeout(timer);timer=undefined;ws?.close();setLive(false)}
     setFeed(next.feed);
     const incoming=pushes.size?mergeBars(rows,[...pushes.values()]):rows;
     setBars(old=>next.first?incoming:mergeBars(old,incoming));
@@ -319,23 +319,26 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    };
    try{
     const revalidate=await read(preferCache);
-    if(preferCache&&!stopped()&&!ws)open();
+    if(!stopped()&&!ws)open();
     if(revalidate&&!stopped()&&pushedDuringLoad===pushes)await read(false);
    }catch(e){failure=String(e)}
    finally{
     if(pushedDuringLoad===pushes){
      pushedDuringLoad=null;
-     if(!stopped()&&feedModel.finish(request.id)&&failure)setError(failure);
+     if(!stopped()){
+      const done=feedModel.finish(request.id);
+      if(done.active&&failure)setError(failure);
+      if(done.reload)void load(true);
+     }
     }
    }
   };
   const open=()=>{
    if(stopped()||ws)return;
-   const path=feedModel.stream();if(!path)return;
-   clearTimeout(timer);
+   const path=feedModel.stream(timer!==undefined);if(!path)return;
    const socket=new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+path);
    ws=socket;
-   socket.onopen=()=>{if(!stopped())setLive(false)};
+   socket.onopen=()=>{if(!stopped()&&socket===ws)setLive(false)};
    socket.onmessage=e=>{
     if(stopped()||socket!==ws)return;
     const {bar,...meta}=JSON.parse(e.data);
@@ -351,7 +354,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     if(stopped()||socket!==ws)return;
     ws=null;setLive(false);
     const delay=feedModel.close();
-    if(delay!==null)timer=window.setTimeout(open,delay);
+    if(delay!==null)timer=window.setTimeout(()=>{timer=undefined;open()},delay);
    };
   };
   const returnLive=(event:Event)=>{if((event as CustomEvent).detail!==index)return;historyInteraction.current=false;setLoadingOlder(false);feedModel.returnLive();pendingHistoryJump.current=null;fittedKey.current='';setHasMore(true);setHistoryError('');load(true)};window.addEventListener('market-return-live',returnLive);
@@ -462,16 +465,16 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   };
   chartGroup.set(index,{chart,candle,showFreeCrosshair,freeCrosshair});
   const cross=(p:MouseEventParams<Time>)=>{
-   if(chartGroup.busy())return;
+   if(chartGroup.get(index)?.chart!==chart||chartGroup.busy())return;
    const slot=p.point?timeAtX(geometry,chart.timeScale(),p.point.x):null;
    setHoverTime(typeof slot==='number'?slot:p.point?'outside-grid':null);
    showFreeCrosshair(p.point?.x??null);
    drawingHover.current(p);
    chartGroup.cross(index,p);
   };
-  const range=(r:Parameters<typeof chartGroup.range>[1])=>{updateViewport.current(r);chartGroup.range(index,r,historyInteraction.current)};
+  const range=(r:Parameters<typeof chartGroup.range>[1])=>{if(chartGroup.get(index)?.chart!==chart)return;updateViewport.current(r);chartGroup.range(index,r,historyInteraction.current)};
   chart.subscribeCrosshairMove(cross);chart.timeScale().subscribeVisibleTimeRangeChange(range);
-  return()=>{unbindPinch();unbindDrag();unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
+  return()=>{unbindPinch();unbindDrag();unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);if(chartGroup.get(index)?.chart===chart)chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
  useEffect(()=>{
   const light=theme==='light', chart=chartRef.current;
   const entry=chartGroup.get(index);

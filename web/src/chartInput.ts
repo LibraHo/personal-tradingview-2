@@ -66,9 +66,21 @@ export function chartInput(target:HTMLElement,events:Host,scroll:Host,kernel:Ker
   emit('mouseUpEvent','Ep',data(e,e));
   lastMouse=click(start,lastMouse,e,e);
  }
- target.addEventListener('mouseenter',e=>{if(!simulated(e))emit('mouseEnterEvent','bp',data(e,e))},{signal});
- target.addEventListener('mouseleave',e=>{if(!simulated(e))emit('mouseLeaveEvent','Zp',data(e,e))},{signal});
- target.addEventListener('mousemove',e=>{if(!mouse&&!simulated(e))emit('mouseMoveEvent','Sp',data(e,e))},{signal});
+ // Mouse capture during dragging belongs to the document. Ordinary
+ // hover events only belong to the canvas between enter and leave.
+ let inside=false;
+ target.addEventListener('mouseenter',e=>{
+  inside=true;
+  if(!simulated(e))emit('mouseEnterEvent','bp',data(e,e));
+ },{signal});
+ target.addEventListener('mouseleave',e=>{
+  const entered=inside;
+  inside=false;
+  if(entered&&!simulated(e))emit('mouseLeaveEvent','Zp',data(e,e));
+ },{signal});
+ target.addEventListener('mousemove',e=>{
+  if(inside&&!mouse&&!finger&&!simulated(e))emit('mouseMoveEvent','Sp',data(e,e));
+ },{signal});
  target.addEventListener('mousedown',e=>{
   if(e.button!==0||simulated(e)||finger)return;
   endMouse();

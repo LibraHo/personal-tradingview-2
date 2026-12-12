@@ -332,7 +332,8 @@ async function checkTimeBounds(charts,series){
  const rows=Array.from({length:83},(_,i)=>({time:1700000000+i*60,value:1+i%7}));
  const verify=(tag)=>{
   const sample=s=>[s.scrollPosition(),s.options().barSpacing,s.getVisibleLogicalRange(),s.logicalToCoordinate(0),s.coordinateToLogical(71)];
-  if(JSON.stringify(sample(scales[0]))!==JSON.stringify(sample(scales[1])))throw Error('time-axis edge '+tag);
+  const [before,after]=scales.map(sample);
+  if(JSON.stringify(before)!==JSON.stringify(after))throw Error('time-axis edge '+tag+' '+JSON.stringify([before,after]));
  };
  let count=0;
  for(const size of [0,1,83])for(const [left,right,max] of [[false,false,0],[true,false,11],[false,true,0],[true,true,0]]){
@@ -2122,6 +2123,12 @@ export async function compareCharts() {
       await check(step+' crowded signal labels',rows[37]);
       for(const chart of charts){
         const x=chart.timeScale().timeToCoordinate(markers[10].time);
+        mouse(chart,'mousemove',x,92);
+      }
+      await check(step+' stray motion after leaving chart',rows[37]);
+      for(const chart of charts){
+        const x=chart.timeScale().timeToCoordinate(markers[10].time);
+        mouse(chart,'mouseenter',x,92);
         mouse(chart,'mousemove',x,92);
       }
       await check(step+' hovered simultaneous signals',rows[37]);
