@@ -35,7 +35,39 @@ struct Spec {
     default_days: i64,
     retention_days: i64,
     label: String,
+    archive_dir: Option<std::path::PathBuf>,
     metadata: IndexMap<String, Box<RawValue>>,
+}
+
+// The fill chart permits archived contracts and Beijing listings only on
+// bounded date-window requests. Never extend ordinary chart subscriptions.
+fn archive_symbol(symbol: &str) -> bool {
+    let Some((venue, code)) = symbol.split_once('.') else {
+        return false;
+    };
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    match venue {
+        "SH" | "SZ" => code.len() == 8 && digits(code),
+        "BJ" => code.len() == 6 && digits(code),
+        "US" if code.is_ascii() => {
+            let stock = |s: &str| {
+                (1..=16).contains(&s.len())
+                    && s.as_bytes()[0].is_ascii_uppercase()
+                    && s.bytes().all(|c| {
+                        c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, b'.' | b'-')
+                    })
+            };
+            stock(code)
+                || code.rfind(['C', 'P']).is_some_and(|i| {
+                    i >= 7
+                        && stock(&code[..i - 6])
+                        && digits(&code[i - 6..i])
+                        && (1..=10).contains(&(code.len() - i - 1))
+                        && digits(&code[i + 1..])
+                })
+        }
+        _ => false,
+    }
 }
 
 impl Config {
@@ -69,7 +101,9 @@ impl Config {
         let symbol = get("symbol")?;
         // The original history budget treats lowercase mainland prefixes
         // differently. Defer noncanonical input and validation details.
-        if !nas_market_storage::scan_scope::radar_symbol(symbol, true) {
+        if !nas_market_storage::scan_scope::radar_symbol(symbol, true)
+            && !(endpoint == "/api/bars/window" && archive_symbol(symbol))
+        {
             return None;
         }
         let us = symbol.starts_with("US.");
@@ -93,6 +127,10 @@ impl Config {
             _ => return None,
         };
         let spec = self.series.get(&format!("{market}:{period}:{basis}"))?;
+        let offline = spec.archive_dir.is_some();
+        if offline && (provider != "tencent_archive" || basis != "none") {
+            return None;
+        }
         let label = std::env::var("OPENING_RANGE_BAR_LABEL").unwrap_or_else(|_| "end".into());
         let scope = revision(provider, basis, us, period, now, &label)?;
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
@@ -201,12 +239,15 @@ impl Config {
                     return None;
                 }
                 if preview {
-                    write!(suffix,",\"stale\":{forced},\"revalidate\":{forced},\"source\":\"nas_cache\",\"last_success\":").ok()?;
+                    let stale = forced || offline;
+                    write!(suffix,",\"stale\":{stale},\"revalidate\":{forced},\"source\":\"nas_cache\",\"last_success\":").ok()?;
                     if receipt.is_none() {
                         suffix.push('0')
                     } else {
                         suffix.push_str(&float(success)?)
                     }
+                } else if offline {
+                    suffix.push_str(r#","stale":true,"source":"nas_cache""#);
                 } else {
                     suffix.push_str(r#","stale":false,"source":"nas_cache""#);
                 }
@@ -253,6 +294,22 @@ impl Config {
         }
         out.push_str(",\"series_revision\":");
         string(&mut out, &scope, Encoding::Compact)?;
+        if let Some(directory) = &spec.archive_dir {
+            use nas_market_storage::tencent::{self, Error};
+            // Never hold the SQLite snapshot while reading the archive file.
+            let (day, notice) = match tencent::read(directory, symbol) {
+                Ok(history) => (Some(history.last.clone()), tencent::notice(&history.last)),
+                Err(Error::Invalid(message)) => (None, message),
+                Err(Error::Compatibility(_)) => return None,
+            };
+            if !recent {
+                out.push_str(r#","stale":true"#);
+            }
+            out.push_str(",\"archive_as_of\":");
+            out.push_str(&serde_json::to_string(&day).ok()?);
+            out.push_str(",\"history_notice\":");
+            string(&mut out, &notice, Encoding::Compact)?;
+        }
         out.push('}');
         Some(response(StatusCode::OK, "application/json", out))
     }
@@ -363,6 +420,76 @@ fn fields(out: &mut String, text: &str) -> Option<()> {
 mod tests {
     use super::*;
     use http_body_util::BodyExt;
+
+    #[tokio::test]
+    async fn offline_archive_reports_coverage_and_keeps_cached_bars() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chart.db");
+        let file = dir.path().join("sh600000.json");
+        nas_market_history::lifecycle::initialize(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("INSERT INTO cache_sync VALUES('tencent_archive/none/stable','SH.600000','1d','regular',100,1799999999);
+            INSERT INTO bars(scope,symbol,period,mode,time,close,origin) VALUES('tencent_archive/none/stable','SH.600000','1d','regular',1799999500,10.78,'tencent_archive');").unwrap();
+        let config:Config=serde_json::from_str(&serde_json::json!({
+            "refresh":120,"lookback":3650,
+            "series":{"CN:1d:none":{"default_days":5,"retention_days":1000,"label":"start",
+            "archive_dir":dir.path(),"metadata":{"provider":"tencent_archive","adjustment":"none","live_supported":false}}}
+        }).to_string()).unwrap();
+        let read = async || {
+            let reply = config
+                .read(
+                    &path,
+                    "/api/bars",
+                    r#"{"CN":{"history":"tencent_archive","adjustment":"none"}}"#,
+                    "symbol=SH.600000&period=1d&mode=regular&prefer_cache=true",
+                    1800000000.,
+                )
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&reply.collect().await.unwrap().to_bytes())
+                .unwrap()
+        };
+        std::fs::write(
+            &file,
+            r#"{"raw":[[["2026-11-16","10.45","10.78","10.78","10.39","964157"]]]}"#,
+        )
+        .unwrap();
+        let current = read().await;
+        assert_eq!(current["archive_as_of"], "2026-11-16");
+        assert_eq!(current["stale"], true);
+        assert_eq!(current["revalidate"], false);
+        std::fs::write(&file, r#"{"raw":[[["2026-11-17",10,11,11,9,23]]]}"#).unwrap();
+        assert_eq!(read().await["archive_as_of"], "2026-11-17");
+        std::fs::remove_file(&file).unwrap();
+        let missing = read().await;
+        assert!(missing["archive_as_of"].is_null());
+        assert_eq!(
+            missing["history_notice"],
+            "腾讯归档中没有 SH.600000 的日线文件"
+        );
+        assert_eq!(missing["bars"][0]["close"], 10.78);
+    }
+
+    #[test]
+    fn archive_window_contracts_are_not_general_subscriptions() {
+        for valid in [
+            "US.AAPL270115C200000",
+            "US.BRK-B",
+            "BJ.430047",
+            "SH.10000001",
+            "SZ.10000001",
+        ] {
+            assert!(archive_symbol(valid));
+        }
+        for invalid in [
+            "US.1BAD",
+            "US.AAPL270115C20000000000",
+            "SH.1000000X",
+            "BJ.4300471",
+            "US.🚫",
+        ] {
+            assert!(!archive_symbol(invalid));
+        }
+    }
 
     #[tokio::test]
     async fn page_reads_require_contiguous_coverage() {

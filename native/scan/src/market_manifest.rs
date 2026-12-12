@@ -79,10 +79,21 @@ pub fn chart_cache_config<'py>(main: &Obj<'py>) -> PyResult<Bound<'py, PyDict>> 
         spec.set_item("label", label)?;
         spec.set_item("metadata", routes.call_method1("metadata", (symbol,))?)?;
         opening.set_item(market, spec)?;
-        if attr(&provider, "history_status")?
-            .map(|v| v.is_truthy())
-            .transpose()?
-            .unwrap_or(false)
+        let archive = if provider.getattr("source_id")?.eq("tencent_archive")? {
+            Some(
+                provider
+                    .getattr("directory")?
+                    .call_method0("absolute")?
+                    .str()?,
+            )
+        } else {
+            None
+        };
+        if archive.is_none()
+            && attr(&provider, "history_status")?
+                .map(|v| v.is_truthy())
+                .transpose()?
+                .unwrap_or(false)
         {
             continue;
         }
@@ -101,6 +112,9 @@ pub fn chart_cache_config<'py>(main: &Obj<'py>) -> PyResult<Bound<'py, PyDict>> 
                         ("retention_days", "retention_days"),
                     ] {
                         spec.set_item(field, main.call_method1(callback, (&period, symbol))?)?;
+                    }
+                    if let Some(dir) = &archive {
+                        spec.set_item("archive_dir", dir)?;
                     }
                     spec.set_item("label", feed.call_method1("time_label", (symbol, &period))?)?;
                     spec.set_item(

@@ -17,6 +17,7 @@ pub mod scan_schedule;
 pub mod scan_scope;
 pub mod watchlists;
 pub mod restart;
+pub mod tencent;
 
 /// Journal and ledger tables already exist. Respect the caller's journal mode
 /// so concurrent first writes do not both attempt an exclusive mode change.
