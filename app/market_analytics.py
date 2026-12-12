@@ -12,7 +12,7 @@ from .radar import select_feed
 
 from nasmarket_scan_native import (
     CohortFeedback, UsBreadth, board_pools, cohort_ladder,
-    limit_dates, limit_pool,
+    analytics_task, checked_limit_pool, limit_dates, limit_pool, limit_pool_report,
 )
 
 
@@ -66,14 +66,7 @@ class Analytics:
 
     def read_pool(self, kind, day):
         method = self.pool_feed.feature('limit_pool') if self.pool_feed else EastmoneyLimits.limit_pool
-        result = method(kind, day)
-        if result.get('stale'):
-            raise ValueError(result.get('error') or '涨跌停池未更新')
-        if result.get('trade_date', day) != day:
-            raise ValueError('涨跌停池返回了其他交易日')
-        if not isinstance(result.get('rows'), list):
-            raise ValueError(self.pool_source+' 涨跌停池缺少股票名单')
-        return {**result, 'source':result.get('source') or self.pool_source}
+        return checked_limit_pool(method(kind, day), day, self.pool_source)
 
     def limit_board(self, day=None):
         now=datetime.now(ZoneInfo('Asia/Shanghai'))
@@ -91,12 +84,7 @@ class Analytics:
         return {**snapshot,'dates':dates,'source':self.pool_source+'沪深涨停池、炸板池'}
 
     def get(self, market, refresh=False):
-        if market not in ('CN','US'):raise ValueError('市场无效')
-        state=self.state.get(market)
-        if market not in self.tasks and (not state or refresh or time.time()-state.get('updated',0)>300):
-            self.state[market]={'status':'running','done':0,'total':0,'updated':time.time(),'previous':state.get('result') if state else None}
-            self.tasks[market]=self.service.launch(self.run(market))
-        return self.state[market]
+        return analytics_task(self, market, refresh, time.time)
 
     async def run(self,market):
         state=self.state[market]
@@ -115,14 +103,8 @@ class Analytics:
             try:pools[name]=await asyncio.to_thread(s.radar.cached,'pool:'+self.pool_source+':'+name+':'+day,120,lambda key=name,d=day:self.read_pool(key,d))
             except Exception as e:pools[name]={'error':str(e),'rows':None}
             state['done']+=1
-        result={'market':'CN','trade_date':current,'previous_trade_date':previous,'pools':pools,'source':self.pool_source+'涨跌停池 + '+self.snapshot_feed.provider.source_id+' 快照',
-                'scope':'沪深证券，按上游涨停、炸板、跌停和强势池统计',
-                'coverage_note':'覆盖率为返回去重沪深标的/数据源公布池总数；不能代表全市场覆盖率。停牌或未返回快照从反馈分母中排除。'}
-        if all(pools[k].get('rows') is not None and not pools[k].get('stale') for k in ('up','broken')):
-            result.update(ladder(pools['up']['rows'],pools['previous'].get('rows') or [],pools['broken']['rows']))
-            if pools['previous'].get('rows') is None or pools['previous'].get('stale'):
-                result['promotion']=[];result['promotion_error']='昨日涨停池缺失或过期，不能计算晋级'
-        result['feedback']={}
+        result = limit_pool_report(current, previous, pools, self.pool_source,
+                                   self.snapshot_feed.provider.source_id, ladder)
         for key in ('previous','strong'):
             cohort=pools[key].get('rows')
             if cohort is None:result['feedback'][key]={'error':pools[key]['error']};continue

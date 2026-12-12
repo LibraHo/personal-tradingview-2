@@ -155,3 +155,101 @@ impl CohortFeedback {
         Ok(result)
     }
 }
+
+/// Providers sometimes return a successful request with yesterday's pool or a
+/// stale cache. Surface that failure before the ladder consumes the rows.
+#[pyfunction]
+pub fn checked_limit_pool<'py>(
+    result: &Bound<'py, PyAny>,
+    day: &Bound<'py, PyAny>,
+    source: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = result.py();
+    if result.call_method1("get", ("stale",))?.is_truthy()? {
+        let error = result.call_method1("get", ("error",))?;
+        return Err(if error.is_truthy()? {
+            PyValueError::new_err((error.unbind(),))
+        } else {
+            PyValueError::new_err("涨跌停池未更新")
+        });
+    }
+    if result.call_method1("get", ("trade_date", day))?.ne(day)? {
+        return Err(PyValueError::new_err("涨跌停池返回了其他交易日"));
+    }
+    if !result
+        .call_method1("get", ("rows",))?
+        .is_instance_of::<PyList>()
+    {
+        return Err(PyValueError::new_err((source
+            .add(" 涨跌停池缺少股票名单")?
+            .unbind(),)));
+    }
+    let out = PyDict::new(py);
+    // Preserve mapping key order, including when the provider already set source.
+    for key in result.call_method0("keys")?.try_iter()? {
+        let key = key?;
+        out.set_item(&key, result.get_item(&key)?)?;
+    }
+    let upstream = result.call_method1("get", ("source",))?;
+    out.set_item(
+        "source",
+        if upstream.is_truthy()? {
+            &upstream
+        } else {
+            source
+        },
+    )?;
+    Ok(out)
+}
+
+#[pyfunction]
+pub fn limit_pool_report<'py>(
+    current: &Bound<'py, PyAny>,
+    previous: &Bound<'py, PyAny>,
+    pools: &Bound<'py, PyDict>,
+    source: &Bound<'py, PyAny>,
+    snapshot_source: &Bound<'py, PyAny>,
+    ladder: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = current.py();
+    let out = PyDict::new(py);
+    out.set_item("market", "CN")?;
+    out.set_item("trade_date", current)?;
+    out.set_item("previous_trade_date", previous)?;
+    out.set_item("pools", pools)?;
+    out.set_item(
+        "source",
+        source
+            .add("涨跌停池 + ")?
+            .add(snapshot_source)?
+            .add(" 快照")?,
+    )?;
+    out.set_item("scope", "沪深证券，按上游涨停、炸板、跌停和强势池统计")?;
+    out.set_item("coverage_note", "覆盖率为返回去重沪深标的/数据源公布池总数；不能代表全市场覆盖率。停牌或未返回快照从反馈分母中排除。")?;
+    let get_pool = |key| pools.as_any().get_item(key);
+    let available = |pool: &Bound<'py, PyAny>| -> PyResult<bool> {
+        Ok(!pool.call_method1("get", ("rows",))?.is_none()
+            && !pool.call_method1("get", ("stale",))?.is_truthy()?)
+    };
+    let up = get_pool("up")?;
+    if available(&up)? {
+        let broken = get_pool("broken")?;
+        if available(&broken)? {
+            let prior = get_pool("previous")?;
+            let rows = prior.call_method1("get", ("rows",))?;
+            let rows = if rows.is_truthy()? {
+                rows
+            } else {
+                PyList::empty(py).into_any()
+            };
+            let values = ladder.call1((up.get_item("rows")?, rows, broken.get_item("rows")?))?;
+            out.call_method1("update", (values,))?;
+            if !available(&prior)? {
+                out.set_item("promotion", PyList::empty(py))?;
+                out.set_item("promotion_error", "昨日涨停池缺失或过期，不能计算晋级")?;
+            }
+        }
+    }
+    out.set_item("feedback", PyDict::new(py))?;
+    Ok(out)
+}

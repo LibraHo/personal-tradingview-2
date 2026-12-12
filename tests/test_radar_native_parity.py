@@ -93,6 +93,69 @@ class RadarParity(unittest.TestCase):
             expected=outcome(prior.ladder,*args)
             self.assertEqual(outcome(market_analytics.ladder,*args),expected,index)
 
+    def test_analytics_refresh_and_inflight_requests(self):
+        _, prior = modules()
+        async def replay(mod):
+            service = SimpleNamespace(launch=asyncio.create_task)
+            analytics = mod.Analytics(service)
+            gates = {'CN':asyncio.Event(), 'US':asyncio.Event()}
+            fail = set()
+            runs = []
+            clock_calls = []
+            elapsed = 1000
+            def clock():
+                clock_calls.append(elapsed)
+                return elapsed
+            def run(market):
+                async def produce(state):
+                    runs.append(market)
+                    state['total'] = 2
+                    state['done'] = 1
+                    await gates[market].wait()
+                    if market in fail:
+                        raise RuntimeError('行情暂缺')
+                    return {'market':market,'run':len(runs)}
+                return produce
+            analytics.cn, analytics.us = run('CN'), run('US')
+            snapshots = []
+            def read(market, refresh=False):
+                obj = analytics.get(market,refresh)
+                snapshots.append(json.dumps(obj,ensure_ascii=False))
+                self.assertIs(obj,analytics.state[market])
+                return obj
+            with patch.object(mod,'time',SimpleNamespace(time=clock)):
+                self.assertEqual(outcome(analytics.get,'HK'), ('ValueError','市场无效'))
+                first = read('US')
+                self.assertIs(first,read('US',True))
+                read('CN')
+                await asyncio.sleep(0)
+                self.assertIs(first,read('US'))
+                gates['US'].set()
+                await analytics.tasks['US']
+                completed = read('US')['result']
+                elapsed += 300
+                self.assertIs(completed,read('US')['result'])
+                elapsed += .001
+                fail.add('US')
+                self.assertIs(completed,read('US')['previous'])
+                await analytics.tasks['US']
+                read('US')
+                fail.clear()
+                read('US', True)
+                await analytics.tasks['US']
+                read('US')
+                pending = analytics.tasks['CN']
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+                self.assertNotIn('CN',analytics.tasks)
+                gates['CN'].set()
+                read('CN', True)
+                await analytics.tasks['CN']
+                read('CN')
+            return snapshots,runs,clock_calls
+        self.assertEqual(asyncio.run(replay(market_analytics)),asyncio.run(replay(prior)))
+
     def test_us_breadth_daily_history_and_failures(self):
         _,prior=modules()
         symbols=['US.TEST'+str(i) for i in range(14)]
@@ -192,6 +255,35 @@ class CohortFeedbackParity(unittest.TestCase):
                     args = hour, minute, day, calendar
                     self.assertEqual(replay(market_analytics, *args), replay(prior, *args), args)
 
+    def test_limit_pool_validation_preserves_provider_fields_and_error_priority(self):
+        _, prior = modules()
+        day = '2026-12-11'
+        cases = [
+            {'rows': []}, {'source':'', 'rows':[{}], 'trade_date':day},
+            {'rows':[], 'source':'授权行情', 'coverage':0.5},
+            {}, {'rows':None}, {'rows':()}, {'rows':{}, 'trade_date':day},
+            {'rows':[], 'trade_date':None}, {'trade_date':'2026-12-10'},
+            {'rows':None, 'stale':True, 'trade_date':'2026-12-10'},
+            {'rows':[], 'stale':1, 'error':'上游未更新'}, {'rows':[], 'stale':1, 'error':{'status':429}},
+        ]
+        def replay(mod, payload):
+            requests = []
+            def method(kind, date):
+                requests.append((kind, date))
+                return payload
+            def feature(name):
+                requests.append(name)
+                return method
+            host = SimpleNamespace(pool_feed=SimpleNamespace(feature=feature),pool_source='测试源')
+            try:
+                value = mod.Analytics.read_pool(host, 'up', day)
+            except Exception as exc:
+                return type(exc).__name__, exc.args, requests
+            return json.dumps(value,ensure_ascii=False), value is payload, value['rows'] is payload['rows'], requests
+        for payload in cases:
+            with self.subTest(payload=payload):
+                self.assertEqual(replay(market_analytics,payload),replay(prior,payload))
+
     def test_two_day_feedback_keeps_batch_boundaries_and_last_quote(self):
         from datetime import datetime
         _, prior = modules()
@@ -200,10 +292,13 @@ class CohortFeedbackParity(unittest.TestCase):
             today = dates[-1] if hour >= 9 else dates[-2]
             calls = []
             def read(kind, day):
-                if kind == 'strong' and mode == 'missing':
-                    raise RuntimeError('昨日强势池缺失')
+                if (kind,mode) in [('strong','missing'), ('previous','missing-prior'), ('up','missing-up')]:
+                    raise RuntimeError(kind+' 池缺失')
                 stocks = [{'symbol': f'SH.{i % 103}', 'streak': 1+i%3} for i in range(size)]
-                return {'rows': stocks, 'trade_date': day}
+                result = {'rows': stocks, 'trade_date': day}
+                if (kind, mode) in [('previous','stale-prior'), ('broken','stale-broken')]:
+                    result['stale'] = True
+                return result
             def snapshots(symbols):
                 calls.append(tuple(symbols))
                 if mode=='error' and len(calls)==2:
@@ -230,7 +325,7 @@ class CohortFeedbackParity(unittest.TestCase):
             # Serializing also detects integer/float changes and ordering differences.
             return json.dumps(result,ensure_ascii=False), calls, state
         for size in [0, 1, 99, 100, 101, 211]:
-            for mode in ['normal', 'stale', 'error', 'missing']:
+            for mode in ['normal', 'stale', 'error', 'missing','missing-prior','missing-up','stale-prior','stale-broken']:
                 for hour in [8, 9]:
                     args = size, mode, hour
                     self.assertEqual(replay(market_analytics,*args),replay(prior,*args),args)

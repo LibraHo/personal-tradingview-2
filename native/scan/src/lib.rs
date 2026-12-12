@@ -14,6 +14,7 @@ mod analysis_report;
 mod analysis_sample;
 mod analysis_strokes;
 mod analysis_windows;
+mod analytics_task;
 mod archive_sync;
 mod basic_indicators;
 mod broker_access;
@@ -1021,6 +1022,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(review::review_mentions, module)?)?;
     module.add_class::<trade_log::TradeLog>()?;
     module.add_function(wrap_pyfunction!(market_breadth::breadth_sample, module)?)?;
+    module.add_function(wrap_pyfunction!(analytics_task::analytics_task, module)?)?;
     module.add_class::<market_breadth::UsBreadth>()?;
     module.add_function(wrap_pyfunction!(market_breadth::breadth_totals, module)?)?;
     module.add_function(wrap_pyfunction!(limit_pool::limit_pool, module)?)?;
@@ -1028,6 +1030,11 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(limit_ladder::cohort_ladder, module)?)?;
     module.add_function(wrap_pyfunction!(limit_feedback::limit_dates, module)?)?;
     module.add_function(wrap_pyfunction!(limit_feedback::board_pools, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        limit_feedback::checked_limit_pool,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(limit_feedback::limit_pool_report, module)?)?;
     module.add_class::<limit_feedback::CohortFeedback>()?;
     module.add_function(wrap_pyfunction!(radar::radar_rows, module)?)?;
     module.add_function(wrap_pyfunction!(radar::radar_breadth, module)?)?;
