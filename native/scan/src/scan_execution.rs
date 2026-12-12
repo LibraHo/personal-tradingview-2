@@ -100,6 +100,16 @@ impl ScanExecution {
         if !monitor.is_truthy()? || !markets.is_empty() {
             return Ok(true);
         }
+        // The calendar lookup awaited provider I/O. A persisted monitor run
+        // may now have a user pause/cancel that takes priority over expiry.
+        let job = self.job.bind(py);
+        if job.call_method1("get", ("monitor_id",))?.is_truthy()?
+            && service
+                .call_method1("halt_requested", (job,))?
+                .is_truthy()?
+        {
+            return Ok(false);
+        }
         let current = service.call_method1("get", ("monitors", monitor.get_item("id")?))?;
         let status = validity.call1((current, clock.call0()?))?;
         let message = if status.eq("expired")? {
@@ -109,7 +119,6 @@ impl ScanExecution {
         } else {
             "已停用或已离开本次监控时段"
         };
-        let job = self.job.bind(py);
         for (key, value) in [("status", "cancelled"), ("phase", "finished")] {
             job.set_item(key, value)?;
         }

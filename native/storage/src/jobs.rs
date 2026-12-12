@@ -44,7 +44,11 @@ pub const QUEUE_SCHEMA: &str = include_str!("scan_queue_schema.sql");
 pub const CHECKPOINT: &str = "SELECT j.payload,h.payload FROM scan_jobs j
          LEFT JOIN scan_job_history h ON h.id=j.id WHERE j.id=?";
 pub const PENDING: &str = "SELECT payload FROM scan_job_pending_results WHERE job_id=? ORDER BY position";
-pub const APPEND: &str = "INSERT INTO scan_job_pending_results VALUES(?,?,?)";
+// A provider may return after a pause, cancellation or restart has already
+// folded this runner's journal. Only append when PATCH can advance the same
+// history row. Both statements run in one transaction on both SQLite paths.
+pub const APPEND: &str = "INSERT INTO scan_job_pending_results
+    SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM scan_job_history WHERE id=?1 AND status='running')";
 pub const PATCH: &str = "UPDATE scan_job_history SET payload=json_patch(payload,?) WHERE id=? AND status='running'";
 pub const UPSERT: &str = "INSERT OR REPLACE INTO scan_jobs VALUES(?,?,?)";
 pub const CLEAR: &str = "DELETE FROM scan_job_pending_results WHERE job_id=?";

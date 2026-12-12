@@ -183,9 +183,16 @@ fn apply_control<'py>(
         service.call_method1("finish_monitor", (&job,))?;
     }
     if matches!(state, "paused" | "cancelled") {
-        let task = service.getattr("runners")?.call_method1("get", (id,))?;
+        let runners = service.getattr("runners")?;
+        let task = runners.call_method1("get", (id,))?;
         if active(&task)? {
             task.call_method0("cancel")?;
+            // A queued runner may still be unwinding when a concurrent resume
+            // arrives. Free its slot before yielding to gather; tasks retains
+            // it for shutdown and Finished only removes its own registration.
+            if state == "paused" && runners.call_method1("get", (id,))?.is(&task) {
+                runners.del_item(id)?;
+            }
             return Ok((id.clone(), Some(task)));
         }
     } else if state == "queued" {

@@ -47,6 +47,22 @@ class NativeJobStoreTests(unittest.TestCase):
             self.service.save_progress(self.job, dict(status='matched', symbol='US.Y'))
         self.assertEqual(self.service.get('jobs', self.job['id']), native)
 
+    def test_late_progress_cannot_reopen_closed_journal(self):
+        for native in (True, False):
+            writer = native_cache.save_job_progress if native else None
+            with patch.object(native_cache, 'save_job_progress', writer):
+                for state in ('paused', 'interrupted', 'cancelled', 'completed', 'queued'):
+                    with self.subTest(native=native, state=state):
+                        job = dict(self.job, status=state, phase=state)
+                        self.service.put('jobs', job)
+                        late = dict(self.job, done=1, matched_count=1)
+                        self.service.save_progress(late, dict(status='matched', symbol='US.X'))
+                        self.assertEqual(self.service.get('jobs', 'replay'), job)
+                        with self.service.db() as db:
+                            self.assertEqual(db.execute(
+                                'SELECT count(*) FROM scan_job_pending_results WHERE job_id=?',
+                                ('replay',)).fetchone()[0], 0)
+
     def test_full_checkpoint_rollback_and_monitor_deletion(self):
         row = dict(status='matched', symbol='US.X')
         self.job.update(done=1, matched_count=1)

@@ -351,6 +351,28 @@ class ScanJobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.service.get('monitors',monitor['id'])['targets']),2)
         self.assertFalse(self.service.plan_results(config)['result_complete'])
 
+    async def test_user_pause_wins_over_late_closed_session_receipt(self):
+        config = self.service.plan(plan())
+        monitor = await self.service.create_monitor({'plan_id': config['id']})
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def closed(job, market):
+            entered.set()
+            await release.wait()
+            return None
+        self.service.execution_session = closed
+        pending = await self.service.submit(config, monitor)
+        ident = pending['id']
+        runner = self.service.runners[ident]
+        await asyncio.wait_for(entered.wait(), 2)
+        await self.service.control(ident, 'pause')
+        release.set()
+        await runner
+        job = self.service.get('jobs', ident)
+        self.assertEqual((job['status'], job['phase'], job['finished']), ('paused', 'paused', None))
+        self.assertEqual(job['controls'][-1]['action'], 'pause')
+        self.assertEqual(self.service.job_summaries()[0]['status'], 'paused')
+        self.service.load.assert_not_awaited()
+
     async def test_suspended_monitor_resume_and_retry_never_load_after_close(self):
         from test_monitor_sessions import timestamp
         config=self.service.plan(plan())
@@ -450,6 +472,24 @@ class ScanJobTests(unittest.IsolatedAsyncioTestCase):
         await self.service.control(second['id'],'resume')
         await self.state(second['id'],'completed')
         self.assertEqual(order,['US.AAPL','US.NVDA','US.MSFT'])
+
+    async def test_resume_during_queued_pause_drain_registers_one_replacement(self):
+        async with self.service.serial:
+            job = await self.service.submit(plan())
+            ident = job['id']
+            old = self.service.runners[ident]
+            await asyncio.sleep(0)  # Old runner is waiting for the serial lock.
+            await asyncio.gather(self.service.control(ident, 'pause'),
+                                 self.service.control(ident, 'resume'))
+            self.assertTrue(old.cancelled())
+            replacement = self.service.runners[ident]
+            self.assertIsNot(replacement, old)
+            self.assertEqual(self.service.get('jobs', ident)['status'], 'queued')
+        await replacement
+        final = self.service.get('jobs', ident)
+        self.assertEqual((final['status'], final['done']), ('completed', 1))
+        self.assertEqual([row['action'] for row in final['controls']], ['pause', 'resume'])
+        self.service.load.assert_awaited_once()
 
     async def test_running_pause_resume_keeps_completed_items_and_cancel(self):
         entered=asyncio.Event()
