@@ -96,7 +96,7 @@ impl ScanBatch {
         }
     }
 
-    fn project<'py>(
+    pub(crate) fn project<'py>(
         &self,
         py: Python<'py>,
         row: &Bound<'py, PyDict>,

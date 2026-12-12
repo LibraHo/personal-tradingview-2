@@ -15,7 +15,7 @@ from .monitor_validity import normalize_validity, validity_status, stop_monitor
 from .notifications import ROUTES_SCHEMA, set_monitor_routes, queue_scan_signal
 from nasmarket_scan_native import (
     scan_execution_window, scan_execution_deadline,
-    scan_candidate_markets, scan_eligible_targets, scan_freeze_targets, scan_recover_targets,
+    ScanExecution, needs_raw_prices,
     scan_market_sources, ScanLoadPlan, ScanHistoryEvaluation, validate_schedule, scan_monitor_flags, scan_monitor_edit,
     scan_monitor_delete, scan_monitor_create, scan_monitor_record,
 )
@@ -23,7 +23,6 @@ from .scan_engine import validate_plan, evaluate, HistoryShortage
 from .scan_history import ScanBars
 from .stock_watch_signals import STRUCTURE_LINES
 from .scan_calendar import TradingCalendar
-from .scan_session_data import session_values
 from .radar import SYMBOL, BOARD, save_labels, select_feed
 from .monitor_sessions import ZONES, active_session, fixed_now, market_of, scope_markets, validate_windows
 from nasmarket_scan_native import scan_record_signals, scan_finish_monitor, ScanScope, scan_watchlists, scan_fingerprint, scan_timing_version, scan_queued_job, scan_job_view
@@ -32,11 +31,6 @@ from .scan_audit import execution_plan, scope_snapshot, job_summary
 
 
 from nasmarket_scan_native import monitor_os_slot, scan_init, scan_restart, ScanSessionGate, scan_schedule_state, ScanScheduleTick, scan_updated_monitor, ScanBatch as _native_batch, scan_job_start, scan_job_save_row, scan_job_settle, scan_job_abort
-
-
-def needs_raw_prices(plan):
-    return any(rule[side]['name'] in ('CHIEF_RESONANCE', 'CHIEF_RESONANCE_PANE')
-               for rule in plan['rules'] for side in ('left', 'right'))
 
 
 def dump(value): return json.dumps(value, ensure_ascii=False, allow_nan=False)
@@ -653,43 +647,20 @@ class ScanService:
                 if self.halt_requested(j):
                     return
                 j = scan_job_start(self, j['id'], time.time)
-                p = j.get('execution_plan') or j['plan']
-                raw_prices = needs_raw_prices(p)
-                targets = j.get('targets') or (monitor or {}).get('targets') or targets
-                scope = p.get('scope', {'kind':'all'})
+                run = ScanExecution(j, monitor, targets, ZONES)
+                p, raw_prices = run.plan, run.raw_prices
                 async def available(market):
                     return await self.execution_session(j,market)
                 eligible_markets = set()
-                candidate_markets = scan_candidate_markets(targets, scope, ZONES)
                 if monitor:
-                    for market in candidate_markets:
+                    for market in run.candidates:
                         if await available(market):
                             eligible_markets.add(market)
-                    if not eligible_markets:
-                        status = validity_status(self.get('monitors', monitor['id']), time.time())
-                        reason = {'expired':'监控已到期','triggered':'一次性监控已触发'}.get(status,'已停用或已离开本次监控时段')
-                        j.update(status='cancelled', phase='finished', finished=time.time(), error=reason)
-                        self.put('jobs',j)
-                        return
-                freeze_scope = monitor and not monitor.get('follow_watchlists',True) and targets is None
-                frozen_boards = dict(monitor.get('frozen_boards',{})) if freeze_scope and scope.get('kind')=='members' else None
-                if targets is None:
-                    options = {'snapshot':j['scope_snapshot']} if j.get('scope_snapshot', {}).get('basis')=='submission_watchlists' else {}
-                    if monitor:
-                        options['market_available']=available
-                    if frozen_boards is not None:
-                        options['frozen_boards']=frozen_boards
-                    targets = await self.resolve(scope, cached_names_only=True, **options)
-                    scan_recover_targets(targets, j)
-                periods_by_symbol = j.get('retry_periods', {})
-                if freeze_scope:
-                    with self.db() as db:
-                        scan_freeze_targets(db, monitor, j, scope, targets, frozen_boards, dump, time.time)
-                if monitor:
-                    targets = scan_eligible_targets(j, targets, scope, eligible_markets, ZONES)
-                batch = _native_batch(p, periods_by_symbol, j['results'])
-                total = batch.total(targets)
-                j.update(targets=targets, total=total)
+                if not run.eligible(self, eligible_markets, time.time, validity_status):
+                    return
+                pending = run.resolution(self, available)
+                resolved = await pending if pending is not None else None
+                targets, batch = run.ready(self, resolved, eligible_markets, sys.modules[__name__])
                 if self.halt_requested(j):
                     return
                 self.put('jobs', j)
@@ -706,9 +677,7 @@ class ScanService:
                         current_session = await available(market_of(symbol)) if monitor else None
                         if monitor and not current_session:
                             break
-                        options = {'mode':current_session.mode,'session_end':current_session.deadline} if current_session else {}
-                        if current_session and current_session.close_for(period) is not None:
-                            options['review_close']=current_session.close_for(period)
+                        options = run.load_options(current_session, period)
                         try:
                             with self.scan_phase(j, 'loading', symbol, period):
                                 with self.main.chart_prices(symbol, 'none') if raw_prices else nullcontext():
@@ -721,9 +690,7 @@ class ScanService:
                         current_session = await available(market_of(symbol)) if monitor else None
                         if monitor and not current_session:
                             break
-                        row = {**target, 'period': period, 'market': 'US' if symbol.startswith('US.') else 'CN'}
-                        if current_session:
-                            row['session_mode'] = current_session.mode if period.endswith('m') else 'regular'
+                        row = run.row(target, symbol, period, current_session)
                         try:
                             batch.check_inputs(period, errors)
                             with self.scan_phase(j, 'evaluating', symbol, period):
@@ -733,20 +700,9 @@ class ScanService:
                                 return
                             if monitor and not await available(market_of(symbol)):
                                 break
-                            coverage_start = values[0]['time']
-                            interval_window = None
-                            evaluated = values
-                            if monitor and current_session:
-                                values = session_values(values, data[period], current_session, period, time.time())
-                                if current_session.close_for(period) is not None:
-                                    row['review_close']=current_session.close_for(period)
-                                elif market_of(symbol)=='CN' and period.endswith('m') and not monitor.get('schedule'):
-                                    interval_window = (current_session.start, current_session.end)
-                            expiry = batch.project(row, values, data, period, time.time)
-                            j['reuse_before']=min(expiry,j.get('reuse_before',expiry))
-                            if monitor and (values or interval_window):
-                                triggered = self.record(monitor, p, row, values, coverage_start=coverage_start,
-                                                        interval_window=interval_window, evaluated=evaluated, job_id=j['id'])
+                            recorded, receipt = run.receipt(batch, self, row, data, values, current_session, time.time)
+                            if recorded:
+                                triggered = receipt
                                 if triggered is False:
                                     break
                                 if triggered:

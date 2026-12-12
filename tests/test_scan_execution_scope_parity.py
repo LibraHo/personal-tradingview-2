@@ -1,7 +1,7 @@
 """Compare resumed job membership and its SQLite checkpoint through the V1/V2 worker."""
 import asyncio
 from dataclasses import asdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 from copy import deepcopy
 import json
 import os
@@ -106,6 +106,42 @@ async def replay():
             with patch.object(api, 'time', SimpleNamespace(time=clock)):
                 window = await api.ScanService.execution_session(service, dict(job, monitor_id='m'), 'US')
             outcomes.append([mode, case, calls, clock_calls, asdict(window) if window else None])
+    for symbol in ('US.NEW','SH.600000'):
+        for case in ('manual','interval','review','extended','no_signal','declined','trigger',
+                     'load_error','evaluation_error','record_error','invalid_receipt','empty'):
+            timeline=[]
+            plan=dict(id='p',periods=['5m','1d'],lookback=3,scope={'kind':'all'},rules=[])
+            job=dict(id='j',plan=plan,status='queued',results=[],failures=[],done=0,market_feed='')
+            monitor=None if case=='manual' else dict(id='m',enabled=True,validity_mode='permanent')
+            session=SessionWindow(90,110,'extended' if case=='extended' else 'regular','2026-12-01',115,
+                                  100 if case=='review' else None)
+            async def available(job,market):
+                timeline.append(('available',market))
+                return session
+            async def load(symbol,period,**args):
+                timeline.append(('load',symbol,period,args))
+                if case=='load_error' and period=='5m':raise ValueError('fixture load')
+                return [dict(time=95,open_time=95,close_time=100,provider='fixture',adjustment='qfq')]
+            async def evaluate(data,plan,period,monitor,symbol):
+                if case=='evaluation_error':raise ValueError('fixture evaluate')
+                if case=='empty': return []
+                return [dict(time=95,close_time=70 if case=='no_signal' else 100,
+                             confirmed=True,match=True,valid=True,checks=[])]
+            def record(m,p,row,values,**args):
+                timeline.append(('record',deepcopy(row),values,args))
+                if case=='record_error':raise ValueError('fixture write')
+                if case=='declined':return False
+                if case=='trigger':return {'event':'once'}
+                if case=='invalid_receipt':return 123
+            svc=SimpleNamespace(serial=asyncio.Lock(),native_database=None,feed_identity=lambda:'',
+                get=lambda kind,ident: monitor if kind=='monitors' else job,put=lambda kind,value:None,
+                timing_version=lambda p:1,halt_requested=lambda j:False,execution_session=available,load=load,
+                evaluate_history=evaluate,scan_phase=lambda *args:nullcontext(),record=record,
+                save_progress=lambda j,r:timeline.append(('persist',deepcopy(r))),finish_monitor=lambda j:None)
+            with patch.object(api,'time',SimpleNamespace(time=lambda:101)):
+                await api.ScanService.execute(svc,job,[{'symbol':symbol,'name':'样例'}],monitor)
+            assert job['status'] in ('completed','partial','cancelled'), (case,job)
+            outcomes.append((symbol,case,job,timeline))
     return outcomes
 
 
@@ -117,7 +153,7 @@ class ScopeParity(TestCase):
     def test_resumption_market_filter_and_freeze(self):
         def snapshot(cwd):
             proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), 'replay'], cwd=cwd, capture_output=True,
-                                  text=True, check=True, env={**os.environ, 'PYTHONPATH': str(cwd), 'PYTHONHASHSEED': '11'})
+                                  text=True, check=True, env={**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None,(str(cwd),os.environ.get('PYTHONPATH')))), 'PYTHONHASHSEED': '11'})
             return json.loads(proc.stdout)
         self.assertEqual(snapshot(Path(__file__).resolve().parents[1]), snapshot(REFERENCE))
 

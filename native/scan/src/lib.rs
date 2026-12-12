@@ -120,6 +120,7 @@ mod scan_cache_coverage;
 mod scan_calendar_input;
 mod scan_decisions;
 mod scan_evaluate;
+mod scan_execution;
 mod scan_execution_scope;
 mod scan_history_evaluation;
 mod scan_history_rows;
@@ -822,6 +823,8 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         scan_execution_scope::scan_freeze_targets,
         module
     )?)?;
+    module.add_class::<scan_execution::ScanExecution>()?;
+    module.add_function(wrap_pyfunction!(scan_execution::needs_raw_prices, module)?)?;
     module.add_class::<scan_batch::ScanBatch>()?;
     module.add_function(wrap_pyfunction!(
         notifications::notification_collect,
