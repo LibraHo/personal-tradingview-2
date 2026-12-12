@@ -9,7 +9,7 @@ import re
 import sqlite3
 import sys
 import time
-from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, wraps
 from datetime import datetime, timedelta, timezone
@@ -34,7 +34,7 @@ from .entry_urls import https_origin
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
 from nasmarket_scan_native import (
-    history_scope, history_prices, scoped_history,
+    history_scope, history_prices, scoped_history, market_start,
     quote_status, quote_retry, quote_feature, quote_search, quote_chip_summary, names_request, snapshot_request,
     history_refresh, history_tail,
     OpeningSession, chart_evaluation, chart_indicator_bars, chart_indicator_result, chart_formula,
@@ -238,55 +238,13 @@ async def maintenance():
 
 @asynccontextmanager
 async def lifespan(app):
-    global loop
-    init_db()
-    drawing_api.drawing_token()
-    loop = asyncio.get_running_loop()
-    # The chart already authorized this request. Reuse its own bar service even
-    # when an external identity proxy requires headers on incoming HTTP calls.
-    from . import market_analysis
-    def read_analysis_bars(params):
-        reader = older_bars if 'before' in params else bars
-        future = asyncio.run_coroutine_threadsafe(reader(**params), loop)
+    async with AsyncExitStack() as cleanup:
         try:
-            return future.result(timeout=45)
-        except TimeoutError:
-            future.cancel()
-            raise
-    market_analysis.local_bar_reader = read_analysis_bars
-    task = asyncio.create_task(maintenance())
-    await scan_service.start()
-    from .notifications import Notifications
-    notification_task = asyncio.create_task(Notifications(connect_db, DB).run())
-    from .ledger_broker import run as sync_trade_archive
-    archive_task = asyncio.create_task(sync_trade_archive(connect_db, lambda: DB))
-    from .plan_daily import run as run_plan_daily
-    plan_daily_task = asyncio.create_task(run_plan_daily(connect_db, scan_service.calendar, actual_price_bars, lambda: DB))
-    directory_stop = asyncio.Event()
-    directory_markets = {m for m in ('CN','US') if market_data.for_market(m,'search_symbols').provider is bridge}
-    directory_task = (asyncio.create_task(maintain_directory(bridge, connect_db, directory_stop, Bridge, directory_markets))
-                      if directory_markets else None)
-    try:
-        yield
-    finally:
-        market_analysis.local_bar_reader = None
-        directory_stop.set()
-        if directory_task:
-            await directory_task
-        plan_daily_task.cancel()
-        archive_task.cancel()
-        await asyncio.gather(archive_task, plan_daily_task, return_exceptions=True)
-        await scan_service.stop()
-        notification_task.cancel()
-        await asyncio.gather(notification_task, return_exceptions=True)
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-        await asyncio.to_thread(streams.close)
-        for provider in market_data.configured_providers():
-            close = getattr(provider, 'close', None)
-            if close:
-                await asyncio.to_thread(close)
-        loop = None
+            await drive(market_start(sys.modules[__name__], cleanup))
+            yield
+        finally:
+            from . import market_analysis
+            market_analysis.local_bar_reader = None
 
 
 app = FastAPI(title='NAS Market', lifespan=lifespan)

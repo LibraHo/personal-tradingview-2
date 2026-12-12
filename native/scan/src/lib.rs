@@ -70,6 +70,7 @@ mod market_feed;
 mod market_flow;
 mod market_manifest;
 mod market_routes;
+mod market_runtime;
 mod monitor_clock;
 mod monitor_create;
 mod monitor_edits;
@@ -1457,6 +1458,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<quote_streams::ProviderStreams>()?;
     module.add_class::<quote_streams::RoutedStreams>()?;
     module.add_function(wrap_pyfunction!(market_routes::load_provider, module)?)?;
+    module.add_function(wrap_pyfunction!(market_runtime::market_start, module)?)?;
     module.add_class::<market_feed::MarketFeed>()?;
     module.add_class::<market_feed::MarketRouter>()?;
     module.add_function(wrap_pyfunction!(market_routes::market_of, module)?)?;
