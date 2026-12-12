@@ -161,6 +161,7 @@ mod cache_panel;
 mod chip_summary;
 mod depth_panel;
 mod drawing_access;
+mod drawing_scope;
 mod limit_board;
 mod notification_panel;
 mod opend_panel;

@@ -1,8 +1,7 @@
-import ts from 'typescript';import {readFileSync} from 'node:fs';import assert from 'node:assert/strict';
+import {loadTS} from './test-load-ts.mjs';import {readFileSync} from 'node:fs';import assert from 'node:assert/strict';
 const module=await WebAssembly.compile(readFileSync(new URL('./src/wasm/candles.wasm',import.meta.url)));
 const geometry=new WebAssembly.Instance(module,{canvas:{rect(){},label(){}}}).exports;
-const js=ts.transpileModule(readFileSync(new URL('./src/drawingTools.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext}}).outputText;
-const {fibPrices,normalizeDrawingRecords,drawingStyle,hitTestDrawing}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const {fibPrices,normalizeDrawingRecords,drawingStyle,hitTestDrawing}=await loadTS('drawingTools');
 const levels=fibPrices({points:[{time:1,price:100},{time:2,price:200}]});
 assert.equal(levels.find(x=>x.ratio===0).price,200);assert.equal(levels.find(x=>x.ratio===1).price,100);assert.equal(levels.find(x=>x.ratio===.618).price,138.2);
 assert.equal(fibPrices({points:[{time:1,price:200},{time:2,price:100}]}).find(x=>x.ratio===.5).price,150);
