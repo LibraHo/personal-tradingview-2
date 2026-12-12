@@ -890,9 +890,18 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(analysis_patterns::price_patterns, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_ranges::range_tests, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_levels::level_tests, module)?)?;
+    module.add_function(wrap_pyfunction!(analysis_strokes::analysis_pivots, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_strokes::analysis_swing_points,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(analysis_strokes::wick_pivots, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_strokes::swing_chain, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_strokes::stroke_anchors, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        analysis_strokes::analysis_stroke_points,
+        module
+    )?)?;
     module.add_class::<analysis_archive::ReportArchive>()?;
     module.add_class::<analysis_jobs::AnalysisRegistry>()?;
     module.add_function(wrap_pyfunction!(review::ledger_detail, module)?)?;

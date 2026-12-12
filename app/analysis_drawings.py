@@ -1,23 +1,21 @@
 """Generate sample-backed chart geometry; the agent can select only candidate IDs."""
 import hashlib
 import json
-from itertools import accumulate
 from statistics import median
-from typing import NamedTuple
 
 from fastapi import HTTPException
 from nasmarket_scan_native import (
     analysis_adaptive_strokes, analysis_confirmed_bars as confirmed_bars, analysis_retracement,
-    analysis_stroke_preview, analysis_valid_bars as valid_bars,
+    analysis_stroke_preview, analysis_valid_bars as valid_bars, analysis_stroke_points,
+    analysis_pivots as pivots, analysis_swing_points as swing_anchors,
 )
 from .chart_patterns import chart_patterns
 
 try:
-    from nasmarket_scan_native import (stroke_anchors as _native_strokes, swing_chain as _native_swing,
-                                       wick_pivots as _native_pivots, level_tests as _native_levels,
+    from nasmarket_scan_native import (level_tests as _native_levels,
                                        range_tests as _native_ranges)
 except ImportError:
-    _native_strokes = _native_swing = _native_pivots = _native_levels = _native_ranges = None
+    _native_levels = _native_ranges = None
 
 
 FOCUS = {'levels': '最新价附近、经价格反应验证的支撑位与压力位', 'range': '震荡区间和成交密集带', 'strokes': '按交替分型连接的参考笔',
@@ -40,21 +38,6 @@ def geometry(kind, *anchors):
     shape = {'kind': kind, 'points': list(anchors)}
     digest = hashlib.sha256(json.dumps(shape, sort_keys=True).encode()).hexdigest()[:20]
     return {'id': 'ai-' + digest, **shape}
-
-
-def pivots(bars):
-    """Require two neighbors on each side and skip ambiguous outside bars."""
-    turns = _native_pivots(bars) if _native_pivots is not None else None
-    if turns is not None:
-        return turns
-    result = []
-    for i in range(2, len(bars) - 2):
-        around = bars[i-2:i] + bars[i+1:i+3]
-        high = bars[i][2] > max(row[2] for row in around)
-        low = bars[i][3] < min(row[3] for row in around)
-        if high != low:
-            result.append((i, 2 if high else 3))
-    return result
 
 
 def _python_level_tests(bars, reference):
@@ -178,98 +161,8 @@ def range_candidates(bars):
     return groups
 
 
-def swing_anchors(bars, turns):
-    found = _native_swing(bars, turns) if _native_swing is not None else None
-    if found is not None:
-        return [point(bars[row], column) for row, column in found]
-    chain = []
-    for i, column in turns:
-        if not chain:
-            chain.append((i, column))
-            continue
-        previous, kind = chain[-1]
-        if column == kind:
-            if (column == 2 and bars[i][2] >= bars[previous][2]) or (column == 3 and bars[i][3] <= bars[previous][3]):
-                chain[-1] = i, column
-        elif i - previous >= 4 and ((column == 2 and bars[i][2] > bars[previous][3])
-                                     or (column == 3 and bars[i][3] < bars[previous][2])):
-            chain.append((i, column))
-    return [point(bars[i], col) for i,col in chain[-7:]]
-
-
-class ChanBar(NamedTuple):
-    high: float
-    low: float
-    high_time: int
-    low_time: int
-
-
-def chan_bars(bars):
-    merged = []
-    direction = 0
-    for time, _, high, low, *_ in bars:
-        candle = ChanBar(high, low, time, time)
-        if merged:
-            last = merged[-1]
-            if high > last.high and low > last.low:
-                direction = 1
-            elif high < last.high and low < last.low:
-                direction = -1
-            else:
-                # At the left edge wait for a directional pair before merging.
-                if direction:
-                    use_high = direction * (high - last.high) > 0
-                    use_low = direction * (low - last.low) > 0
-                    candle = ChanBar(high if use_high else last.high, low if use_low else last.low,
-                                     time if use_high else last.high_time, time if use_low else last.low_time)
-                merged[-1] = candle
-                continue
-        merged.append(candle)
-    return merged
-
-
-def _python_stroke_anchors(bars):
-    candles = chan_bars(bars)
-    # For each fractal, keep the longest valid chain ending there. For competing
-    # same-kind endpoints, total travel favors the more extreme price.
-    paths = []
-    for i in range(1, len(candles) - 1):
-        left, center, right = candles[i-1:i+2]
-        top = center.high > max(left.high, right.high) and center.low > max(left.low, right.low)
-        bottom = center.low < min(left.low, right.low) and center.high < min(left.high, right.high)
-        if not (top or bottom):
-            continue
-        anchor = ({'time': center.high_time, 'price': center.high} if top else
-                  {'time': center.low_time, 'price': center.low})
-        chain, travel = [anchor], 0
-        # Entry d covers [i-d, i]. Reuse the extrema for all candidate starts.
-        window = candles[:i+1]
-        highs = list(accumulate((c.high for c in reversed(window)), max))
-        lows = list(accumulate((c.low for c in reversed(window)), min))
-        for j, prev_top, previous, distance in paths:
-            if top == prev_top or i - j < 4:
-                continue
-            peak, trough = (center, candles[j]) if top else (candles[j], center)
-            if (peak.low <= trough.low or peak.high <= trough.high or
-                    peak.high < highs[i-j] or trough.low > lows[i-j]):
-                continue
-            candidate_distance = distance + peak.high - trough.low
-            if (len(previous) + 1, candidate_distance) > (len(chain), travel):
-                chain, travel = previous + [anchor], candidate_distance
-        paths.append((i, top, chain, travel))
-    if not paths:
-        return len(candles), []
-    _, _, chain, _ = max(paths, key=lambda p: (len(p[2]), p[3], p[0]))
-    return len(candles), chain[-7:]
-
-
 def stroke_candidates(bars):
-    found = _native_strokes(bars) if _native_strokes is not None else None
-    if found is None:
-        count, anchors = _python_stroke_anchors(bars)
-    else:
-        count, indices = found
-        anchors = [point(bars[row], column) for row, column in indices]
+    count, anchors = analysis_stroke_points(bars)
     if len(anchors) < 2:
         return []
     return [{'id':'swing-strokes','label':'缠论参考笔',

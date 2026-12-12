@@ -4,107 +4,174 @@ use pyo3::{
     types::{PyFloat, PyInt, PyList, PyTuple},
 };
 
-#[derive(Clone, Copy)]
-struct Candle {
-    high: f64,
-    low: f64,
-    high_row: usize,
-    low_row: usize,
+/// Normal prices stay in the GIL-free f64 kernel. Unbounded prices retain their original
+/// arithmetic and comparison semantics while following the same path-selection algorithm.
+trait Price: Clone {
+    fn gt(&self, other: &Self) -> PyResult<bool>;
+    fn lt(&self, other: &Self) -> PyResult<bool>;
+    fn le(&self, other: &Self) -> PyResult<bool>;
+    fn ge(&self, other: &Self) -> PyResult<bool>;
+    fn travel(&self, high: &Self, low: &Self) -> PyResult<Self>;
+    fn max<'a>(&'a self, other: &'a Self) -> PyResult<&'a Self> {
+        Ok(if other.gt(self)? { other } else { self })
+    }
+    fn min<'a>(&'a self, other: &'a Self) -> PyResult<&'a Self> {
+        Ok(if other.lt(self)? { other } else { self })
+    }
+}
+impl Price for f64 {
+    fn gt(&self, other: &Self) -> PyResult<bool> {
+        Ok(self > other)
+    }
+    fn lt(&self, other: &Self) -> PyResult<bool> {
+        Ok(self < other)
+    }
+    fn le(&self, other: &Self) -> PyResult<bool> {
+        Ok(self <= other)
+    }
+    fn ge(&self, other: &Self) -> PyResult<bool> {
+        Ok(self >= other)
+    }
+    fn travel(&self, high: &Self, low: &Self) -> PyResult<Self> {
+        Ok(self + high - low)
+    }
+}
+impl Price for Bound<'_, PyAny> {
+    fn gt(&self, other: &Self) -> PyResult<bool> {
+        PyAnyMethods::gt(self, other)
+    }
+    fn lt(&self, other: &Self) -> PyResult<bool> {
+        PyAnyMethods::lt(self, other)
+    }
+    fn le(&self, other: &Self) -> PyResult<bool> {
+        PyAnyMethods::le(self, other)
+    }
+    fn ge(&self, other: &Self) -> PyResult<bool> {
+        PyAnyMethods::ge(self, other)
+    }
+    fn travel(&self, high: &Self, low: &Self) -> PyResult<Self> {
+        self.add(high)?.sub(low)
+    }
 }
 
-struct Path {
+struct Candle {
+    high: usize,
+    low: usize,
+}
+struct Path<N> {
     index: usize,
     top: bool,
     length: usize,
-    travel: f64,
+    travel: N,
     parent: Option<usize>,
 }
 
-fn merge(rows: &[(f64, f64)]) -> Vec<Candle> {
+fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
     let mut candles: Vec<Candle> = Vec::new();
     let mut direction = 0;
-    for (row, &(high, low)) in rows.iter().enumerate() {
-        let candle = Candle {
-            high,
-            low,
-            high_row: row,
-            low_row: row,
-        };
+    for (index, (high, low)) in rows.iter().enumerate() {
         if let Some(last) = candles.last_mut() {
-            if high > last.high && low > last.low {
-                direction = 1
-            } else if high < last.high && low < last.low {
-                direction = -1
+            let prev_high = &rows[last.high].0;
+            let prev_low = &rows[last.low].1;
+            if high.gt(prev_high)? && low.gt(prev_low)? {
+                direction = 1;
+            } else if high.lt(prev_high)? && low.lt(prev_low)? {
+                direction = -1;
             } else {
-                if direction == 0 {
-                    *last = candle
-                } else {
-                    let choose = |new, old| if direction > 0 { new > old } else { new < old };
-                    if choose(high, last.high) {
-                        last.high = high;
-                        last.high_row = row;
+                match direction {
+                    1 => {
+                        if high.gt(prev_high)? {
+                            last.high = index;
+                        }
+                        if low.gt(prev_low)? {
+                            last.low = index;
+                        }
                     }
-                    if choose(low, last.low) {
-                        last.low = low;
-                        last.low_row = row;
+                    -1 => {
+                        if high.lt(prev_high)? {
+                            last.high = index;
+                        }
+                        if low.lt(prev_low)? {
+                            last.low = index;
+                        }
+                    }
+                    _ => {
+                        *last = Candle {
+                            high: index,
+                            low: index,
+                        };
                     }
                 }
                 continue;
             }
         }
-        candles.push(candle);
+        candles.push(Candle {
+            high: index,
+            low: index,
+        });
     }
-    candles
+    Ok(candles)
 }
 
-fn anchors(rows: &[(f64, f64)]) -> (usize, Vec<(usize, usize)>) {
-    let candles = merge(rows);
-    let mut paths: Vec<Path> = Vec::new();
+fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, usize)>)> {
+    let candles = merge(rows)?;
+    let high = |c: &Candle| &rows[c.high].0;
+    let low = |c: &Candle| &rows[c.low].1;
+    let mut paths: Vec<Path<N>> = Vec::new();
     let mut best: Option<usize> = None;
-    let mut extremes = vec![(0., 0.); candles.len()];
+    let mut extremes = Vec::with_capacity(candles.len());
     for (left, three) in candles.windows(3).enumerate() {
-        let (a, b, c) = (three[0], three[1], three[2]);
-        let top = b.high > a.high.max(c.high) && b.low > a.low.max(c.low);
-        let bottom = b.low < a.low.min(c.low) && b.high < a.high.min(c.high);
+        let (a, b, c) = (&three[0], &three[1], &three[2]);
+        let top = high(b).gt(high(a).max(high(c))?)? && low(b).gt(low(a).max(low(c))?)?;
+        let bottom = low(b).lt(low(a).min(low(c))?)? && high(b).lt(high(a).min(high(c))?)?;
         if !top && !bottom {
             continue;
         }
         let index = left + 1;
-        let (mut high, mut low) = (b.high, b.low);
-        for j in (0..=index).rev() {
-            high = high.max(candles[j].high);
-            low = low.min(candles[j].low);
-            extremes[j] = (high, low);
+        let (mut peak, mut trough) = (high(b), low(b));
+        extremes.clear();
+        for candle in candles[..=index].iter().rev() {
+            peak = peak.max(high(candle))?;
+            trough = trough.min(low(candle))?;
+            extremes.push((peak, trough));
         }
         let mut path = Path {
             index,
             top,
             length: 1,
-            travel: 0.,
+            travel: zero.clone(),
             parent: None,
         };
-        for (k, prev) in paths.iter().enumerate() {
-            if top == prev.top || index - prev.index < 4 {
+        for (k, previous) in paths.iter().enumerate() {
+            if top == previous.top || index - previous.index < 4 {
                 continue;
             }
-            let other = candles[prev.index];
+            let other = &candles[previous.index];
             let (peak, trough) = if top { (b, other) } else { (other, b) };
-            let (high, low) = extremes[prev.index];
-            if peak.low <= trough.low
-                || peak.high <= trough.high
-                || peak.high < high
-                || trough.low > low
+            let (max, min) = extremes[index - previous.index];
+            if low(peak).le(low(trough))?
+                || high(peak).le(high(trough))?
+                || high(peak).lt(max)?
+                || low(trough).gt(min)?
             {
                 continue;
             }
-            let travel = prev.travel + peak.high - trough.low;
-            if (prev.length + 1, travel) > (path.length, path.travel) {
-                path.length = prev.length + 1;
+            let travel = previous.travel.travel(high(peak), low(trough))?;
+            let length = previous.length + 1;
+            if length > path.length || (length == path.length && travel.gt(&path.travel)?) {
+                path.length = length;
                 path.travel = travel;
                 path.parent = Some(k);
             }
         }
-        if best.is_none_or(|k| (path.length, path.travel) >= (paths[k].length, paths[k].travel)) {
+        let preferred = match best {
+            None => true,
+            Some(k) => {
+                path.length > paths[k].length
+                    || (path.length == paths[k].length && path.travel.ge(&paths[k].travel)?)
+            }
+        };
+        if preferred {
             best = Some(paths.len());
         }
         paths.push(path);
@@ -112,11 +179,11 @@ fn anchors(rows: &[(f64, f64)]) -> (usize, Vec<(usize, usize)>) {
     let mut result = Vec::new();
     while let Some(k) = best {
         let path = &paths[k];
-        let candle = candles[path.index];
+        let candle = &candles[path.index];
         result.push(if path.top {
-            (candle.high_row, 2)
+            (candle.high, 2)
         } else {
-            (candle.low_row, 3)
+            (candle.low, 3)
         });
         if result.len() == 7 {
             break;
@@ -124,7 +191,7 @@ fn anchors(rows: &[(f64, f64)]) -> (usize, Vec<(usize, usize)>) {
         best = path.parent;
     }
     result.reverse();
-    (candles.len(), result)
+    Ok((candles.len(), result))
 }
 
 pub(super) fn price(value: &Bound<'_, PyAny>, int_limit: f64) -> Option<f64> {
@@ -170,7 +237,7 @@ pub fn stroke_anchors(
     let Some(rows) = wick_rows(bars)? else {
         return Ok(None);
     };
-    Ok(Some(py.allow_threads(|| anchors(&rows))))
+    Ok(Some(py.allow_threads(|| anchors(&rows, 0.))?))
 }
 
 #[pyfunction]
@@ -181,19 +248,40 @@ pub fn wick_pivots(
     let Some(rows) = wick_rows(bars)? else {
         return Ok(None);
     };
-    Ok(Some(py.allow_threads(|| {
-        let mut turns = Vec::new();
-        for (start, five) in rows.windows(5).enumerate() {
-            let (high, low) = five[2];
-            let neighbors = [five[0], five[1], five[3], five[4]];
-            let peak = neighbors.iter().all(|other| high > other.0);
-            let trough = neighbors.iter().all(|other| low < other.1);
-            if peak != trough {
-                turns.push((start + 2, if peak { 2 } else { 3 }));
-            }
+    Ok(Some(py.allow_threads(|| turns(&rows))?))
+}
+
+fn turns<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<(usize, usize)>> {
+    let mut result = Vec::new();
+    for (start, five) in rows.windows(5).enumerate() {
+        let (mut upper, mut lower) = (&five[0].0, &five[0].1);
+        for &(ref high, ref low) in [&five[1], &five[3], &five[4]] {
+            upper = upper.max(high)?;
+            lower = lower.min(low)?;
         }
-        turns
-    })))
+        let peak = five[2].0.gt(upper)?;
+        let trough = five[2].1.lt(lower)?;
+        if peak != trough {
+            result.push((start + 2, if peak { 2 } else { 3 }));
+        }
+    }
+    Ok(result)
+}
+
+#[pyfunction]
+pub fn analysis_pivots(bars: &Bound<'_, PyAny>) -> PyResult<Vec<(usize, usize)>> {
+    if let Some(result) = wick_pivots(bars.py(), bars)? {
+        return Ok(result);
+    }
+    if bars.len()? < 5 {
+        return Ok(Vec::new());
+    }
+    let mut rows = Vec::new();
+    for row in bars.try_iter()? {
+        let row = row?;
+        rows.push((row.get_item(2)?, row.get_item(3)?));
+    }
+    turns(&rows)
 }
 
 #[pyfunction]
@@ -238,4 +326,105 @@ pub fn swing_chain(
         }
         chain.split_off(chain.len().saturating_sub(7))
     })))
+}
+
+#[pyfunction]
+pub fn analysis_stroke_points<'py>(
+    bars: &Bound<'py, PyAny>,
+) -> PyResult<(usize, Bound<'py, PyList>)> {
+    let py = bars.py();
+    let (count, positions, original) = if let Some(result) = stroke_anchors(py, bars)? {
+        (result.0, result.1, bars.clone())
+    } else {
+        let original = PyList::empty(py);
+        let mut wicks = Vec::new();
+        for row in bars.try_iter()? {
+            let row = row?;
+            let fields = py.get_type::<PyList>().call1((&row,))?;
+            let n = fields.len()?;
+            if n < 4 {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "not enough values to unpack (expected at least 4, got {n})"
+                )));
+            }
+            wicks.push((fields.get_item(2)?, fields.get_item(3)?));
+            original.append(fields)?;
+        }
+        let (count, positions) = anchors(&wicks, 0_i32.into_pyobject(py)?.into_any())?;
+        (count, positions, original.into_any())
+    };
+    let points = PyList::empty(py);
+    for (index, column) in positions {
+        let row = original.get_item(index)?;
+        points.append(point(&row, &column.into_pyobject(py)?.into_any())?)?;
+    }
+    Ok((count, points))
+}
+
+#[pyfunction]
+pub fn analysis_swing_points<'py>(
+    bars: &Bound<'py, PyAny>,
+    turns: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyList>> {
+    let py = bars.py();
+    let points = PyList::empty(py);
+    if let Some(indices) = swing_chain(py, bars, turns)? {
+        for (row, column) in indices {
+            points.append(point(
+                &bars.get_item(row)?,
+                &column.into_pyobject(py)?.into_any(),
+            )?)?;
+        }
+        return Ok(points);
+    }
+    let mut chain: Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)> = Vec::new();
+    for turn in turns.try_iter()? {
+        let turn = turn?;
+        let mut pair = turn.try_iter()?;
+        let mut item = |n| {
+            pair.next().transpose()?.ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "not enough values to unpack (expected 2, got {n})"
+                ))
+            })
+        };
+        let index = item(0)?;
+        let column = item(1)?;
+        if pair.next().transpose()?.is_some() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "too many values to unpack (expected 2)",
+            ));
+        }
+        if let Some((prior, kind)) = chain.last() {
+            let edge = |i: &Bound<'py, PyAny>, c| bars.get_item(i)?.get_item(c);
+            if column.eq(kind)? {
+                if (column.eq(2)? && PyAnyMethods::ge(&edge(&index, 2)?, edge(prior, 2)?)?)
+                    || (column.eq(3)? && PyAnyMethods::le(&edge(&index, 3)?, edge(prior, 3)?)?)
+                {
+                    *chain.last_mut().expect("previous anchor") = (index, column);
+                }
+            } else if PyAnyMethods::ge(&index.sub(prior)?, 4)?
+                && ((column.eq(2)? && PyAnyMethods::gt(&edge(&index, 2)?, edge(prior, 3)?)?)
+                    || (column.eq(3)? && PyAnyMethods::lt(&edge(&index, 3)?, edge(prior, 2)?)?))
+            {
+                chain.push((index, column));
+            }
+        } else {
+            chain.push((index, column));
+        }
+    }
+    for (index, column) in &chain[chain.len().saturating_sub(7)..] {
+        points.append(point(&bars.get_item(index)?, column)?)?;
+    }
+    Ok(points)
+}
+
+fn point<'py>(
+    row: &Bound<'py, PyAny>,
+    column: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let p = pyo3::types::PyDict::new(row.py());
+    p.set_item("time", row.get_item(0)?)?;
+    p.set_item("price", row.get_item(column)?)?;
+    Ok(p)
 }

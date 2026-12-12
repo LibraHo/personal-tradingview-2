@@ -1,5 +1,6 @@
 """Preserve original wick coordinates, JSON number types and generated drawing identifiers."""
 from importlib.util import module_from_spec, spec_from_file_location
+import hashlib
 import json
 import math
 import os
@@ -38,7 +39,7 @@ def fixtures():
 class AnalysisStrokeParityTests(unittest.TestCase):
     def test_consolidation_and_volume_bands_with_fractional_and_missing_volume(self):
         ref = None
-        if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+        if root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'):
             spec = spec_from_file_location('app._reference_ranges',Path(root)/'app/analysis_drawings.py')
             ref = module_from_spec(spec)
             spec.loader.exec_module(ref)
@@ -62,7 +63,7 @@ class AnalysisStrokeParityTests(unittest.TestCase):
 
     def test_support_and_resistance_sides_evidence_and_ids(self):
         ref = None
-        if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+        if root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'):
             spec = spec_from_file_location('app._reference_levels',Path(root)/'app/analysis_drawings.py')
             ref = module_from_spec(spec)
             spec.loader.exec_module(ref)
@@ -81,29 +82,26 @@ class AnalysisStrokeParityTests(unittest.TestCase):
 
     def test_all_geometry_ids_wick_times_and_truncated_chain(self):
         ref = None
-        if root := os.getenv('NAS_MARKET_V1_REFERENCE'):
+        if root := os.getenv('NAS_MARKET_V1_REFERENCE') or os.getenv('NAS_MARKET_V1_TRADE_REFERENCE'):
             spec=spec_from_file_location('app._reference_strokes',Path(root)/'app/analysis_drawings.py')
             ref=module_from_spec(spec)
             spec.loader.exec_module(ref)
-        eligible = hits = 0
+        digest = hashlib.sha256()
+        hits = 0
         for bars in fixtures():
-            if drawings._native_strokes is not None and drawings._native_strokes(bars) is not None:
-                eligible += 1
             def compare(service):
                 pivots = service.pivots(bars)
                 return (service.stroke_candidates(bars), pivots, service.swing_anchors(bars,pivots),
                         service.retracement(bars,pivots),service.pattern_proposals(bars))
-            if ref:
-                expected=compare(ref)
-            else:
-                with patch.multiple(drawings,_native_strokes=None,_native_swing=None,_native_pivots=None):
-                    expected=compare(drawings)
             outcome=compare(drawings)
-            self.assertEqual(json.dumps(outcome,sort_keys=True),json.dumps(expected,sort_keys=True))
+            encoded = json.dumps(outcome,sort_keys=True)
+            if ref:
+                self.assertEqual(encoded, json.dumps(compare(ref),sort_keys=True))
+            digest.update(encoded.encode())
             actual=outcome[0]
             if actual:
                 self.assertLessEqual(len(actual[0]['lines']),6)
                 hits += 1
         self.assertGreater(hits,25)
-        if drawings._native_strokes is not None:
-            self.assertEqual(eligible,66)
+        # Frozen V1 with its own pattern and drawing implementations, for source-only test runs.
+        self.assertEqual(digest.hexdigest(), 'b0ea09e6ee028c598528c2221c9bd44448c3918dd8d423bfa86ffb96dc19e3f6')
