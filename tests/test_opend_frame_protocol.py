@@ -53,6 +53,47 @@ def check_packets():
                         frame = opend_wire.pack_quote(body, chips.Request, protocol, conn_id)
                         assert frame == expected, (encryption, fmt, market)
                         checked += 1
+    # Vary the actual wire length around block boundaries, then prevent the SDK
+    # cipher from running during the V2 call so matching output proves native AES.
+    class Payload:
+        def __init__(self, data):
+            self.data = data
+        def ByteSize(self):
+            return len(self.data)
+        def SerializeToString(self):
+            return self.data
+
+    for key_length in (16, 24, 32):
+        for iv in (None, 'fixture-iv-12345'):
+            for length in (0, 1, 15, 16, 17, 31, 32, 33, 255):
+                data = bytes(range(length))
+                info = {'conn_key': 'x' * key_length, 'conn_iv': iv}
+                with patch.dict(cipher.All_Conn_Dict, {conn_id: info}), \
+                     patch.object(cipher, 'is_conn_encrypt', return_value=True), \
+                     patch.object(utils.SysConfig, 'get_proto_fmt', return_value=utils.ProtoFMT.Protobuf):
+                    proto = ProtoId.Qot_StockScreen
+                    expected = utils.pack_pb_req(Payload(data), proto, conn_id, 19)
+                    assert expected[0] == 0
+                    with patch.object(cipher, 'get_conn_aes_cryptor', side_effect=AssertionError('vendor cipher used')):
+                        actual = opend_wire.pack_quote(data, Payload, proto, conn_id, 19)
+                    assert actual == expected, (key_length, iv is None, length, actual[:2])
+                    checked += 1
+    request = chips.Request()
+    opend_chips.fill_request(request, 'CN', 7, 150)
+    raw = request.SerializeToString()
+    for fmt in (utils.ProtoFMT.Protobuf, utils.ProtoFMT.Json):
+        for keyfile in ('', 'fixture-rsa'):
+            for cipher_reply in (b'fixture ciphertext', RuntimeError('fixture error')):
+                with patch.object(utils.SysConfig, 'INIT_RSA_FILE', keyfile), \
+                     patch.object(utils.SysConfig, 'get_proto_fmt', return_value=fmt), \
+                     patch.object(utils.RsaCrypt, 'encrypt', side_effect=
+                                  cipher_reply if isinstance(cipher_reply, Exception) else lambda _: cipher_reply), \
+                     patch.object(utils, 'MessageToJson', return_value='沪深测试'), \
+                     patch.object(cipher, 'is_conn_encrypt', return_value=True):
+                    proto = ProtoId.InitConnect
+                    assert (opend_wire.pack_quote(raw, chips.Request, proto, conn_id, 1)
+                            == utils.pack_pb_req(request, proto, conn_id, 1))
+                    checked += 1
     return checked
 
 
@@ -63,7 +104,7 @@ class FrameTests(unittest.TestCase):
         env = {**os.environ, 'PYTHONPATH': os.pathsep.join(sys.path)}
         result = subprocess.run([sys.executable, __file__, 'replay'], env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('168 packets', result.stdout)
+        self.assertIn('230 packets', result.stdout)
 
 
 if __name__ == '__main__' and sys.argv[1:] == ['replay']:

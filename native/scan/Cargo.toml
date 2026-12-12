@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 sha1 = "0.10"
 nas-market-trading = { path = "../trading" }
-nas-market-opend = { path = "../opend" }
+nas-market-opend = { path = "../opend", features = ["encryption"] }
 nas-market-storage = { path = "../storage" }
 nas-market-settings = { path = "../settings" }
 nas-market-indicators = { path = "../indicators" }

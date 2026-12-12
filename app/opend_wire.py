@@ -4,7 +4,7 @@ import os
 _native_frame = _native_snapshot_request = None
 if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
     try:
-        from nasmarket_scan_native import (opend_quote_frame as _native_frame,
+        from nasmarket_scan_native import (opend_pack_quote as _native_frame,
                                            opend_snapshot_request as _native_snapshot_request)
     except ImportError:
         pass
@@ -12,19 +12,9 @@ if os.getenv('NAS_MARKET_RUST_QUOTES', '1') != '0':
 
 def pack_quote(body, request_type, protocol, conn_id, serial=0):
     from moomoo.common import utils
-    if _native_frame is None or utils.SysConfig.get_proto_fmt() != utils.ProtoFMT.Protobuf:
+    if _native_frame is None:
         return utils.pack_pb_req(request_type.FromString(body), protocol, conn_id, serial)
-
-    serial = serial or utils.get_unique_id32()
-    transmitted = body
-    if utils.FutuConnMng.is_conn_encrypt(conn_id):
-        try:
-            status, detail, transmitted = utils.FutuConnMng.encrypt_conn_data(conn_id, body)
-            if status != utils.RET_OK:
-                return status, detail, transmitted, protocol, serial
-        except Exception as error:
-            return utils.RET_ERROR, str(error), None, protocol, serial
-    return utils.RET_OK, '', _native_frame(protocol, serial, body, bytes(transmitted)), protocol, serial
+    return _native_frame(body, request_type, protocol, conn_id, serial, utils)
 
 
 def pack_snapshot(stock_list, conn_id, security_firm):

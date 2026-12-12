@@ -3,7 +3,11 @@ name = "nas-market-opend"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+encryption = ["dep:openssl"]
+
 [dependencies]
+openssl = { version = "0.10", optional = true }
 md-5 = "0.10"
 prost = "0.14"
 sha1 = "0.10"
