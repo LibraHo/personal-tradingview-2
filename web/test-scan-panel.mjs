@@ -12,6 +12,25 @@ assert.ok(p.current('detail',ticket));
 p.next('detail');
 assert.ok(!p.current('detail',ticket));
 
+const pending=p.read('configure');
+assert.equal(pending.delay,0);
+assert.deepEqual(p.save('id','existing',true,'  copy  '),{name:'copy',path:'plans',method:'POST'});
+assert.deepEqual(p.save('id','existing',false,null),{name:'existing',path:'plans/id',method:'PUT'});
+assert.equal(p.saved({id:'id',version:7},[{id:'a'},{id:'id'}]).index,1);
+assert.equal(p.current('plans',pending.ticket),false);
+const older=p.read('history',{market:'US',monitor:'A + 甲',cursor:'1e+12:x/y~'});
+assert.equal(older.path,'jobs?'+new URLSearchParams({limit:'50',market:'US',include_mixed:'true',monitor_id:'A + 甲',cursor:'1e+12:x/y~'}));
+assert.equal(older.delay,5000);
+assert.equal(p.read('history',{market:'CN'}).path,'jobs?limit=50&market=CN&include_mixed=true');
+assert.equal(p.current('history',older.ticket),false);
+assert.deepEqual(p.jobAction('x','pause','other'),{path:'jobs/x/pause',show:false});
+assert.deepEqual(p.jobAction('x','retry','other'),{path:'jobs/x/retry',show:true});
+assert.deepEqual(p.ready(true,1,0,{key:'old',loading:false},'new'),{waiting:true,canSave:false});
+const preview=[{symbol:'US.AAPL',name:'Apple',groups:['自选','科技']}];
+assert.deepEqual(p.preview(preview,'苹果',{'US.AAPL':'苹果'}),[{symbol:'US.AAPL',name:'苹果',groups:'自选、科技'}]);
+assert.equal(p.preview(preview,'aapl',{}).length,1);
+assert.equal(p.preview(preview,'no match',{}).length,0);
+
 const groups=p.groups([
   {id:'US:A',name:'甲',symbols:['US.X','SH.1']},
   {id:'radar-selection-2',name:'临时',symbols:['US.X','US.Y']},

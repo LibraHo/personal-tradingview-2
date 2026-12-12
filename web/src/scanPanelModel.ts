@@ -26,6 +26,7 @@ function ranks(labels:string[]){
 }
 type Row = Record<string,any>;
 type Channel = 'plans'|'monitors'|'history'|'detail';
+type Read = {channel:Channel;path:string;ticket:number;delay:number};
 type Group = {id:string;name:string;symbols:string[]};
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 const runId=()=>crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -62,6 +63,21 @@ export function createScanner(){
     end:()=>apply<void>('end'),
     next:(channel:Channel)=>apply<number>('next',{channel}),
     current:(channel:Channel,ticket:number)=>apply<boolean>('current',{channel,ticket}),
+    read:(tab:'configure'|'history'|'monitors'|'detail',options:Row={})=>apply<Read>('read',{...options,tab}),
+    preview<T extends Row>(rows:T[],query:string,names:Record<string,string>){
+      const found=apply<{index:number;name:string;groups:string}[]>('previewRows',{query,rows,
+        names:Object.fromEntries(rows.map(r=>[r.symbol,names[r.symbol]]))});
+      return found.map(({index,name,groups})=>({symbol:rows[index].symbol,name,groups}));
+    },
+    ready:(scope:boolean,rules:number,periods:number,preview:{key:string;loading:boolean},previewKey:string)=>
+      apply<{waiting:boolean;canSave:boolean}>('ready',{scope,rules,periods,key:preview.key,loading:preview.loading,previewKey}),
+    save:(id:string,name:string,copy:boolean,copyName:string|null)=>
+      apply<{method:'PUT'|'POST';path:string;name:string}>('save',{id,name,copy,copyName}),
+    saved:(saved:Row,plans:Row[])=>apply<{index:number|null;message:string}>('saved',{
+      id:saved.id,version:saved.version,ids:plans.map(p=>p.id),
+    }),
+    jobAction:(id:string,op:'pause'|'resume'|'cancel'|'retry',selected?:string)=>
+      apply<{path:string;show:boolean}>('jobAction',{id,op,selected}),
     groups:(groups:Group[],market:string)=>apply<Group[]>('groups',{groups,market}),
     market:(plan:Row)=>apply<MonitorMarket>('market',{scope:plan?.scope}),
     editor:(plan:Row,market:string)=>apply<{id:string;live:boolean;scope:string;chosen:string[];explicit:string;message:string}>('editor',{plan,market}),

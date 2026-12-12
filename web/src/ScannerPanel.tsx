@@ -73,31 +73,28 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  useEffect(()=>{
   if(!creating||tab!=='monitors')return;
   const controller=new AbortController();
-  const ticket=panel.next('plans');
+  const {path,ticket}=panel.read('configure');
   setPlanListState('loading');
-  scannerApi('plans','GET',undefined,controller.signal).then(result=>{
+  scannerApi(path,'GET',undefined,controller.signal).then(result=>{
    if(!controller.signal.aborted&&panel.current('plans',ticket)){setPlans(result.items);setPlanListState('ready')}
   }).catch(()=>{if(!controller.signal.aborted&&panel.current('plans',ticket))setPlanListState('error')});
   return ()=>controller.abort();
  },[creating,tab,planAttempt]);
- const refresh=async(signal?:AbortSignal)=>{
-  if(tab==='configure'){
-   const ticket=panel.next('plans');
-   const result=await scannerApi('plans','GET',undefined,signal);
-   if(!signal?.aborted&&panel.current('plans',ticket))setPlans(result.items);
-  }else if(tab==='monitors'){
-   const request=panel.next('monitors');
-   try{
-    const result=await scannerApi('monitors','GET',undefined,signal);
-    if(!signal?.aborted&&panel.current('monitors',request)){setMonitors(result.items);setMonitorLoadError('')}
-   }catch(e){if(!signal?.aborted&&panel.current('monitors',request))setMonitorLoadError((e as Error).message);throw e}
-  }else{
-   const ticket=panel.next('history');
-   const query=new URLSearchParams({limit:'50',market,include_mixed:'true'});
-   if(historyMonitor)query.set('monitor_id',historyMonitor.id);
-   if(historyCursor)query.set('cursor',historyCursor);
-   const result=await scannerApi('jobs?'+query,'GET',undefined,signal);
-   if(!signal?.aborted&&panel.current('history',ticket)){setHistory(result.items);setNextHistoryCursor(result.next_cursor||null)}
+ const listRequest=()=>panel.read(tab,{market,monitor:historyMonitor?.id,cursor:historyCursor});
+ const refresh=async(signal?:AbortSignal,request=listRequest())=>{
+  const {path,channel,ticket}=request;
+  const current=()=>!signal?.aborted&&panel.current(channel,ticket);
+  try{
+   const result=await scannerApi(path,'GET',undefined,signal);
+   if(!current())return;
+   if(channel==='plans')setPlans(result.items);
+   if(channel==='monitors'){setMonitors(result.items);setMonitorLoadError('')}
+   if(channel==='history'){setHistory(result.items);setNextHistoryCursor(result.next_cursor||null)}
+   setLoaded(true);
+  }catch(e){
+   if(!current())return;
+   if(channel==='monitors')setMonitorLoadError((e as Error).message);
+   throw e;
   }
  };
  const action=async(fn:()=>Promise<void>)=>{
@@ -111,9 +108,10 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   let timer:number;
   setLoaded(false);setMonitorLoadError('');
   async function poll(){
-   try{await refresh(controller.signal);if(!controller.signal.aborted)setLoaded(true)}
+   const request=listRequest();
+   try{await refresh(controller.signal,request)}
    catch(e){if(!controller.signal.aborted&&tab!=='monitors')setMessage((e as Error).message)}
-   finally{if(!controller.signal.aborted&&tab!=='configure')timer=window.setTimeout(poll,5000)}
+   finally{if(!controller.signal.aborted&&request.delay)timer=window.setTimeout(poll,request.delay)}
   }
   void poll();
   return()=>{controller.abort();clearTimeout(timer)};
@@ -128,19 +126,20 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   const controller=new AbortController();
   let timer:number;
   async function poll(){
-   const ticket=panel.next('detail');
+   const {path,ticket}=panel.read('detail',{id:job.id});
    const current=()=>!controller.signal.aborted&&panel.current('detail',ticket);
-   try{const result=await scannerApi('jobs/'+job.id,'GET',undefined,controller.signal);if(current())setJob(result)}
+   try{const result=await scannerApi(path,'GET',undefined,controller.signal);if(current())setJob(result)}
    catch(e){if(current())setMessage((e as Error).message)}
    finally{if(!controller.signal.aborted)timer=window.setTimeout(poll,pollMs)}
   }
   timer=window.setTimeout(poll,pollMs);
   return()=>{controller.abort();clearTimeout(timer)};
  },[tab,job?.id,job?.status,pollMs,panel]);
- const controlJob=(ident:string,operation:'pause'|'resume'|'cancel')=>void action(async()=>{
-  const changed=await scannerApi('jobs/'+ident+'/'+operation,'POST');
-  if(job?.id===ident)showJob(changed);
-  setMessage(panel.job({status:changed.status},market).message);
+ const controlJob=(ident:string,operation:'pause'|'resume'|'cancel'|'retry')=>void action(async()=>{
+  const request=panel.jobAction(ident,operation,job?.id);
+  const changed=await scannerApi(request.path,'POST');
+  if(request.show)showJob(changed);
+  if(operation!=='retry')setMessage(panel.job({status:changed.status},market).message);
   await refresh();
  });
  async function startScan(force=false){
@@ -154,12 +153,17 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  const selection=useMemo(()=>panel.selection({market,scope,chosen,explicit,groups}),[panel,market,scope,chosen,explicit,groups]);
  const draft=useMemo(()=>({name,rules,join,periods:selected,lookback,live,scope:selection.target}),[name,rules,join,selected,lookback,live,selection]);
  async function save(copy=false){
-  const input=copy?{...draft,name:(copyName||'').trim()}:draft;
-  const saved=await scannerApi('plans'+(id&&!copy?'/'+id:''),id&&!copy?'PUT':'POST',input);
-  panel.next('plans');
+  const request=panel.save(id,draft.name,copy,copyName);
+  const saved=await scannerApi(request.path,request.method,{...draft,name:request.name});
+  const receipt=panel.saved(saved,plans);
   setName(saved.name);setRules(saved.rules);setCopyName(null);
-  setId(saved.id);setLibraryId(saved.id);setPlans(old=>old.some(item=>item.id===saved.id)?old.map(item=>item.id===saved.id?saved:item):[saved,...old]);
-  setMessage('方案已保存到 NAS · 版本 '+saved.version);return saved;
+  setId(saved.id);setLibraryId(saved.id);
+  setPlans(old=>{
+   const i=old===plans?receipt.index:old.findIndex(p=>p.id===saved.id);
+   if(i===null||i<0)return [saved,...old];
+   const updated=[...old];updated[i]=saved;return updated;
+  });
+  setMessage(receipt.message);return saved;
  }
 
  function load(p:any){
@@ -180,9 +184,8 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   const timer=window.setTimeout(()=>{scannerApi('scope-preview','POST',target,controller.signal).then(v=>{if(!controller.signal.aborted)setPreview({key:previewKey,rows:v.rows,loading:false,error:''})}).catch(e=>{if(!controller.signal.aborted)setPreview({key:previewKey,rows:[],loading:false,error:e.message})})},250);
   return()=>{controller.abort();clearTimeout(timer)};
  },[tab,scopeKey,previewKey]);
- const waitingForScope=preview.loading||preview.key!==previewKey;
- const scopeReady=selection.ready;
- const planReady=scopeReady&&rules.length>0&&selected.length>0;
+ const {waiting:waitingForScope,canSave:planReady}=panel.ready(selection.ready,rules.length,selected.length,preview,previewKey);
+ const previewRows=useMemo(()=>panel.preview(preview.rows,previewQuery,names),[panel,preview.rows,previewQuery,names]);
  const currentMonitors=useMemo(()=>panel.tasks(monitors,market),[panel,monitors,market]);
  const formulaPresets=['YAOGU_BUY','YAOGU_START','YAOGU_TRACK','CHIEF_RESONANCE','HAOYUNLAI_WAVE'];
  function template(kind:string){
@@ -246,7 +249,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  </section>
  <div className="scan-market-switch" aria-label="当前扫描市场"><strong>{marketName}</strong><span>跟随左侧市场 · 仅扫描{marketName}标的</span></div>
  <ScanScopePicker market={market} groups={groups} scope={scope} setScope={setScope} chosen={chosen} setChosen={setChosen} explicit={explicit} setExplicit={setExplicit}/>
- <div className="scan-scope-preview" aria-live="polite">{waitingForScope?<p>正在读取实际扫描名单…</p>:preview.error?<><p role="alert">{preview.error}</p><button type="button" onClick={()=>setPreviewAttempt(n=>n+1)}>重试读取名单</button></>:!preview.rows.length?<p>请先选择含标的的分组、板块，或输入标的代码。</p>:<details><summary>将扫描 <strong>{preview.rows.length}</strong> 个{marketName}标的 · 查看名单</summary><input aria-label="搜索扫描名单" placeholder="搜索名称或代码" value={previewQuery} onChange={e=>setPreviewQuery(e.target.value)}/><div className="scan-preview-list">{preview.rows.filter(r=>(r.name+' '+r.symbol).toLowerCase().includes(previewQuery.toLowerCase())).map(r=><div key={r.symbol}><span>{names[r.symbol]||r.name}</span><small>{r.symbol} · {r.groups.join('、')}</small></div>)}</div></details>}</div>
+ <div className="scan-scope-preview" aria-live="polite">{waitingForScope?<p>正在读取实际扫描名单…</p>:preview.error?<><p role="alert">{preview.error}</p><button type="button" onClick={()=>setPreviewAttempt(n=>n+1)}>重试读取名单</button></>:!preview.rows.length?<p>请先选择含标的的分组、板块，或输入标的代码。</p>:<details><summary>将扫描 <strong>{preview.rows.length}</strong> 个{marketName}标的 · 查看名单</summary><input aria-label="搜索扫描名单" placeholder="搜索名称或代码" value={previewQuery} onChange={e=>setPreviewQuery(e.target.value)}/><div className="scan-preview-list">{previewRows.map(r=><div key={r.symbol}><span>{r.name}</span><small>{r.symbol} · {r.groups}</small></div>)}</div></details>}</div>
  <div className="scan-basics scan-condition-basics">
  <label><span>想找什么</span><select aria-label="常用条件" value={preset} onChange={e=>{if(e.target.value==='custom'){setPreset('custom');setAdvanced(true)}else template(e.target.value)}}><option value="reach">刚变六红</option><option value="green3">刚变三绿（恰好三个）</option><option value="green3plus">刚达到至少三绿</option><option value="state">现在是六红</option><option value="streak">六红第 2–3 根</option><option value="return">短暂三绿后恢复六红</option>{formulaPresets.filter(k=>availableInMarket(k,market)).map(k=><option key={k} value={k}>{k==='HAOYUNLAI_WAVE'?'好运来 · 转强确认':catalog[k].label.split(' · ')[0]}</option>)}<option value="custom">自定义条件 / 已保存方案</option></select></label>
  <label><span>看哪个周期</span><select aria-label="扫描周期" value={selected.length===1?selected[0]:'multi'} onChange={e=>{if(e.target.value==='multi')setAdvanced(true);else setSelected([e.target.value])}}>{periods.map(p=><option key={p} value={p}>{periodName(p)}</option>)}<option value="multi">选择多个周期…</option></select></label></div>
@@ -270,7 +273,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   <div className="scan-rule-actions"><button disabled={rules.length>=12} onClick={()=>setRules(v=>[...v,structuredClone(r)])}>复制条件</button><button onClick={()=>setRules(v=>v.filter((_,j)=>j!==i))}>删除</button></div>
  </div>)}
  <button disabled={rules.length>=12} onClick={()=>{setPreset('custom');setRules(v=>[...v,defaultRule()])}}>添加条件</button></div></details>
- <div className="scan-start"><button className="scan-primary" disabled={!planReady} onClick={()=>void action(()=>startScan())}>{matchesSaved?'开始扫描':'保存并扫描一次'}</button><button disabled={!planReady||!matchesSaved||busy} onClick={()=>void action(()=>startScan(true))}>重新扫描</button><span>{waitingForScope?'正在核对扫描名单…':!scopeReady?'请先确认上方的扫描名单。':!rules.length?'请添加至少一个条件。':!selected.length?'请至少选择一个周期。':'由 NAS 执行，关掉页面也能继续。'}</span></div>
+ <div className="scan-start"><button className="scan-primary" disabled={!planReady} onClick={()=>void action(()=>startScan())}>{matchesSaved?'开始扫描':'保存并扫描一次'}</button><button disabled={!planReady||!matchesSaved||busy} onClick={()=>void action(()=>startScan(true))}>重新扫描</button><span>{waitingForScope?'正在核对扫描名单…':!selection.ready?'请先确认上方的扫描名单。':!rules.length?'请添加至少一个条件。':!selected.length?'请至少选择一个周期。':'由 NAS 执行，关掉页面也能继续。'}</span></div>
  </fieldset></section>}
  {tab==='history'&&<section className="scanner-panel scan-simple" aria-label="扫描记录面板">
  {historyMonitor&&<div className="scan-job-actions"><strong>{historyMonitor.name}</strong><button onClick={()=>{setHistoryMonitor(null);setHistoryCursor(null);showJob(null)}}>查看全部扫描</button></div>}
@@ -290,7 +293,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   {job.error&&<p role="alert">{job.error}</p>}
   {job.failures?.length>0&&<details className="scan-failures"><summary>{job.failures.length} 项未能判断 · 查看失败原因</summary>{job.failures.map((r:any)=><p key={r.symbol+r.period}>{r.symbol} · {periodName(r.period)}{r.detected_at?' · '+formatScanTime(r.detected_at):''}：{r.error}</p>)}</details>}
   {job.retry_of&&<p>重试来源任务：{job.retry_of}</p>}
-  {retry&&<button disabled={busy} onClick={()=>void action(async()=>{showJob(await scannerApi('jobs/'+job.id+'/retry','POST'));await refresh()})}>按当前行情重试未完成项</button>}
+  {retry&&<button disabled={busy} onClick={()=>controlJob(job.id,'retry')}>按当前行情重试未完成项</button>}
  </section>}
  </section>}
  {tab==='monitors'&&<>

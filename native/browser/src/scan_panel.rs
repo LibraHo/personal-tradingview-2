@@ -295,6 +295,80 @@ fn reserve(pending: &mut Option<(Value, String)>, key: Value, candidate: &Value)
     id
 }
 
+// Match URLSearchParams for opaque pagination cursors, including spaces,
+// non-ASCII monitor identifiers and '+' in time exponents.
+fn query_field(input: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for byte in input.bytes() {
+        match byte {
+            b' ' => out.push('+'),
+            b'*' | b'-' | b'.' | b'_' => out.push(byte as char),
+            b if b.is_ascii_alphanumeric() => out.push(b as char),
+            _ => write!(out, "%{byte:02X}").unwrap(),
+        }
+    }
+    out
+}
+
+fn preview_rows(d: &Value) -> Value {
+    let query = string(&d["query"]).to_lowercase();
+    let matches: Vec<_> = items(&d["rows"])
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let code = string(&r["symbol"]);
+            let name = string(&r["name"]);
+            let alias = string(&d["names"][code]);
+            let found = query.is_empty()
+                || format!("{name} {code}").to_lowercase().contains(&query)
+                || (!alias.is_empty() && alias.to_lowercase().contains(&query));
+            found.then(|| {
+                json!({"index":i,"name":if alias.is_empty(){name}else{alias},
+            "groups":items(&r["groups"]).iter().map(string).collect::<Vec<_>>().join("、")})
+            })
+        })
+        .collect();
+    Value::Array(matches)
+}
+
+impl Panel {
+    fn next(&mut self, channel: &str) -> u64 {
+        let ticket = self.epochs.entry(channel.into()).or_default();
+        *ticket += 1;
+        *ticket
+    }
+
+    fn read(&mut self, d: &Value) -> Value {
+        let (channel, path, delay) = match string(&d["tab"]) {
+            "configure" => ("plans", "plans".to_owned(), 0),
+            "monitors" => ("monitors", "monitors".to_owned(), 5000),
+            "history" => {
+                let mut path = format!(
+                    "jobs?limit=50&market={}&include_mixed=true",
+                    query_field(string(&d["market"]))
+                );
+                for (param, key) in [("monitor_id", "monitor"), ("cursor", "cursor")] {
+                    if truth(&d[key]) {
+                        path.push_str(&format!("&{param}={}", query_field(string(&d[key]))));
+                    }
+                }
+                ("history", path, 5000)
+            }
+            "detail" => ("detail", format!("jobs/{}", string(&d["id"])), 0),
+            _ => return Value::Null,
+        };
+        json!({"channel":channel,"path":path,"ticket":self.next(channel),"delay":delay})
+    }
+
+    fn saved(&mut self, d: &Value) -> Value {
+        // Discard any older library snapshot as soon as the write is acknowledged.
+        self.next("plans");
+        let index = items(&d["ids"]).iter().position(|id| id == &d["id"]);
+        json!({"index":index,"message":format!("方案已保存到 NAS · 版本 {}",d["version"])})
+    }
+}
+
 impl Panel {
     fn apply(&mut self, mut d: Value) -> Value {
         match string(&d["event"]) {
@@ -367,10 +441,35 @@ impl Panel {
                 self.busy = false;
                 Value::Null
             }
-            "next" => {
-                let epoch = self.epochs.entry(text(&d["channel"])).or_default();
-                *epoch += 1;
-                json!(*epoch)
+            "next" => json!(self.next(string(&d["channel"]))),
+            "read" => self.read(&d),
+            "previewRows" => preview_rows(&d),
+            "ready" => json!({"waiting":truth(&d["loading"])||d["key"]!=d["previewKey"],
+                "canSave":truth(&d["scope"])&&truth(&d["rules"])&&truth(&d["periods"])}),
+            "save" => {
+                let copy = truth(&d["copy"]);
+                let update = !copy && truth(&d["id"]);
+                let path = if update {
+                    format!("plans/{}", string(&d["id"]))
+                } else {
+                    "plans".into()
+                };
+                let name = if copy {
+                    string(&d["copyName"])
+                        .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+                } else {
+                    string(&d["name"])
+                };
+                json!({"path":path,"method":if update{"PUT"}else{"POST"},"name":name})
+            }
+            "saved" => self.saved(&d),
+            "jobAction" => {
+                let id = string(&d["id"]);
+                let op = string(&d["op"]);
+                if !matches!(op, "pause" | "resume" | "cancel" | "retry") {
+                    return Value::Null;
+                }
+                json!({"path":format!("jobs/{id}/{op}"),"show":op=="retry"||d["selected"]==d["id"]})
             }
             "current" => {
                 json!(self.epochs.get(string(&d["channel"])).copied() == d["ticket"].as_u64())
