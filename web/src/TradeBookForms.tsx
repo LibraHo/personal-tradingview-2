@@ -1,8 +1,8 @@
-import {Children,cloneElement,isValidElement,useId,useRef,useState,type FormEvent,type ReactNode} from 'react';
+import {Children,cloneElement,isValidElement,useId,useMemo,useState,type FormEvent,type ReactNode} from 'react';
 import type {ReviewMarket} from './reviewClient';
 import TradingPlanEditor from './TradingPlanEditor';
 import {conditionLabel,displayPlanPrice} from './tradePlanAnalysis';
-import {absoluteTime,description,displayTime,ledgerRequest,ledgerSymbol,localStamp,periodNames,requestId,sideNames,unit,type Fill,type Plan,type PlanVersion,type RecordTarget} from './tradeBookClient';
+import {absoluteTime,description,displayTime,bookModel,bookCandidates,bookWrite,type BookGroup,ledgerSymbol,localStamp,periodNames,requestId,sideNames,unit,type Fill,type Plan,type PlanVersion,type RecordTarget} from './tradeBookClient';
 
 type Props={market:ReviewMarket; onSaved:(target?:RecordTarget)=>void; onCancel:()=>void};
 type FieldProps={label:string;children:ReactNode;wide?:boolean};
@@ -29,7 +29,6 @@ function BookForm({title,submitText,children,submit,onCancel}:{
    <button className="review-primary" disabled={busy}>{busy?'保存中…':submitText}</button></div>
  </form>;
 }
-const str=(form:FormData,key:string)=>String(form.get(key)??'').trim();
 export function PlanSummary({plan}:{plan:PlanVersion}){
  const details=plan.details;
  const entry=details?[details.entry.items.map(conditionLabel).join(details.entry.join==='all'?'，且 ':'，或 '),details.entry_note].filter(Boolean).join('\n'):plan.trigger;
@@ -58,24 +57,17 @@ export function EntryForm({market,symbol:initialSymbol,mode,accounts,plans,onSav
  const [stamp]=useState(()=>localStamp(market));
  const [selectedPlan,setSelectedPlan]=useState('');
  const isFill=mode==='fill',timezone=market==='CN'?'北京时间':'美东时间';
- let canonical='';try{canonical=ledgerSymbol(symbol,market)}catch{/* partial symbol */}
+ const candidates=useMemo(()=>{
+  try{return bookCandidates(plans,[],{symbol:ledgerSymbol(symbol,market)}).plans}
+  catch{return []}
+ },[symbol,plans,market]);
  async function save(form:FormData){
   const underlying=ledgerSymbol(symbol,market);
-  const account=str(form,'account'),at=absoluteTime(market,str(form,'at'));
-  const instrument={symbol:underlying,code:kind==='stock'?underlying:str(form,'code').toUpperCase(),kind,
-   ...(kind==='option'?{expiry:str(form,'expiry'),strike:Number(str(form,'strike')),right:str(form,'right')}:{})};
-  if(!isFill){
-   const cost=str(form,'cost');
-   await ledgerRequest(market,'positions','POST',{account,as_of:at,complete:false,source:'manual',rows:[{...instrument,qty:Number(str(form,'qty')),...(cost?{cost:Number(cost)}:{})}]});
-   onSaved();return;
-  }
-  const brokerId=str(form,'broker_id');
-  const result=await ledgerRequest<Fill>(market,'fills','POST',{...instrument,account,at,qty:Number(str(form,'qty')),
-   price:Number(str(form,'price')),side:str(form,'side'),request_id:key,...(brokerId?{broker_id:brokerId}:{}),
-   ...(selectedPlan?{plan_id:selectedPlan}:{}),manual_confirm:market==='US'});
-  onSaved({kind:'fill',id:result.id,symbol:result.symbol});
+  const at=absoluteTime(market,String(form.get('at')??''));
+  const result=await bookWrite<Fill>(market,'entry',{mode,kind,symbol:underlying,at,selectedPlan,key,form:Object.fromEntries(form)});
+  if(isFill)onSaved({kind:'fill',id:result.id,symbol:result.symbol});
+  else onSaved();
  }
- const candidates=plans.filter(plan=>plan.symbol===canonical);
  return <BookForm title={isFill?'手动补录成交':'手动更新一项持仓'} submitText={isFill?'保存手动成交':'保存持仓'} submit={save} onCancel={onCancel}>
   <Field label="账户"><input name="account" required list="book-account-choices" placeholder="输入或选择账户"/><datalist id="book-account-choices">{accounts.map(a=><option key={a} value={a}/>)}</datalist></Field>
   <Field label={`${isFill?'成交':'持仓'}时间（${timezone}）`}><input type="datetime-local" step="1" name="at" required defaultValue={stamp}/></Field>
@@ -99,14 +91,15 @@ export function EntryForm({market,symbol:initialSymbol,mode,accounts,plans,onSav
 export function ExecutionForm({market,fill:loadedFill,plans,fills,onSaved,onCancel}:Props & {fill:Fill;plans:Plan[];fills:Fill[]}){
  const [fill]=useState(loadedFill);
  const original=fill.review,linked=fill.plan_id||'';
- const [group,setGroup]=useState<string[]>(()=>original?.group_ids.filter(id=>id!==fill.id)||[]);
- const additional=fills.filter(f=>f.id!==fill.id&&f.account===fill.account&&f.symbol===fill.symbol);
- const candidates=plans.filter(p=>p.symbol===fill.symbol&&p.side===(fill.side.startsWith('SELL')?'SELL':'BUY'));
- const selectedVersions=useRef(new Map(fills.map(f=>[f.id,f.revision]))).current;
+ const [selection,setSelection]=useState(()=>bookModel<BookGroup>('group',{
+  group:original?.group_ids,id:fill.id,fills:fills.map(({id,revision})=>({id,revision})),
+ }));
+ const {group}=selection;
+ const {fills:additional,plans:candidates}=useMemo(()=>bookCandidates(plans,fills,{
+  id:fill.id,account:fill.account,symbol:fill.symbol,side:fill.side,
+ }),[plans,fills,fill]);
  async function save(form:FormData){
-  await ledgerRequest(market,`fills/${fill.id}/review`,'PUT',{revision:fill.revision,plan_id:str(form,'plan_id')||null,
-   execution:str(form,'execution'),quality:str(form,'quality'),note:str(form,'note'),group_ids:group,
-   group_revisions:Object.fromEntries([...selectedVersions].filter(([id])=>group.includes(id)||original?.group_ids.includes(id)))});
+  await bookWrite(market,'review',{...selection,previous:original?.group_ids,id:fill.id,revision:fill.revision,form:Object.fromEntries(form)});
   onSaved({kind:'fill',id:fill.id,symbol:fill.symbol});
  }
  return <BookForm title="逐笔复盘" submitText="保存复盘" submit={save} onCancel={onCancel}>
@@ -117,7 +110,7 @@ export function ExecutionForm({market,fill:loadedFill,plans,fills,onSaved,onCanc
   <Field label="执行质量"><input required name="quality" list="book-quality" defaultValue={original?.quality} placeholder="这次做得怎么样？"/><datalist id="book-quality">{['执行良好','有待改进','待核对'].map(v=><option key={v} value={v}/>)}</datalist></Field>
   <Field label="复盘心得" wide><textarea name="note" rows={3} defaultValue={original?.note}/></Field>
   {(additional.length>0||group.length>0)&&<details className="book-wide"><summary>与其他成交一起复盘（已选 {group.length} 笔）</summary>
-   <div className="book-group">{additional.map(f=><label key={f.id}><input type="checkbox" checked={group.includes(f.id)} onChange={e=>{if(e.target.checked)selectedVersions.set(f.id,f.revision);setGroup(prev=>e.target.checked?[...prev,f.id]:prev.filter(id=>id!==f.id))}}/>
+   <div className="book-group">{additional.map(f=><label key={f.id}><input type="checkbox" checked={group.includes(f.id)} onChange={e=>{const checked=e.target.checked;setSelection(prev=>bookModel<BookGroup>('group',{...prev,checked,id:f.id,revision:f.revision}))}}/>
     <span>{displayTime(market,f.at)} · {description(f)} · {sideNames[f.side]||f.side} {f.qty}{unit(f)} @ {f.price}</span></label>)}</div></details>}
  </BookForm>;
 }

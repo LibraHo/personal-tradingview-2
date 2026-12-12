@@ -12,7 +12,7 @@ use std::{cell::RefCell, collections::HashSet};
 fn space(c: char) -> bool {
     c.len_utf16() == 1 && js_space(c as u16)
 }
-fn trim(s: &str) -> &str {
+pub(super) fn trim(s: &str) -> &str {
     s.trim_matches(space)
 }
 fn units(s: &str) -> usize {
@@ -327,6 +327,7 @@ fn dispatch(action: &str, d: &Value) -> Value {
                 .collect(),
         ),
         "journal" => journal(d),
+        "book" => crate::trade_book::dispatch(d),
         "draft" => draft(d),
         "picker" => picker(d),
         "choices" => choices(d),

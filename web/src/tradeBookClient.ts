@@ -1,5 +1,5 @@
 import {planDraftModel} from './planDraftModel';
-import {reviewRequest, type ReviewMarket} from './reviewClient';
+import {reviewModel,reviewRequest, type ReviewMarket} from './reviewClient';
 import type {PlanDetails} from './tradePlanAnalysis';
 
 export type Side='BUY'|'SELL'|'SELL_SHORT'|'BUY_BACK';
@@ -56,11 +56,38 @@ export function displayTime(market:ReviewMarket,at?:string|null){
  return Number.isFinite(date.valueOf())?localStamp(market,date).replace('T',' '):'—';
 }
 export function absoluteTime(market:ReviewMarket,wall:string){
- const normalized=wall.length===16?wall+':00':wall;
- const offsets=market==='CN'?['+08:00']:['-04:00','-05:00'];
- const matches=offsets.map(offset=>new Date(normalized+offset)).filter(date=>Number.isFinite(date.valueOf())&&localStamp(market,date)===normalized);
- if(matches.length!==1)throw Error('此市场时间无效或处于夏令时重复时段，请核对成交时间和时区。');
- return matches[0].toISOString();
+ const {normalized,candidates}=bookModel<{normalized:string;candidates:string[]}>('wall',{market,wall});
+ const dates=candidates.map(value=>new Date(value)).filter(date=>Number.isFinite(date.valueOf()))
+  .map(date=>({iso:date.toISOString(),local:localStamp(market,date)}));
+ return bookModel<string>('absolute',{normalized,dates});
+}
+
+export function bookModel<T>(action:string,fields:Record<string,unknown>):T{
+ return reviewModel<T>('book',{action,...fields});
+}
+export type BookGroup={group:string[];versions:Record<string,number>};
+export type BrokerControls={interval:number;provider:string;message:string;changed:boolean;label:string;lastDay:string;current:string|null;history:string|null};
+export function bookWrite<T>(market:ReviewMarket,action:'link'|'entry'|'review'|'reconcile',fields:Record<string,unknown>){
+ const request=bookModel<{path:string;method:string;body:unknown}>(action,{...fields,market});
+ return ledgerRequest<T>(market,request.path,request.method,request.body);
+}
+export function mergeBookRows<T extends {id:string}>(existing:T[],page:T[]){
+ const rows=existing.concat(page);
+ return bookModel<number[]>('merge',{ids:rows.map(row=>row.id)}).map(i=>rows[i]);
+}
+export function bookCandidates(plans:Plan[],fills:Fill[],fields:Record<string,unknown>){
+ const indices=bookModel<{plans:number[];fills:number[]}>('candidates',{...fields,
+  plans:plans.map(({symbol,side})=>({symbol,side})),
+  fills:fills.map(({symbol,account,id,side,plan_id,broker_status})=>({symbol,account,id,side,plan_id,broker_status})),
+ });
+ return {plans:indices.plans.map(i=>plans[i]),fills:indices.fills.map(i=>fills[i])};
+}
+export function projectBook(book:BookPage,market:ReviewMarket,currentSymbol:string,symbol:string,asset:string){
+ const view=bookModel<{fills:number[];positions:number[];accounts:string[];symbol:string}>('view',{
+  market,currentSymbol,symbol,asset,accounts:book.accounts,
+  fills:book.fills.map(({kind,account})=>({kind,account})),positions:book.positions.map(({kind})=>({kind})),
+ });
+ return {accountNames:view.accounts,defaultSymbol:view.symbol,visibleFills:view.fills.map(i=>book.fills[i]),visiblePositions:view.positions.map(i=>book.positions[i])};
 }
 
 export const sourceName = (source:string) => source.startsWith('broker:') ? source.slice(7) : sourceNames[source] || source;

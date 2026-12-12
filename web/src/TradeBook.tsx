@@ -1,12 +1,12 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,ArrowUpRight,ChartCandlestick,Check,ChevronRight,Plus,RefreshCw,Search} from 'lucide-react';
-import {marketToday,shiftDay,type ReviewMarket} from './reviewClient';
+import {marketToday,type ReviewMarket} from './reviewClient';
 import type {FillChartTarget} from './fillChartHistory';
 import FillDayChart from './FillDayChart';
 import PlanDailyHistory from './PlanDailyHistory';
 import {displayPlanPrice} from './tradePlanAnalysis';
 import {EntryForm,ExecutionForm,PlanForm,PlanSummary} from './TradeBookForms';
-import {description,displayTime,ledgerRequest,ledgerSymbol,periodNames,sideNames,sourceName,statusNames,unit,type Backlink,type BookPage,type Fill,type Holding,type Plan,type RecordTarget,type SyncStatus} from './tradeBookClient';
+import {bookModel,bookWrite,bookCandidates,mergeBookRows,projectBook,type BrokerControls,description,displayTime,ledgerRequest,ledgerSymbol,periodNames,sideNames,sourceName,statusNames,unit,type Backlink,type BookPage,type Fill,type Holding,type Plan,type RecordTarget,type SyncStatus} from './tradeBookClient';
 import './trade-book.css';
 
 type Area='plans'|'fills'|'positions';
@@ -25,40 +25,44 @@ function BrokerSync({onChange}:{onChange:()=>void}){
  const [status,setStatus]=useState<SyncStatus|null>(null),[error,setError]=useState(''),[pending,setPending]=useState(false),[poll,setPoll]=useState(0);
  const [start,setStart]=useState(''),[end,setEnd]=useState('');
  const today=marketToday('US');
- const lastDay=start ? [today,shiftDay(start,89)].sort()[0] : today;
+ const controls=bookModel<BrokerControls>('broker',{status,start,end,today,pending});
  const last=useRef<string|null|undefined>(undefined),onChangeRef=useRef(onChange);
  onChangeRef.current=onChange;
- const active=status?.state==='queued'||status?.state==='running';
+ const interval=controls.interval;
  useEffect(()=>{
   const controller=new AbortController();
+  let reading=false;
   async function load(){
+   if(reading)return;
+   reading=true;
    try{
     const result=await ledgerRequest<SyncStatus>('US','broker','GET',undefined,controller.signal);
     if(controller.signal.aborted)return;
-    if(last.current!==undefined&&result.last_success!==last.current)onChangeRef.current();
+    if(bookModel<BrokerControls>('broker',{status:result,last:last.current}).changed)onChangeRef.current();
     last.current=result.last_success??null;setStatus(result);setError('');
-   }catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
+   }catch(e){if(!controller.signal.aborted)setError((e as Error).message)}finally{reading=false}
   }
-  void load();const timer=window.setInterval(()=>{if(!document.hidden)void load()},active?2500:15000);
+  void load();const timer=window.setInterval(()=>{if(!document.hidden)void load()},interval);
   return()=>{controller.abort();clearInterval(timer)};
- },[poll,active]);
+ },[poll,interval]);
  async function sync(historical=false){
+  const path=historical?controls.history:controls.current;
+  if(!path)return;
   setPending(true);setError('');
   try{
-   const path=historical?'broker/sync?'+new URLSearchParams({start,end}):'broker/sync';
    const result=await ledgerRequest<SyncStatus>('US',path,'POST');
    setStatus(result);setPoll(n=>n+1);
   }
   catch(e){setError((e as Error).message)}finally{setPending(false)}
  }
- return <div className="book-sync"><div><strong>{status?.provider==='opend'?'OpenD':status?.provider==='disabled'?'券商':status?.provider||'券商'} 自动同步</strong><small>{status?.message||({disabled:'当前未启用券商账户归档',idle:'等待首次同步',queued:'已加入同步队列',running:'正在读取券商记录',ready:'最近一次同步完成',error:'同步失败'}[status?.state||'idle'])}
+ return <div className="book-sync"><div><strong>{controls.provider} 自动同步</strong><small>{controls.message}
   {status?.last_success&&' · '+displayTime('US',status.last_success)+' 美东'}</small>{error&&<small role="alert" className="book-warning">{error}</small>}</div>
-  <button type="button" onClick={()=>void sync()} disabled={status?.state==='disabled'||pending||active}><RefreshCw size={14}/>{pending||active?'同步中…':'立即同步'}</button>
+  <button type="button" onClick={()=>void sync()} disabled={!controls.current}><RefreshCw size={14}/>{controls.label}</button>
   <details className="book-sync-range"><summary>补拉历史成交</summary>
    <form onSubmit={e=>{e.preventDefault();void sync(true)}}>
     <label>美东起始日 <input type="date" required max={today} value={start} onChange={e=>setStart(e.target.value)}/></label>
-    <label>美东结束日 <input type="date" required min={start} max={lastDay} value={end} onChange={e=>setEnd(e.target.value)}/></label>
-    <button disabled={!start||!end||pending||active||status?.state==='disabled'}>同步所选日期</button>
+    <label>美东结束日 <input type="date" required min={start} max={controls.lastDay} value={end} onChange={e=>setEnd(e.target.value)}/></label>
+    <button disabled={!controls.history}>同步所选日期</button>
     <small>每次最多 90 天</small>
    </form></details></div>;
 }
@@ -67,7 +71,7 @@ function RelatedJournals({market,target,onJournal}:{market:ReviewMarket;target:R
  const [items,setItems]=useState<Backlink[]|null>(null),[error,setError]=useState('');
  useEffect(()=>{
   const ctl=new AbortController();setItems(null);setError('');
-  ledgerRequest<{items:Backlink[]}>(market,`backlinks?kind=${target.kind}&id=${encodeURIComponent(target.id)}`,'GET',undefined,ctl.signal)
+  ledgerRequest<{items:Backlink[]}>(market,bookModel<string>('backlinks',{kind:target.kind,id:target.id}),'GET',undefined,ctl.signal)
    .then(result=>{if(!ctl.signal.aborted)setItems(result.items)}).catch(e=>{if(!ctl.signal.aborted)setError((e as Error).message)});
   return()=>ctl.abort();
  },[market,target.id,target.kind]);
@@ -78,15 +82,14 @@ function RelatedJournals({market,target,onJournal}:{market:ReviewMarket;target:R
 function Candidate({market,fill,id,onSaved}:{market:ReviewMarket;fill:Fill;id:string;onSaved:(target:RecordTarget)=>void}){
  const [other,setOther]=useState<Fill|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  useEffect(()=>{const ctl=new AbortController();
-  ledgerRequest<Fill>(market,'fills/'+encodeURIComponent(id),'GET',undefined,ctl.signal).then(result=>{if(!ctl.signal.aborted)setOther(result)}).catch(e=>{if(!ctl.signal.aborted)setError((e as Error).message)});
+  ledgerRequest<Fill>(market,bookModel<string>('detail',{kind:'fill',id}),'GET',undefined,ctl.signal).then(result=>{if(!ctl.signal.aborted)setOther(result)}).catch(e=>{if(!ctl.signal.aborted)setError((e as Error).message)});
   return()=>ctl.abort();
  },[market,id]);
  async function merge(){
   if(!other)return;
   setBusy(true);setError('');
   try{
-   const imported=fill.source==='opend'||fill.source.startsWith('broker:');
-   const result=await ledgerRequest<Fill>(market,'reconcile','POST',{manual_id:imported?other.id:fill.id,broker_fill_id:imported?fill.id:other.id});
+   const result=await bookWrite<Fill>(market,'reconcile',{id:fill.id,source:fill.source,other:other.id});
    onSaved({kind:'fill',id:result.id,symbol:result.symbol});
   }catch(e){setError((e as Error).message)}finally{setBusy(false)}
  }
@@ -104,23 +107,24 @@ function PlanFillManager({market,plan,onChange,openRecord}:{market:ReviewMarket;
   const ctl=new AbortController();
   setFills([]);setSelected('');setError('');setLoading(true);
   async function load(){
-   const found=new Map<string,Fill>();
-   let offset:number|null=0;
-   do {
-    const page:BookPage=await ledgerRequest(market,`book?symbol=${encodeURIComponent(plan.symbol)}&limit=200&offset=${offset}`,'GET',undefined,ctl.signal);
-    for(const row of page.fills)found.set(row.id,row);
+   let found:Fill[]=[],offset:number|null=0;
+   do{
+    const path:string=bookModel('query',{symbol:plan.symbol,offset,link:true});
+    const page:BookPage=await ledgerRequest(market,path,'GET',undefined,ctl.signal);
+    if(ctl.signal.aborted)return;
+    found.push(...page.fills);
+    if(page.next_offset!=null&&page.next_offset<=offset)throw Error('成交分页未前进，请刷新档案');
     offset=page.next_offset;
-   } while(offset!==null&&!ctl.signal.aborted);
-   if(!ctl.signal.aborted)setFills([...found.values()]);
+   }while(offset!=null);
+   setFills(mergeBookRows([],found));
   }
   void load().catch(e=>{if(!ctl.signal.aborted)setError((e as Error).message)})
    .finally(()=>{if(!ctl.signal.aborted)setLoading(false)});
   return()=>ctl.abort();
  },[market,plan.id,plan.symbol,plan.fill_ids]);
- const candidates=fills.filter(f=>!f.plan_id&&f.broker_status!=='CANCELLED'&&
-  (f.side.startsWith('SELL')?'SELL':'BUY')===plan.side);
+ const candidates=useMemo(()=>bookCandidates([],fills,{link:true,side:plan.side,symbol:plan.symbol}).fills,[fills,plan.side,plan.symbol]);
  async function change(fill:Fill,unlink:boolean){setBusy(true);setError('');
-  try{await ledgerRequest(market,`plans/${plan.id}/fills/${fill.id}`,unlink?'DELETE':'PUT',{revision:fill.revision});onChange()}
+  try{await bookWrite(market,'link',{id:plan.id,fill:fill.id,revision:fill.revision,unlink});onChange()}
   catch(e){setError((e as Error).message)}finally{setBusy(false)}
  }
  return <section className="book-plan-fills"><h3>关联成交</h3>
@@ -136,10 +140,6 @@ function PlanFillManager({market,plan,onChange,openRecord}:{market:ReviewMarket;
   {error&&<p role="alert" className="review-error">{error}</p>}
  </section>;
 }
-function mergeRows<T extends {id:string}>(existing:T[],page:T[]){
- const rows=new Map(existing.map(r=>[r.id,r]));
- page.forEach(r=>rows.set(r.id,r));return [...rows.values()];
-}
 export default function TradeBook({market,currentSymbol,target,onChart,onJournal}:Props){
  const [area,setArea]=useState<Area>(market==='CN'?'plans':'fills'),[selection,select]=useState<RecordTarget|null>(target);
  const [detail,setDetail]=useState<Selected|null>(null),[detailError,setDetailError]=useState(''),[form,setForm]=useState<'plan'|'fill'|'holding'|'review'|null>(null);
@@ -153,19 +153,17 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
  useEffect(()=>{if(target)openRecord(target)},[target]);
  useEffect(()=>{
   const ctl=new AbortController();setLoading(true);setError('');
-  const query=new URLSearchParams({limit:'100',offset:String(offset)});
-  if(symbol)query.set('symbol',symbol);
-  if(asset!=='all')query.set('kind',asset);
-  ledgerRequest<BookPage>(market,'book?'+query,'GET',undefined,ctl.signal).then(page=>{
+  const path=bookModel<string>('query',{offset,symbol,asset});
+  ledgerRequest<BookPage>(market,path,'GET',undefined,ctl.signal).then(page=>{
    if(ctl.signal.aborted)return;
-   setBook(prev=>offset?{...page,plans:mergeRows(prev.plans,page.plans),fills:mergeRows(prev.fills,page.fills)}:page);
+   setBook(prev=>offset?{...page,plans:mergeBookRows(prev.plans,page.plans),fills:mergeBookRows(prev.fills,page.fills)}:page);
   }).catch(e=>{if(!ctl.signal.aborted)setError((e as Error).message)}).finally(()=>{if(!ctl.signal.aborted)setLoading(false)});
   return()=>ctl.abort();
  },[market,reload,offset,symbol,asset]);
  useEffect(()=>{
   if(!selection){setDetail(null);setDetailError('');return}
   const ctl=new AbortController();setDetailError('');
-  const path=(selection.kind==='plan'?'plans/':'fills/')+encodeURIComponent(selection.id);
+  const path=bookModel<string>('detail',{kind:selection.kind,id:selection.id});
   async function load(){
    try{
     const row=selection!.kind==='plan'?{kind:'plan' as const,record:await ledgerRequest<Plan>(market,path,'GET',undefined,ctl.signal)}:{kind:'fill' as const,record:await ledgerRequest<Fill>(market,path,'GET',undefined,ctl.signal)};
@@ -189,12 +187,10 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
  function newEntry(){
   select(null);setDetail(null);setNotice('');setForm(area==='plans'?'plan':area==='fills'?'fill':'holding');
  }
- const accountNames=[...new Set([...(book.accounts||[]).map(a=>a.account),...book.fills.map(f=>f.account)])];
+ const {accountNames,defaultSymbol,visibleFills,visiblePositions}=useMemo(
+  ()=>projectBook(book,market,currentSymbol,symbol,asset),[book,market,currentSymbol,symbol,asset]);
  const plan=detail?.kind==='plan'?detail.record:undefined, fill=detail?.kind==='fill'?detail.record:undefined;
- const visibleFills=book.fills.filter(f=>asset==='all'||f.kind===asset);
- const visiblePositions=book.positions.filter(h=>asset==='all'||h.kind===asset);
  const isDetail=Boolean(selection);
- const defaultSymbol=symbol||((market==='US')===currentSymbol.startsWith('US.')?currentSymbol:'');
  return <section className="book-panel" aria-label="交易档案" data-review-editing={form?'true':undefined}>
   <header className="book-header"><div><h2>交易档案</h2><span className="review-muted">{market==='CN'?'A 股 · 北京时间 · 人民币':'美股 · 美东时间 · 美元'}</span></div>
    <button type="button" onClick={refresh} disabled={loading}><RefreshCw size={14}/>刷新档案</button></header>

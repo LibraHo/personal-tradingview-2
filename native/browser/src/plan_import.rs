@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 type Check<T> = Result<T, &'static str>;
 
-fn symbol(value: &Value, market: &str) -> Check<String> {
+pub(super) fn symbol(value: &Value, market: &str) -> Check<String> {
     let mut code = value
         .as_str()
         .unwrap_or_default()
