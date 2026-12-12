@@ -95,6 +95,7 @@ mod radar;
 mod review;
 mod rule_timeline;
 mod scan_audit;
+mod scan_backfill;
 mod scan_batch;
 mod scan_boundaries;
 mod scan_cache_coverage;
@@ -537,6 +538,16 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(quote_http::quote_codes, module)?)?;
     module.add_function(wrap_pyfunction!(quote_http::quote_snapshot_result, module)?)?;
     module.add_class::<opend_broker::OpenDBrokerAdapter>()?;
+    module.add_function(wrap_pyfunction!(scan_backfill::scan_bars_check, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_backfill::scan_bars_merge, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        scan_backfill::scan_calendar_backfill,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(scan_backfill::scan_calendar_page, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_backfill::scan_older_request, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_backfill::scan_older_chunk, module)?)?;
+    module.add_function(wrap_pyfunction!(scan_backfill::scan_older_finish, module)?)?;
     module.add_class::<scan_history_evaluation::ScanHistoryEvaluation>()?;
     module.add_class::<opend_session::OpenDQuoteSession>()?;
     module.add_function(wrap_pyfunction!(

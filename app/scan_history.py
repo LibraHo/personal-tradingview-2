@@ -1,9 +1,11 @@
 """Timestamp and coverage checks shared by scanner cache reads and history paging."""
 import asyncio
 import time
+import sys
 from datetime import date, datetime, timedelta
 
-from nasmarket_scan_native import (scan_page_oldest, scan_merge_page, scan_due_close as due_close,
+from nasmarket_scan_native import (scan_bars_check, scan_bars_merge, scan_calendar_backfill, scan_calendar_page,
+                                   scan_older_request, scan_older_chunk, scan_older_finish, scan_page_oldest, scan_merge_page, scan_due_close as due_close,
                                    scan_next_change as next_change, scan_history_limits)
 
 from .monitor_sessions import ZONES, market_of
@@ -27,66 +29,32 @@ class ScanBars(list):
         self.empty_pages=0
 
     def check(self):
-        if self.session_end is not None and time.time()>=self.session_end:
-            raise ValueError('已到监控时段结束时间')
-        if self.scope is not None and self.main.scope_for(self.symbol,self.source_period)!=self.scope:
-            raise ValueError('行情复权口径已变更，请重试扫描')
+        scan_bars_check(self, time.time)
 
     async def merge(self, bars):
         self.check()
-        if not bars:
-            return
-        await self.extend_calendar(scan_page_oldest(bars))
-        raw = scan_merge_page(self.native, bars)
-        now=time.time()
-        if self.mode=='regular' and not self.aggregate:
-            self[:]=annotate(raw,self.symbol,self.period,self.days,now)
-        else:
-            self[:]=extended_bars(raw,self.period,us_segments(self.days,self.mode),now,self.aggregate)
-        if self.cursor is None:
-            self.cursor=raw[0]['time']
+        if bars:
+            await self.extend_calendar(scan_page_oldest(bars))
+            scan_bars_merge(self, sys.modules[__name__], bars)
 
     async def extend_calendar(self, oldest):
-        zone=ZONES[market_of(self.symbol)]
-        oldest_day=datetime.fromtimestamp(oldest,zone).date()
-        if not self.calendar_start or oldest_day.isoformat()>=self.calendar_start:
+        module = sys.modules[__name__]
+        bounds = scan_calendar_backfill(self, module, oldest)
+        if bounds is None:
             return
-        first=oldest_day.replace(day=1)-timedelta(days=7)
-        feed=getattr(self.main,'market_data',None)
-        if not hasattr(feed,'for_market'):
-            return
-        reader=getattr(feed.for_market(self.symbol,'trading_days').provider,'trading_days_between',None)
-        if reader is None:
-            if datetime.fromtimestamp(oldest,zone).date().isoformat()<self.calendar_start:
-                raise ValueError('缺少历史交易日历，无法确认 K 线')
-            return
-        end=date.fromisoformat(self.calendar_start)
-        while first<end:
-            self.check()
-            start=max(first,end-timedelta(days=360))
-            self.days.update(await asyncio.to_thread(reader,self.symbol,start,end))
-            self.calendar_start=start.isoformat()
-            end=start
+        reader, first, end = bounds
+        while page := scan_calendar_page(self, module, reader, first, end):
+            start, pending = page
+            self.days.update(await pending)
+            self.calendar_start = start.isoformat()
+            end = start
 
     async def older(self, needed):
-        self.check()
-        if not self.has_more or self.cursor is None:
+        request = scan_older_request(self, needed)
+        if request is None:
             return False
-        before=self.cursor
-        limit=min(2000,max(2,needed-len(self)))
-        if self.aggregate:
-            limit=min(2000,limit*int(self.period[:-1])//60)
-        if hasattr(self.main,'older_history_page'):
-            page=await self.main.older_history_page(self.symbol,self.source_period,self.mode,before,limit,
-                                                    scan=True,expansion=min(32,2**min(5,self.empty_pages)))
-        else:
-            page=await self.main.older_bars(self.symbol,self.source_period,self.mode,before,limit)
-        self.check()
-        if page.get('stale') or (self.scope and page.get('series_revision',self.scope)!=self.scope):
-            raise ValueError('历史回补行情过期或复权口径已变更')
-        chunk=[bar for bar in page['bars'] if bar['time']<before]
+        before, pending = request
+        page = await pending
+        chunk = scan_older_chunk(self, page, before)
         await self.merge(chunk)
-        self.cursor=page['next_before']
-        self.has_more=page['has_more'] and self.cursor<before
-        self.empty_pages=0 if chunk else self.empty_pages+1
-        return bool(chunk) or self.has_more
+        return scan_older_finish(self, page, chunk, before)
