@@ -1,3 +1,5 @@
+import {ArrowUp,ArrowDown,GripVertical} from 'lucide-react';
+import {movePane} from './movePane';
 import {recoverWorkspace,mergeDrawingMarkets,mergeImportedGroups,transition,radarScope,panelView,type Page} from './workspaceNavigation';
 import {readTemplates,templateUpdate,putTemplates,type Templates} from './workspaceTemplates';
 import {drawingEdits,drawingAction,canFinishPattern,copyDrawingRow,pasteDrawingRow,type DrawingClipboard,type DrawingSnapshot} from './drawingEdits';
@@ -150,7 +152,8 @@ function IndicatorScope({indicator,onChange}:{indicator:Indicator;onChange:(patc
   </div>;
 }
 
-function IndicatorSettings({indicator,onPatch,onDelete,period}:{indicator:Indicator;period?:string;onPatch:(patch:Partial<Indicator>)=>void;onDelete:()=>void}){
+type PaneOrder={ids:string[];move:(from:string,to:string)=>void};
+function IndicatorSettings({indicator,onPatch,onDelete,period,order}:{indicator:Indicator;order?:PaneOrder;period?:string;onPatch:(patch:Partial<Indicator>)=>void;onDelete:()=>void}){
   const [newInputName,setNewInputName]=useState(''),[validationError,setValidationError]=useState('');
   const [expanded,setExpanded]=useState(false);
   const displayName=indicator.title||indicatorLabels[indicator.name]||indicator.name;
@@ -170,8 +173,39 @@ function IndicatorSettings({indicator,onPatch,onDelete,period}:{indicator:Indica
     if('error' in input){setValidationError(input.error);return}
     patchPython({inputs:{...pythonInputs,[input.name]:input.value}});setNewInputName('');
   };
-  return <div className="indicator-card">
-    <div className="indicator-row"><label><input type="checkbox" checked={indicator.visible} onChange={e=>onPatch({visible:e.target.checked})}/><strong>{displayName}</strong></label>{indicator.name==='PYTHON'?<span className="indicator-language">Python</span>:<span className="indicator-language">{indicatorPane(indicator)==='main'?'主图':'副图'}</span>}<button type="button" className="indicator-configure" aria-label={`设置 ${displayName}`} aria-expanded={expanded} aria-controls={`indicator-settings-${indicator.id}`} onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'设置'}</button><button className="icon-button" title={`删除 ${displayName}`} onClick={onDelete}><Trash2 size={15}/></button></div>
+  const index=order?.ids.indexOf(indicator.id)??-1;
+  const drag=useRef<{id:number;root:HTMLElement;target?:HTMLElement}|null>(null);
+  function finish(apply:boolean){
+    const current=drag.current;
+    if(!current)return;
+    drag.current=null;
+    delete current.root.dataset.moving;
+    const destination=current.target?.dataset.paneId;
+    if(current.target)delete current.target.dataset.target;
+    if(apply&&destination)order?.move(indicator.id,destination);
+  }
+  return <div className="indicator-card" data-pane-id={order?indicator.id:undefined}>
+    <div className="indicator-row">{order&&<span className="pane-order">
+      <span className="grip" title="拖动调整副图顺序" onPointerDown={e=>{
+        if(e.button!==0||!e.isPrimary)return;
+        e.preventDefault();
+        const root=e.currentTarget.closest<HTMLElement>('[data-pane-id]')!;
+        drag.current={id:e.pointerId,root};root.dataset.moving='true';
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }} onPointerMove={e=>{
+        const d=drag.current;
+        if(!d||d.id!==e.pointerId)return;
+        const scroller=d.root.closest<HTMLElement>('.settings-content');
+        const bounds=scroller?.getBoundingClientRect();
+        if(scroller&&bounds)scroller.scrollTop+=e.clientY<bounds.top+40?-18:e.clientY>bounds.bottom-40?18:0;
+        const row=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('[data-pane-id]');
+        if(d.target)delete d.target.dataset.target;
+        d.target=row&&row!==d.root&&row.parentElement===d.root.parentElement?row:undefined;
+        if(d.target)d.target.dataset.target='true';
+      }} onPointerUp={()=>finish(true)} onPointerCancel={()=>finish(false)} onLostPointerCapture={()=>finish(false)}><GripVertical size={16}/></span>
+      <button type="button" aria-label={'上移 '+displayName} disabled={index<=0} onClick={()=>order.move(indicator.id,order.ids[index-1])}><ArrowUp size={15}/></button>
+      <button type="button" aria-label={'下移 '+displayName} disabled={index<0||index>=order.ids.length-1} onClick={()=>order.move(indicator.id,order.ids[index+1])}><ArrowDown size={15}/></button>
+    </span>}<label><input type="checkbox" checked={indicator.visible} onChange={e=>onPatch({visible:e.target.checked})}/><strong>{displayName}</strong></label>{indicator.name==='PYTHON'?<span className="indicator-language">Python</span>:<span className="indicator-language">{indicatorPane(indicator)==='main'?'主图':'副图'}</span>}<button type="button" className="indicator-configure" aria-label={`设置 ${displayName}`} aria-expanded={expanded} aria-controls={`indicator-settings-${indicator.id}`} onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'设置'}</button><button className="icon-button" title={`删除 ${displayName}`} onClick={onDelete}><Trash2 size={15}/></button></div>
     {expanded&&<div className="indicator-card-options" id={`indicator-settings-${indicator.id}`}>
     {indicator.name==='PYTHON'&&<><textarea className="python-code" aria-label={`${displayName} Python 代码`} value={pythonCode} spellCheck={false} onChange={e=>patchPython({code:e.target.value})}/><div className="python-inputs"><strong>可调参数</strong>{Object.entries(pythonInputs).map(([name,value])=><label key={`${name}:${value}`}>{name}<input aria-label={`${displayName} ${name}`} type="number" step="any" defaultValue={value} onBlur={e=>{const next=Number(e.target.value);if(!e.target.value||!Number.isFinite(next)){e.target.value=String(value);setValidationError(`${name} 须为数字`);return}patchPython({inputs:{...pythonInputs,[name]:next}})}}/><button title={`删除参数 ${name}`} onClick={()=>{const inputs={...pythonInputs};delete inputs[name];patchPython({inputs})}}>×</button></label>)}<div className="python-add-input"><input aria-label="新增参数名" placeholder="新增参数名" value={newInputName} onChange={e=>setNewInputName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addInput()}/><button onClick={addInput}>添加参数</button></div><small>代码中用 PARAMS["fast"] 读取参数；修改数值后离开输入框即生效。</small></div>{validationError&&<div className="side-error">{validationError}</div>}</>}
     {indicator.name!=='PYTHON'&&<IndicatorParameters indicator={indicator} period={period} onChange={params=>onPatch({params})}/>}
@@ -1079,7 +1113,9 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const backgroundReport=useBackgroundReport(showReport);
   function openAnalysis(tile:Tile,mode:Mode){
     const chart:AnalysisChart={...tile,mode:analysisMode(tile.symbol,tile.period,mode)};
-    setOpenedReport(null);setAnalysisChart(chart);
+    setOpenedReport(last=>last?.result&&last.chart.symbol===chart.symbol&&last.chart.period===chart.period&&
+      last.chart.mode===chart.mode&&last.chart.adjustment===chart.adjustment?last:null);
+    setAnalysisChart(chart);
   }
   function applyAnalysisDrawings(batch:AnalysisDrawingBatch) {
     if (!analysisChart) return;
@@ -1411,6 +1447,10 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
 
   const hasDepthIndicator=focus.depth;
   const matchesInstalled=(ind:Indicator)=>[ind.name,ind.title,indicatorLabels[ind.name]].join(' ').toLowerCase().includes(installedFilter.trim().toLowerCase());
+  const paneOrder:PaneOrder={
+    ids:ws.indicators.filter(i=>indicatorPane(i)==='separate'&&matchesInstalled(i)).map(i=>i.id),
+    move:(from,to)=>updateMarket(w=>({...w,indicators:movePane(w.indicators,paneOrder.ids,from,to)}))
+  };
   const indicatorSettings=<div className="indicator-panel"><div className="settings-section-heading"><div className="settings-indicator-title"><h3>{market==='CN'?'A 股':'美股'} · 已添加 {ws.indicators.length+Number(hasDepthIndicator)} 项</h3><a className="guide-library-link" href="?view=indicator-guide" target="_blank" rel="noopener" aria-label="指标说明" title="指标说明"><BookOpen size={15} aria-hidden="true"/><span>指标说明</span></a></div><input type="search" value={installedFilter} aria-label="查找已添加指标" placeholder="查找已添加指标" onChange={e=>setInstalledFilter(e.target.value)}/></div>
   <details className="add-indicator-panel"><summary>＋ 添加指标</summary><IndicatorPicker installed={ws.indicators.map(ind=>ind.name)} onConfigureDepth={hasDepthIndicator?()=>{
     setInstalledFilter('');
@@ -1418,7 +1458,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     if(options){options.open=true;options.querySelector('summary')?.focus()}
   }:undefined} marketLabel={market==='CN'?'A 股':'美股'} names={names.filter(name=>tdxAvailable(name,market)&&(name!=='INSTITUTION_TREND'||status.historical_chips===true))} value={newIndicator} pane={newIndicatorPane} onSelect={name=>{setNewIndicator(name);setNewIndicatorPane(indicatorPane({name}))}} onPaneChange={setNewIndicatorPane} onAdd={(name,pane)=>{setInstalledFilter('');updateMarket(w=>({...w,indicators:appendIndicator(w.indicators,{id:`i-${Date.now()}-${Math.random().toString(36).slice(2)}`,name,title:name==='MSIGM8'?'MACD突破':undefined,pane,params:JSON.stringify(isCapitalIndicator(name)?capitalDefaults(name,market==='US'?'US.AAPL':'SH.600519'):indicatorDefaults[name]||{}),visible:true})}))}}/></details><div className="indicator-list">{(['main','separate'] as const).map(pane=><section className="indicator-pane-group" key={pane}><h3>{pane==='main'?'主图叠加指标':'独立副图指标'} <small>{ws.indicators.filter(ind=>indicatorPane(ind)===pane).length+Number(pane==='main'&&hasDepthIndicator)}</small></h3>
   {pane==='main'&&hasDepthIndicator&&<div ref={setDepthHost} hidden={!!installedFilter.trim()&&!'盘口密集线'.includes(installedFilter.trim())}/>}
-  {ws.indicators.filter(ind=>indicatorPane(ind)===pane&&matchesInstalled(ind)).map(ind=><IndicatorSettings key={ind.id} indicator={ind} period={current?.period} onPatch={patch=>patchIndicator(ind.id,patch)} onDelete={()=>updateMarket(w=>({...w,indicators:w.indicators.filter(x=>x.id!==ind.id)}))}/>)}{!(pane==='main'&&hasDepthIndicator)&&!ws.indicators.some(ind=>indicatorPane(ind)===pane)&&<p className="settings-empty">暂无此类指标，可从上方添加。</p>}</section>)}{installedFilter.trim()&&!ws.indicators.some(matchesInstalled)&&!(hasDepthIndicator&&'盘口密集线'.includes(installedFilter.trim()))&&<p>未找到匹配的指标</p>}</div><details className="indicator-advanced-tools" ><summary>自定义指标与模板</summary><div className="custom-editor"><h3>新建自定义指标</h3>
+  {ws.indicators.filter(ind=>indicatorPane(ind)===pane&&matchesInstalled(ind)).map(ind=><IndicatorSettings key={ind.id} order={pane==='separate'?paneOrder:undefined} indicator={ind} period={current?.period} onPatch={patch=>patchIndicator(ind.id,patch)} onDelete={()=>updateMarket(w=>({...w,indicators:w.indicators.filter(x=>x.id!==ind.id)}))}/>)}{!(pane==='main'&&hasDepthIndicator)&&!ws.indicators.some(ind=>indicatorPane(ind)===pane)&&<p className="settings-empty">暂无此类指标，可从上方添加。</p>}</section>)}{installedFilter.trim()&&!ws.indicators.some(matchesInstalled)&&!(hasDepthIndicator&&'盘口密集线'.includes(installedFilter.trim()))&&<p>未找到匹配的指标</p>}</div><details className="indicator-advanced-tools" ><summary>自定义指标与模板</summary><div className="custom-editor"><h3>新建自定义指标</h3>
   <div className="custom-language" role="tablist" aria-label="自定义指标语言"><button role="tab" aria-selected={customLanguage==='formula'} className={customLanguage==='formula'?'chosen':''} onClick={()=>selectCustomLanguage('formula')}>简易公式</button><button role="tab" aria-selected={customLanguage==='python'} className={customLanguage==='python'?'chosen':''} onClick={()=>selectCustomLanguage('python')}>Python</button></div>
   <input placeholder="名称，如双均线差" value={customName} onChange={e=>setCustomName(e.target.value)}/>
   <textarea aria-label={customLanguage==='python'?'Python 指标代码':'指标公式'} value={customFormula} onChange={e=>setCustomFormula(e.target.value)} spellCheck={false}/>

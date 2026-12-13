@@ -10,8 +10,8 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
   const pair=period?secondPeriod(period,p.secondPeriod):null;
   const independent=pair&&pair.large!==DAILY&&pair.large%pair.small!==0;
   const [fast,slow,signal]=chartMacd(p);
-  const toggle=(key:string,label:string,initial=false)=><label>
-    <input type="checkbox" checked={initial?p[key]!==false:p[key]===true} onChange={e=>patch(key,e.target.checked)}/> {label}
+  const toggle=(key:string,label:string,initial=false)=><label className="macd-switch">
+    <input type="checkbox" checked={initial?p[key]!==false:p[key]===true} onChange={e=>patch(key,e.target.checked)}/><span>{label}</span>
   </label>;
   const numeric=(key:keyof typeof defaults|'gapPercent',label:string,base:number=key==='gapPercent'?20:defaults[key],min=1,max=200,step=1)=>{
     const field='second_'+key;
@@ -42,7 +42,7 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
         </select></label>
       </div>
       {independent?<small>上图独立读取{periodName(pair.large)} K 线，下图为{periodName(pair.small)}。光标显示当前区间最后一个有效读数。</small>:pair?<small>上方 {periodName(pair.large)}，下方 {pair.small} 分钟。{p.secondMode==='close'?'每次收线画一个点和一根柱，光标读数沿用最近的确认值。':'每根小周期都用上一根已收线的大周期 EMA 试算。'}</small>:
-        <small>请切换到分钟或小时图。日线及以上周期暂不支持第二周期副图。</small>}
+        <small>当前只显示本周期 MACD。切换到小于{periodName(Number(p.secondPeriod||30))}的 K 线时，自动显示第二周期。</small>}
       {pair?.large===DAILY&&<small>按常规交易时段计算，每个交易日收盘确认一次。</small>}
       <details><summary>上图配色与柱状图</summary>
       <IndicatorAppearance indicator={{...indicator,title:'第二周期 MACD',colors:upperColors(indicator,p)}}

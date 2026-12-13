@@ -3,7 +3,8 @@ import {displayTime, periodNames} from './tradeBookClient';
 import type {AnalysisChart} from './MarketAnalysis';
 import {fibPrices, type DrawingPoint, type FibDrawing, type HorizontalDrawing, type TrendDrawing} from './drawingTools';
 import {FibonacciLevels, type Retracement} from './FibonacciLevels';
-import {marketAnalysisRequest} from './marketAnalysisClient';
+import StructurePanel,{type Evidence} from './StructurePanel';
+import {analysisPath,marketAnalysisRequest} from './marketAnalysisClient';
 import './analysis-drawings.css';
 
 const focusNames = {patterns:'顶底形态、旗形与趋势线',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',strokes:'缠论参考笔',fibonacci:'斐波那契回撤与扩展'};
@@ -19,11 +20,11 @@ const lookbackMessages = {
   unavailable:'较早的行情暂时无法继续读取，仅展示已取得的数据。',
   changed:'行情来源或复权口径发生变化，本次回看已停止。'
 };
-type Result = {proposals:Proposal[];trace:[number,number][];candles?:Candle[];stale:boolean;evaluated:number;
+type Result = {structure?:Evidence;proposals:Proposal[];trace:[number,number][];candles?:Candle[];stale:boolean;evaluated:number;
   lookback?:{status:keyof typeof lookbackMessages;counts:number[]}};
 export type AnalysisDrawingBatch = {horizontal:HorizontalDrawing[];trends:TrendDrawing[];fibos:FibDrawing[]};
 const colors:Record<string,string> = {
-  resistance:'#ef9474',support:'#4ac6a1',consolidation:'#72a8ed','volume-band':'#af94da','swing-strokes':'#e7b85d',
+  'chan-center':'#479deb','chan-range':'#32b89a',resistance:'#ef9474',support:'#4ac6a1',consolidation:'#72a8ed','volume-band':'#af94da','swing-strokes':'#e7b85d',
 };
 const price = (value:number)=>value.toLocaleString('zh-CN',{maximumFractionDigits:6});
 
@@ -93,9 +94,18 @@ function batchFor(proposals:Proposal[]):AnalysisDrawingBatch {
   return batch;
 }
 
-export default function AnalysisDrawings({chart,onApply}:{chart:AnalysisChart;onApply:(batch:AnalysisDrawingBatch)=>void}){
+export async function readStrokes(chart:AnalysisChart,signal:AbortSignal){
+  const query=new URLSearchParams({symbol:chart.symbol,period:chart.period,mode:chart.mode});
+  if(chart.adjustment)query.set('adjustment',chart.adjustment);
+  const response=await fetch(analysisPath+'/structure?'+query,{signal,cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok||!data.structure)throw Error(typeof data.detail==='string'?data.detail:'当前暂无参考笔数据，请稍后重试。');
+  return data as Result & {structure:Evidence};
+}
+
+export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localOnly?:boolean;chart:AnalysisChart;onApply:(batch:AnalysisDrawingBatch)=>void}){
   const [extensions,setExtensions]=useState('auto');
-  const [focus,setFocus]=useState<Focus>('levels');
+  const [focus,setFocus]=useState<Focus>(localOnly?'strokes':'levels');
   const [result,setResult]=useState<Result|null>(null);
   const [selected,setSelected]=useState<string[]>([]);
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [busy,setBusy]=useState(false);
@@ -106,7 +116,7 @@ export default function AnalysisDrawings({chart,onApply}:{chart:AnalysisChart;on
     const controller=new AbortController();
     pending.current=controller;setBusy(true);setResult(null);setError('');setNotice('');
     try {
-      const data=await marketAnalysisRequest<Result>({...chart,drawing_focus:focus,extensions,references:[]},controller.signal);
+      const data=focus==='strokes'?await readStrokes(chart,controller.signal):await marketAnalysisRequest<Result>({...chart,drawing_focus:focus,extensions,references:[]},controller.signal);
       if(!controller.signal.aborted){setResult(data);setSelected(data.proposals.map(p=>p.id))}
     } catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
     finally{pending.current=null;if(!controller.signal.aborted)setBusy(false)}
@@ -117,18 +127,20 @@ export default function AnalysisDrawings({chart,onApply}:{chart:AnalysisChart;on
     ? Math.max(0,Math.min(result.trace.length-80,result.trace.findIndex(([t])=>t===firstStrokeTime)-2)) : 0;
   return <div className="analysis-drawings">
     <div className="analysis-card">
-    <fieldset className="analysis-choices" disabled={busy}><legend>画线类型</legend>{(Object.keys(focusNames) as Focus[]).map(k=>
+    <fieldset className="analysis-choices" disabled={busy}><legend>画线类型</legend>{(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
       <label key={k}><input type="radio" name="analysis-focus" checked={focus===k} onChange={()=>{setFocus(k);setResult(null);setError('');setNotice('')}}/>{focusNames[k]}</label>)}</fieldset>
+    {focus==='strokes'&&<p>分析参考笔、平台震荡区间、中枢和一二三类买卖点。可勾选要添加的参考笔及边界线。</p>}
     {focus==='fibonacci'&&<label className="analysis-select">顺势扩展
       <select aria-label="顺势扩展" disabled={busy} value={extensions} onChange={e=>{setExtensions(e.target.value);setResult(null);setNotice('')}}>
         <option value="auto">自动 · 收盘突破波段终点时显示</option><option value="always">包含扩展线</option><option value="off">仅回撤线</option>
       </select></label>}
     <p>使用{periodNames[chart.period]}已完成的 K 线生成候选，勾选后添加到当前周期。</p>
-    <button className="analysis-run" type="button" disabled={busy} onClick={()=>void generate()}>{busy?'正在生成候选…':'生成画线建议'}</button>
+    <button className="analysis-run" type="button" disabled={busy} onClick={()=>void generate()}>{busy?'正在生成候选…':focus==='strokes'?'分析缠论参考笔':'生成画线建议'}</button>
     </div>
     {error&&<p role="alert">{error}</p>}
     {result&&<section className="analysis-card" aria-label="画线预览"><h3>候选预览 <small>{result.trace.length} 根已完成 K 线{result.stale?' · 缓存未同步':''}</small></h3>
       {result.lookback&&<p>参与计算的已收盘 K 线：{result.lookback.counts.join(' → ')} 根。{lookbackMessages[result.lookback.status]}</p>}
+      {result.structure&&<StructurePanel data={result.structure} us={chart.symbol.startsWith('US.')}/>}
       {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked}/>
         <ul className="analysis-proposals">{result.proposals.map(p=><li key={p.id}>
           <label><input type="checkbox" checked={selected.includes(p.id)} onChange={e=>{setSelected(e.target.checked?[...selected,p.id]:selected.filter(id=>id!==p.id));setNotice('')}}/>

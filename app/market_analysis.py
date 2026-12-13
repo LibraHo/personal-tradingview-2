@@ -17,7 +17,7 @@ from pydantic import Field
 from .analysis_drawings import adaptive_strokes, drawing_proposals, fibonacci_for_frame, confirmed_bars, pattern_proposals
 from .analysis_archive import ReportArchive, timestamp
 from .agent_client import complete
-from .structure import ReportContext
+from .structure import ReportContext, report_anchors, structure_evidence
 from .agent_settings import active_config
 from .indicators import calculate, check_inputs
 from .ledger import Input, PlanPeriod, transaction
@@ -38,7 +38,7 @@ PROMPT = (
     '说明已选择指标的最新读数和变化，缺失的读数不可推断。文字分析讨论量价、指标、结构和观察条件，不计算或讨论斐波那契回撤、扩展。'
     '逐周期解读 patterns 中的 W 底、M 顶、多重顶底、旗形和支撑压力趋势线。引用锚点时间、颈线或边界、确认状态。候选不可写成已突破。未检出时简述，不自行补造形态。'
     '逐周期使用 structure，已排除末根。platforms 为三笔重叠形成的参考平台，start/end/index 为 strokes 从零开始的下标。'
-    '列出平台上下沿、所处位置和一二三类买卖候选的时间、价位与失效条件。仅按 candidates 解读，不补造。'
+    '单列「缠论结构」。列出震荡区间（平台内各笔端点的最低至最高）、参考中枢（平台三笔重叠区间）的上下沿、所处位置和一二三类买卖候选的时间、价位与失效条件。仅按 candidates 解读，不补造。'
     '一类为两平台同向迁移后创新极值且同向 MACD 面积减弱，二类为首次回试未越一类极值，三类为离开后首回试不入平台。均属笔级近似。'
     'volume 按时间排列，multiple 为相对同周期同交易时段前最多20根成交量中位数的倍数，body 是实体占振幅比例，close_position 从最低0到最高1。'
     '结合量倍数、收盘位置和平台边界解释分歧转一致、一致转分歧或状态延续，区分放量滞涨、下跌承接与方向延续，不能由单根断言资金意图。'
@@ -93,6 +93,53 @@ def watch_draft(body, generate):
     return analysis_watch(body, generate, Plan, scan_engine)
 
 
+def stroke_analysis(chart):
+    from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
+    frame = sample(chart, chart.period, 80)
+    if not confirmed_bars(frame):
+        raise HTTPException(503, '当前周期暂无可用的已收盘 K 线，请稍后重试。')
+    bars = []
+
+    def build(window):
+        # Keep the exact window chosen by the drawing engine, including volume.
+        bars[:] = window
+        return stroke_candidates(window)
+
+    def older(before, limit):
+        return sample(chart, chart.period, limit, before)
+
+    result = analysis_adaptive_strokes(frame, older, build)
+    lines = result['proposals'][0]['lines'] if result['proposals'] else []
+    ends = [lines[0]['points'][0], *(line['points'][1] for line in lines)] if lines else []
+    by_time = {bar[0]: i for i, bar in enumerate(bars)}
+    anchors = []
+    for endpoint in ends:
+        i = by_time[endpoint['time']]
+        column = 2 if bars[i][2] == endpoint['price'] else 3
+        if bars[i][column] != endpoint['price']:
+            raise HTTPException(503, '参考笔端点与行情不一致，请刷新。')
+        anchors.append((i, column))
+    # Keep earlier evidence only when its entire visible suffix matches the drawn strokes.
+    if anchors:
+        chain = report_anchors(bars)
+        if chain[-len(anchors):] == anchors:
+            anchors = chain
+    frame['stale'] = result['stale']
+    zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
+    evidence = structure_evidence(bars, anchors, frame, zone)
+    result['structure'] = evidence
+    if evidence['platforms']:
+        z = evidence['platforms'][-1]
+        start = evidence['strokes'][z['start']][0]
+        for ident, label, keys in [('chan-center', '参考中枢上下沿', ('low', 'high')),
+                                   ('chan-range', '平台震荡区间', ('range_low', 'range_high'))]:
+            values = [z[k] for k in keys]
+            result['proposals'].append(dict(id=ident, label=label,
+                evidence=f'最近平台 · {values[0]:g} – {values[1]:g}',
+                lines=[analysis_geometry('horizontal', dict(time=start, price=v)) for v in values]))
+    return result
+
+
 def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True, *, archive_path=None, market_db=False):
 
     host = sys.modules[__name__]
@@ -108,6 +155,14 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
     @app.get(path + '/fibonacci', summary='计算指定周期最近确认波段的斐波那契回撤')
     def fibonacci(symbol: str, period: PlanPeriod, mode: Literal['regular','extended','all'] = 'regular'):
         return analysis_fibonacci(host, symbol, period, mode)
+
+    @app.get(path + '/structure', summary='查看已收盘 K 线的缠论参考结构')
+    def structure(symbol: str = Query(pattern=SYMBOL.pattern, max_length=32),
+                  period: PlanPeriod = Query(),
+                  mode: Literal['regular', 'extended', 'all'] = 'regular',
+                  adjustment: Literal['none'] | None = None):
+        chart = Chart(symbol=symbol, period=period, mode=mode, adjustment=adjustment)
+        return JSONResponse(stroke_analysis(chart), headers={'Cache-Control':'no-store'})
 
     def analyze(body: AnalysisRequest):
         if body.drawing_focus or body.watch_instruction:

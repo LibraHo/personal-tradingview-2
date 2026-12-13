@@ -47,6 +47,14 @@ def verify(root, server):
             blocked = json.loads(request(None, route+'&page=flows', expected=422)[0])
             assert ('东方财富' if market=='CN' else '未提供行业') in blocked['detail'], blocked
             assert data['market']==market and data['days']==[]
+            drawing = call('market-analysis/structure?symbol='+symbol+'&period=5m', service='trade')
+            preview = drawing['structure']
+            lines = drawing['proposals'][0]['lines']
+            assert preview['strokes'][-len(lines):] == [[line['points'][1]['time'], line['points'][1]['price']] for line in lines]
+            assert {p['id'] for p in drawing['proposals']} >= {'swing-strokes','chan-center','chan-range'}
+            assert preview['period']=='5m' and preview['platforms'] and preview['volume']
+            zone = preview['platforms'][-1]
+            assert zone['range_low'] <= zone['low'] < zone['high'] <= zone['range_high']
             body = dict(symbol=symbol, period='5m', references=['1d'], indicators=['MACD'])
             job = call('market-analysis/jobs','POST',body,202,service='trade',extra=owner)['id']
             state = wait_until(lambda: call('market-analysis/jobs/'+job, service='trade'),

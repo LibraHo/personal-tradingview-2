@@ -17,15 +17,14 @@ assert.deepEqual(macdPanes([origin,other],'5m'),[{ind:origin},{ind:other}]);
 for(const period of ['1d','1w'])assert.equal(macdPanes([make({secondPeriod:30})],period).length,1);
 for(const period of ['5m','30m','60m','120m','240m']){
  const panes=macdPanes([make({})],period);
- assert.equal(panes[0].extra.options.large,30);
- assert.equal(panes[0].extra.independent,parseInt(period)>30);
- assert.equal(panes[1].ind.id,'base');
+ assert.equal(panes.length,parseInt(period)<30?2:1);
+ assert.equal(panes.at(-1).ind.id,'base');
 }
 for(const large of [30,60,1440]){
  const ind=make({secondPeriod:large,secondColors:{macd:'#ffbb44'}});
  for(const small of [1,5,15,30,60,240]){
   const entries=macdPanes([ind],small+'m');
-  assert.equal(entries.length,2);
+  assert.equal(entries.length,small<large?2:1);
   if(small<large){
    assert.equal(entries[0].extra.options.large,large);
    assert.equal(entries[0].ind.colors.macd,'#ffbb44');
@@ -40,7 +39,17 @@ const plan=macdPanes([enabled,other],'5m');
 assert.deepEqual(plan.map(x=>x.ind.id),['base::second','base','vol']);
 assert.equal(plan[1].ind,enabled);
 const base=macd(bars.map(r=>r.close),12,26,9);
-const hourPlan=macdPanes([make({secondPeriod:30})],'60m')[0];
+assert.equal(secondPeriod('30m',30),null);
+assert.equal(secondPeriod('60m',30),null);
+const {movePane}=await loadTS('movePane');
+const overlay={id:'main'}, rsi={id:'rsi'};
+const reordered=movePane([other,overlay,enabled,rsi],['vol','base','rsi'],'base','vol');
+assert.deepEqual(reordered,[enabled,overlay,other,rsi]);
+assert.deepEqual(macdPanes(reordered,'5m').map(x=>x.ind.id),['base::second','base','main','vol','rsi']);
+assert.deepEqual(macdPanes(reordered,'30m').map(x=>x.ind.id),['base','main','vol','rsi']);
+assert.equal(macdPanes(reordered,'5m')[0].extra.options.large,30);
+// Exercise the packing primitive with a manually supplied layer outside the UI routing policy.
+const hourPlan=macdPanes([make({secondPeriod:30})],'5m')[0];
 const halfHours=bars.filter((_,i)=>i%6===5).map(bar=>({...bar,bar_label:'end',time:bar.time+300}));
 const hours=halfHours.filter((_,i)=>i%13%2===1||i%13===12);
 const halfHourLayer=independentLayer(hours,halfHours,hourPlan.extra,true,false,Infinity,60);

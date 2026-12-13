@@ -201,6 +201,9 @@ def structure_evidence(bars, anchors, frame, timezone):
     indices = [i for i, _ in anchors]
     prices = [bars[i][col] for i, col in anchors]
     zones = centers(prices)
+    for z in zones:
+        swings = prices[z['start']:z['end']+1]
+        z.update(range_low=min(swings), range_high=max(swings))
     points = candidates(prices, zones, indices, momentum(bars))
     evidence = dict(period=frame['period'], stale=frame.get('stale', False),
                     as_of=bars[-1][0], close=bars[-1][4],

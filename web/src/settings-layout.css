@@ -30,3 +30,20 @@
 .api-management .api-view-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .settings-panel .api-management .api-summary{grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr))}
 @media(min-width:801px){.settings-panel nav.settings-sections button{display:flex;align-items:center;justify-content:space-between;gap:4px}}
+
+.settings-panel .indicator-parameters .macd-extension .scope-chips{grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));align-items:start;gap:8px 14px}
+.settings-panel .indicator-card .macd-extension label.macd-switch,
+.settings-panel .indicator-parameters .macd-extension .scope-chips label.macd-switch{
+ display:grid;grid-template-columns:16px minmax(0,1fr);align-items:center;justify-content:start;
+ width:100%;min-width:0;margin:0;gap:8px;line-height:1.5;min-height:28px;text-align:left;cursor:pointer}
+.settings-panel .indicator-card .macd-extension label.macd-switch input[type=checkbox]{
+ width:16px;height:16px;min-width:16px;margin:0;padding:0;justify-self:start;box-sizing:border-box}
+.settings-panel .indicator-card .macd-extension .parameter-grid{grid-template-columns:repeat(auto-fit,minmax(min(154px,100%),1fr));align-items:end}
+.settings-panel .indicator-card .macd-extension .parameter-grid label{min-width:0}
+.settings-panel .indicator-card .indicator-row .pane-order{display:inline-flex;flex:none;align-items:center;gap:2px}
+.settings-panel .indicator-row .pane-order button{display:grid;place-items:center;width:25px;height:28px;padding:0;min-height:0;border:0;background:transparent;color:var(--theme-text-secondary)}
+.settings-panel .pane-order button:disabled{opacity:.3}
+.pane-order .grip{cursor:grab;touch-action:none;user-select:none;display:grid;place-items:center;width:24px;height:30px}
+.indicator-card[data-target=true]{outline:2px solid var(--theme-link,#80bfff);outline-offset:-2px}
+.indicator-card[data-moving=true] .grip{cursor:grabbing;color:var(--theme-link)}
+@media(max-width:600px){.settings-panel .indicator-row:has(.pane-order) .indicator-language{display:none}.settings-panel .indicator-card .indicator-row:has(.pane-order){gap:3px}.settings-panel .indicator-row .pane-order button{width:22px}}

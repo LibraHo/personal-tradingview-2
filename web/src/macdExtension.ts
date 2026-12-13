@@ -25,7 +25,7 @@ export function secondPeriod(period:string,selected:unknown){
   const small=parseInt(period);
   if(!small)return null;
   const large=secondPeriods.find(n=>n===Number(selected||30));
-  return large?{small,large}:null;
+  return large&&small<large?{small,large}:null;
 }
 
 // A render-only sibling. Never add it to the workspace, main marks, scans or subscriptions.
@@ -69,7 +69,7 @@ type Position={id:string;target:number;strip:boolean};
 // Move sizes with the indicators when a strip is inserted or removed.
 // A normal data refresh must not undo a user's resize.
 export function sizeStrips(panes:Pane[],previous:Position[],current:Position[]){
-  if(![...previous,...current].some(item=>item.strip))return;
+  if(!previous.length&&!current.some(item=>item.strip))return;
   if(previous.length===current.length&&previous.every((p,i)=>p.id===current[i].id&&p.target===current[i].target))return;
   const saved=new Map(previous.map(p=>[p.id,panes[p.target]?.getStretchFactor()]));
   for(const {id,target,strip} of current){
