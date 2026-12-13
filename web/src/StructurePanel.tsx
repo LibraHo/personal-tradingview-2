@@ -1,8 +1,13 @@
+type PointFact={
+  index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
+  state?:'candidate'|'pending'|'invalid'|'stale'|'unverified';invalidation?:number;invalid_at?:number;opposite_time?:number;
+  basis?:{start:number;end:number;low:number;high:number};exit_price?:number;
+};
 export type Evidence={
   key?:string;as_of:number;close:number;stale:boolean;period:string;
   strokes:[number,number][];
   platforms:{start:number;end:number;low:number;high:number;range_low?:number;range_high?:number}[];
-  candidates:{index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number}[];
+  candidates:PointFact[];observations?:PointFact[];
   volume:{state:string;multiple?:number;time:number}[];
   paths?:{name:string;trigger:string;invalid:string}[];
 };
@@ -20,6 +25,10 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
     const prices=d.strokes.slice(z.start,z.end+1).map(p=>p[1]);
     return [z.range_low??Math.min(...prices),z.range_high??Math.max(...prices)];
   };
+  function basis(p:PointFact){
+    return p.basis&&<div>依据　{date(p.basis.start)} 至 {date(p.basis.end)} 重叠区 {price(p.basis.low)} – {price(p.basis.high)}
+      {p.exit_price!=null?'，离开至 '+price(p.exit_price):''}</div>
+  }
   return <section className="structure-panel">
     <strong>缠论结构 · {d.period}　{date(d.as_of)}　收盘 {price(d.close)}</strong>
     {d.stale&&<p>缓存过期，暂停情景推演。</p>}
@@ -36,16 +45,25 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
     <h3>买卖点候选 · {d.candidates.length} 个</h3>
     <small>一买 B1、二买 B2、三买 B3　·　一卖 S1、二卖 S2、三卖 S3</small>
     {d.candidates.map(({index:i,kind,area_ratio,boundary,source_start,source_end,departure},k)=><div key={k}>
+      {basis(d.candidates[k])}
       <b>{pointLabel(kind)}</b>　{kind}候选　{date(d.strokes[i][0])}　{price(d.strokes[i][1])}
       {area_ratio!==undefined?'　同向 MACD 面积比 '+area_ratio:boundary!=null?'　当时边界 '+price(boundary):''}
       {departure!=null&&source_start!=null&&source_end!=null&&<div>
         {date(d.strokes[source_start][0])} 至 {date(d.strokes[source_end][0])} 三笔重叠后，
         {kind==='三买'?'向上离开至':'向下离开至'} {price(d.strokes[departure][1])}，
         {kind==='三买'?'首次回踩仍高于当时上沿':'首次反抽仍低于当时下沿'}。</div>}</div>)}
-    {!d.candidates.length&&<div>最近各笔未检出候选。一类需平台迁移后创新极值且 MACD 面积缩小，二类需首次回试守住一类极值，三类需离开后首次回试不进入原中枢。</div>}
+    {!d.candidates.length&&!!d.observations?.length&&<p>当前无有效候选。</p>}
+    {d.observations?.map(p=><div key={p.kind+p.index} className="chan-observation">
+      <strong>{{pending:'待确认',invalid:'已失效',unverified:'依据不足',stale:'行情过期',candidate:'候选'}[p.state??'unverified']} · {p.kind}</strong>
+      <div>{date(d.strokes[p.index][0])}　拐点 {price(d.strokes[p.index][1])}</div>
+      {basis(p)}
+      {p.state==='pending'&&<div>末笔仍可能延伸，需等待反向笔。{p.invalidation!=null&&'触及 '+price(p.invalidation)+' 则失效。'}</div>}
+      {p.state==='invalid'&&p.invalid_at&&p.invalidation!=null&&<div>{date(p.invalid_at)} 已触及或越过 {price(p.invalidation)}，不再标注。</div>}
+    </div>)}
+    {!d.candidates.length&&!d.observations?.length&&<div>最近各笔未检出候选。一类需平台迁移后创新极值且 MACD 面积缩小，二类需首次回试守住一类极值，三类需离开后首次回试不进入原中枢。</div>}
     {!!d.paths?.length&&<h3>观察条件 · 规则计算</h3>}
     {d.paths?.map((p,i)=><div key={p.name}><b style={{color:colors[i]}}>{p.name}</b>　{p.trigger}，{p.invalid}时失效</div>)}
     <div>量价变化　{d.volume.map(v=>v.state+(v.multiple===undefined?'':' '+v.multiple+'×')).join(' → ')}</div>
-    <small>笔级近似，不代表确认交易信号。倍数按同类交易时段前 5–20 根成交量中位数计算。</small>
+    <small>时间标在历史拐点，须等后续反向笔才列为候选。笔级近似，不代表确认交易信号。倍数按同类交易时段前 5–20 根成交量中位数计算。</small>
   </section>
 }

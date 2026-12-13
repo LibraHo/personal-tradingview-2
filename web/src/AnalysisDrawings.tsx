@@ -50,6 +50,15 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
         <text x="2" y={y(v)+3} fontSize="10" fill="currentColor">{Number(v.toPrecision(4))}</text>
       </g>)}
       {[0,Math.floor(trace.length/2),trace.length-1].map((i,k)=><text key={k} x={x(i)} y={height-3} fontSize="10" fill="currentColor" textAnchor="middle">{date(trace[i][0])}</text>)}
+      {data.candidates.concat(data.observations??[]).filter(p=>p.basis&&p.state!=='invalid'&&p.state!=='stale').map(p=>{
+        const z=p.basis!,start=trace.findIndex(([t])=>t>=z.start),end=tx(data.strokes[p.index][0]);
+        if(start<0||end<=x(start))return null;
+        const level=p.boundary??z.low;
+        return <g key={p.kind+p.index} stroke="currentColor" opacity=".85">
+          <line x1={x(start)} x2={end} y1={y(level)} y2={y(level)} strokeDasharray="2 3"/>
+          <text x={end-2} y={y(level)-4} textAnchor="end" stroke="none" fill="currentColor" fontSize="10">{Number(level.toPrecision(6))}</text>
+        </g>
+      })}
       {zone&&bound&&proposals.some(p=>p.id==='chan-center')&&<rect x={bound[0]} width={bound[1]-bound[0]} y={y(zone.high)} height={y(zone.low)-y(zone.high)} fill={colors['chan-center']} opacity=".2"/>}
     </>}
     {candles ? candles.map(([t,open,high,low,close],i)=>{
@@ -73,11 +82,12 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
     {endpoints.map((a,i)=>{
       const isTop=a.price>endpoints[i===0?1:i-1].price;
       const cx=x(trace.findIndex(([t])=>t===a.time)), cy=y(a.price);
+      const pending=data?.observations?.some(c=>c.state==='pending'&&data.strokes[c.index][0]===a.time);
       const signals=data?.candidates.filter(c=>data.strokes[c.index][0]===a.time).map(c=>pointLabel(c.kind)).join('/');
       return <g key={a.time} fill={signals?'var(--theme-text)':colors['swing-strokes']}>
         <title>{date(a.time)} · {price(a.price)} {signals}</title>
         <circle cx={cx} cy={cy} r="2.5"/>
-        <text x={cx} y={cy+(isTop?-5:14)} textAnchor="middle" fontSize="12">{signals||(isTop?'顶':'底')}</text>
+        <text x={cx} y={cy+(isTop?-5:14)} textAnchor="middle" fontSize="12">{pending?'待确认':signals||(isTop?'顶':'底')}</text>
       </g>;
     })}
   </svg>;
@@ -200,7 +210,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
 
       {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={result.structure} us={chart.symbol.startsWith('US.')}/>
         {result.structure&&<>
-          <small>金线连接实际顶底，蓝色区域标出最近的三笔重叠。B / S 为买卖点候选。</small>
+          <small>金线连接实际顶底，蓝色区域标出最近的三笔重叠。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
           <StructurePanel data={result.structure} us={chart.symbol.startsWith('US.')}/>
           {localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="analysis-run"
             disabled={interpreting||!!reading||result.stale||!result.structure.key} onClick={()=>void interpret()}>

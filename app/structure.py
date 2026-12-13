@@ -289,6 +289,45 @@ def _merge_visible(points, offset, local, zones):
     return zones, sorted(local.values(), key=lambda row: row['index'])
 
 
+def _assess(bars, indices, prices, zones, points, offset, stale):
+    wicks = [(int(row[0]), row[2], row[3]) for row in bars]
+    active, observations = [], []
+    for point in points:
+        i = point['index'] + offset
+        buy = point['kind'].endswith('买')
+        third = point['kind'].startswith('三')
+        level = point.get('boundary', prices[i])
+        source = None
+        if third:
+            if 'source_start' in point:
+                start = point['source_start'] + offset
+                source = centers(prices[start:start+4])[0]
+                source = dict(source, start=start)
+            else:
+                source = next((z for z in zones if z['end']+1 == i and
+                               z['high' if buy else 'low'] == level), None)
+            if source and source['start']+3 < i-1:
+                a = source['start']
+                point['basis'] = dict(low=source['low'], high=source['high'],
+                                     start=wicks[indices[a]][0], end=wicks[indices[a+3]][0])
+                point['exit_price'] = prices[i-1]
+        valid = not third or 'basis' in point
+        opposite = i+1 < len(prices)
+        if _native:
+            state, when = _native.signal_state(wicks,indices[i],buy,level,opposite,stale,valid)
+        else:
+            when = next((t for t,h,l in wicks[indices[i]+1:] if (l<=level if buy else h>=level)),None)
+            state = ('unverified' if not valid else 'invalid' if when else 'stale' if stale
+                     else 'candidate' if opposite else 'pending')
+        point.update(state=state, invalidation=level)
+        if state == 'invalid':
+            point['invalid_at'] = when
+        if opposite:
+            point['opposite_time'] = wicks[indices[i+1]][0]
+        (active if state=='candidate' else observations).append(point)
+    return active, observations
+
+
 def structure_evidence(bars, anchors, frame, timezone, visible_count=None):
     if not bars:
         return {}
@@ -296,16 +335,20 @@ def structure_evidence(bars, anchors, frame, timezone, visible_count=None):
     prices = [bars[i][col] for i, col in anchors]
     zones = centers(prices)
     points = candidates(prices, zones, indices, momentum(bars))
+    historical = zones
+    offset = 0
     if visible_count is not None:
+        offset = len(indices)-visible_count
         zones, points = visible_structure(prices, points, visible_count)
-        indices, prices = indices[len(indices)-visible_count:], prices[len(prices)-visible_count:]
+    points, observations = _assess(bars, indices, prices, historical, points, offset, frame.get('stale', False))
+    indices, prices = indices[offset:], prices[offset:]
     for z in zones:
         swings = prices[z['start']:z['end']+1]
         z.update(range_low=min(swings), range_high=max(swings))
     evidence = dict(period=frame['period'], stale=frame.get('stale', False),
                     as_of=bars[-1][0], close=bars[-1][4],
                     strokes=[[bars[i][0], price] for i, price in zip(indices, prices)],
-                    platforms=zones, candidates=points,
+                    platforms=zones, candidates=points, observations=observations,
                     volume=volume_state(bars, frame['period'], ZoneInfo(timezone)))
     if zones and not evidence['stale']:
         z = zones[-1]

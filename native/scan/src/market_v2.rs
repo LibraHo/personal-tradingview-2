@@ -199,3 +199,31 @@ pub fn chan_signals(
     out.sort_by_key(|signal| signal.0);
     out
 }
+
+/// The labels describe a historical pivot. It is only observable after a
+/// subsequent opposite stroke. An intervening wick can invalidate it earlier.
+#[pyfunction]
+pub fn signal_state(
+    bars: Vec<(i64, f64, f64)>,
+    pivot: usize,
+    buy: bool,
+    level: f64,
+    has_opposite: bool,
+    stale: bool,
+    has_basis: bool,
+) -> (&'static str, Option<i64>) {
+    if !has_basis || pivot >= bars.len() || !level.is_finite() {
+        return ("unverified", None);
+    }
+    let crossed = |row: &&(i64, f64, f64)| if buy { row.2 <= level } else { row.1 >= level };
+    if let Some(row) = bars.iter().skip(pivot + 1).find(crossed) {
+        return ("invalid", Some(row.0));
+    }
+    if stale {
+        return ("stale", None);
+    }
+    if !has_opposite {
+        return ("pending", None);
+    }
+    ("candidate", None)
+}

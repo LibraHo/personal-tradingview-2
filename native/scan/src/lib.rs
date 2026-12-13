@@ -480,6 +480,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(market_v2::relative_flow, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::chan_zones, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::chan_signals, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::signal_state, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::overlaps, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::chan_momentum, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::sample_issues, module)?)?;

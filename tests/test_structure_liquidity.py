@@ -42,6 +42,27 @@ class Structure(unittest.TestCase):
             self.assertEqual(visible_structure(prices, [], 7)[1], [])
         self.assertEqual(visible_structure([], [], 0), ([], []))
 
+    def test_retest_status_with_prior_and_current_centers(self):
+        from app.structure import _assess
+        prices = [3641.13,3627.4,3644.41,3613.72,3644.24,3628.2,3679.27,3650.61,3661.16,3604.43,3634.02]
+        rows = [[i+1,v,v,v,v,1] for i,v in enumerate(prices)]
+        zones = [dict(start=0,end=6,low=3627.4,high=3641.13)]
+        points = [dict(index=3,kind='三买',boundary=3641.13),
+                  dict(index=6,kind='三卖',boundary=3650.61,source_start=1)]
+        active, other = _assess(rows,list(range(len(rows))),prices,zones,points,4,False)
+        self.assertFalse(active)
+        self.assertEqual([p['state'] for p in other],['invalid','pending'])
+        self.assertEqual(other[0]['invalid_at'],10)
+        self.assertEqual(other[1]['basis']['low'],3650.61)
+        self.assertEqual(other[1]['basis']['end'],9)
+        prices.append(3618.)
+        rows.append([12,3618.,3618.,3618.,3618.,1])
+        active, _ = _assess(rows,list(range(len(rows))),prices,zones,points,4,False)
+        self.assertEqual([p['kind'] for p in active],['三卖'])
+        rows.append([13,3618.,3650.61,3618.,3618.,1])
+        active, _ = _assess(rows,list(range(len(prices))),prices,zones,points,4,False)
+        self.assertFalse(active)
+
     def test_report_context(self):
         rows = [[1700000000+i*300, v, v+.1, v-.1, v, i+1]
                 for i in range(80) for v in [100+abs(i%10-5)]]

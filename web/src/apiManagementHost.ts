@@ -1,6 +1,6 @@
 import {browserInstance} from './browserModel';
 import {mountDrawingAccess} from './drawingAccess';
-import {secureChart,tradingOrigin} from './secureChart';
+import {secureChart,tradingOrigin,missingGateway,gatewayNotice} from './secureChart';
 
 type Catalog = {
   memory:WebAssembly.Memory;
@@ -47,6 +47,7 @@ export function mountApiManagement(root:HTMLElement,mode:'settings'|'directory')
   el('p').remove();
   if(!secure){
     const link=el<HTMLAnchorElement>('a');
+    if(missingGateway){link.parentElement!.replaceChildren(gatewayNotice);return ()=>root.replaceChildren()}
     link.href=new URL(directory?'/chart?view=api':'/chart?settings=api',tradingOrigin).href;
     link.textContent=directory?'登录后查看全部接口':'登录后管理 API';
     link.parentElement!.replaceChildren(directory?'接口目录仅向已登录用户开放。':'管理地址与凭证需要登录安全看盘页。',link);
