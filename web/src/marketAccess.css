@@ -64,13 +64,18 @@
 .api-management .api-filters input {flex-basis:210px}
 .trade-terminal.trade-login {
   display:flex;
-  align-items:flex-start;
-  justify-content:flex-start;
+  align-items:center;
+  justify-content:center;
+  box-sizing:border-box;
+  height:100dvh;
   overflow:auto;
-  padding:clamp(24px,12vh,120px) 6vw 40px clamp(24px,16vw,330px);
+  padding:24px;
   background:var(--theme-page,#101923);
 }
 .trade-login .trade-login-card {
+  margin:auto;
+  flex:none;
+  box-sizing:border-box;
   width:min(100%,480px);
   padding:clamp(20px,4vw,36px);
   background:var(--theme-surface,#192737);
@@ -124,3 +129,9 @@
   letter-spacing:0;
   color:var(--access-link);
 }
+
+.route-guide .guide-reading section{padding:12px 0;border-top:1px solid var(--theme-border);font-size:14px;overflow-wrap:anywhere}
+.api-management .guide-library-link{display:inline-flex;gap:6px;align-items:center;color:var(--access-link)}
+.access-prompt{padding:20px}.access-prompt a{color:var(--theme-link)}
+.route-guide code{color:var(--theme-link);font:600 14px Consolas,monospace}
+.route-guide .guide-reading small{margin:0;color:var(--theme-text-secondary)}

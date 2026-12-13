@@ -18,7 +18,10 @@ function input(...values:string[]){
 }
 
 export function marketEntry(path:string,query:URLSearchParams,publicEntry:boolean){
-  if(publicEntry&&path.replace(/\/$/,'')==='/chart'&&query.get('settings')==='api'&&query.get('view')!=='indicator-guide')return 2;
+ if(path.replace(/\/$/,'')==='/chart'&&!query.has('intent')){
+   if(query.get('view')==='api')return 4;
+   if(publicEntry&&['cache','agents','notifications','connection'].includes(query.get('settings')||'')&&!query.has('view'))return 0;
+ }
  const [route,view]=input(path.replace(/\/$/,''),query.get('view')??'',query.get('settings')??'');
  return kernel.entry_route(route.length,view.length,query.has('intent'),publicEntry);
 }

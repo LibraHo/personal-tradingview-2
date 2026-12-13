@@ -1160,20 +1160,12 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const market=state.activeMarket,ws=state.markets[market];
   const panel=useMemo(()=>panelView(workspaceView,market,ws.groups,scanSelection),
     [workspaceView,market,ws.groups,scanSelection]);
-  const {showReview,showApi,showScanner,showRadar}=panel;
+  const {showReview,showScanner,showRadar}=panel;
   function openSettings(tab:SettingsTab){
-    if(!secureChart && requiresLogin(tab)){
-      location.assign(new URL('/chart?settings='+tab,tradingOrigin));
-      return;
-    }
     if(tab==='appearance')setAppearanceMarket(market);
     setSettingsTab(tab);
   }
   function openTab(next:Page){
-    if(next==='api'&&!secureChart){
-      location.assign(new URL('/chart?view=api',tradingOrigin));
-      return;
-    }
     const plan=transition(workspaceView,market,'tab',next);
     if(plan.clearScan)setScanSelection(null);
     setWorkspaceView(plan.page);
@@ -1440,13 +1432,12 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     <header><div className="brand"><div className="brand-mark"><Activity size={20}/></div><div><strong>NAS MARKET</strong><small>私人多市场看盘终端</small></div></div>
       <nav className="market-navigation" aria-label="工作区视图">
         <select className="workspace-view-select" aria-label="切换工作区" value={showRadar?'radar':workspaceView} onChange={e=>openTab(e.target.value as Page)}>
-          <option value="chart">图表</option>{workspaceView==='flow'&&<option hidden value="flow">订单流与期权成交量</option>}<option value="radar">市场雷达</option><option value="scanner">行情监控</option><option value="review">每日复盘</option><option value="api">接口目录</option>
+          <option value="chart">图表</option>{workspaceView==='flow'&&<option hidden value="flow">订单流与期权成交量</option>}<option value="radar">市场雷达</option><option value="scanner">行情监控</option><option value="review">每日复盘</option>
         </select>
         <button aria-pressed={workspaceView==='chart'} onClick={()=>openTab('chart')}>图表</button>
         <button aria-pressed={showRadar} onClick={()=>openTab('radar')}>市场雷达</button>
         <button aria-pressed={showScanner} onClick={()=>openTab('scanner')}>行情监控</button>
         <button aria-pressed={showReview} onClick={()=>openTab('review')}>每日复盘</button>
-        <button aria-pressed={showApi} onClick={()=>openTab('api')}>接口目录</button>
       </nav>
       <div className="workspace-actions"><button className="secondary" aria-label="设置" disabled={!ready} onClick={()=>setSettingsTab('indicators')}><Settings2 size={16}/> 设置</button><div className="layout-picker"><LayoutGrid size={15}/>{[1,2,4].map(n=><button key={n} className={ws.layout===n?'chosen':''} onClick={()=>changeLayout(n)}>{n}</button>)}</div></div><div className="header-right"><button className="watch-toggle" aria-label="切换自选侧栏" aria-expanded={!watchCollapsed} onClick={toggleWatch}>自选</button><button className="connection" aria-label="OpenD 连接与登录" aria-describedby="active-chart-stream" title="OpenD 连接与当前图行情订阅" onClick={()=>openSettings('connection')}>{status.opend_connected?<><span className="dot green"/> OpenD 已连接</>:status.last_error?<><span className="dot red"/> OpenD 连接异常</>:<><span className="dot idle"/> OpenD 按需连接</>}<span className="header-stream-host" ref={setStreamHost}/></button><ThemeToggle/><button className="icon-button" aria-label="刷新行情" title="刷新行情" onClick={()=>setRefresh(x=>x+1)}><RotateCw size={17}/></button></div>
     </header>
@@ -1481,7 +1472,6 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     </aside><main className={workspaceView!=='chart'?"workspace-panel-view":undefined}>
 
       {panel.showFlow&&<MarketFlowPanel symbol={current.symbol} onBack={()=>openTab('chart')}/>}
-       {showApi&&settingsTab!=='api'&&<ApiManagement mode="directory" onSwitch={()=>openSettings('api')}/>}
       {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,undefined,target,true)}/></Suspense>}
       {showRadar&&<MarketRadar key={market} market={market} favorites={panel.favorites} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
       {showScanner&&<ScannerPanel key={panel.scannerKey} market={market} groups={panel.scanGroups} savedGroups={savedScanGroups[market]} initialScope={panel.initialScope??undefined} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>openTab('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
@@ -1513,7 +1503,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       onStart={(refs,indicators)=>{setOpenedReport(null);void backgroundReport.start(analysisChart,refs,indicators)}} onApply={applyAnalysisDrawings} onClose={()=>setAnalysisChart(null)} onSettings={()=>{setAnalysisChart(null);setSettingsTab('agents')}}/></Suspense>}
     {workspaceView!=='chart'&&hasDepthIndicator&&depthHost&&<DepthPanel key={current.symbol} symbol={current.symbol} settingsHost={depthHost}/>}
     {watchTile&&<Suspense fallback={<p role="status">正在打开盯盘…</p>}><StockWatchDialog symbol={watchTile.symbol} initialPeriod={watchTile.period} stockName={stockNames[watchTile.symbol]||quotes[watchTile.symbol]?.name} onClose={()=>setWatchTile(null)}/></Suspense>}
-    {settingsTab&&<SettingsPanel secure={secureChart&&location.protocol==='https:'} loginUrl={new URL('/chart?settings='+settingsTab,tradingUrl).href} tab={settingsTab} onTab={openSettings} onClose={()=>setSettingsTab(null)}>{settingsTab==='api'?<ApiManagement mode="settings" onSwitch={()=>{setSettingsTab(null);openTab('api')}}/>:settingsTab==='notifications'?<NotificationSettings secureUrl={new URL('/chart?settings=notifications',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='agents'?<AgentSettings secureUrl={new URL('/chart?settings=agents',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='connection'?<><p>{market==='US'?'美股':'沪深'}历史行情 {status.routes?.[market]?.history} · 报价 {status.routes?.[market]?.snapshots} · 实时 {status.routes?.[market]?.live}</p>{status.historical_chips===false&&<p>机构动向需要逐根历史筹码；当前历史源未声明提供这项数据。</p>}{status.capabilities?.chip_summary&&<ChipSummary key={market} market={market}/>}{status.opend_configured&&<OpenDPanel tradingUrl={tradingUrl} onReady={()=>setRefresh(v=>v+1)}/>}</>:settingsTab==='appearance'?<CandleSettings snapCrosshairTime={snapCrosshairTime} onCrosshairSnapChange={changeCrosshairSnap} market={appearanceMarket} onMarket={setAppearanceMarket} appearance={state.markets[appearanceMarket].chartAppearance} onChange={patch=>setState(old=>({...old,markets:{...old.markets,[appearanceMarket]:{...old.markets[appearanceMarket],chartAppearance:{...old.markets[appearanceMarket].chartAppearance,...patch}}}}))}/>:settingsTab==='indicators'?indicatorSettings:<CachePanel embedded symbol={current?.symbol} onClose={()=>setSettingsTab(null)}/>}</SettingsPanel>}
+    {settingsTab&&<SettingsPanel secure={secureChart&&location.protocol==='https:'} loginUrl={new URL('/chart?settings='+settingsTab,tradingUrl).href} tab={settingsTab} onTab={openSettings} onClose={()=>setSettingsTab(null)}>{!secureChart&&requiresLogin(settingsTab)?<section className="access-prompt"><h3>{settingsTab==='connection'?'OpenD 连接':settingsTab==='notifications'?'消息推送':'AI 助手'}</h3><p>此处包含私有配置，请在安全页面登录后管理。</p><a href={new URL('/chart?settings='+settingsTab,tradingOrigin).href}>登录后管理</a></section>:settingsTab==='api'?<ApiManagement mode="settings"/>:settingsTab==='notifications'?<NotificationSettings secureUrl={new URL('/chart?settings=notifications',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='agents'?<AgentSettings secureUrl={new URL('/chart?settings=agents',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='connection'?<><p>{market==='US'?'美股':'沪深'}历史行情 {status.routes?.[market]?.history} · 报价 {status.routes?.[market]?.snapshots} · 实时 {status.routes?.[market]?.live}</p>{status.historical_chips===false&&<p>机构动向需要逐根历史筹码；当前历史源未声明提供这项数据。</p>}{status.capabilities?.chip_summary&&<ChipSummary key={market} market={market}/>}{status.opend_configured&&<OpenDPanel tradingUrl={tradingUrl} onReady={()=>setRefresh(v=>v+1)}/>}</>:settingsTab==='appearance'?<CandleSettings snapCrosshairTime={snapCrosshairTime} onCrosshairSnapChange={changeCrosshairSnap} market={appearanceMarket} onMarket={setAppearanceMarket} appearance={state.markets[appearanceMarket].chartAppearance} onChange={patch=>setState(old=>({...old,markets:{...old.markets,[appearanceMarket]:{...old.markets[appearanceMarket],chartAppearance:{...old.markets[appearanceMarket].chartAppearance,...patch}}}}))}/>:settingsTab==='indicators'?indicatorSettings:<CachePanel embedded symbol={current?.symbol} onClose={()=>setSettingsTab(null)}/>}</SettingsPanel>}
 
   </div>;
 }

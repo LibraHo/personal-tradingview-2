@@ -15,21 +15,39 @@
 .rank-scroll thead th:first-child,.rank-scroll thead th:last-child{z-index:3}
 .rank-scroll tbody tr:hover{background:#7399cc30}
 
-.market-radar .radar-header>div,.capture-calendar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.market-radar .radar-header {margin-bottom:10px}
-.market-radar .radar-header h2 {font-size:20px}
-.market-radar .lb-nav button {min-height:38px;font-weight:600}
-.market-radar .lb-nav button[aria-pressed=true] {color:var(--theme-link,#8ccaff)}
+.capture-calendar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .liquidity-report .radar-toolbar input {margin-left:auto;max-width:100%}
 .capture-calendar {margin:8px 0 18px;font-size:13px;color:var(--theme-text-secondary,#afc2d7)}
 .capture-calendar time {border-bottom:2px solid var(--theme-border-active,#4676a5);font-variant-numeric:tabular-nums}
-.liquidity-summary {display:flex;gap:18px 42px;flex-wrap:wrap;padding:16px;background:var(--theme-surface-raised,#192737);border-radius:6px}
-.liquidity-summary span {font-size:12px;color:var(--theme-text-secondary,#afc2d7)}
-.liquidity-summary strong {display:block;font-size:19px;margin-top:5px;font-variant-numeric:tabular-nums}
 .liquidity-report table {font-variant-numeric:tabular-nums}
 @media(max-width:700px){
- .market-radar .lb-nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
- .market-radar .lb-nav button:last-child:nth-child(3) {grid-column:1/-1}
  .liquidity-report .radar-toolbar input {margin-left:0;width:100%}
- .liquidity-summary {gap:12px 22px}
+}
+.daily-review.market-radar{background:transparent;border:0;border-radius:0;margin:0 auto;padding:26px clamp(14px,2.6vw,40px) 40px;font-family:"Microsoft YaHei",sans-serif}
+.rank-modes{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 18px}
+.rank-modes button[aria-pressed=true]{background:var(--theme-surface-active,#28547b);color:var(--review-accent);border-color:var(--theme-border-active)}
+.daily-review .liquidity-report,.daily-review .emotion-distribution{background:var(--review-panel);padding:16px;border:1px solid var(--review-line);border-radius:10px}
+.market-radar .emotion-distribution{max-width:none}
+.market-radar .emotion-cards{gap:8px}
+.market-radar .emotion-cards article{padding:12px;border:1px solid var(--review-line);background:var(--review-panel)}
+.market-radar .emotion-cards strong{font:600 21px Consolas,monospace}
+.market-radar .emotion-bin{grid-template-columns:98px 1fr 56px}
+.market-radar .emotion-bin i{display:block;height:100%}
+.market-radar .radar-meta{margin:10px 0}
+.liquidity-report .radar-toolbar{margin-top:0}
+.rank-scroll{max-height:clamp(350px,58vh,850px)}
+.rank-scroll td,.rank-scroll th:not(:first-child){font-family:Consolas,monospace}
+.rank-scroll small{display:block;font-size:11px;opacity:.82}
+.rank-scroll thead th button{font:inherit;border:0;background:none;padding:0;min-height:22px;color:var(--theme-link)}
+.rank-scroll td b{font-size:13px}
+.rank-scroll thead th,.rank-scroll tbody th{background:var(--theme-surface-raised,#142236)}
+.rank-scroll table tr>:nth-child(n+2):not(:last-child){min-width:70px}
+.rank-scroll thead th:first-child{z-index:4}
+.rank-scroll tbody td:last-child{position:sticky;right:0}
+.rank-scroll tbody tr:hover th{background:var(--theme-surface-active,#28547b)}
+@media(max-width:700px){
+ .daily-review.market-radar{padding:14px 8px}
+ .daily-review .liquidity-report{padding:10px}
+ .rank-scroll tr>:first-child{min-width:68px;max-width:88px;white-space:normal}
+ .market-radar .emotion-bin{grid-template-columns:74px 1fr 42px;gap:5px}
 }

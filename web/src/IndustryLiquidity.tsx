@@ -1,117 +1,109 @@
 import {useEffect,useState} from 'react';
-
 import {rankWindow,type Metric,type Snapshot} from './industryRanks';
 import './industryRanks.css';
-const headings:Record<Metric,string>={turnover:'成交额（亿）',share:'行业占比',change:'较上次',relative:'较前5次均额'};
-function format(value:number|null,key:Metric){
-  if(value===null)return '—';
-  if(key==='turnover')return (value/1e8).toFixed(2);
-  if(key==='relative')return value.toFixed(2)+'×';
-  return (100*value).toFixed(2)+'%';
-}
-export default function IndustryLiquidity({market,refresh}:{market:'CN'|'US';refresh:number}){
-  const [history,setHistory]=useState<{days:Snapshot[];time:string}>();
-  const [preview,setPreview]=useState<Omit<Snapshot,'day'>|null>();
-  const [upcoming,setUpcoming]=useState<string[]>();
-  const [count,setCount]=useState(10);
-  const [query,setQuery]=useState('');
-  const [metric,setMetric]=useState<Metric>('turnover');
-  const [date,setDate]=useState('');
-  const [sort,setSort]=useState<Metric>('turnover');
-  const [error,setError]=useState('');
-  useEffect(()=>{
-    const request=new AbortController();
-    const base='/api/radar/heatmap?kind=liquidity&market='+market;
-    async function read<T,>(page:string):Promise<T>{
-      const response=await fetch(base+'&page='+page,{cache:'no-store',signal:request.signal});
-      if(!response.ok)throw Error();
-      return response.json();
-    }
-    setError('');setHistory(undefined);setUpcoming(undefined);setPreview(undefined);
-    read<{days:Snapshot[];time:string}>('').then(data=>{
-      if(!request.signal.aborted){
-        setHistory(data);
-        setDate(old=>data.days.some(d=>d.day===old)?old:'');
-      }
-    }).catch(()=>{if(!request.signal.aborted)setError('暂时无法读取历史统计。')});
-    read<{upcoming:string[]}>('schedule').then(data=>{
-      if(!request.signal.aborted)setUpcoming(data.upcoming);
-    }).catch(()=>{if(!request.signal.aborted)setUpcoming([])});
-    read<Omit<Snapshot,'day'>>('latest').then(data=>{
-      if(!request.signal.aborted)setPreview(data);
-    }).catch(()=>{if(!request.signal.aborted)setPreview(null)});
-    return ()=>request.abort();
-  },[market,refresh]);
-  const days=history?.days??[];
-  const selected=days.find(s=>s.day===date)??days[0];
-  const current=date?selected:preview??selected;
-  const rows=[...(current?.rows??[])].sort((a,b)=>(b[sort]??-Infinity)-(a[sort]??-Infinity));
-  const trend=selected&&rankWindow(days,selected,count,metric);
-  const matches=(row:{name:string;symbol:string})=>(row.name+row.symbol).toLowerCase().includes(query.trim().toLowerCase());
-  const visible=trend?.rows.filter(matches);
-  const maxShare=Math.max(...rows.map(r=>r.share||0))||1;
-  const total=rows.reduce((sum,r)=>sum+(r.turnover??0),0);
-  const cn=market==='CN';
-  const metrics=(Object.keys(headings) as Metric[]).filter(k=>current!==preview||k==='turnover'||k==='share');
-  return <section className="liquidity-report">
-    <div className="radar-toolbar">
-      <h3>行业流动性</h3>
-      <select aria-label="统计日期" value={date} onChange={e=>{setDate(e.target.value);setSort('turnover')}}>
-        <option value="">最新快照</option>
-        {days.map(s=><option key={s.day}>{s.day}</option>)}
-      </select>
-      <input type="search" placeholder="查找行业" aria-label="查找行业" value={query} onChange={e=>setQuery(e.target.value)}/>
-    </div>
-    <div className="capture-calendar">
-      <strong>收盘采集</strong>
-      <span>{cn?'北京':'纽约'}时间 {history?.time??(cn?'15:15':'16:15')}</span>
-      {upcoming===undefined?'正在读取交易日历…':upcoming.length?upcoming.map(day=><time key={day} dateTime={day} title={day}>{day.slice(5).replace('-','/')}</time>):'交易日历暂不可用'}
-    </div>
-    {error&&<p role="alert">{error}</p>}
-    {!date&&preview===undefined&&<p role="status">正在读取最新成交额…</p>}
-    {!date&&preview===null&&<p role="alert">最新快照暂不可用。{selected?'已显示最近收盘记录。':'请稍后刷新。'}</p>}
-    {current&&<>
-      <div className="liquidity-summary">
-        <div><span>行业成交额合计（亿{cn?'元':'美元'}）</span><strong>{format(total,'turnover')}</strong></div>
-        <div><span>有效行业</span><strong>{rows.filter(r=>r.turnover!=null).length} / {rows.length}</strong></div>
-        <div><span>成交额最高</span><strong>{rows.find(r=>r.share===maxShare)?.name??'—'}</strong></div>
-      </div>
-      <p className="radar-meta">{current===preview?'最新快照 · 未归档':selected?.day+' 收盘'} · {current.source} · {new Date(current.captured*1000).toLocaleString('zh-CN',{timeZone:cn?'Asia/Shanghai':'America/New_York'})} 读取 · 占比按有效行业成交额计算</p>
-    </>}
-    {history&&!selected&&<p className="radar-meta">首次收盘采集后显示每日排名，连续两次采集后可比较升降。</p>}
-    {trend&&selected&&<section className="rank-history">
-        <div className="rank-controls"><strong>行业排名走势</strong>
-          <select aria-label="排名指标" value={metric} onChange={e=>setMetric(e.target.value as Metric)}>
-            {(Object.keys(headings) as Metric[]).map(k=><option key={k} value={k}>{headings[k]}</option>)}
-          </select>
-          {[5,10,20,30].map(n=><button key={n} aria-pressed={count===n} onClick={()=>setCount(n)}>近 {n} 次</button>)}
 
-        </div>
-        <p>截至 {selected.day}，共 {trend.dates.length} 次同源记录。数字越小排名越高，升降对比首末两次。悬停查看数值。</p>
-        <div className="rank-scroll" key={selected.day+count} ref={el=>{if(el)el.scrollLeft=el.scrollWidth}}>
-          <table><thead><tr><th>行业</th>{trend.dates.map(d=><th key={d.day} title={d.day}>{d.day.slice(5).replace('-','/')}</th>)}<th>升降</th></tr></thead>
-          <tbody>{visible?.map(r=><tr key={r.symbol}>
-            <th>{r.name}</th>
-            {r.cells.map((c,i)=><td key={i} title={r.name+' '+trend.dates[i].day+' '+headings[metric]+' '+format(c?.value??null,metric)}
-              style={{background:c?'rgba(32,159,177,'+(.06+.68*(1-(c.rank-1)/Math.max(1,trend.columns[i].size-1))**2)+')':undefined}}>
-              {c?.rank??'—'}</td>)}
-            <td style={{color:r.delta?r.delta>0?'#16ab94':'#e57a58':undefined}}>{r.delta===null?'—':r.delta>0?'↑ '+r.delta:r.delta<0?'↓ '+(-r.delta):'持平'}</td>
-          </tr>)}</tbody></table>
-          {!visible?.length&&<p>未找到匹配的行业</p>}
-        </div>
-      </section>}
-    {current&&<>
-      <h4>行业明细</h4>
-      <div style={{overflowX:'auto'}}><table style={{width:'100%',textAlign:'right',whiteSpace:'nowrap'}}>
-        <thead><tr><th style={{textAlign:'left'}}>行业</th>{metrics.map(k=>
-          <th key={k}><button onClick={()=>setSort(k)}>{headings[k]}{sort===k?' ↓':''}</button></th>)}</tr></thead>
-        <tbody>{rows.filter(matches).map(row=><tr key={row.symbol}><td style={{textAlign:'left',paddingBlock:9}}>{row.name}</td>
-          {metrics.map(k=><td key={k} style={{paddingInline:8,
-            background:k==='share'?'linear-gradient(to right, #428ed638 '+100*(row.share||0)/maxShare+'%, transparent 0)':undefined}}>
-            {format(row[k],k)}</td>)}</tr>)}</tbody>
-      </table></div>
-      {!rows.some(matches)&&<p>未找到匹配的行业</p>}
-      <p className="radar-meta">保留最近 30 次供查阅。仅比较同一数据源，缺失或样本不足显示 —。</p>
-    </>}
-  </section>
+const headings:Record<Metric,string>={turnover:'成交额',share:'行业占比',change:'成交额变化',relative:'较前5次均额',flow:'主力净流入'};
+function format(n:number|null|undefined,key:Metric){
+  if(n==null||!Number.isFinite(n))return '—';
+  if(key==='share'||key==='change')return (100*n).toFixed(2)+'%';
+  if(key==='relative')return n.toFixed(2)+'×';
+  return (key==='flow'&&n>0?'+':'')+(n/1e8).toFixed(2);
+}
+type Report={days:Snapshot[];busy?:boolean;loaded?:number;total?:number;time?:string;updated?:number};
+type Props={market:'CN'|'US';refresh:number;flow:boolean};
+export default function IndustryLiquidity({market,refresh,flow}:Props){
+ const [report,setReport]=useState<Report>();
+ const [preview,setPreview]=useState<Snapshot>();
+ const [upcoming,setUpcoming]=useState<string[]>([]);
+ const [count,setCount]=useState(10);
+ const [query,setQuery]=useState('');
+ const [metric,setMetric]=useState<Metric>(flow?'flow':'turnover');
+ const [date,setDate]=useState('');
+ const [order,setOrder]=useState<'rank'|'last'|'rise'|'sum'|'streak'>('rank');
+ const [error,setError]=useState('');
+ useEffect(()=>{
+   const controller=new AbortController();
+   const signal=controller.signal;
+   let timer:number|undefined;
+   async function read(page:string){
+     const response=await fetch('/api/radar/heatmap?kind=liquidity&market='+market+'&page='+page,{signal,cache:'no-store'});
+     if(!response.ok)throw Error();
+     return response.json();
+   }
+   setError('');
+   async function load(){
+     try{
+       const data:Report=await read(flow?'flows':'');
+       if(signal.aborted)return;
+       setReport(data);
+       setDate(d=>data.days.some(row=>row.day===d)?d:'');
+       if(data.busy)timer=window.setTimeout(load,8000);
+     }catch{if(!signal.aborted)setError('暂时无法读取行业历史，请稍后刷新。')}
+   }
+   void load();
+   if(!flow){
+     read('schedule').then(data=>{if(!signal.aborted)setUpcoming(data.upcoming??[])}).catch(()=>{});
+     read('latest').then(data=>{if(!signal.aborted)setPreview({...data,day:'最新'})})
+       .catch(()=>{if(!signal.aborted)setError('最新快照暂不可用，可查看已归档的交易日。')});
+   }
+   return ()=>{controller.abort();window.clearTimeout(timer)};
+ },[market,refresh,flow]);
+ const days=report?.days??[];
+ const current=days.find(d=>d.day===date)??preview??days[0];
+ const latest=current===preview&&!!preview;
+ const trend=current&&rankWindow(latest?[current,...days]:days,current,count,metric);
+ const rows=trend?.rows.filter(r=>(r.name+r.symbol).toLowerCase().includes(query.trim().toLowerCase()))??[];
+ if(order==='last')rows.sort((a,b)=>(a.cells.at(-1)?.value??Infinity)-(b.cells.at(-1)?.value??Infinity));
+ if(order==='sum')rows.sort((a,b)=>(b.sum??-Infinity)-(a.sum??-Infinity));
+ if(order==='streak')rows.sort((a,b)=>b.streak-a.streak);
+ if(order==='rise')rows.sort((a,b)=>(b.delta??-Infinity)-(a.delta??-Infinity));
+ const max=trend?.columns.map(c=>Math.max(1,...Array.from(c.values(),v=>Math.abs(v.value))))??[];
+ const cn=market==='CN';
+ const unit=metric==='turnover'||flow?(cn?'亿元':'亿美元'):'';
+ const coverage=trend?.columns.at(-1)?.size??0;
+ return <section className="liquidity-report">
+   <div className="radar-toolbar">
+     <h3>{flow?'行业主力净流入':'行业流动性'}</h3>
+     <select aria-label="统计日期" value={date} onChange={e=>{setDate(e.target.value);if(!e.target.value&&!flow)setMetric('turnover')}}>
+       <option value="">{flow?'最近交易日':'最新快照'}</option>
+       {days.map(d=><option key={d.day}>{d.day}</option>)}
+     </select>
+     {!flow&&<select aria-label="排名指标" value={metric} onChange={e=>setMetric(e.target.value as Metric)}>
+       {(['turnover','share','change','relative'] as const).map(k=><option key={k} value={k} disabled={!date&&(k==='change'||k==='relative')}>{headings[k]}</option>)}
+     </select>}
+     <input type="search" aria-label="查找行业" placeholder="查找行业" value={query} onChange={e=>setQuery(e.target.value)}/>
+   </div>
+   {!flow&&<div className="capture-calendar"><strong>收盘采集</strong><span>{cn?'北京':'纽约'}时间 {report?.time??(cn?'15:15':'16:15')}</span>
+     {upcoming.map(d=><time key={d} dateTime={d}>{d.slice(5).replace('-','/')}</time>)}</div>}
+   {error&&<p role="alert">{error}</p>}
+   {!report&&!error&&<p role="status">正在读取行业数据…</p>}
+   {flow&&report&&<p role="status" className="radar-meta">东方财富行业分类 · 主力为大单与超大单 · {report.busy?'正在采集 '+report.loaded+' / '+(report.total||'…'):days.length?'截至 '+days[0].day+' · '+coverage+' / '+report.total+' 个行业有数据':'资金源暂不可用，稍后刷新。'}</p>}
+   {!flow&&report&&!days.length&&<p className="radar-meta">暂无收盘记录。首次归档后可按日期回看。</p>}
+   {trend&&current&&<div className="rank-history">
+     <div className="rank-controls">
+       <strong>{headings[metric]}{unit&&'（'+unit+'）'} · {current.day}</strong>
+       {[10,20].map(n=><button key={n} aria-pressed={count===n} onClick={()=>setCount(n)}>近 {n} 日</button>)}
+       <select aria-label="行业排序" value={order} onChange={e=>setOrder(e.target.value as typeof order)}>
+         <option value="rank">{flow?'净流入最多':'数值从高到低'}</option><option value="last">{flow?'净流出最多':'数值从低到高'}</option><option value="rise">排名上升最多</option>
+         {flow&&<><option value="sum">累计净流入最多</option><option value="streak">连续流入最长</option></>}
+       </select>
+     </div>
+     <p className="radar-meta">{flow?'红色为净流入，绿色为净流出。颜色越深，净额绝对值越大。':current.source+' · 颜色越深，排名越靠前。'}点击日期回看当日排行。升降对比首末列，共 {trend.dates.length} 列。缺失值用 — 表示。{latest?'最新快照尚未归档。':''}</p>
+     <div className="rank-scroll" key={current.day+count} tabIndex={0} ref={el=>{if(el&&!el.dataset.ready){el.scrollLeft=el.scrollWidth;el.dataset.ready='1'}}}>
+       <table aria-label="行业排名走势"><thead><tr><th>行业</th>{trend.dates.map((d,i)=><th key={d.day} title={d.day}><button onClick={()=>{setDate(d.day==='最新'?'':d.day);setOrder('rank')}}>{d.day==='最新'?'最新':d.day.slice(5).replace('-','/')}</button><small>{trend.columns[i].size} 个</small></th>)}{flow&&<th>区间净额<small>连续方向</small></th>}<th>升降</th></tr></thead>
+       <tbody>{rows.map(r=><tr key={r.symbol}><th scope="row">{r.name}</th>
+         {r.cells.map((c,i)=>{
+           if(!c)return <td key={i}>—</td>;
+           const strength=flow?Math.sqrt(Math.abs(c.value)/max[i]):1-(c.rank-1)/trend.columns[i].size;
+           const color=flow?(c.value>0?'220,76,70':'23,157,121'):'32,151,184';
+           return <td key={i} style={{backgroundColor:'rgba('+color+','+(.035+.48*strength)+')'}} title={r.name+' · '+trend.dates[i].day+' · 第 '+c.rank+' 名 · '+format(c.value,metric)+unit}>
+             <b>{format(c.value,metric)}</b><small>#{c.rank}</small></td>
+         })}
+         {flow&&<td><b>{format(r.sum,'flow')}</b><small>{r.streak?(r.streak>0?'流入 ':'流出 ')+Math.abs(r.streak)+' 日':'—'}</small></td>}
+         <td className={r.delta==null||!r.delta?'':r.delta>0?'radar-up':'radar-down'}>{r.delta==null?'—':r.delta>0?'↑ '+r.delta:r.delta<0?'↓ '+(-r.delta):'持平'}</td>
+       </tr>)}</tbody></table>
+       {!rows.length&&<p>未找到匹配的行业</p>}
+     </div>
+   </div>}
+ </section>
 }

@@ -9,6 +9,15 @@ from app.industry_liquidity import collect, history, snapshot, liquidity_report
 from app.structure import ReportContext, report_anchors, candidates, centers, structure_evidence, volume_state
 
 
+class FlowHistory(unittest.TestCase):
+    def test_flow_values(self):
+        from app.industry_liquidity import _flow_rows
+        sample = dict(code='BK1234', klines=['2026-12-08,-', '2026-12-09,0', '2026-12-10,-30.2', '2026-12-11,45'])
+        self.assertEqual(_flow_rows('BK1234', sample), {'2026-12-09': 0, '2026-12-10': -30.2, '2026-12-11': 45})
+        with self.assertRaises(ValueError):
+            _flow_rows('BK1235', sample)
+
+
 class Structure(unittest.TestCase):
     def test_both_directions(self):
         prices = [120, 110, 118, 108, 112, 95, 101, 91, 97, 89, 95, 92, 110, 105]

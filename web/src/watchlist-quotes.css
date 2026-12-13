@@ -75,13 +75,14 @@
 }
 .watch-price { font-size: 13px; text-align: right; }
 .watch-change {
-  min-width: 6.7ch;
+  box-sizing: border-box;
+  width: calc(8ch + 8px);
   padding: 3px 4px;
   border-radius: 4px;
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
-  text-align: center;
+  text-align: right;
   background: var(--theme-surface-raised, #27303b);
 }
 .watch-quote [data-tone="flat"] { color: var(--theme-text-secondary, #96a6b7); }
@@ -120,7 +121,7 @@
   line-height: 15px;
 }
 .watch-hours span { white-space: nowrap; }
-.watch-hours b { font-weight: 500; }
+.watch-hours b { display:inline-block; width:8ch; text-align:right; font-weight:500; }
 
 @container (max-width: 245px) {
   .watch-quote { column-gap: 5px; padding-inline: 8px; }

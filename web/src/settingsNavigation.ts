@@ -11,7 +11,7 @@ export const sections = [
 export type SettingsTab = typeof sections[number]['id'];
 
 export function requiresLogin(tab:SettingsTab){
-  return ['connection','agents','notifications','api'].includes(tab);
+  return ['connection','agents','notifications'].includes(tab);
 }
 
 export function destination(url:URL){

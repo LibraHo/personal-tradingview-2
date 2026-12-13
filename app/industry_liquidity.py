@@ -141,3 +141,97 @@ def history(connect_db, market):
                                and None not in values and sum(values) else None)
         days.append(dict(day=day, source=src, captured=stamp, rows=list(rows.values())))
     return dict(market=market, time=MARKETS[market][2], days=days)
+
+
+# Eastmoney industry classification is independent of the quote provider.
+import re
+import threading
+import time
+import urllib.request
+from datetime import date
+
+_flow_lock = threading.Lock()
+_flow_state = dict(days=[], total=0, loaded=0, busy=False, updated=0, retry=0)
+
+
+def _eastmoney(path):
+    req = urllib.request.Request('https://' + path, headers={
+        'User-Agent': 'Mozilla/5.0', 'Referer': 'https://quote.eastmoney.com/'})
+    for wait in (0, 6):
+        time.sleep(wait)
+        try:
+            with urllib.request.urlopen(req, timeout=8) as response:
+                return json.load(response)['data']
+        except OSError:
+            if wait:
+                raise
+
+
+def _flow_rows(code, data):
+    if data['code'] != code:
+        raise ValueError('板块代码不一致')
+    result = {}
+    for line in data['klines'][-20:]:
+        day, value, *_ = line.split(',')
+        if value in ('-', ''):
+            continue
+        amount = float(value)
+        if math.isfinite(amount):
+            result[date.fromisoformat(day).isoformat()] = amount
+    return result
+
+
+def _load_flows():
+    universe, by_day = {}, {}
+    try:
+        for page in range(1, 6):
+            result = _eastmoney('push2.eastmoney.com/api/qt/clist/get?pn=' + str(page) +
+                '&pz=100&fs=m:90+t:2+s:4&fields=f12,f14&fid=f12&po=1')
+            for item in result['diff'].values():
+                if re.fullmatch(r'BK[0-9]+', item['f12']):
+                    universe[item['f12']] = item['f14']
+            if len(universe) == int(result['total']):
+                break
+        if not universe or len(universe) != int(result['total']):
+            return
+        with _flow_lock:
+            _flow_state.update(total=len(universe), loaded=0)
+        failures = 0
+        for code, name in universe.items():
+            time.sleep(2)
+            try:
+                data = _eastmoney('push2his.eastmoney.com/api/qt/stock/fflow/daykline/get?secid=90.' +
+                    code + '&klt=101&lmt=20&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56')
+                points = _flow_rows(code, data)
+                if not points:
+                    continue
+                for day, value in points.items():
+                    by_day.setdefault(day, []).append(dict(symbol=code, name=name, flow=value))
+                with _flow_lock:
+                    _flow_state['loaded'] += 1
+                failures = 0
+            except Exception:
+                failures += 1
+                if failures >= 5:
+                    break
+        stamp = int(time.time())
+        days = [dict(day=day, rows=by_day[day], source='eastmoney', captured=stamp)
+                for day in sorted(by_day, reverse=True)[:20]]
+        with _flow_lock:
+            if days and _flow_state['loaded'] >= max((len(d['rows']) for d in _flow_state['days']), default=0):
+                _flow_state.update(days=days, updated=stamp)
+            if _flow_state['loaded'] == len(universe):
+                _flow_state['retry'] = stamp + 1800
+    except Exception:
+        logging.getLogger(__name__).warning('行业资金历史暂不可用', exc_info=True)
+    finally:
+        with _flow_lock:
+            _flow_state.update(busy=False, retry=max(_flow_state['retry'], time.time()+300))
+
+
+def flow_report():
+    with _flow_lock:
+        if not _flow_state['busy'] and time.time() >= _flow_state['retry']:
+            _flow_state['busy'] = True
+            threading.Thread(target=_load_flows, daemon=True, name='industry-flows').start()
+        return dict(_flow_state)

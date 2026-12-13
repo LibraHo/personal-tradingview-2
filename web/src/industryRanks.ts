@@ -1,4 +1,4 @@
-export type Metric='turnover'|'share'|'change'|'relative';
+export type Metric='turnover'|'share'|'change'|'relative'|'flow';
 export type Row={symbol:string;name:string}&Record<Metric,number|null>;
 export type Snapshot={day:string;source:string;captured:number;rows:Row[]};
 
@@ -20,7 +20,13 @@ export function rankWindow(days:Snapshot[],selected:Snapshot,count:number,key:Me
  const rows=Array.from(industries,([symbol,name])=>{
   const cells=columns.map(c=>c.get(symbol));
   const first=cells[0],last=cells.at(-1);
-  return {symbol,name,cells,rank:last?.rank??Infinity,delta:first&&last&&dates.length>1?first.rank-last.rank:null};
+  const sum=cells.every(c=>c!=null)?cells.reduce((s,c)=>s+c!.value,0):null;
+  let streak=0;
+  for(const cell of cells.slice().reverse()){
+   if(!cell||!cell.value||Math.sign(cell.value)!==Math.sign(last?.value??0))break;
+   streak+=Math.sign(cell.value);
+  }
+  return {symbol,name,cells,sum,streak,rank:last?.rank??Infinity,delta:first&&last&&dates.length>1?first.rank-last.rank:null};
  }).sort((a,b)=>a.rank-b.rank||a.name.localeCompare(b.name,'zh'));
  return {dates,rows,columns};
 }
