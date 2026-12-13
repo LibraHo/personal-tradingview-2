@@ -185,7 +185,11 @@ fn launch(trading: bool, local_port: Option<u16>) -> io::Result<u8> {
         if let Some(port) = local_port {
             listener.arg("--local-port").arg(port.to_string());
         }
-        commands.extend([worker, listener]);
+        commands.push(worker);
+        // A relay must share the TLS listener's session store and login lock.
+        if secure || !trading || env::var_os("MARKET_RELAY_PEER").is_none() {
+            commands.push(listener);
+        }
     }
     supervise(commands, Duration::from_secs(25), !trading)
 }

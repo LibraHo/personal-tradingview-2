@@ -78,6 +78,7 @@ struct Chart {
     config: Config,
     metadata: HeaderName,
     trusted_header: String,
+    relay: Option<Relay>,
 }
 
 impl Chart {
@@ -90,24 +91,33 @@ impl Chart {
             socket,
             config,
             metadata,
+            relay: None,
             trusted_header: env::var("TRUSTED_USER_HEADER").unwrap_or_default(),
         })
     }
 
-    fn entry(&self) -> Option<Response<Body>> {
+    fn entry(&self, relay: bool) -> Option<Response<Body>> {
         let html = fs::read_to_string(&self.config.index)
             .ok()?
             .replace("\r\n", "\n")
             .replace('\r', "\n");
-        let mut res = response(
-            StatusCode::OK,
-            "text/html; charset=utf-8",
-            market_gateway::public_html(&html, &self.config.lan_origin, &self.config.public_origin),
+        let page = market_gateway::public_html(
+            &html, &self.config.lan_origin, &self.config.public_origin,
         );
-        res.headers_mut().insert(
-            CACHE_CONTROL,
-            HeaderValue::from_static("no-store, max-age=0"),
-        );
+        let page = if relay {
+            page.replacen("<html ", "<html data-relay=\"1\" ", 1)
+        } else {
+            page
+        };
+        let mut res = response(StatusCode::OK, "text/html; charset=utf-8", page);
+        if relay {
+            crate::trade_http::secure_headers(&mut res);
+        } else {
+            res.headers_mut().insert(
+                CACHE_CONTROL,
+                HeaderValue::from_static("no-store, max-age=0"),
+            );
+        }
         Some(res)
     }
 
@@ -246,6 +256,17 @@ impl Chart {
         peer: SocketAddr,
         local: SocketAddr,
     ) -> Result<Response<Body>, Infallible> {
+        let relay = self.relay.as_ref().filter(|r| r.peer == peer.ip());
+        let path = req.uri().path();
+        if let Some(r) =
+            relay.filter(|_| path.starts_with("/api/trade/") || path.starts_with("/api/market/"))
+        {
+            if !relay_allowed(&req, &self.config.public_origin) {
+                return Ok(crate::trade_http::secure_error(403, "远程入口校验失败"));
+            }
+            return Ok(r.trade.serve(req, peer, local).await);
+        }
+        let relay = relay.is_some();
         let mut req = req.map(BodyExt::boxed_unsync);
         let path = req.uri().path();
         if std::env::var_os("NAS_MARKET_SNAPSHOT_DATE").is_some()
@@ -497,7 +518,7 @@ impl Chart {
                     let chart = self.clone();
                     if let Ok(Some(res)) = tokio::task::spawn_blocking(move || match setting {
                         Some((key, kind)) => chart.setting(&key, kind, query?),
-                        None => chart.entry(),
+                        None => chart.entry(relay),
                     })
                     .await
                     {
@@ -570,6 +591,37 @@ pub(crate) async fn proxy(
     Ok(res.map(BodyExt::boxed_unsync))
 }
 
+struct Relay {
+    peer: std::net::IpAddr,
+    trade: Arc<crate::trade_http::Trade>,
+}
+
+// The TCP peer is checked before reaching this function. Never infer trust
+// from Host or X-Forwarded-For. Browser writes and upgrades require Origin.
+fn relay_allowed<B>(req: &Request<B>, origin: &str) -> bool {
+    let headers = req.headers();
+    let exact = |name: &str| {
+        let mut values = headers.get_all(name).iter();
+        values
+            .next()
+            .is_some_and(|v| v.as_bytes() == origin.as_bytes())
+            && values.next().is_none()
+    };
+    if !origin.starts_with("https://")
+        || headers
+            .get("sec-fetch-site")
+            .is_some_and(|v| v != "same-origin")
+    {
+        return false;
+    }
+    if headers.contains_key("origin") {
+        return exact("origin");
+    }
+    matches!(*req.method(), Method::GET | Method::HEAD)
+        && !headers.contains_key(UPGRADE)
+        && exact("x-market-relay")
+}
+
 enum ListenerApp {
     Market(Arc<Chart>),
     Trade(Arc<crate::trade_http::Trade>),
@@ -627,17 +679,57 @@ async fn listen(trading: bool, local_port: Option<u16>) -> io::Result<u8> {
     let (app, tls, port) = if trading {
         let tls = crate::trade_http::tls()?;
         (
-            ListenerApp::Trade(Arc::new(crate::trade_http::Trade::load(socket)?)),
+            ListenerApp::Trade(Arc::new(crate::trade_http::Trade::load(socket.clone())?)),
             Some(tls),
             8443,
         )
     } else {
         (
-            ListenerApp::Market(Arc::new(Chart::load(socket)?)),
+            ListenerApp::Market(Arc::new(Chart::load(socket.clone())?)),
             None,
             8000,
         )
     };
+    if let (ListenerApp::Trade(trade), Some(peer)) = (&app, env::var_os("MARKET_RELAY_PEER")) {
+        let peer = peer
+            .to_string_lossy()
+            .parse::<std::net::Ipv4Addr>()
+            .map_err(io::Error::other)?;
+        if !peer.is_private() {
+            return Err(io::Error::other(
+                "relay requires a private Docker gateway address",
+            ));
+        }
+        let chart_socket = socket.with_file_name("chart.sock");
+        while !chart_socket.exists() {
+            if super::STOP.load(Ordering::Relaxed) {
+                return Ok(0);
+            }
+            tokio::time::sleep(super::POLL).await;
+        }
+        let mut chart = Chart::load(chart_socket)?;
+        if !chart.config.public_origin.starts_with("https://") {
+            return Err(io::Error::other("relay requires PUBLIC_TRADING_URL"));
+        }
+        chart.relay = Some(Relay {
+            peer: peer.into(),
+            trade: Arc::clone(trade),
+        });
+        let (code, _) = tokio::try_join!(
+            bind(app, tls, port, None),
+            bind(ListenerApp::Market(Arc::new(chart)), None, 8000, None)
+        )?;
+        return Ok(code);
+    }
+    bind(app, tls, port, local_port).await
+}
+
+async fn bind(
+    app: ListenerApp,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+    port: u16,
+    local_port: Option<u16>,
+) -> io::Result<u8> {
     let app = Arc::new(app);
     let address = match local_port {
         Some(local) => ("127.0.0.1", local),
@@ -692,6 +784,56 @@ mod tests {
     use hyper::header::{COOKIE, SET_COOKIE};
     use tokio::net::{TcpStream, UnixListener};
 
+    #[test]
+    fn relay_checks_request_origin() {
+        let o = "https://example.test";
+        let get = Request::get("/api/trade/auth").header("x-market-relay", o);
+        assert!(relay_allowed(&get.body(()).unwrap(), o));
+        for method in ["POST", "PUT", "DELETE", "PATCH"] {
+            let write = || {
+                Request::builder()
+                    .method(method)
+                    .header("x-market-relay", o)
+            };
+            assert!(!relay_allowed(&write().body(()).unwrap(), o));
+            assert!(!relay_allowed(
+                &write()
+                    .header("origin", "http://example.test")
+                    .body(())
+                    .unwrap(),
+                o
+            ));
+            assert!(!relay_allowed(
+                &write()
+                    .header("origin", o)
+                    .header("origin", o)
+                    .body(())
+                    .unwrap(),
+                o
+            ));
+            assert!(relay_allowed(
+                &write().header("origin", o).body(()).unwrap(),
+                o
+            ));
+        }
+        assert!(!relay_allowed(
+            &Request::get("/")
+                .header("upgrade", "websocket")
+                .header("x-market-relay", o)
+                .body(())
+                .unwrap(),
+            o
+        ));
+        assert!(!relay_allowed(
+            &Request::get("/")
+                .header("origin", o)
+                .header("sec-fetch-site", "cross-site")
+                .body(())
+                .unwrap(),
+            o
+        ));
+    }
+
     async fn fixture(root: &Path) -> (SendRequest<Full<Bytes>>, watch::Sender<bool>, String) {
         fixture_with_feed(root, "fixture-feed").await
     }
@@ -721,6 +863,7 @@ mod tests {
             directory: Default::default(),
             socket: root.join("chart.sock"),
             metadata: HeaderName::from_static("x-private-fixture"),
+            relay: None,
             trusted_header: "x-user".into(),
             config,
         };
