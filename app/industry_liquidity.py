@@ -101,6 +101,25 @@ async def schedule(service):
         await asyncio.sleep(60)
 
 
+def liquidity_report(radar, connect_db, market, page='', now=None):
+    if market not in MARKETS:
+        raise ValueError('未知市场')
+    if not page:
+        return history(connect_db, market)
+    zone, symbol, at = MARKETS[market]
+    now = now or datetime.now(ZoneInfo(zone))
+    if page == 'schedule':
+        today = now.date().isoformat()
+        days = sorted(day for day in radar.trading_days(symbol)
+                      if day > today or (day == today and now.strftime('%H:%M') < at))
+        return dict(market=market, upcoming=days[:5], time=at)
+    if page == 'latest':
+        source, rows = snapshot(radar, market, now)
+        return dict(market=market, source=source, captured=int(now.timestamp()),
+                    rows=list(rows.values()))
+    raise ValueError('未知统计类型')
+
+
 def history(connect_db, market):
     if market not in MARKETS:
         raise ValueError('未知市场')

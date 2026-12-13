@@ -1023,7 +1023,6 @@ function mergeRemoteDrawings(current:WorkspaceV2,raw:any):WorkspaceV2{
 function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const [entry]=useState(()=>workspaceEntry(location.search,secureChart,periods));
   const [workspaceView,setWorkspaceView]=useState<Page>(entry.view);
-  const [emotionBoard,setEmotionBoard]=useState<RadarItem|null>(null);
   const [watchTile,setWatchTile]=useState<Tile|null>(null);
   const [scanSelection,setScanSelection]=useState<{id:string;name:string;symbols:string[]}|null>(null);
   const [showStrategies,setShowStrategies]=useState(entry.strategies);
@@ -1159,8 +1158,8 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const [customName,setCustomName]=useState(''),[customFormula,setCustomFormula]=useState(catalog.formula),[customInputs,setCustomInputs]=useState(catalog.inputs),[customLanguage,setCustomLanguage]=useState<'formula'|'python'>('formula'),[customPane,setCustomPane]=useState<'main'|'separate'>('separate'),[customError,setCustomError]=useState('');
   const [quotes,setQuotes]=useState<Record<string,StockQuote>>({}),[quotesStale,setQuotesStale]=useState(false),[quoteError,setQuoteError]=useState('');
   const market=state.activeMarket,ws=state.markets[market];
-  const panel=useMemo(()=>panelView(workspaceView,market,ws.groups,scanSelection,emotionBoard?.symbol),
-    [workspaceView,market,ws.groups,scanSelection,emotionBoard?.symbol]);
+  const panel=useMemo(()=>panelView(workspaceView,market,ws.groups,scanSelection),
+    [workspaceView,market,ws.groups,scanSelection]);
   const {showReview,showApi,showScanner,showRadar}=panel;
   function openSettings(tab:SettingsTab){
     if(!secureChart && requiresLogin(tab)){
@@ -1177,12 +1176,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     }
     const plan=transition(workspaceView,market,'tab',next);
     if(plan.clearScan)setScanSelection(null);
-    if(plan.clearBoard)setEmotionBoard(null);
     setWorkspaceView(plan.page);
-  }
-  function openBoard(item:RadarItem|null){
-    setEmotionBoard(item);
-    setWorkspaceView(transition(workspaceView,market,'board').page);
   }
 
   const focus=useMemo(()=>chartFocus(market,ws,active,secureChart),[market,ws.groups,ws.selectedGroupId,ws.tiles,ws.mode,active]);
@@ -1444,14 +1438,12 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   if(!ready)return <main className="trade-login" role="status">{loadError||'正在读取工作区…'}{loadError&&<button onClick={()=>setLoadAttempt(n=>n+1)}>重新读取</button>}</main>;
   return <div style={{'--market-up':ws.chartAppearance.upColor,'--market-down':ws.chartAppearance.downColor} as CSSProperties} className={`shell chart-workspace ${watchCollapsed?'watch-collapsed':''}`}>
     <header><div className="brand"><div className="brand-mark"><Activity size={20}/></div><div><strong>NAS MARKET</strong><small>私人多市场看盘终端</small></div></div>
-      <div className="current-instrument" aria-label="当前查看股票"><span>当前查看</span><strong title={stockNames[current.symbol]||quotes[current.symbol]?.name||current.symbol}>{stockNames[current.symbol]||quotes[current.symbol]?.name||current.symbol.replace('US.','')}</strong><code>{current.symbol}</code><small>图 {active+1} · {periodLabel(current.period)}</small></div>
       <nav className="market-navigation" aria-label="工作区视图">
-        <select className="workspace-view-select" aria-label="切换工作区" value={workspaceView} onChange={e=>openTab(e.target.value as Page)}>
-          <option value="chart">图表</option>{workspaceView==='flow'&&<option hidden value="flow">订单流与期权成交量</option>}<option value="radar">板块雷达</option><option value="emotion">市场情绪</option><option value="scanner">行情监控</option><option value="review">每日复盘</option><option value="api">接口目录</option>
+        <select className="workspace-view-select" aria-label="切换工作区" value={showRadar?'radar':workspaceView} onChange={e=>openTab(e.target.value as Page)}>
+          <option value="chart">图表</option>{workspaceView==='flow'&&<option hidden value="flow">订单流与期权成交量</option>}<option value="radar">市场雷达</option><option value="scanner">行情监控</option><option value="review">每日复盘</option><option value="api">接口目录</option>
         </select>
         <button aria-pressed={workspaceView==='chart'} onClick={()=>openTab('chart')}>图表</button>
-        <button aria-pressed={workspaceView==='radar'} onClick={()=>openTab('radar')}>板块雷达</button>
-        <button aria-pressed={workspaceView==='emotion'} onClick={()=>openTab('emotion')}>市场情绪</button>
+        <button aria-pressed={showRadar} onClick={()=>openTab('radar')}>市场雷达</button>
         <button aria-pressed={showScanner} onClick={()=>openTab('scanner')}>行情监控</button>
         <button aria-pressed={showReview} onClick={()=>openTab('review')}>每日复盘</button>
         <button aria-pressed={showApi} onClick={()=>openTab('api')}>接口目录</button>
@@ -1491,7 +1483,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       {panel.showFlow&&<MarketFlowPanel symbol={current.symbol} onBack={()=>openTab('chart')}/>}
        {showApi&&settingsTab!=='api'&&<ApiManagement mode="directory" onSwitch={()=>openSettings('api')}/>}
       {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,undefined,target,true)}/></Suspense>}
-      {showRadar&&<MarketRadar key={market} market={market} view={workspaceView==='emotion'?'emotion':'radar'} emotionBoard={panel.showBoard?emotionBoard:null} onShowEmotion={openBoard} favorites={panel.favorites} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
+      {showRadar&&<MarketRadar key={market} market={market} favorites={panel.favorites} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
       {showScanner&&<ScannerPanel key={panel.scannerKey} market={market} groups={panel.scanGroups} savedGroups={savedScanGroups[market]} initialScope={panel.initialScope??undefined} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>openTab('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
       <div className="chart-view" hidden={workspaceView!=='chart'}>
 

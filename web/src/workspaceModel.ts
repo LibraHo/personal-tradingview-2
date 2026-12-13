@@ -37,6 +37,7 @@ export function workspaceEntry<P extends string>(search:string,secure:boolean,pe
     dock:boolean;symbol:string;product:'stocks'|'options';
     link:null|{symbol:string;period:P;mode:Mode;analysis:boolean};
   }>('entry',{...fields,secure,periods});
+  if(fields.view==='radar'||fields.view==='emotion')return {...entry,view:'radar' as const};
   return fields.settings==='api'?{...entry,settings:'api' as const}:entry;
 }
 export function marketDisplay(market:string,raw?:{layout?:number;mode?:Mode}){

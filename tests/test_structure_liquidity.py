@@ -5,7 +5,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from app.industry_liquidity import collect, history, snapshot
+from app.industry_liquidity import collect, history, snapshot, liquidity_report
 from app.structure import ReportContext, report_anchors, candidates, centers, structure_evidence, volume_state
 
 
@@ -79,6 +79,15 @@ class Liquidity(unittest.TestCase):
         self.assertIsNone(data[1]['rows'][0]['relative'])
         self.assertIsNone(data[0]['rows'][2]['share'])
         self.assertEqual(history(self.service.db,'US')['days'],[])
+
+    def test_preview_and_schedule(self):
+        now = datetime(2026, 12, 1, 15, 15)
+        self.trading_days = lambda _: self.days
+        plan = liquidity_report(self, self.service.db, 'CN', 'schedule', now)
+        self.assertEqual(plan['upcoming'], sorted(self.days)[1:])
+        preview = liquidity_report(self, self.service.db, 'CN', 'latest', now)
+        self.assertEqual(preview['rows'][0]['share'], .25)
+        self.assertEqual(history(self.service.db, 'CN')['days'], [])
 
     def test_bad_snapshot(self):
         for mode in ['loop','partial','stale']:

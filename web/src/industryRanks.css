@@ -14,3 +14,22 @@
 .rank-scroll thead th{top:0;z-index:2}
 .rank-scroll thead th:first-child,.rank-scroll thead th:last-child{z-index:3}
 .rank-scroll tbody tr:hover{background:#7399cc30}
+
+.market-radar .radar-header>div,.capture-calendar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.market-radar .radar-header {margin-bottom:10px}
+.market-radar .radar-header h2 {font-size:20px}
+.market-radar .lb-nav button {min-height:38px;font-weight:600}
+.market-radar .lb-nav button[aria-pressed=true] {color:var(--theme-link,#8ccaff)}
+.liquidity-report .radar-toolbar input {margin-left:auto;max-width:100%}
+.capture-calendar {margin:8px 0 18px;font-size:13px;color:var(--theme-text-secondary,#afc2d7)}
+.capture-calendar time {border-bottom:2px solid var(--theme-border-active,#4676a5);font-variant-numeric:tabular-nums}
+.liquidity-summary {display:flex;gap:18px 42px;flex-wrap:wrap;padding:16px;background:var(--theme-surface-raised,#192737);border-radius:6px}
+.liquidity-summary span {font-size:12px;color:var(--theme-text-secondary,#afc2d7)}
+.liquidity-summary strong {display:block;font-size:19px;margin-top:5px;font-variant-numeric:tabular-nums}
+.liquidity-report table {font-variant-numeric:tabular-nums}
+@media(max-width:700px){
+ .market-radar .lb-nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ .market-radar .lb-nav button:last-child:nth-child(3) {grid-column:1/-1}
+ .liquidity-report .radar-toolbar input {margin-left:0;width:100%}
+ .liquidity-summary {gap:12px 22px}
+}

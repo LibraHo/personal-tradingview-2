@@ -118,3 +118,9 @@
   margin:3px 0 0;
   padding:0;
 }
+
+.market-identity .market-version {
+  font:600 13px/20px Consolas,monospace;
+  letter-spacing:0;
+  color:var(--access-link);
+}

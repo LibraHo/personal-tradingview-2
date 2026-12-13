@@ -40,8 +40,8 @@ class Radar:
         return radar_request(self, 'members', symbol)
 
     def heatmap(self, market, kind, page):
-        if kind == 'liquidity' and not page:
-            return self.liquidity(market)
+        if kind == 'liquidity':
+            return self.liquidity(market, page)
         return radar_request(self, 'heatmap', market, kind, page)
 
     def emotion(self, market, symbol=''):
@@ -78,8 +78,8 @@ class ProviderRadar:
         return self.request('members', symbol)
 
     def heatmap(self, market, kind, page):
-        if kind == 'liquidity' and not page:
-            return self.liquidity(market)
+        if kind == 'liquidity':
+            return self.liquidity(market, page)
         return self.request('heatmap', market, kind, page)
 
     def emotion(self, market, symbol=''):
@@ -120,8 +120,8 @@ def install(app, bridge, connect_db, external=None, opend_radar=None):
     app.state.time_grid = time_grid
 
     from functools import partial
-    from .industry_liquidity import history
-    radar.liquidity = partial(history, connect_db)
+    from .industry_liquidity import liquidity_report
+    radar.liquidity = partial(liquidity_report, radar, connect_db)
 
     @app.get('/api/radar/liquidity')
     async def liquidity(market: str = 'CN'):

@@ -60,7 +60,7 @@ export function snapshotInput(data:Snapshot){
     stale:!!data.stale,error:data.error||'',rate:total?(100*data.sealed.length/total).toFixed(1)+'%':'—',status:statuses.map(s=>ranks.get(s))});
 }
 
-export function mountLimitBoard(root:HTMLElement,onOpen:(stock:Stock)=>void,onPlan:(stock:Stock)=>void){
+export function mountLimitBoard(root:HTMLElement,onOpen:(stock:Stock)=>void,onPlan:(stock:Stock)=>void,onAvailability?:(enabled:boolean)=>void){
   const wasm=browserInstance() as unknown as BoardView;
   const encoder=new TextEncoder(),decoder=new TextDecoder();
   function input(value:string){
@@ -116,7 +116,12 @@ export function mountLimitBoard(root:HTMLElement,onOpen:(stock:Stock)=>void,onPl
       const res=await fetch('/api/radar/limit-up'+(day?'?day='+encodeURIComponent(day):''),{signal:active.signal,cache:'no-store'});
       const value=await res.json();
       if(active.signal.aborted)return;
+      if(res.status===503&&String(value.detail).includes('disabled')&&onAvailability){
+        onAvailability(false);
+        return;
+      }
       if(!res.ok)throw Error(value.detail||'读取打板行情失败');
+      onAvailability?.(true);
       input(snapshotInput(value));
       if(!wasm.board_reply(ticket,true))throw Error('读取打板行情失败');
       data=value;

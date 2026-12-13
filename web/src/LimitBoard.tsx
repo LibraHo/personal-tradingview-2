@@ -7,13 +7,13 @@ import './limit-board.css';
 
 const PlanDialog=lazy(()=>import('./ChartPlanDialog'));
 
-export default function LimitBoard({refresh,onOpen}:{refresh:number;onOpen:(item:RadarItem)=>void}){
+export default function LimitBoard({refresh,onOpen,onAvailability}:{refresh:number;onAvailability?:(enabled:boolean)=>void;onOpen:(item:RadarItem)=>void}){
   const root=useRef<HTMLElement>(null),host=useRef<ReturnType<typeof mountLimitBoard>|null>(null);
   const open=useRef(onOpen);
   open.current=onOpen;
   const [plan,setPlan]=useState<Stock|null>(null);
   useEffect(()=>{
-    host.current=mountLimitBoard(root.current!,stock=>open.current(stock),setPlan);
+    host.current=mountLimitBoard(root.current!,stock=>open.current(stock),setPlan,onAvailability);
     return ()=>{host.current?.dispose();host.current=null};
   },[]);
   useEffect(()=>{host.current?.refresh()},[refresh]);
