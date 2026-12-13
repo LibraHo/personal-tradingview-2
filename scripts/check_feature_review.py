@@ -15,6 +15,20 @@ from check_trial_tls import ORIGIN, certificate, request
 
 
 class ChartFixture(Fixture):
+    def do_POST(self):
+        if self.path != '/v1/chat/completions':
+            return super().do_POST()
+        assert self.headers.get('Authorization') == 'Bearer ' + self.server.secret
+        payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        messages = payload['messages']
+        facts = json.loads(messages[1]['content'])
+        assert set(facts['frames'][0]['indicators']) == {'MACD'}
+        assert len(facts['frames']) == self.server.frame_count
+        assert facts['frames'][0]['structure'] == self.server.preview
+        if self.server.frame_count == 1:
+            assert '只解读主周期' in messages[0]['content']
+        self.reply({'choices':[{'finish_reason':'stop','message':{'content':'本地样本'}}]})
+
     def do_GET(self):
         if not self.path.startswith('/api/bars?'):
             return self.send_error(404)
@@ -56,15 +70,27 @@ def verify(root, server):
             zone = preview['platforms'][-1]
             assert zone['range_low'] <= zone['low'] < zone['high'] <= zone['range_high']
             body = dict(symbol=symbol, period='5m', references=['1d'], indicators=['MACD'])
+            server.preview, server.frame_count = preview, 2
             job = call('market-analysis/jobs','POST',body,202,service='trade',extra=owner)['id']
             state = wait_until(lambda: call('market-analysis/jobs/'+job, service='trade'),
                                lambda row: row['state']!='running')
             assert state['state']=='done', state.get('error')
             facts = state['result']['structure']
-            assert facts['volume'][-1]['volume']==578 and len(facts['paths'])==3
-            assert facts['platforms'] and len(facts['strokes'])>7
+            assert facts['volume'][-1]['volume']==(579 if market=='CN' else 578) and len(facts['paths'])==3
+            assert facts == preview and len(facts['strokes']) == len(lines)+1
             assert call('market-analysis/archive/'+job,service='trade',extra=owner)==state['result']
-            print(market,'archive, chart structure, volume and liquidity route OK')
+            server.frame_count = 1
+            for expected, key in [('done',preview['key']), ('failed','0'*64)]:
+                body.update(references=[], structure_key=key)
+                job = call('market-analysis/jobs','POST',body,202,service='trade')['id']
+                state = wait_until(lambda: call('market-analysis/jobs/'+job, service='trade'),
+                                   lambda row: row['state']!='running')
+                assert state['state'] == expected, state.get('message')
+                if expected == 'done':
+                    assert state['result']['structure'] == preview
+                else:
+                    assert '行情已变化' in state['message']
+            print(market,'archive, chart structure, AI evidence, stale rejection and liquidity OK')
 
 
 if __name__=='__main__':

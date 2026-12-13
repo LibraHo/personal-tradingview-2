@@ -1,5 +1,7 @@
 """On-demand multi-timeframe chart analysis for the authenticated chart."""
+import hashlib
 import json
+from zoneinfo import ZoneInfo
 import sys
 from nasmarket_scan_native import (
     analysis_bars, analysis_enqueue, analysis_fibonacci, analysis_indicator_snapshot, analysis_labels,
@@ -37,7 +39,7 @@ PROMPT = (
     '每组最后一根可能尚未收盘，其成交量可能不完整。时间戳为 UTC 秒，按给定时区解释。'
     '说明已选择指标的最新读数和变化，缺失的读数不可推断。文字分析讨论量价、指标、结构和观察条件，不计算或讨论斐波那契回撤、扩展。'
     '逐周期解读 patterns 中的 W 底、M 顶、多重顶底、旗形和支撑压力趋势线。引用锚点时间、颈线或边界、确认状态。候选不可写成已突破。未检出时简述，不自行补造形态。'
-    '逐周期使用 structure，已排除末根。platforms 为三笔重叠形成的参考平台，start/end/index 为 strokes 从零开始的下标。'
+    '逐周期使用 structure，以 as_of 为准。主周期展示最近六笔内最新三笔重叠。三类候选的 boundary 是当时边界，不可用后续重叠替代。platforms 为三笔重叠形成的参考平台，start/end/index 为 strokes 从零开始的下标。'
     '单列「缠论结构」。列出震荡区间（平台内各笔端点的最低至最高）、参考中枢（平台三笔重叠区间）的上下沿、所处位置和一二三类买卖候选的时间、价位与失效条件。仅按 candidates 解读，不补造。'
     '一类为两平台同向迁移后创新极值且同向 MACD 面积减弱，二类为首次回试未越一类极值，三类为离开后首回试不入平台。均属笔级近似。'
     'volume 按时间排列，multiple 为相对同周期同交易时段前最多20根成交量中位数的倍数，body 是实体占振幅比例，close_position 从最低0到最高1。'
@@ -55,6 +57,7 @@ class Chart(Input):
 
 
 class AnalysisRequest(Chart):
+    structure_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     indicators: list[IndicatorName] = Field(default_factory=list, max_length=len(INDICATOR_LABELS))
     watch_instruction: str | None = Field(default=None, min_length=1, max_length=1200)
     drawing_focus: Literal['levels', 'range', 'strokes', 'fibonacci', 'patterns'] | None = None
@@ -93,9 +96,17 @@ def watch_draft(body, generate):
     return analysis_watch(body, generate, Plan, scan_engine)
 
 
-def stroke_analysis(chart):
+def stroke_analysis(chart, frame=None):
     from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
-    frame = sample(chart, chart.period, 80)
+    frame = dict(frame) if frame is not None else sample(chart, chart.period, 80)
+    rows = frame.get('bars') or []
+    if rows and chart.symbol.startswith(('SH.', 'SZ.', 'BJ.')) and chart.period not in LONG:
+        cn = ZoneInfo('Asia/Shanghai')
+        last = datetime.fromtimestamp(rows[-1][0], cn)
+        now = datetime.now(cn)
+        if last.date() < now.date() or (last <= now and now.hour >= 15 and last.hour == 15):
+            # Native code slices [-80:-1]. Keep the last closed bar and align pagination.
+            frame['bars'] = [*rows[-79:], None]
     if not confirmed_bars(frame):
         raise HTTPException(503, '当前周期暂无可用的已收盘 K 线，请稍后重试。')
     bars = []
@@ -126,7 +137,11 @@ def stroke_analysis(chart):
             anchors = chain
     frame['stale'] = result['stale']
     zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
-    evidence = structure_evidence(bars, anchors, frame, zone)
+    evidence = structure_evidence(bars, anchors, frame, zone, len(ends))
+    snapshot = [chart.symbol, chart.mode, chart.adjustment, evidence, bars]
+    evidence['key'] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+    if getattr(chart, 'structure_key', None) and chart.structure_key != evidence['key']:
+        raise HTTPException(409, '行情已变化，请重新计算参考笔后再解读。')
     result['structure'] = evidence
     if evidence['platforms']:
         z = evidence['platforms'][-1]
@@ -168,6 +183,15 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         if body.drawing_focus or body.watch_instruction:
             return analysis_report(host, body, config)
         context = ReportContext(host)
+        if body.structure_key:
+            context.PROMPT = (
+                '只解读主周期 structure 的缠论参考笔，简短中文，按证据、反证、待确认条件分段。'
+                'strokes 是时间戳秒和价格，所有下标从零开始。按给定时区引用最近端点时间、价位和收盘。'
+                'platforms 是最近三笔重叠，区分震荡范围与中枢。逐条解释 candidates 的一二三买卖候选，'
+                '引用当时的 boundary、突破笔 departure、回试位置或同向 MACD 面积比 area_ratio。'
+                '当时边界可能不同于最新中枢。结合 volume 量能和 paths 解释支持依据、反证和失效条件。'
+                '没有候选就说明缺少的条件。不得补造信号、预测价格、给出交易指令或调用工具。'
+            )
         report = analysis_report(context, body, config)
         report['structure'] = context.primary
         return report

@@ -86,6 +86,10 @@ class ReportContext:
 
     def sample(self, body, period, limit):
         frame = self.host.sample(body, period, limit)
+        if period == body.period and hasattr(self.host, 'stroke_analysis') and frame.get('bars'):
+            self.primary = self.host.stroke_analysis(body, frame)['structure']
+            frame['structure'] = self.primary
+            return frame
         bars = self.host.confirmed_bars(frame)
         zone = 'America/New_York' if body.symbol.startswith('US.') else 'Asia/Shanghai'
         frame['structure'] = structure_evidence(bars, report_anchors(bars), frame, zone)
@@ -103,7 +107,7 @@ def volume_state(bars, period, zone):
         except (ValueError, OverflowError, OSError):
             return '未知'
         minute = local.hour * 60 + local.minute
-        if 570 <= minute < (960 if zone.key == 'America/New_York' else 900):
+        if 570 <= minute < (960 if zone.key == 'America/New_York' else 901):
             return '常规'
         return '盘前' if 240 <= minute < 570 else '盘后' if 960 <= minute < 1200 else '夜盘'
 
@@ -195,16 +199,51 @@ def candidates(prices, zones, indices, hist):
     return sorted(result, key=lambda item: item['index'])
 
 
-def structure_evidence(bars, anchors, frame, timezone):
+def visible_structure(prices, points, count):
+    """Keep historical momentum context but draw only the latest local overlap."""
+    offset = len(prices) - count
+    visible = prices[offset:]
+    zones = []
+    local = {}
+    for i in range(count - 3):
+        legs = visible[i:i+4]
+        overlap = centers(legs)
+        if not overlap:
+            continue
+        z = overlap[0]
+        zones = [dict(z, start=i, end=i+3)]
+        # Departure and first retest must both follow the completed triple.
+        if i+5 >= count:
+            continue
+        departure, retest = visible[i+4:i+6]
+        if departure > retest > z['high']:
+            kind, boundary = '三买', z['high']
+        elif departure < retest < z['low']:
+            kind, boundary = '三卖', z['low']
+        else:
+            continue
+        local[i+5, kind] = dict(index=i+5, kind=kind, boundary=boundary,
+                                source_start=i, source_end=i+3, departure=i+4)
+    for point in points:
+        index = point['index'] - offset
+        if index >= 0:
+            local.setdefault((index, point['kind']), dict(point, index=index))
+    return zones, sorted(local.values(), key=lambda row: row['index'])
+
+
+def structure_evidence(bars, anchors, frame, timezone, visible_count=None):
     if not bars:
         return {}
     indices = [i for i, _ in anchors]
     prices = [bars[i][col] for i, col in anchors]
     zones = centers(prices)
+    points = candidates(prices, zones, indices, momentum(bars))
+    if visible_count is not None:
+        zones, points = visible_structure(prices, points, visible_count)
+        indices, prices = indices[len(indices)-visible_count:], prices[len(prices)-visible_count:]
     for z in zones:
         swings = prices[z['start']:z['end']+1]
         z.update(range_low=min(swings), range_high=max(swings))
-    points = candidates(prices, zones, indices, momentum(bars))
     evidence = dict(period=frame['period'], stale=frame.get('stale', False),
                     as_of=bars[-1][0], close=bars[-1][4],
                     strokes=[[bars[i][0], price] for i, price in zip(indices, prices)],
@@ -212,15 +251,9 @@ def structure_evidence(bars, anchors, frame, timezone):
                     volume=volume_state(bars, frame['period'], ZoneInfo(timezone)))
     if zones and not evidence['stale']:
         z = zones[-1]
-        lo, hi, c = z['low'], z['high'], bars[-1][4]
-        # Illustrative distance only. The horizontal axis represents stages, not dates.
-        d = max(hi-lo, median(r[2]-r[3] for r in bars[-14:]))
+        lo, hi = z['low'], z['high']
         evidence['paths'] = [
-            dict(name='向上延续', trigger=f'放量站上 {hi:g}，回踩守住', invalid=f'收回 {hi:g} 下方',
-                 prices=[c, max(c, hi)+d*.5, hi+d*.1, max(c, hi)+d]),
-            dict(name='平台震荡', trigger='回到区间，量能回落', invalid='放量突破任一边界',
-                 prices=[c, (hi+lo)/2, lo, hi, (hi+lo)/2]),
-            dict(name='向下延续', trigger=f'放量跌破 {lo:g}，反抽受阻', invalid=f'收回 {lo:g} 上方',
-                 prices=[c, max(min(lo, c)-d*.5, min(lo,c)*.5), max(lo-d*.1, lo*.8),
-                         max(min(lo, c)-d, min(lo,c)*.25)])]
+            dict(name='向上延续', trigger=f'放量站上 {hi:g}，回踩守住', invalid=f'收回 {hi:g} 下方'),
+            dict(name='平台震荡', trigger='回到区间，量能回落', invalid='放量突破任一边界'),
+            dict(name='向下延续', trigger=f'放量跌破 {lo:g}，反抽受阻', invalid=f'收回 {lo:g} 上方')]
     return evidence

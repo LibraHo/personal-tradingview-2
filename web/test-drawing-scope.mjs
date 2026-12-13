@@ -13,6 +13,26 @@ edited=updateDrawingRecords(records,'US.SNDK','15m',view.map(x=>x.price===100?{.
 assert.equal(edited['US.SNDK:15m'].length,2);assert.equal(new Set(edited['US.SNDK:15m'].map(x=>x.id)).size,2);
 assert.equal(drawingsForPeriod(edited,'US.SNDK','60m').length,0);assert.equal(edited['US.AAPL:5m'][0].price,200);
 console.log('Drawing scope migration, cross-period display/edit/delete/undo, identity collisions and stock isolation passed');
+// All editor kinds must preserve their original prices and timestamps after reload.
+for(const kind of ['horizontal','trend','fib','measure']){
+ const points=[{time:1700000000,price:100},{time:1700000300,price:kind==='measure'?100:110}];
+ const geometry=kind==='horizontal'?{price:100}:kind==='measure'?{axis:'horizontal',points}:{points};
+ const stock='SH.000001';
+ const base=normalizeDrawingRecords({[stock+':5m']:[{id:'a',...geometry}]},kind);
+ const local=drawingsForPeriod(base,stock,'5m');
+ assert.equal(local.length,1);
+ assert.equal(drawingsForPeriod(base,stock,'30m').length,0);
+ const saved=updateDrawingRecords(base,stock,'5m',[{...local[0],timeframeScope:'all'}]);
+ const restored=normalizeDrawingRecords(JSON.parse(JSON.stringify(saved)),kind);
+ for(const period of ['5m','30m','60m','1d']){
+   const visible=drawingsForPeriod(restored,stock,period);
+   assert.equal(visible.length,1);
+   assert.deepEqual(visible[0].points??visible[0].price,geometry.points??geometry.price);
+ }
+ const restricted=updateDrawingRecords(restored,stock,'5m',local);
+ assert.equal(drawingsForPeriod(restricted,stock,'30m').length,0);
+ assert.deepEqual(drawingsForPeriod(restricted,stock,'5m'),local);
+}
 const many=normalizeDrawingRecords({'US.SNDK:5m':Array.from({length:80},(_,i)=>({id:`shared-${i}`,price:100+i,timeframeScope:'all'}))},'horizontal');
 const expanded=updateDrawingRecords(many,'US.SNDK','15m',[...drawingsForPeriod(many,'US.SNDK','15m'),{id:'new-local',price:200,timeframeScope:'current'}]);
 assert.equal(expanded['US.SNDK:5m'].length,80);assert.equal(expanded['US.SNDK:15m'].length,1,'aggregate count must not delete shared objects');

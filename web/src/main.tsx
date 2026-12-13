@@ -991,7 +991,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    <button disabled={!selectedDrawing} onClick={deleteSelectedDrawing}>删除 <kbd>Del</kbd></button>
    <button disabled={!drawingUndo} onClick={undoDrawing}>撤销</button>
   </ChartMenu>
-  <DrawingsPanel hidden={drawingsHidden} onHidden={toggleAllDrawings} selected={selectedDrawing} onSelect={setSelectedDrawing} editorRequest={editorRequest} measures={measures} onMeasures={saveMeasures} barTimes={gridTimes} formatTime={formatGridTime} horizontal={drawings} trends={trends} fibos={fibos} onHorizontal={saveHorizontal} onTrends={saveTrends} onFibos={saveFibos}/>
+  <DrawingsPanel period={tile.period} hidden={drawingsHidden} onHidden={toggleAllDrawings} selected={selectedDrawing} onSelect={setSelectedDrawing} editorRequest={editorRequest} measures={measures} onMeasures={saveMeasures} barTimes={gridTimes} formatTime={formatGridTime} horizontal={drawings} trends={trends} fibos={fibos} onHorizontal={saveHorizontal} onTrends={saveTrends} onFibos={saveFibos}/>
   <QuickIndicators indicators={indicators} index={index} period={tile.period} symbol={tile.symbol} onToggle={onIndicatorToggle}/>
   <ChartMenu label="视图">
    <button disabled={!!fillHistory} aria-pressed={!fillHistory&&!tile.adjustment} onClick={()=>onBasis(undefined)}>价格口径 · 自动{needsRaw?'（主力共振使用不复权）':''}</button>

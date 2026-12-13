@@ -62,8 +62,9 @@ export const settings=render(<Settings tab="indicators" onTab={()=>{}} onClose={
 const target={exports:{}};
 const {createRequire}=await import('node:module');
 new Function('module','exports','require',output.outputFiles[0].text)(target,target.exports,createRequire(import.meta.url));
-for(const label of ['B1','B2','B3','S1','S2','S3'])assert.ok(target.exports.markup.includes('>'+label+'</text>'));
+for(const label of ['B1','B2','B3','S1','S2','S3'])assert.ok(target.exports.markup.includes('<b>'+label+'</b>'));
 assert.match(target.exports.markup,/平台震荡区间/);
+assert.doesNotMatch(target.exports.markup,/历史分型|情景示意|<polyline/);
 assert.match(target.exports.markup,/参考中枢/);
 assert.match(target.exports.markup,/9 – 15/);
 assert.match(target.exports.settings,/aria-selected="true">指标管理/);

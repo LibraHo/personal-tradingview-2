@@ -30,6 +30,18 @@ class Structure(unittest.TestCase):
                              [(9, '一'+label), (11, '二'+label), (13, '三'+label)])
             self.assertFalse(any(s['kind']=='一'+label for s in candidates(p,zones,list(range(14)),hist)))
 
+    def test_visible_retest_uses_pre_breakout_zone(self):
+        from app.structure import visible_structure
+        for sign, kind in [(1,'三买'), (-1,'三卖')]:
+            prices = [sign*v for v in [3710,3477,3585,3455,3686,3578,3679,3604]]
+            zones, signals = visible_structure(prices, [dict(index=0,kind='一买')], 7)
+            self.assertEqual((zones[0]['start'], zones[0]['end']), (3,6))
+            self.assertEqual(sorted([sign*3604,sign*3679]), [zones[0]['low'],zones[0]['high']])
+            self.assertEqual([(s['index'],s['kind'],s['boundary']) for s in signals], [(6,kind,sign*3585)])
+            prices[-1] = sign*3585
+            self.assertEqual(visible_structure(prices, [], 7)[1], [])
+        self.assertEqual(visible_structure([], [], 0), ([], []))
+
     def test_report_context(self):
         rows = [[1700000000+i*300, v, v+.1, v-.1, v, i+1]
                 for i in range(80) for v in [100+abs(i%10-5)]]
