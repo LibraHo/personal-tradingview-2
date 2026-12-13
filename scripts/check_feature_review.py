@@ -44,6 +44,8 @@ def verify(root, server):
         for market,symbol in [('CN','SH.600000'), ('US','US.AAPL')]:
             route = '/api/radar/heatmap?kind=liquidity&market='+market
             data = json.loads(request(None, route)[0])
+            blocked = json.loads(request(None, route+'&page=flows', expected=422)[0])
+            assert ('东方财富' if market=='CN' else '未提供行业') in blocked['detail'], blocked
             assert data['market']==market and data['days']==[]
             body = dict(symbol=symbol, period='5m', references=['1d'], indicators=['MACD'])
             job = call('market-analysis/jobs','POST',body,202,service='trade',extra=owner)['id']

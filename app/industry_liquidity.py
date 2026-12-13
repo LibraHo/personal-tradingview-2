@@ -3,8 +3,12 @@ import asyncio
 import json
 import logging
 import math
+import re
+import threading
+import time
+import urllib.request
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 MARKETS = {'CN': ('Asia/Shanghai', 'SH.600000', '15:15'),
@@ -144,12 +148,6 @@ def history(connect_db, market):
 
 
 # Eastmoney industry classification is independent of the quote provider.
-import re
-import threading
-import time
-import urllib.request
-from datetime import date
-
 _flow_lock = threading.Lock()
 _flow_state = dict(days=[], total=0, loaded=0, busy=False, updated=0, retry=0)
 
@@ -187,7 +185,8 @@ def _load_flows():
         for page in range(1, 6):
             result = _eastmoney('push2.eastmoney.com/api/qt/clist/get?pn=' + str(page) +
                 '&pz=100&fs=m:90+t:2+s:4&fields=f12,f14&fid=f12&po=1')
-            for item in result['diff'].values():
+            entries = result['diff']
+            for item in entries.values() if isinstance(entries, dict) else entries:
                 if re.fullmatch(r'BK[0-9]+', item['f12']):
                     universe[item['f12']] = item['f14']
             if len(universe) == int(result['total']):
@@ -209,6 +208,10 @@ def _load_flows():
                     by_day.setdefault(day, []).append(dict(symbol=code, name=name, flow=value))
                 with _flow_lock:
                     _flow_state['loaded'] += 1
+                    if _flow_state['loaded'] % 10 == 0 and not _flow_state['updated']:
+                        _flow_state['days'] = [
+                            dict(day=day, rows=by_day[day].copy(), source='eastmoney', captured=int(time.time()))
+                            for day in sorted(by_day, reverse=True)[:20]]
                 failures = 0
             except Exception:
                 failures += 1
@@ -234,4 +237,4 @@ def flow_report():
         if not _flow_state['busy'] and time.time() >= _flow_state['retry']:
             _flow_state['busy'] = True
             threading.Thread(target=_load_flows, daemon=True, name='industry-flows').start()
-        return dict(_flow_state)
+        return {key: value for key, value in _flow_state.items() if key != 'retry'}

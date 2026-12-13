@@ -119,9 +119,21 @@ def install(app, bridge, connect_db, external=None, opend_radar=None):
 
     app.state.time_grid = time_grid
 
-    from functools import partial
     from .industry_liquidity import liquidity_report
-    radar.liquidity = partial(liquidity_report, radar, connect_db)
+
+    def liquidity_data(market, page=''):
+        if page == 'flows':
+            from .industry_liquidity import flow_report
+            if market != 'CN' or external is None:
+                raise ValueError('该市场未提供行业净流入')
+            feed = select_feed(external, 'CN', 'limit_pool')
+            provider = getattr(getattr(feed, 'provider', None), 'source_id', '')
+            if provider != 'eastmoney' and (feed is not external or provider == 'disabled'):
+                raise ValueError('当前行情源未启用东方财富行业资金')
+            return flow_report()
+        return liquidity_report(radar, connect_db, market, page)
+
+    radar.liquidity = liquidity_data
 
     @app.get('/api/radar/liquidity')
     async def liquidity(market: str = 'CN'):
@@ -137,15 +149,6 @@ def install(app, bridge, connect_db, external=None, opend_radar=None):
 
     @app.get('/api/radar/heatmap')
     async def heatmap(market: str = 'CN', kind: str = 'industry', page: str = ''):
-        if kind == 'liquidity' and page == 'flows':
-            from .industry_liquidity import flow_report
-            if market != 'CN' or external is None:
-                raise HTTPException(422, '该市场未提供行业净流入')
-            feed = select_feed(external, 'CN', 'limit_pool')
-            provider = getattr(getattr(feed, 'provider', None), 'source_id', '')
-            if provider != 'eastmoney' and (feed is not external or provider == 'disabled'):
-                raise HTTPException(422, '当前行情源未启用东方财富行业资金')
-            return flow_report()
         return await invoke(radar.heatmap, market, kind, page)
 
     @app.get('/api/radar/emotion')

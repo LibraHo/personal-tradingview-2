@@ -37,7 +37,7 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
        if(signal.aborted)return;
        setReport(data);
        setDate(d=>data.days.some(row=>row.day===d)?d:'');
-       if(data.busy)timer=window.setTimeout(load,8000);
+       if(data.busy||flow&&!data.days.length)timer=window.setTimeout(load,data.busy?8000:300000);
      }catch{if(!signal.aborted)setError('暂时无法读取行业历史，请稍后刷新。')}
    }
    void load();
@@ -77,7 +77,7 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
      {upcoming.map(d=><time key={d} dateTime={d}>{d.slice(5).replace('-','/')}</time>)}</div>}
    {error&&<p role="alert">{error}</p>}
    {!report&&!error&&<p role="status">正在读取行业数据…</p>}
-   {flow&&report&&<p role="status" className="radar-meta">东方财富行业分类 · 主力为大单与超大单 · {report.busy?'正在采集 '+report.loaded+' / '+(report.total||'…'):days.length?'截至 '+days[0].day+' · '+coverage+' / '+report.total+' 个行业有数据':'资金源暂不可用，稍后刷新。'}</p>}
+   {flow&&report&&<p role="status" className="radar-meta">东方财富行业分类 · 主力为大单与超大单 · {report.busy?'正在采集 '+report.loaded+' / '+(report.total||'…'):days.length?'截至 '+days[0].day+' · '+coverage+' / '+report.total+' 个行业有数据':'资金源暂不可用，5 分钟后自动重试。可先查看成交额与历史排名。'}</p>}
    {!flow&&report&&!days.length&&<p className="radar-meta">暂无收盘记录。首次归档后可按日期回看。</p>}
    {trend&&current&&<div className="rank-history">
      <div className="rank-controls">
