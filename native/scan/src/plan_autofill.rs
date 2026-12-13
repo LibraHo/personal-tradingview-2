@@ -14,6 +14,7 @@ use pyo3::{
 type Obj<'py> = Bound<'py, PyAny>;
 
 #[pyfunction]
+#[pyo3(signature=(host,url,token,agent_id,facts,blanks,protocol="openclaw"))]
 pub fn plan_fill_agent<'py>(
     host: &Obj<'py>,
     url: &Obj<'py>,
@@ -21,12 +22,17 @@ pub fn plan_fill_agent<'py>(
     agent_id: &Obj<'py>,
     facts: &Obj<'py>,
     blanks: Vec<String>,
+    protocol: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
     let py = host.py();
     let payload = PyDict::new(py);
     payload.set_item("facts", facts)?;
     payload.set_item("blanks", &blanks)?;
-    let response = host.call_method1(
+    let options = PyDict::new(py);
+    if protocol != "openclaw" {
+        options.set_item("protocol", protocol)?;
+    }
+    let response = host.call_method(
         "complete",
         (
             url,
@@ -35,6 +41,7 @@ pub fn plan_fill_agent<'py>(
             include_str!("plan_fill_prompt.txt"),
             payload,
         ),
+        Some(&options),
     )?;
     let parse = || -> PyResult<_> {
         let raw: String = response.extract()?;
@@ -80,7 +87,15 @@ pub fn plan_fill_agent<'py>(
             || err.is_instance_of::<PyTypeError>(py)
             || err.is_instance_of::<PyAttributeError>(py)
         {
-            http_error(py, 502, Some("OpenClaw 返回的填表内容无效，草稿已保留"))
+            http_error(
+                py,
+                502,
+                Some(if protocol == "openclaw" {
+                    "OpenClaw 返回的填表内容无效，草稿已保留"
+                } else {
+                    "AI 返回的填表内容无效，草稿已保留"
+                }),
+            )
         } else {
             err
         }
@@ -112,7 +127,10 @@ pub fn plan_fill_suggest<'py>(
         ));
     }
     let frames = PyList::empty(py);
-    let (coverage, last_close) = if !blanks.is_empty() && config.get_item(0)?.eq("openclaw")? {
+    let (coverage, last_close) = if !blanks.is_empty()
+        && !nas_market_trading::destination::protocol(&config.get_item(0)?.extract::<String>()?)
+            .is_empty()
+    {
         if !host
             .getattr("SYMBOL")?
             .call_method1("fullmatch", (&symbol,))?
@@ -151,6 +169,7 @@ pub fn plan_fill_suggest<'py>(
     };
     let (patch, entry, stop, target, settlement) =
         plan_fill_fields(market, body, &last_close, blanks.clone(), frames.is_empty())?;
+    let provider = config.get_item(0)?.extract::<String>()?;
     let source = if frames.is_empty() {
         "local"
     } else {
@@ -169,9 +188,15 @@ pub fn plan_fill_suggest<'py>(
         if !agent.is_truthy()? {
             agent = PyString::new(py, "default").into_any();
         }
-        let updates = host.call_method1("agent_text", (url, token, agent, facts, blanks))?;
+        let protocol = nas_market_trading::destination::protocol(&provider);
+        let updates = if protocol == "openclaw" {
+            host.call_method1("agent_text", (url, token, agent, facts, blanks))?
+        } else {
+            plan_fill_agent(host, &url, &token, &agent, facts.as_any(), blanks, protocol)?
+                .into_any()
+        };
         patch.call_method1("update", (updates,))?;
-        "openclaw"
+        provider.as_str()
     };
     plan_fill_settlement(&patch, settlement)?;
     let out = PyDict::new(py);

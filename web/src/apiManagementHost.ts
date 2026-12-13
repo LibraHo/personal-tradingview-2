@@ -1,6 +1,6 @@
 import {browserInstance} from './browserModel';
 import {mountDrawingAccess} from './drawingAccess';
-import {secureChart,tradingOrigin,missingGateway,gatewayNotice} from './secureChart';
+import {secureSettings,tradingOrigin,missingGateway,gatewayNotice} from './secureChart';
 
 type Catalog = {
   memory:WebAssembly.Memory;
@@ -39,7 +39,7 @@ export function mountApiManagement(root:HTMLElement,mode:'settings'|'directory')
   }
   function field(key:number,value:string){input(value);wasm.catalog_field(key)}
   function text(key:number){wasm.catalog_text(key);return output()}
-  const secure=wasm.catalog_init(location.protocol==='https:',secureChart,location.pathname.startsWith('/trade'));
+  const secure=wasm.catalog_init(location.protocol==='https:',secureSettings,location.pathname.startsWith('/trade'));
   root.innerHTML=output().trim();
   const el=<T extends HTMLElement=HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
   const directory=mode==='directory';

@@ -1,4 +1,4 @@
-import {getChartCsrf,secureChart} from './secureChart';
+import {getChartCsrf,secureSettings} from './secureChart';
 import {openDPanelModel,type OpenDView} from './opendPanelModel';
 
 export function mountOpenDPanel(root:HTMLElement,tradingUrl:string,onReady:()=>void){
@@ -111,8 +111,8 @@ export function mountOpenDPanel(root:HTMLElement,tradingUrl:string,onReady:()=>v
  for(const [action,button] of actions)button.addEventListener('click',()=>{
   if(action==='refresh')void read(true);else void send(action);
  },options);
- event('mount',{secure:secureChart});
- if(secureChart){
+ event('mount',{secure:secureSettings});
+ if(secureSettings){
   timer=window.setInterval(()=>{if(!document.hidden)void read()},2000);void read();
  }
  return {setUrl(url:string){tradingUrl=url;if(mode==='public')draw(view,false)},

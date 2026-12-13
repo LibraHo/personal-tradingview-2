@@ -25,6 +25,27 @@ pub fn agent_setting_read<'py>(db: &Bound<'py, PyAny>) -> PyResult<Bound<'py, Py
         out.set_item("agent", "")?;
         out.set_item("has_token", false)?;
     }
+    if db
+        .call_method1("execute", (destination::EXISTS,))?
+        .call_method0("fetchone")?
+        .is_truthy()?
+    {
+        let profiles = PyDict::new(db.py());
+        for row in db
+            .call_method1("execute", (destination::CHANNELS,))?
+            .try_iter()?
+        {
+            let row = row?;
+            let item = PyDict::new(db.py());
+            for (i, key) in ["url", "agent", "has_token"].iter().enumerate() {
+                item.set_item(key, row.get_item(i + 1)?)?;
+            }
+            profiles.set_item(row.get_item(0)?, item)?;
+        }
+        if profiles.len() > 1 || !profiles.contains("openclaw")? {
+            out.set_item("profiles", profiles)?;
+        }
+    }
     Ok(out)
 }
 
@@ -36,8 +57,11 @@ pub fn agent_setting_save(
     agent: &str,
     token: &str,
 ) -> PyResult<()> {
+    let slot = destination::slot(provider);
+    db.call_method1("execute", (destination::INIT,))?;
+    db.call_method1("execute", (destination::PRESERVE,))?;
     let previous = db
-        .call_method1("execute", (destination::PREVIOUS,))?
+        .call_method1("execute", (destination::PROFILE, (slot,)))?
         .call_method0("fetchone")?;
     let previous = if previous.is_truthy()? {
         Gateway {
@@ -51,6 +75,13 @@ pub fn agent_setting_save(
     let saved = previous
         .update(provider, url, token, agent)
         .map_err(|message| crate::settings::http_error(db.py(), 422, Some(message)))?;
+    db.call_method1(
+        "execute",
+        (
+            destination::STORE,
+            (slot, &saved.url, &saved.token, &saved.agent),
+        ),
+    )?;
     db.call_method1(
         "execute",
         (
@@ -90,7 +121,7 @@ pub fn agent_active_config(db: &Bound<'_, PyAny>) -> PyResult<Config> {
         .call_method0("fetchone")?;
     if row.is_truthy()? {
         let provider = row.get_item(0)?;
-        if provider.eq("openclaw")? {
+        if !destination::protocol(&provider.extract::<String>()?).is_empty() {
             return Ok((
                 provider.extract()?,
                 row.get_item(1)?.extract()?,

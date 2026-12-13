@@ -29,13 +29,9 @@ impl Action {
             value.url = value.url.trim().to_owned();
             value.agent = value.agent.trim().to_owned();
             value.token = value.token.map(|s| s.trim().to_owned());
-            if !matches!(value.provider.as_str(), "local" | "server" | "openclaw")
+            if destination::channel(&value.provider).is_none()
                 || value.url.chars().count() > 2000
                 || value.agent.len() > 80
-                || !value
-                    .agent
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
                 || value
                     .token
                     .as_ref()
@@ -64,21 +60,47 @@ impl Action {
                     agent: String,
                     has_token: i64,
                 }
-                let row=tx.query_row(destination::PUBLIC,[],|r|Ok(Public{
-                    provider:r.get(0)?,url:r.get(1)?,agent:r.get(2)?,has_token:r.get(3)?})).optional()?;
-                let json = match row {
+                let row = tx
+                    .query_row(destination::PUBLIC, [], |r| {
+                        Ok(Public {
+                            provider: r.get(0)?,
+                            url: r.get(1)?,
+                            agent: r.get(2)?,
+                            has_token: r.get(3)?,
+                        })
+                    })
+                    .optional()?;
+                let mut json = match row {
                     Some(value) => serde_json::to_string(&value).expect("public settings are JSON"),
                     None => r#"{"provider":"server","url":"","agent":"","has_token":false}"#.into(),
                 };
+                if tx.prepare(destination::EXISTS)?.exists([])? {
+                    let mut profiles = serde_json::Map::new();
+                    let mut stmt = tx.prepare(destination::CHANNELS)?;
+                    let mut rows = stmt.query([])?;
+                    while let Some(r) = rows.next()? {
+                        profiles.insert(
+                            r.get(0)?,
+                            serde_json::json!({"url":r.get::<_,String>(1)?,
+                            "agent":r.get::<_,String>(2)?,"has_token":r.get::<_,i64>(3)?}),
+                        );
+                    }
+                    if profiles.keys().any(|id| destination::direct(id)) {
+                        let mut data: serde_json::Value = serde_json::from_str(&json).unwrap();
+                        data["profiles"] = profiles.into();
+                        json = data.to_string();
+                    }
+                }
                 Reply { code: 200, json }
             }
             Some(value) => {
+                tx.execute(destination::INIT, [])?;
+                tx.execute(destination::PRESERVE, [])?;
+                let slot = destination::slot(&value.provider);
                 let (url, token, agent): (String, String, String) = tx
-                    .query_row(
-                        destination::PREVIOUS,
-                        [],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
+                    .query_row(destination::PROFILE, [slot], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })
                     .optional()?
                     .unwrap_or_default();
                 let saved = match (Gateway { url, token, agent }).update(
@@ -90,6 +112,10 @@ impl Action {
                     Ok(saved) => saved,
                     Err(reason) => return Ok(Some(Reply::detail(422, reason))),
                 };
+                tx.execute(
+                    destination::STORE,
+                    params![slot, saved.url, saved.token, saved.agent],
+                )?;
                 tx.execute(
                     destination::SAVE,
                     params![value.provider, saved.url, saved.token, saved.agent],
@@ -147,6 +173,60 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&state.json).unwrap(),
             json!({"provider":"local","url":a,"has_token":1,"agent":"alpha"})
+        );
+        assert_eq!(
+            save(json!({"provider":"openclaw","url":a,"agent":"beta"})),
+            200
+        );
+        assert_eq!(
+            save(json!({"provider":"openai","agent":"gpt-4.1-mini"})),
+            422
+        );
+        assert_eq!(
+            save(json!({"provider":"openai","agent":"gpt-4.1-mini","token":"first-key"})),
+            200
+        );
+        assert_eq!(
+            save(json!({"provider":"deepseek","agent":"deepseek-flash"})),
+            422
+        );
+        assert_eq!(
+            save(json!({"provider":"deepseek","agent":"deepseek-flash","token":"second-key"})),
+            200
+        );
+        assert_eq!(
+            save(json!({"provider":"openai","agent":"gpt-4.1-mini","url":"https://wrong.example"})),
+            422
+        );
+        assert_eq!(
+            save(json!({"provider":"openai","agent":"gpt-4.1-mini"})),
+            200
+        );
+        let public = Action::Read.run(file.path(), &[]).unwrap().unwrap().json;
+        assert!(
+            public.contains("deepseek-flash")
+                && !public.contains("-key")
+                && !public.contains("fixture")
+        );
+        assert_eq!(
+            save(json!({"provider":"openclaw","url":a,"agent":"beta"})),
+            200
+        );
+        assert_eq!(
+            save(
+                json!({"provider":"compatible","url":"https://example.test/v1","agent":"group/name:free","token":"example"})
+            ),
+            200
+        );
+        assert_eq!(
+            save(
+                json!({"provider":"compatible","url":"https://new.test/v1","agent":"group/name:free"})
+            ),
+            422
+        );
+        assert_eq!(
+            save(json!({"provider":"hermes","url":"http://hermes:8642/v1","agent":"hermes-agent"})),
+            422
         );
         assert_eq!(
             save(json!({"provider":"openclaw","url":a,"agent":"beta"})),

@@ -1,3 +1,4 @@
+import {channels} from './agentSettingsHost';
 import {planDraftModel} from './planDraftModel';
 import {useEffect, useState} from 'react';
 import {ledgerRequest} from './tradeBookClient';
@@ -38,7 +39,7 @@ export default function FillHistory({market,symbol,revision}:{market:ReviewMarke
     <summary>填表记录</summary>
     {open&&<><button type="button" onClick={()=>setRefresh(n=>n+1)}>刷新记录</button>
       {notice&&<p role="status">{notice}</p>}<ol>{rows.map(row=><li key={row.id}>
-        <strong>{states[row.status]}</strong> · {row.provider==='browser'?'浏览器记录':row.provider==='openclaw'?'OpenClaw':'本地规则'} · {new Date(row.started).toLocaleString('zh-CN')}
+        <strong>{states[row.status]}</strong> · {row.provider==='browser'?'浏览器记录':row.provider==='local'?'本地规则':channels().find(c=>c.id===row.provider)?.name??'AI 助手'} · {new Date(row.started).toLocaleString('zh-CN')}
         {row.error&&<div>{row.error}</div>}<small>请求编号 <code>{row.id}</code></small>
       </li>)}</ol></>}
   </details>;

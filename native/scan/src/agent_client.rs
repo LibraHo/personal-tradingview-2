@@ -19,7 +19,7 @@ enum Failure {
     Unavailable,
 }
 impl Failure {
-    fn exception(self, py: Python<'_>) -> PyErr {
+    fn exception(self, py: Python<'_>, direct: bool) -> PyErr {
         let (status, message) = match self {
             Self::Permission => (502, "OpenClaw 凭证或权限无效"),
             Self::RateLimit => (429, "OpenClaw 请求过于频繁，请稍后重试"),
@@ -30,7 +30,17 @@ impl Failure {
             Self::Invalid => (502, "OpenClaw 返回的内容无效"),
             Self::Unavailable => (503, "OpenClaw 未及时响应，请稍后重试"),
         };
-        http_error(py, status, Some(message))
+        http_error(
+            py,
+            status,
+            Some(&if direct {
+                message
+                    .replace("OpenClaw", "AI 服务")
+                    .replace("网关地址、接口开关和 Agent 配置", "模型 ID 和 API 权限")
+            } else {
+                message.into()
+            }),
+        )
     }
 }
 
@@ -55,12 +65,25 @@ pub(super) fn direct_client(seconds: u64, user_agent: &str) -> ureq::Agent {
     ureq::Agent::new_with_config(config.build())
 }
 
-fn post(endpoint: &str, token: &str, data: &[u8], user_agent: &str) -> Result<Vec<u8>, Failure> {
+fn post(
+    anthropic: bool,
+    endpoint: &str,
+    token: &str,
+    data: &[u8],
+    user_agent: &str,
+) -> Result<Vec<u8>, Failure> {
     let agent = direct_client(75, user_agent);
-    let mut response = agent
+    let request = agent
         .post(endpoint)
-        .header("Content-Type", "application/json")
-        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json");
+    let request = if anthropic {
+        request
+            .header("x-api-key", token)
+            .header("anthropic-version", "2023-06-01")
+    } else {
+        request.header("Authorization", format!("Bearer {token}"))
+    };
+    let mut response = request
         .header("Accept-Encoding", "identity")
         .header("Connection", "close")
         .send(data)
@@ -90,6 +113,8 @@ fn post(endpoint: &str, token: &str, data: &[u8], user_agent: &str) -> Result<Ve
 // urllib's persisted endpoint syntax includes empty ports, fragments, bracketed
 // IPv6 and legacy error types. These two parsers do not open a socket.
 pub(super) fn request_target(py: Python<'_>, endpoint: &str) -> PyResult<String> {
+    let direct = endpoint.starts_with("https://api.openai.com/")
+        || endpoint.starts_with("https://api.deepseek.com/");
     let req = py
         .import("urllib.request")?
         .call_method1("Request", (endpoint,))?;
@@ -111,14 +136,14 @@ pub(super) fn request_target(py: Python<'_>, endpoint: &str) -> PyResult<String>
     }
     parser.call_method1("_validate_path", (&parser, &path))?;
     if !path.is_ascii() {
-        return Err(Failure::Invalid.exception(py));
+        return Err(Failure::Invalid.exception(py, direct));
     }
     let port: u16 = port
         .extract()
-        .map_err(|_| Failure::Unavailable.exception(py))?;
+        .map_err(|_| Failure::Unavailable.exception(py, direct))?;
     // V1 passes an empty userinfo marker through to DNS as part of the hostname.
     if host.contains('@') {
-        return Err(Failure::Unavailable.exception(py));
+        return Err(Failure::Unavailable.exception(py, direct));
     }
     let host = if host.contains(':') {
         format!("[{host}]")
@@ -127,7 +152,7 @@ pub(super) fn request_target(py: Python<'_>, endpoint: &str) -> PyResult<String>
     } else {
         let bytes = pyo3::types::PyString::new(py, &host)
             .call_method1("encode", ("idna",))
-            .map_err(|_| Failure::Invalid.exception(py))?;
+            .map_err(|_| Failure::Invalid.exception(py, direct))?;
         bytes.call_method1("decode", ("ascii",))?.extract()?
     };
     let standard = if scheme == "https" { 443 } else { 80 };
@@ -139,6 +164,7 @@ pub(super) fn request_target(py: Python<'_>, endpoint: &str) -> PyResult<String>
 }
 
 #[pyfunction]
+#[pyo3(signature=(url,token,agent_id,prompt,context,protocol="openclaw"))]
 pub fn agent_complete(
     py: Python<'_>,
     url: &str,
@@ -146,6 +172,7 @@ pub fn agent_complete(
     agent_id: &str,
     prompt: &Bound<'_, PyAny>,
     context: &Bound<'_, PyAny>,
+    protocol: &str,
 ) -> PyResult<String> {
     // Keep urllib's component interpretation for existing persisted settings.
     let parsed = py
@@ -166,15 +193,31 @@ pub fn agent_complete(
     {
         return Err(http_error(py, 503, Some("请检查 OpenClaw 网关地址")));
     }
-    if !(1..=80).contains(&agent_id.len())
-        || !agent_id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-    {
-        return Err(http_error(py, 503, Some("请检查 OpenClaw Agent ID")));
+    let direct = matches!(protocol, "chat" | "messages");
+    let anthropic = protocol == "messages";
+    let valid = if direct {
+        nas_market_trading::destination::valid_model(agent_id)
+    } else {
+        (1..=80).contains(&agent_id.len())
+            && agent_id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    };
+    if !valid {
+        return Err(http_error(
+            py,
+            503,
+            Some(if direct {
+                "请检查模型 ID"
+            } else {
+                "请检查 OpenClaw Agent ID"
+            }),
+        ));
     }
     let base = url.trim_end_matches('/');
-    let path = if base.ends_with("/v1") {
+    let path = if anthropic {
+        "/messages"
+    } else if direct || base.ends_with("/v1") {
         "/chat/completions"
     } else {
         "/v1/chat/completions"
@@ -191,25 +234,51 @@ pub fn agent_complete(
     let facts = json.call_method("dumps", (context,), Some(&options))?;
     let messages = PyList::empty(py);
     for (role, content) in [("system", prompt), ("user", &facts)] {
+        if anthropic && role == "system" {
+            continue;
+        }
         let entry = PyDict::new(py);
         entry.set_item("role", role)?;
         entry.set_item("content", content)?;
         messages.append(entry)?;
     }
     let payload = PyDict::new(py);
-    payload.set_item("model", format!("openclaw/{agent_id}"))?;
+    if direct {
+        payload.set_item("model", agent_id)?;
+    } else {
+        payload.set_item("model", format!("openclaw/{agent_id}"))?;
+        payload.set_item("tool_choice", "none")?;
+    }
+    if anthropic {
+        payload.set_item("system", prompt)?;
+        payload.set_item("max_tokens", 8192)?;
+    }
     payload.set_item("stream", false)?;
-    payload.set_item("tool_choice", "none")?;
+
     payload.set_item("messages", messages)?;
     let data: String = json.call_method1("dumps", (payload,))?.extract()?;
     let endpoint = request_target(py, &endpoint)?;
     let version = py.version_info();
     let user_agent = format!("Python-urllib/{}.{}", version.major, version.minor);
     let raw = py
-        .allow_threads(|| post(&endpoint, token, data.as_bytes(), &user_agent))
-        .map_err(|failure| failure.exception(py))?;
+        .allow_threads(|| post(anthropic, &endpoint, token, data.as_bytes(), &user_agent))
+        .map_err(|failure| failure.exception(py, direct))?;
     let extract = || -> PyResult<Option<String>> {
         let answer = json.call_method1("loads", (PyBytes::new(py, &raw),))?;
+        if anthropic {
+            if !answer.get_item("stop_reason")?.eq("end_turn")? {
+                return Ok(None);
+            }
+            let mut text = Vec::new();
+            for block in answer.get_item("content")?.try_iter()? {
+                let block = block?;
+                if block.get_item("type")?.eq("text")? {
+                    text.push(block.get_item("text")?.extract::<String>()?);
+                }
+            }
+            let result = text.join("\n").trim().to_owned();
+            return Ok((!result.is_empty()).then_some(result));
+        }
         let first = answer.get_item("choices")?.get_item(0)?;
         let finished = first.call_method1("get", ("finish_reason",))?;
         if !(finished.is_none() || finished.eq("stop")?) {
@@ -220,10 +289,17 @@ pub fn agent_complete(
             .get_item("content")?
             .call_method0("strip")?
             .extract()?;
+        let text = if direct && text.starts_with("<think>") {
+            text.split_once("</think>")
+                .map(|(_, answer)| answer.trim().to_string())
+                .unwrap_or_default()
+        } else {
+            text
+        };
         Ok((!text.is_empty()).then_some(text))
     };
     extract()
         .ok()
         .flatten()
-        .ok_or_else(|| Failure::Invalid.exception(py))
+        .ok_or_else(|| Failure::Invalid.exception(py, direct))
 }

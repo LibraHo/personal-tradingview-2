@@ -7,9 +7,12 @@ use pyo3::{
 type Obj<'py> = Bound<'py, PyAny>;
 
 fn configured(config: &Obj<'_>) -> PyResult<bool> {
-    Ok(config.get_item(0)?.eq("openclaw")?
-        && config.get_item(1)?.is_truthy()?
-        && config.get_item(2)?.is_truthy()?)
+    Ok(
+        !nas_market_trading::destination::protocol(&config.get_item(0)?.extract::<String>()?)
+            .is_empty()
+            && config.get_item(1)?.is_truthy()?
+            && config.get_item(2)?.is_truthy()?,
+    )
 }
 
 fn read_chart<'py>(app: &Obj<'py>, symbol: &str, period: &str, mode: &str) -> PyResult<Obj<'py>> {
@@ -161,8 +164,17 @@ pub fn analysis_report<'py>(
         } else {
             pyo3::types::PyString::intern(py, "default").into_any()
         };
-        py.import("functools")?
-            .call_method1("partial", (app.getattr("complete")?, &url, &token, agent))
+        let options = PyDict::new(py);
+        let protocol =
+            nas_market_trading::destination::protocol(&config.get_item(0)?.extract::<String>()?);
+        if protocol != "openclaw" {
+            options.set_item("protocol", protocol)?;
+        }
+        py.import("functools")?.call_method(
+            "partial",
+            (app.getattr("complete")?, &url, &token, agent),
+            Some(&options),
+        )
     };
     if body.getattr("watch_instruction")?.is_truthy()? {
         return app.call_method1("watch_draft", (body, ask()?));

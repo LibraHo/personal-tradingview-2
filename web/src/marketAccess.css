@@ -135,3 +135,20 @@
 .access-prompt{padding:20px}.access-prompt a{color:var(--theme-link)}
 .route-guide code{color:var(--theme-link);font:600 14px Consolas,monospace}
 .route-guide .guide-reading small{margin:0;color:var(--theme-text-secondary)}
+
+dialog.settings-login {
+  position:fixed;inset:0;margin:auto;padding:0;width:min(440px,calc(100vw - 32px));
+  height:fit-content;max-height:calc(100dvh - 32px);overflow:auto;
+  background:transparent;border:0;border-radius:12px;color:inherit;
+}
+dialog.settings-login::backdrop {background:rgb(6 14 27 / 54%)}
+.settings-login .trade-login-card {width:100%;height:auto;min-height:0}
+.settings-login .trade-login-card small a {display:inline-block;padding:6px 8px}
+
+.settings-login .trade-login-card label {display:grid;gap:7px;margin:0 0 18px}
+.settings-login .trade-login-card input {width:100%;box-sizing:border-box;min-width:0;padding:8px 12px}
+.settings-login .trade-login-card form button {margin-bottom:12px}
+.settings-login .trade-login-card>small {text-align:center}
+.settings-login .trade-login-card h1 {margin-top:16px}
+.settings-login .trade-login-card h1+p {margin:0 0 16px;color:var(--theme-muted)}
+dialog.settings-login:not([open]) {display:none}

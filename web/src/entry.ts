@@ -5,8 +5,9 @@ const data=document.documentElement.dataset;
 const query=new URLSearchParams(location.search);
 if(data.relay==='1' && location.protocol==='https:' && data.publicOrigin===location.origin){
  const path=location.pathname.replace(/\/$/,'');
- if(path==='/trade'||(path==='/chart'&&(query.has('settings')||query.has('intent')||query.has('login')))){
+ if(path==='/trade'||(path==='/chart'&&(query.has('intent')||query.has('login')))){
   data.marketEntry='secure';
+ }
   const original=window.fetch.bind(window);
   window.fetch=(input,init)=>{
    const url=new URL(input instanceof Request?input.url:input,location.href);
@@ -17,7 +18,6 @@ if(data.relay==='1' && location.protocol==='https:' && data.publicOrigin===locat
    }
    return original(input,init);
   };
- }
 }
 
 const view=marketEntry(location.pathname,new URLSearchParams(location.search),document.documentElement.dataset.marketEntry==='public');

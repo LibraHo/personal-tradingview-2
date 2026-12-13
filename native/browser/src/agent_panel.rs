@@ -88,7 +88,7 @@ pub extern "C" fn agent_panel_view() -> u32 {
         p.notice != 0,
         p.needs_login,
         p.secure && !p.loaded && p.notice != 0 && !p.needs_login,
-        p.mode == 2,
+        p.mode >= 2,
         p.busy || p.needs_login,
         p.has_token,
         p.busy,
@@ -128,6 +128,7 @@ fn text(index: u8) -> &'static str {
         13 => "使用 NAS 服务端配置的 Agent。未配置时，交易计划使用本地规则。",
         14 => "所有接入功能均停止调用外部 Agent，交易计划可继续使用本地规则。",
         15 => "/api/trade/agent-settings",
+        16 => include_str!("../../trading/src/ai_channels.json"),
         _ => "",
     }
 }

@@ -81,8 +81,8 @@ impl Read {
             .map(|(p, text, ready)| (p.as_str(), text, ready))
         {
             Some(("local", _, _)) => false,
-            Some(("openclaw", true, ready)) => *ready,
-            Some(("openclaw", false, _)) => return None,
+            Some((p, true, ready)) if !nas_market_trading::destination::protocol(p).is_empty() => *ready,
+            Some((p, false, _)) if !nas_market_trading::destination::protocol(p).is_empty() => return None,
             _ => ["OPENCLAW_BASE_URL", "OPENCLAW_GATEWAY_TOKEN"]
                 .iter()
                 .all(|k| {

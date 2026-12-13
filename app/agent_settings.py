@@ -11,9 +11,9 @@ from .ledger import Input, transaction
 
 
 class ProviderSetting(Input):
-    provider: Literal['server','local','openclaw']
+    provider: Literal['server','local','openclaw','hermes','openai_agents','openwebui','agents','openai','deepseek','gemini','qwen','qwen_intl','minimax','minimax_intl','compatible','claude','messages']
     url: str = Field(default='', max_length=2000)
-    agent: str = Field(default='', pattern=r'^[A-Za-z0-9_-]{0,80}$')
+    agent: str = Field(default='', pattern=r'^[A-Za-z0-9_./:-]{0,80}$')
     token: SecretStr | None = Field(default=None, max_length=8192)
 
 

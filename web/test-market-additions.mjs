@@ -67,7 +67,15 @@ export const markup=render(<Panel data={data} us={true}/>);
 export const unavailable=render(<Settings tab="notifications" onTab={()=>{}} onClose={()=>{}}>管理</Settings>);
 export const api=render(<Settings tab="api" secure onTab={()=>{}} onClose={()=>{}}>管理</Settings>);
 export const settings=render(<Settings tab="indicators" onTab={()=>{}} onClose={()=>{}}>测试</Settings>);
-`},bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external'});
+`},bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',
+ plugins:[{name:'static-settings-environment',setup(builder){
+  // The static markup test has no browser origin or native dialog. Keep the
+  // actual panel and all routing assertions, substituting only DOM bindings.
+  builder.onLoad({filter:/[\\/]secureChart\.ts$/},()=>({contents:
+   'export const inlineLogin=false,getChartCsrf=()=>"",setSettingsSession=()=>{};'}));
+  builder.onLoad({filter:/[\\/]operatorLogin\.ts$/},()=>({contents:
+   'export function mountLoginCard(){throw Error("requires a browser")}'}));
+ }}]});
 const target={exports:{}};
 const {createRequire}=await import('node:module');
 new Function('module','exports','require',output.outputFiles[0].text)(target,target.exports,createRequire(import.meta.url));

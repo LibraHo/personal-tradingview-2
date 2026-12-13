@@ -373,7 +373,7 @@ function PlanEditor({
     setFilling(true);setNotice('');setError('');
     try {
       const body=planDraftModel('fill_request',{id,canonical,draft,stop,snapshot:snapshotDetails,lastClose:quoteState.lastClose});
-      const result = await ledgerRequest<{source:'local'|'openclaw';fields:FillFields;coverage:Coverage[]}>(
+      const result = await ledgerRequest<{source:string;fields:FillFields;coverage:Coverage[]}>(
         market,request.path,request.method,body,controller.signal);
       if (!operations.current(request.token)) return;
       controller.signal.throwIfAborted();

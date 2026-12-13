@@ -46,7 +46,7 @@ pub fn claim<E>(
         .optional()?;
     let config = match settings {
         Some(None) => return Ok(Ok(Claim::Legacy)),
-        Some(Some(values)) if values[0] == "openclaw" => values,
+        Some(Some(values)) if matches!(values[0].as_str(),"openclaw"|"hermes"|"openai_agents"|"openwebui"|"agents"|"openai"|"deepseek"|"gemini"|"qwen"|"qwen_intl"|"minimax"|"minimax_intl"|"compatible"|"claude"|"messages") => values,
         Some(Some(values)) if values[0] == "local" => {
             ["local".into(), String::new(), String::new(), String::new()]
         }

@@ -1,0 +1,19 @@
+[
+  {"id":"server","name":"服务端默认","group":"运行方式","url":"","models":"","protocol":""},
+  {"id":"local","name":"关闭 AI","group":"运行方式","url":"","models":"","protocol":""},
+  {"id":"openclaw","name":"OpenClaw","group":"Agent 网关","url":"","models":"","protocol":"openclaw"},
+  {"id":"hermes","name":"Hermes Agent","group":"Agent 网关","url":"","models":"hermes-agent","protocol":"chat"},
+  {"id":"openai_agents","name":"OpenAI Agents SDK · 兼容网关","group":"Agent 网关","url":"","models":"","protocol":"chat"},
+  {"id":"openwebui","name":"Open WebUI","group":"Agent 网关","url":"","models":"","protocol":"chat"},
+  {"id":"agents","name":"自定义 Agent（兼容 Chat Completions）","group":"Agent 网关","url":"","models":"","protocol":"chat"},
+  {"id":"openai","name":"OpenAI","group":"OpenAI 兼容接口","url":"https://api.openai.com/v1","models":"gpt-4.1-mini,gpt-4.1","protocol":"chat"},
+  {"id":"deepseek","name":"DeepSeek","group":"OpenAI 兼容接口","url":"https://api.deepseek.com/v1","models":"deepseek-flash,deepseek-v4-pro","protocol":"chat"},
+  {"id":"gemini","name":"Google Gemini","group":"OpenAI 兼容接口","url":"https://generativelanguage.googleapis.com/v1beta/openai","models":"gemini-4-hydrogen,gemini-4-neon","protocol":"chat"},
+  {"id":"qwen","name":"千问 · 北京","group":"OpenAI 兼容接口","url":"https://dashscope.aliyuncs.com/compatible-mode/v1","models":"qwen-plus,qwen-flash","protocol":"chat"},
+  {"id":"qwen_intl","name":"千问 · 新加坡","group":"OpenAI 兼容接口","url":"https://dashscope-intl.aliyuncs.com/compatible-mode/v1","models":"qwen-plus,qwen-flash","protocol":"chat"},
+  {"id":"minimax","name":"MiniMax · 国内","group":"OpenAI 兼容接口","url":"https://api.minimax.cn/v1","models":"MiniMax-M4,MiniMax-M3.1","protocol":"chat"},
+  {"id":"minimax_intl","name":"MiniMax · 国际","group":"OpenAI 兼容接口","url":"https://api.minimax.io/v1","models":"MiniMax-M4,MiniMax-M3.1","protocol":"chat"},
+  {"id":"compatible","name":"自定义兼容服务","group":"OpenAI 兼容接口","url":"","models":"","protocol":"chat"},
+  {"id":"claude","name":"Anthropic Claude","group":"Anthropic Messages","url":"https://api.anthropic.com/v1","models":"claude-sonnet-4-6,claude-haiku-4-5","protocol":"messages"},
+  {"id":"messages","name":"自定义 Messages 服务","group":"Anthropic Messages","url":"","models":"","protocol":"messages"}
+]

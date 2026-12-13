@@ -98,8 +98,47 @@ impl Gateway {
         token: &str,
         agent: &str,
     ) -> Result<Self, &'static str> {
+        if direct(provider) {
+            let fixed = channel(provider).unwrap()["url"].as_str().unwrap();
+            let url = url.trim_end_matches('/');
+            let endpoint = if fixed.is_empty() { url } else { fixed };
+            let agent_gateway = matches!(provider, "hermes" | "agents" | "openai_agents" | "openwebui");
+            if (!url.is_empty() && url != endpoint)
+                || !web_url(endpoint, false)
+                || !(agent_gateway || endpoint.starts_with("https://"))
+                || !endpoint.bytes().all(|b| b.is_ascii_graphic())
+                || endpoint.contains(['@', '?', '#', '\\'])
+                || endpoint.ends_with("/chat/completions")
+                || endpoint.ends_with("/messages")
+            {
+                return Err("请填写有效的接口基础地址，不含请求路径、参数或凭证");
+            }
+            if !valid_model(agent) {
+                return Err("请填写有效的模型 ID");
+            }
+            let key = if token.trim().is_empty() && self.url == endpoint {
+                self.token
+            } else {
+                token.trim().to_owned()
+            };
+            if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err("请填写该服务的 API Key");
+            }
+            return Ok(Self {
+                url: endpoint.into(),
+                agent: agent.into(),
+                token: key,
+            });
+        }
         if provider != "openclaw" {
             return Ok(self);
+        }
+        if agent.len() > 80
+            || !agent
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err("请检查 OpenClaw Agent ID");
         }
         let target = url.trim_end_matches('/');
         if !web_url(target, false) {
@@ -152,6 +191,40 @@ mod tests {
     }
 }
 
+pub fn channel(provider: &str) -> Option<&'static serde_json::Value> {
+    static SERVICES: std::sync::OnceLock<Vec<serde_json::Value>> = std::sync::OnceLock::new();
+    SERVICES
+        .get_or_init(|| serde_json::from_str(include_str!("ai_channels.json")).unwrap())
+        .iter()
+        .find(|s| s["id"] == provider)
+}
+pub fn protocol(provider: &str) -> &'static str {
+    channel(provider)
+        .and_then(|s| s["protocol"].as_str())
+        .unwrap_or("")
+}
+pub fn direct(provider: &str) -> bool {
+    matches!(protocol(provider), "chat" | "messages")
+}
+pub fn valid_model(model: &str) -> bool {
+    (1..=80).contains(&model.len())
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/' | b':'))
+}
+pub const INIT: &str = "CREATE TABLE IF NOT EXISTS ai_channels(provider TEXT PRIMARY KEY,url TEXT NOT NULL,token TEXT NOT NULL,agent TEXT NOT NULL)";
+pub const PRESERVE: &str = "INSERT OR IGNORE INTO ai_channels SELECT 'openclaw',url,token,agent FROM plan_fill_settings WHERE id=1 AND provider IN ('openclaw','server','local') AND url<>''";
+pub const PROFILE: &str = "SELECT url,token,agent FROM ai_channels WHERE provider=?";
+pub const STORE: &str = "INSERT OR REPLACE INTO ai_channels VALUES(?,?,?,?)";
+pub const EXISTS: &str = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_channels'";
+pub const CHANNELS: &str = "SELECT provider,url,agent,length(token)>0 FROM ai_channels";
+pub fn slot(provider: &str) -> &str {
+    if direct(provider) {
+        provider
+    } else {
+        "openclaw"
+    }
+}
 pub const PUBLIC: &str =
     "SELECT provider,url,agent,length(token)>0 AS has_token FROM plan_fill_settings WHERE id=1";
 pub const PREVIOUS: &str = "SELECT url,token,agent FROM plan_fill_settings WHERE id=1";

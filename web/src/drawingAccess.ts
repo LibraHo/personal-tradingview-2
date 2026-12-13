@@ -1,5 +1,5 @@
 import {browserInstance} from './browserModel';
-import {secureChart,tradingOrigin} from './secureChart';
+import {secureSettings,tradingOrigin} from './secureChart';
 
 type Access = {
   memory:WebAssembly.Memory;
@@ -18,7 +18,7 @@ export function mountDrawingAccess(section:HTMLElement){
   const decoder=new TextDecoder();
   const text=(field:number)=>decoder.decode(new Uint8Array(wasm.memory.buffer,
     wasm.drawing_access_text(field),wasm.drawing_access_length(field)));
-  wasm.drawing_access_init(secureChart);
+  wasm.drawing_access_init(secureSettings);
   // Only static module text is parsed as HTML. Credential and server text use DOM properties.
   section.innerHTML=text(0).trim().replace(/>\s+</g,'><');
   const element=(selector:string)=>section.querySelector<HTMLElement>(selector)!;

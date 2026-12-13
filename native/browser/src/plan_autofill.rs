@@ -25,7 +25,7 @@ fn fill(input: &Value) -> Value {
     let mut levels = merge(&input["defaults"], &details["levels"]);
     let mut patch = json!({"size":draft["size"],"stop":draft["stop"],
         "autofilled":merge(&draft["autofilled"],fields)});
-    let agent = result["source"] == "openclaw";
+    let agent = result["source"].as_str().is_some_and(|s|s!="local");
     if agent {
         details["author"] = json!("agent");
         patch["fillContext"] = json!({"period":draft["period"],"symbol":input["canonical"],"coverage":result["coverage"]});
@@ -74,7 +74,9 @@ fn fill(input: &Value) -> Value {
         })
         .collect::<Vec<_>>()
         .join("、");
-    let source = if agent { "OpenClaw" } else { "本地规则" };
+    let channels:serde_json::Value=serde_json::from_str(include_str!("../../trading/src/ai_channels.json")).unwrap();
+    let source=if agent {channels.as_array().unwrap().iter().find(|c|c["id"]==result["source"])
+        .and_then(|c|c["name"].as_str()).unwrap_or("AI 助手")}else{"本地规则"};
     json!({"patch":patch,"notice":format!("{source}已填入{names}。请核对后保存。")})
 }
 

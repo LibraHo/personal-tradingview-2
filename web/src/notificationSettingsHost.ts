@@ -1,5 +1,5 @@
 import {browserInstance} from './browserModel';
-import {secureChart,getChartCsrf} from './secureChart';
+import {secureSettings,getChartCsrf} from './secureChart';
 
 type Engine={
  memory:WebAssembly.Memory;notify_panel_input(n:number):number;notify_panel_step(n:number):number;notify_panel_len():number;
@@ -125,6 +125,6 @@ export function mountNotificationSettings(host:HTMLElement,secureUrl:string){
  refresh.onclick=()=>request('refresh','records');
  history.ontoggle=()=>{if(!disposed&&view.stage==='editor'&&view.history!==history.open)step('history',String(history.open))};
  const setUrl=(url:string)=>{for(const a of links)a.href=url};
- setUrl(secureUrl);request(location.protocol==='https:'&&secureChart?'secure':'public','loaded');
+ setUrl(secureUrl);request(location.protocol==='https:'&&secureSettings?'secure':'public','loaded');
  return {setUrl,dispose(){disposed=true;abort.abort();input('url').value='';input('headers').value='';host.replaceChildren()}};
 }
