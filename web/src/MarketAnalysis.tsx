@@ -1,9 +1,9 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ChartNoAxesCombined, History, LoaderCircle, PencilRuler, Sparkles, X} from 'lucide-react';
-import {analysisPath} from './marketAnalysisClient';
+import {analysisPath,checkSample} from './marketAnalysisClient';
 import StructurePanel from './StructurePanel';
-import AnalysisDrawings, {type AnalysisDrawingBatch} from './AnalysisDrawings';
+import AnalysisDrawings, {ArchivedDrawing,type Result,type AnalysisDrawingBatch} from './AnalysisDrawings';
 import {analysisForm,type AnalysisOptions} from './analysisFormHost';
 import {mountReportHistory} from './reportHistoryHost';
 import type {OpenReport} from './useBackgroundReport';
@@ -69,14 +69,27 @@ async function read<T>(response:Response):Promise<T> {
 }
 
 export default function MarketAnalysis({chart,onClose,onSettings,onApply,busy,onStart,opened,onOpen}:{
-  busy:boolean; onStart:(refs:PlanPeriod[],indicators:string[])=>void; opened:OpenReport|null; onOpen:(item:OpenReport)=>void;
+  busy:boolean; onStart:(refs:PlanPeriod[],indicators:string[],expanded:boolean)=>void; opened:OpenReport|null; onOpen:(item:OpenReport)=>void;
   chart:AnalysisChart; onClose:()=>void; onSettings:()=>void; onApply:(batch:AnalysisDrawingBatch)=>void;
 }) {
+  const [snapshot,setSnapshot]=useState<{data:Result;chart:AnalysisChart}|null>(null);
   const [view,setView] = useState<'analysis'|'drawings'|'history'>('analysis');
   const dialog = useRef<HTMLDialogElement>(null);
 
   const [options,setOptions] = useState<AnalysisOptions|null>(null);
   const [form]=useState(analysisForm);
+  const [checking,setChecking]=useState(false);
+  const check=useRef<AbortController|null>(null);
+  useEffect(()=>()=>check.current?.abort(),[chart]);
+  async function start(){
+    const [references,indicators]=form.selection();
+    const controller=new AbortController();check.current=controller;setChecking(true);setError('');
+    try{
+      const data=await checkSample({...chart,references,indicators},controller.signal);
+      if(data&&!controller.signal.aborted)onStart(data.references,indicators,data.expanded);
+    }catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
+    finally{if(!controller.signal.aborted)setChecking(false)}
+  }
   const [attempt,setAttempt] = useState(0);
 
   const [error,setError] = useState('');
@@ -104,19 +117,23 @@ export default function MarketAnalysis({chart,onClose,onSettings,onApply,busy,on
       <div className="analysis-mode" role="group" aria-label="AI 功能">
         <button type="button" aria-pressed={view==='analysis'} onClick={()=>setView('analysis')}><ChartNoAxesCombined size={15} aria-hidden="true"/>盘面解读</button>
         <button type="button" aria-pressed={view==='drawings'} onClick={()=>setView('drawings')}><PencilRuler size={15} aria-hidden="true"/>AI 画线</button>
-        <button type="button" aria-pressed={view==='history'} onClick={()=>setView('history')}><History size={15}/>归档</button>
+        <button type="button" aria-pressed={view==='history'} onClick={()=>{setSnapshot(null);setView('history')}}><History size={15}/>归档</button>
       </div>
       <div className="analysis-body">
       {!options && !error && view!=='history' && <p role="status">正在读取 AI 配置…</p>}
-      {view==='history'&&<ReportHistory onOpen={item=>{setView('analysis');onOpen(item)}}/>}
+      {view==='history'&&(snapshot?<><button onClick={()=>setSnapshot(null)}>返回归档</button><ArchivedDrawing {...snapshot}/></>:
+        <ReportHistory onOpen={item=>{
+          if(item.result&&'proposals' in item.result){setSnapshot({data:item.result as unknown as Result,chart:item.chart});return}
+          setView('analysis');onOpen(item);
+        }}/>) }
       {(options||error)&&<div hidden={view!=='drawings'}><AnalysisDrawings key={chart.symbol+chart.period+chart.mode+chart.adjustment} localOnly={!options?.enabled} chart={chart} onApply={onApply}/></div>}
       {options && (options.enabled ? <>
       {view==='analysis'&&<div className="analysis-card">
-      <ReportChoices form={form} busy={busy} onPeriodChange={()=>setError('')}/>
+      <ReportChoices form={form} busy={busy||checking} onPeriodChange={()=>setError('')}/>
       <div className="analysis-actions">
-        <button type="button" className="analysis-run" disabled={busy} onClick={()=>onStart(...form.selection())}>
+        <button type="button" className="analysis-run" disabled={busy||checking} onClick={()=>void start()}>
           {busy?<LoaderCircle className="analysis-spinner" size={15} aria-hidden="true"/>:<Sparkles size={15} aria-hidden="true"/>}
-          {busy?'正在分析…':result?'重新分析':'开始分析'}
+          {checking?'正在检查数据…':busy?'正在分析…':result?'重新分析':'开始分析'}
         </button>
         {busy&&<button type="button" onClick={onClose}>返回看盘</button>}
       </div>

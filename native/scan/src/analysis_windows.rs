@@ -39,10 +39,11 @@ pub fn analysis_valid_bars<'py>(rows: &Obj<'py>) -> PyResult<Bound<'py, PyList>>
 
 #[pyfunction]
 pub fn analysis_confirmed_bars<'py>(frame: &Obj<'py>) -> PyResult<Bound<'py, PyList>> {
+    let limit=if frame.call_method1("get",("expanded",false))?.is_truthy()? {240} else {80};
     analysis_valid_bars(
         &frame
             .get_item("bars")?
-            .get_item(PySlice::new(frame.py(), -80, -1, 1))?,
+            .get_item(PySlice::new(frame.py(), -limit, -1, 1))?,
     )
 }
 
@@ -155,7 +156,8 @@ pub fn analysis_adaptive_strokes<'py>(
     let mut previous = py.None().into_bound(py);
     let mut counts = Vec::new();
     let mut result = None;
-    for target in [79usize, 159, 319, 639] {
+    let targets = if bars.len()>79 {vec![bars.len(),319,639]} else {vec![79usize,159,319,639]};
+    for target in targets {
         while bars.len() < target && more {
             if pages >= 12 {
                 status = "page_limit";

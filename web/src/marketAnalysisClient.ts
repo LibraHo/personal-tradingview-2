@@ -68,6 +68,24 @@ export async function waitAnalysis<T>(id:string,signal:AbortSignal,archived=fals
   }
 }
 
-export async function marketAnalysisRequest<T>(body:unknown,signal:AbortSignal):Promise<T> {
-  return waitAnalysis<T>(await submitAnalysis(body,signal),signal);
+type SampleCheck={issues:string[];counts:Record<string,number>;higher:string|null};
+export async function checkSample(body:Record<string,unknown>,signal:AbortSignal){
+ const refs=(body.references??[]) as import('./tradeBookClient').PlanPeriod[];
+ const check=(params:object)=>marketAnalysisRequest<SampleCheck>({...body,...params,preflight:true},signal);
+ const first=await check({});
+ signal.throwIfAborted();
+ if(!first.issues.length)return {expanded:false,references:refs};
+ const higher=first.higher as import('./tradeBookClient').PlanPeriod|null;
+ const references=higher?[...refs,higher]:refs;
+ const more='主周期最多 240 根'+(references.length?'，参考 '+references.join('、')+' 各最多 80 根':'')+
+    (body.drawing_focus==='strokes'?'。缠论最多回看 639 根':'');
+ if(!window.confirm(first.issues.join('\n')+'\n\n是否补取数据并继续？\n'+more+'。取消将停止本次查询。'))return null;
+ const second=await check({expanded:true,references});
+ signal.throwIfAborted();
+ if(second.issues.length&&!window.confirm('补取后仍有以下限制\n'+second.issues.join('\n')+'\n是否按现有样本继续？'))return null;
+ return {expanded:true,references};
+}
+
+export async function marketAnalysisRequest<T>(body:unknown,signal:AbortSignal,archive=false):Promise<T> {
+  return waitAnalysis<T>(await submitAnalysis(body,signal,archive),signal);
 }

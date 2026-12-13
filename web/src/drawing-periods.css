@@ -1,0 +1,10 @@
+.period-picker{margin:4px 0}
+.drawing-object-head .period-picker:has(.period-choose){flex-basis:100%}
+.period-picker .period-choose{display:grid;gap:9px;padding:10px;margin-top:6px;border:1px solid var(--theme-border,#71839c60);border-radius:8px;background:var(--theme-surface-raised)}
+.period-choose>div{display:flex;gap:6px;flex-wrap:wrap}
+.period-choose>.period-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr))}
+.period-choose>div:last-child{justify-content:flex-end}
+.period-choose button[aria-pressed=true],.period-choose>div:last-child button:last-child{background:#225cb5!important;color:white!important;border-color:#3476d6!important}
+.period-choose small{white-space:normal}
+.drawing-manager .drawing-list-heading{flex-wrap:wrap}
+.drawing-manager .drawing-list-heading .clear-lines{color:var(--theme-danger,#c34646)}

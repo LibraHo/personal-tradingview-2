@@ -5,6 +5,7 @@ import type {AnalysisChart} from './MarketAnalysis';
 import type {PlanPeriod} from './tradeBookClient';
 
 export type Report = {
+  query_kind?:string;
   structure?:import('./StructurePanel').Evidence;
   analysis:string; indicators?:string[]; started:string; completed:string;
   coverage:{period:PlanPeriod;mode:AnalysisChart['mode'];count:number;last:number|null;stale:boolean;issue:string|null}[];
@@ -44,14 +45,14 @@ export function useBackgroundReport(onFinished:(item:OpenReport)=>void) {
     void monitor(pending);
     return ()=>controller.abort();
   },[pending,step]);
-  async function start(chart:AnalysisChart,references:PlanPeriod[],indicators:string[]) {
+  async function start(chart:AnalysisChart,references:PlanPeriod[],indicators:string[],expanded=false) {
     const begin=step('start',stored());
     if(begin.effect==='ignore')return;
     setView(begin);
     if(begin.effect!=='submit')return;
     let id:string;
     try {
-      id=await submitAnalysis({...chart,references,indicators},undefined,true);
+      id=await submitAnalysis({...chart,references,indicators,expanded},undefined,true);
     } catch(error) {
       const next=step('rejected');
       if(next.effect==='failed'){

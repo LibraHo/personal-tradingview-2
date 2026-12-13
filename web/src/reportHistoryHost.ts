@@ -4,6 +4,7 @@ import {periodNames,type PlanPeriod} from './tradeBookClient';
 import type {AnalysisChart} from './MarketAnalysis';
 import type {OpenReport,Report} from './useBackgroundReport';
 
+const kinds:Record<string,string>={strokes:'缠论画线',chan:'缠论解读',patterns:'形态画线',levels:'支撑压力',range:'震荡带',fibonacci:'斐波那契'};
 type Row=AnalysisChart & {id:string;completed:string};
 type Kernel={
  memory:WebAssembly.Memory;archive_input(n:number):number;archive_begin(older:boolean):boolean;archive_cursor():number;
@@ -41,7 +42,7 @@ export function mountReportHistory(root:HTMLElement,onOpen:(item:OpenReport)=>vo
    const result=await readArchive<{reports:Row[];next:number|null}>(cursor?'?before='+cursor:'',controller.signal);
    if(controller.signal.aborted)return;
    input(JSON.stringify({next:result.next,reports:result.reports.map(row=>({...row,
-    period_label:periodNames[row.period as PlanPeriod]??'',display_time:new Date(row.completed).toLocaleString('zh-CN',{hour12:false})}))}));
+    period_label:(periodNames[row.period as PlanPeriod]??'')+' · '+(row.id.startsWith('draw-')?kinds[row.id.split('-')[1]]??'画线':'盘面解读'),display_time:new Date(row.completed).toLocaleString('zh-CN',{hour12:false})}))}));
    const start=wasm.archive_page();
    if(start<0)throw Error('未收到分析服务的有效响应，请重试。');
    const html=text(wasm.archive_rows(start));

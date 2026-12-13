@@ -57,6 +57,8 @@ class Chart(Input):
 
 
 class AnalysisRequest(Chart):
+    preflight: bool = False
+    expanded: bool = False
     structure_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     indicators: list[IndicatorName] = Field(default_factory=list, max_length=len(INDICATOR_LABELS))
     watch_instruction: str | None = Field(default=None, min_length=1, max_length=1200)
@@ -87,7 +89,38 @@ def indicator_snapshot(rows, names):
 
 
 def sample(chart, period, limit, before=None):
-    return analysis_sample(sys.modules[__name__], chart, period, limit, before)
+    expanded = getattr(chart, 'expanded', False) and before is None
+    count = (240 if period == chart.period else 80) if expanded else limit
+    frame = analysis_sample(sys.modules[__name__], chart, period, count, before)
+    if expanded:
+        frame['expanded'] = True
+    return frame
+
+
+def data_check(body):
+    from nasmarket_scan_native import sample_issues, analysis_valid_bars
+    higher, _ = reference_periods(body)
+    refs = body.references or []
+    issues, counts = [], {}
+    us = body.symbol.startswith('US.')
+    tz = ZoneInfo('America/New_York' if us else 'Asia/Shanghai')
+    for period in [body.period, *refs]:
+        if period != body.period and period not in higher:
+            raise HTTPException(422, '参考周期需高于主周期')
+        frame = sample(body, period, 80 if period == body.period else 40)
+        rows = analysis_valid_bars(frame.get('bars', []))
+        wall = [int(datetime.fromtimestamp(r[0], tz).replace(tzinfo=timezone.utc).timestamp()) for r in rows]
+        counts[period] = len(rows)
+        reasons = sample_issues(wall, period, us, bool(frame.get('stale')), 80 if period == body.period else 40)
+        if frame.get('issue'):
+            reasons.append(str(frame['issue']))
+        if body.drawing_focus == 'strokes' and period == body.period and len(report_anchors(rows[:-1])) < 7:
+            reasons.append('不足六笔，需要向前回看')
+        issues.extend(f'{period} · {reason}' for reason in reasons)
+    suggested = next((p for p in higher if p not in refs), None) if len(refs)<3 else None
+    if not refs and suggested and not body.expanded and not body.structure_key:
+        issues.append('尚无更高周期用于交叉核对')
+    return dict(issues=issues, counts=counts, higher=suggested)
 
 
 def watch_draft(body, generate):
@@ -106,7 +139,7 @@ def stroke_analysis(chart, frame=None):
         now = datetime.now(cn)
         if last.date() < now.date() or (last <= now and now.hour >= 15 and last.hour == 15):
             # Native code slices [-80:-1]. Keep the last closed bar and align pagination.
-            frame['bars'] = [*rows[-79:], None]
+            frame['bars'] = [*rows[-(239 if frame.get('expanded') else 79):], None]
     if not confirmed_bars(frame):
         raise HTTPException(503, '当前周期暂无可用的已收盘 K 线，请稍后重试。')
     bars = []
@@ -180,6 +213,19 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         return JSONResponse(stroke_analysis(chart), headers={'Cache-Control':'no-store'})
 
     def analyze(body: AnalysisRequest):
+        if body.preflight:
+            return data_check(body)
+        if body.drawing_focus == 'strokes':
+            result = stroke_analysis(body)
+            result['references'] = []
+            for period in body.references or []:
+                if period not in reference_periods(body)[0]:
+                    raise HTTPException(422, '请选择更高的参考周期')
+                frame = sample(body, period, 40)
+                bars = confirmed_bars(frame)
+                zone = 'America/New_York' if body.symbol.startswith('US.') else 'Asia/Shanghai'
+                result['references'].append(structure_evidence(bars, report_anchors(bars), frame, zone))
+            return result
         if body.drawing_focus or body.watch_instruction:
             return analysis_report(host, body, config)
         context = ReportContext(host)
@@ -215,6 +261,16 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
 
     @app.post(path + '/jobs', status_code=202, summary='开始盘面分析')
     def submit(body: AnalysisRequest, owner: str | None = Header(None, alias='X-Analysis-Archive', pattern=r'^[a-f0-9]{64}$')):
+        if body.preflight:
+            return jobs.submit(analyze, body)
+        if owner and (body.drawing_focus or body.structure_key) and not body.watch_instruction:
+            started = timestamp()
+            def save(key, result):
+                kind = body.drawing_focus or 'chan'
+                payload = dict(result, query_kind=kind, expanded=body.expanded, ref_periods=body.references,
+                               adjustment=body.adjustment, extensions=body.extensions)
+                return archive.save(owner, 'draw-'+kind+'-'+key, body, started, payload)
+            return jobs.submit(analyze, body, save)
         return analysis_enqueue(host, jobs, archive, analyze, body, owner)
 
     @app.get(path + '/jobs/{job_id}', summary='读取本次盘面分析')

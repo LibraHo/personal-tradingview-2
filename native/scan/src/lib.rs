@@ -17,6 +17,7 @@ mod analysis_report;
 mod analysis_sample;
 mod analysis_strokes;
 mod analysis_windows;
+mod market_v2;
 mod analytics_task;
 mod archive_sync;
 mod basic_indicators;
@@ -474,6 +475,15 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         analysis_price_tests::analysis_price_levels,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(analysis_strokes::history_anchors, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::volume_signal, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::relative_flow, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::chan_zones, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::chan_signals, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::overlaps, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::chan_momentum, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::sample_issues, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::flow_totals, module)?)?;
     module.add_function(wrap_pyfunction!(
         analysis_windows::analysis_valid_bars,
         module

@@ -1,0 +1,40 @@
+export const zoneNames={center:'中枢',band:'震荡区间',channel:'水平通道'};
+export type ZoneKind=keyof typeof zoneNames;
+export function zoneKind(id:string){
+ return id.match(/(?:^|[.@])zone-(center|band|channel)-/)?.[1] as ZoneKind|undefined;
+}
+const origins:Record<string,string>={strokes:'缠论',levels:'AI 支撑压力',range:'AI 震荡带',patterns:'AI 形态',fibonacci:'AI 斐波那契'};
+export function drawingName(id:string){
+ const text=textNote(id);
+ if(text)return '文字 · '+text;
+ const zone=zoneKind(id);
+ const match=id.match(/(?:^|[.@-])ai-(strokes|levels|range|patterns|fibonacci)-(\w+)-(\d+)-(up|down|line)-/);
+ if(!match)return zone?zoneNames[zone]:undefined;
+ const [,source,period,index,dir]=match;
+ const detail=zone?zoneNames[zone]:source==='strokes'?(dir==='up'?'上行笔':'下行笔')+' '+index:'#'+index;
+ const signal=strokeLabels(id)?.[1].split(' · ')[1];
+ return origins[source]+' · '+period+' · '+detail+(signal?' · '+signal:'');
+}
+
+export function textNote(id:string){
+ const code=id.match(/(?:^|[.@])note-([a-zA-Z0-9_-]+)\./)?.[1];
+ if(!code)return '';
+ try{return new TextDecoder().decode(Uint8Array.from(atob(code.replaceAll('-','+').replaceAll('_','/')),s=>s.charCodeAt(0)))}
+ catch{return ''}
+}
+export function noteId(id:string,text:string){
+ const bytes=new TextEncoder().encode(text.trim());
+ if(!bytes.length||bytes.length>60)return null;
+ const code=btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+ const base=id.replace(/note-[a-zA-Z0-9_-]+\./,'');
+ const origin=base.lastIndexOf('@')+1;
+ const start=origin+(base.slice(origin).match(/^grp\.[a-z0-9-]+\./)?.[0].length??0);
+ return base.slice(0,start)+'note-'+code+'.'+base.slice(start);
+}
+export function strokeLabels(id:string){
+ const match=id.match(/ai-strokes-\w+-(\d+)-(up|down)-([BS123]+|n)-([BS123]+|n)-/);
+ if(!match)return null;
+ const up=match[2]==='up';
+ const label=(top:boolean,signal:string)=>(top?'顶':'底')+(signal==='n'?'':' · '+signal);
+ return [match[1]==='1'?label(!up,match[3]):'',label(up,match[4])];
+}

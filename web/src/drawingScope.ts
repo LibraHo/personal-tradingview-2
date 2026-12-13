@@ -43,15 +43,57 @@ function project<T extends Drawing>(buckets:[string,T[]][],symbol:string,period:
  }
  return {value,materialize};
 }
-export function drawingsForPeriod<T extends Drawing>(records:Record<string,T[]>,symbol:string,period:string):T[]{
+function projectPeriod<T extends Drawing>(records:Record<string,T[]>,symbol:string,period:string):T[]{
  const prefix=symbol+':',key=prefix+period;
  const sources=Object.entries(records).filter(([source])=>source.startsWith(prefix));
  if(!sources.some(([source])=>source!==key))return [...(records[key]??[])];
  const {value,materialize}=project(sources,symbol,period);
  return (value as Entry[]).map(materialize);
 }
-export function updateDrawingRecords<T extends Drawing>(records:Record<string,T[]>,symbol:string,period:string,rows:T[]):Record<string,T[]>{
+function updatePeriod<T extends Drawing>(records:Record<string,T[]>,symbol:string,period:string,rows:T[]):Record<string,T[]>{
  const {value,materialize}=project(Object.entries(records),symbol,period,rows);
  if(value===null)return records;
  return Object.fromEntries((value as [TextUnits,Entry[]][]).map(([key,items])=>[string(key),items.map(materialize)]));
+}
+
+const uid=()=>Array.from(crypto.getRandomValues(new Uint32Array(2)),v=>v.toString(36)).join('-');
+const grouped=(id?:string)=>/^grp\.[a-z0-9-]+\./.test(id??'');
+
+// Selected periods use linked local records so the NAS drawing API and the chart
+// see the same objects, even on clients that only understand current/all.
+export function drawingsForPeriod<T extends Drawing>(records:Record<string,T[]>,symbol:string,period:string):T[]{
+ const view=projectPeriod(records,symbol,period);
+ return view.map(row=>{
+  if(!grouped(row.id))return row;
+  const periods=Object.keys(records).filter(key=>key.startsWith(symbol+':')&&records[key].some(v=>v.id===row.id))
+    .map(key=>key.slice(symbol.length+1));
+  return {...row,periods};
+ });
+}
+
+export function updateDrawingRecords<T extends Drawing>(records:Record<string,T[]>,symbol:string,period:string,rows:T[]):Record<string,T[]>{
+ const key=symbol+':'+period;
+ const prior=new Set((records[key]??[]).filter(row=>grouped(row.id)).map(row=>row.id));
+ if(!prior.size&&!rows.some(row=>row.periods?.length))return updatePeriod(records,symbol,period,rows);
+ const next=updatePeriod(records,symbol,period,rows);
+ if(next===records)return records;
+ const edited=(next[key]??[]).filter(row=>row.periods?.length||grouped(row.id));
+ for(const k of Object.keys(next)){
+  if(k.startsWith(symbol+':'))next[k]=next[k].filter(row=>!prior.has(row.id)&&!(k===key&&edited.includes(row)));
+ }
+ for(const row of edited){
+  const {periods,...rest}=row;
+  const targets=row.timeframeScope==='all'||!periods?.length?[period]:[...new Set(periods)];
+  let id=row.id??'line';
+  if(targets.length>1&&!grouped(id))id=('grp.'+uid()+'.'+id).slice(0,128);
+  if(targets.length===1&&grouped(id))id=id.replace(/^grp\.[a-z0-9-]+\./,'');
+  if(targets.length===1&&next[symbol+':'+targets[0]]?.some(v=>v.id===id))id='copy-'+uid()+'.'+id.slice(0,100);
+  for(const target of targets){
+   const bucket=next[symbol+':'+target]??=[];
+   if(bucket.length>=100)return records;
+   if(bucket.some(r=>r.id===id))return records;
+   bucket.push({...rest,id} as T);
+  }
+ }
+ return next;
 }

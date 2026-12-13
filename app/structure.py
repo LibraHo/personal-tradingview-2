@@ -40,7 +40,21 @@ def chan_bars(bars):
     return merged
 
 
+try:
+    import nasmarket_scan_native as _native
+except ImportError:  # Standalone reference tests on non-Linux development hosts.
+    _native = None
+
+
 def report_anchors(bars):
+    if _native:
+        chain = _native.history_anchors(bars)
+        if chain is not None:
+            return chain
+    return _reference_anchors(bars)
+
+
+def _reference_anchors(bars):
     candles = chan_bars(bars)
     # For each fractal, keep the longest valid chain ending there. For competing
     # same-kind endpoints, total travel favors the more extreme price.
@@ -123,7 +137,9 @@ def volume_state(bars, period, zone):
         body = abs(c-o)/(h-l) if h > l else 0
         edge = (c-l)/(h-l) if h > l else .5
         state = '中性'
-        if v == 0:
+        if _native:
+            state = _native.volume_signal(v, base, body, edge, c-o)
+        elif v == 0:
             state = '无成交'
         elif ratio >= 1.5 and (body <= .35 or .3 <= edge <= .7):
             state = '放量分歧'
@@ -139,6 +155,12 @@ def volume_state(bars, period, zone):
 
 
 def centers(prices):
+    if _native:
+        return [dict(start=i, end=j, low=lo, high=hi) for i,j,lo,hi in _native.chan_zones(prices)]
+    return _reference_centers(prices)
+
+
+def _reference_centers(prices):
     # Keep the original overlap fixed while subsequent strokes intersect it.
     zones = []
     i = 0
@@ -157,6 +179,14 @@ def centers(prices):
 
 
 def momentum(bars):
+    try:
+        from nasmarket_scan_native import chan_momentum
+    except ImportError:
+        return _reference_momentum(bars)
+    return chan_momentum([r[4] for r in bars])
+
+
+def _reference_momentum(bars):
     fast = slow = bars[0][4]
     signal = 0
     hist = []
@@ -169,6 +199,15 @@ def momentum(bars):
 
 
 def candidates(prices, zones, indices, hist):
+    if not _native:
+        return _reference_candidates(prices, zones, indices, hist)
+    bounds = [(z['start'],z['end'],z['low'],z['high']) for z in zones]
+    return [dict(index=i,kind=kind,**(dict(area_ratio=round(ratio,3)) if ratio is not None
+                                      else dict(boundary=boundary)))
+            for i,kind,ratio,boundary in _native.chan_signals(prices,bounds,indices,hist)]
+
+
+def _reference_candidates(prices, zones, indices, hist):
     result = []
     for n, z in enumerate(zones):
         j = z['end']
@@ -205,6 +244,21 @@ def visible_structure(prices, points, count):
     visible = prices[offset:]
     zones = []
     local = {}
+    try:
+        from nasmarket_scan_native import overlaps
+    except ImportError:
+        return _reference_visible(visible, points, offset)
+    for i, lo, hi, side in overlaps(visible):
+        zones = [dict(start=i, end=i+3, low=lo, high=hi)]
+        if side:
+            kind = '三买' if side > 0 else '三卖'
+            local[i+5, kind] = dict(index=i+5, kind=kind, boundary=hi if side > 0 else lo,
+                                    source_start=i, source_end=i+3, departure=i+4)
+    return _merge_visible(points, offset, local, zones)
+
+
+def _reference_visible(visible, points, offset):
+    count, zones, local = len(visible), [], {}
     for i in range(count - 3):
         legs = visible[i:i+4]
         overlap = centers(legs)
@@ -224,6 +278,10 @@ def visible_structure(prices, points, count):
             continue
         local[i+5, kind] = dict(index=i+5, kind=kind, boundary=boundary,
                                 source_start=i, source_end=i+3, departure=i+4)
+    return _merge_visible(points, offset, local, zones)
+
+
+def _merge_visible(points, offset, local, zones):
     for point in points:
         index = point['index'] - offset
         if index >= 0:

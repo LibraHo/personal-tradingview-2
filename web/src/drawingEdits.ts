@@ -1,3 +1,4 @@
+import {noteId,textNote,zoneKind} from './drawingNames';
 import {workspaceView} from './workspaceModel';
 import type {DrawingKind,DrawingSelection,FibDrawing,HorizontalDrawing,MeasureDrawing,TrendDrawing} from './drawingTools';
 
@@ -68,7 +69,9 @@ export function pasteDrawingRow(current:DrawingSnapshot,clip:DrawingClipboard,sy
  const {copy}=clip;
  const plan=edit<Paste|null>('paste',{same:clip.symbol===symbol,ready,count:clip.count,rows:membership(current[copy.kind])});
  if(!plan)return null;
- const id=newId();
+ const rawId=newId(),source=copy.item.id??'';
+ const zone=zoneKind(source),note=textNote(source);
+ const id=note?noteId(rawId,note)??rawId:zone?'zone-'+zone+'-'+rawId:rawId;
  if('error' in plan){issue(plan.error);return null}
  issue('');
  const prices=copy.kind==='horizontal'?[copy.item.price]:copy.item.points.map(p=>p.price);

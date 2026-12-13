@@ -4,7 +4,8 @@ import type {AnalysisChart} from './MarketAnalysis';
 import {fibPrices, type DrawingPoint, type FibDrawing, type HorizontalDrawing, type TrendDrawing} from './drawingTools';
 import {FibonacciLevels, type Retracement} from './FibonacciLevels';
 import StructurePanel,{pointLabel,type Evidence} from './StructurePanel';
-import {analysisPath,marketAnalysisRequest} from './marketAnalysisClient';
+import {DrawingPeriods,type Scope} from './DrawingPeriods';
+import {checkSample,marketAnalysisRequest} from './marketAnalysisClient';
 import './analysis-drawings.css';
 
 const focusNames = {strokes:'缠论 · 参考笔与买卖点',patterns:'顶底形态、旗形与趋势线',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',fibonacci:'斐波那契回撤与扩展'};
@@ -20,7 +21,7 @@ const lookbackMessages = {
   unavailable:'较早的行情暂时无法继续读取，仅展示已取得的数据。',
   changed:'行情来源或复权口径发生变化，本次回看已停止。'
 };
-type Result = {structure?:Evidence;proposals:Proposal[];trace:[number,number][];candles?:Candle[];stale:boolean;evaluated:number;
+export type Result = {expanded?:boolean;ref_periods?:string[];references?:Evidence[];query_kind?:string;structure?:Evidence;proposals:Proposal[];trace:[number,number][];candles?:Candle[];stale:boolean;evaluated:number;
   lookback?:{status:keyof typeof lookbackMessages;counts:number[]}};
 export type AnalysisDrawingBatch = {horizontal:HorizontalDrawing[];trends:TrendDrawing[];fibos:FibDrawing[]};
 const colors:Record<string,string> = {
@@ -94,33 +95,53 @@ function StrokeDetails({lines,symbol}:{lines:Line[];symbol:string}) {
   </details>;
 }
 
-function batchFor(proposals:Proposal[],timeframeScope:'current'|'all'):AnalysisDrawingBatch {
+function batchFor(proposals:Proposal[],scope:Scope,result:Result,period:string,focus:Focus):AnalysisDrawingBatch {
   const batch:AnalysisDrawingBatch={horizontal:[],trends:[],fibos:[]};
-  const ids=new Set<string>();
-  for(const proposal of proposals) for(const line of proposal.lines){
-    if(ids.has(line.id)) continue;
-    ids.add(line.id);
+  const ids=new Set<string>(),data=result.structure,zone=data?.platforms.at(-1);
+  const signals=(i:number)=>data?.candidates.filter(c=>c.index===i).map(c=>pointLabel(c.kind)).join('')||'n';
+  for(const proposal of proposals){
     const color=colors[proposal.id];
-    if(line.kind==='horizontal') batch.horizontal.push({id:line.id,color,price:line.points[0].price,lineStyle:2,timeframeScope});
-    else if(line.kind==='fib') batch.fibos.push({id:line.id,points:line.points,levels:line.levels,timeframeScope});
-    else batch.trends.push({id:line.id,color,points:line.points,lineWidth:2,extend:'none',timeframeScope});
+    const center=proposal.id==='chan-center';
+    if(zone&&data&&(center||proposal.id==='chan-range')){
+      const low=center?zone.low:zone.range_low,high=center?zone.high:zone.range_high;
+      if(low!=null&&high!=null){
+        const points=[{time:data.strokes[zone.start][0],price:low},{time:data.strokes[zone.end][0],price:high}];
+        batch.trends.push({id:'zone-'+(center?'center':'band')+'-ai-strokes-'+period+'-1-line-'+proposal.lines[0].id,
+          points,color,lineWidth:1,lineStyle:center?0:2,...scope});
+        continue;
+      }
+    }
+    for(const line of proposal.lines){
+      if(ids.has(line.id))continue;
+      ids.add(line.id);
+      const i=proposal.lines.indexOf(line);
+      const side=focus==='strokes'?(line.points[1].price>line.points[0].price?'up':'down')+'-'+signals(i)+'-'+signals(i+1):'line';
+      const id='ai-'+focus+'-'+period+'-'+ids.size+'-'+side+'-'+line.id;
+      if(line.kind==='horizontal')batch.horizontal.push({id,color,price:line.points[0].price,lineStyle:2,...scope});
+      else if(line.kind==='fib')batch.fibos.push({id,points:line.points,levels:line.levels,...scope});
+      else batch.trends.push({id,color,points:line.points,lineWidth:2,extend:'none',...scope});
+    }
   }
   return batch;
 }
 
-export async function readStrokes(chart:AnalysisChart,signal:AbortSignal){
-  const query=new URLSearchParams({symbol:chart.symbol,period:chart.period,mode:chart.mode});
-  if(chart.adjustment)query.set('adjustment',chart.adjustment);
-  const response=await fetch(analysisPath+'/structure?'+query,{signal,cache:'no-store'});
-  const data=await response.json();
-  if(!response.ok||!data.structure)throw Error(typeof data.detail==='string'?data.detail:'当前暂无参考笔数据，请稍后重试。');
-  return data as Result & {structure:Evidence};
+export function ArchivedDrawing({data,chart}:{data:Result;chart:AnalysisChart}){
+ const start=data.structure?.strokes?.[0]?.[0];
+ const index=start?Math.max(0,data.trace.findIndex(([time])=>time===start)-3):0;
+ return <section className="analysis-card"><h3>{chart.symbol} · {periodNames[chart.period]} · {focusNames[data.query_kind as Focus]}</h3>
+   <p>查询时的快照 · {data.trace.length} 根 K 线{data.stale?' · 当时缓存过期':''}</p>
+   <Preview trace={data.trace.slice(index)} candles={data.candles?.slice(index)} proposals={data.proposals} data={data.structure} us={chart.symbol.startsWith('US.')}/>
+   {data.structure&&<StructurePanel data={data.structure} us={chart.symbol.startsWith('US.')}/>}
+   {!data.proposals.length&&<p>本次未检出候选。</p>}
+   {data.proposals.map(p=><details key={p.id}><summary>{p.label}</summary><p>{p.evidence}</p>
+     {p.lines.map(l=><p key={l.id}>{l.points.map(a=>price(a.price)).join(' → ')}</p>)}</details>)}
+ </section>
 }
 
 export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localOnly?:boolean;chart:AnalysisChart;onApply:(batch:AnalysisDrawingBatch)=>void}){
   const [extensions,setExtensions]=useState('auto');
   const [focus,setFocus]=useState<Focus>('strokes')
-  const [scope,setScope]=useState<'current'|'all'>('current');
+  const [scope,setScope]=useState<Scope>({timeframeScope:'current'});
   const [reading,setReading]=useState(''),[interpreting,setInterpreting]=useState(false);
   const [result,setResult]=useState<Result|null>(null);
   const [selected,setSelected]=useState<string[]>([]);
@@ -134,7 +155,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     pending.current=controller;setInterpreting(true);setError('');
     try{
       const reply=await marketAnalysisRequest<{analysis:string;structure:Evidence}>(
-        {...chart,indicators:['MACD'],references:[],structure_key:key},controller.signal);
+        {...chart,indicators:['MACD'],references:result?.ref_periods??[],expanded:result?.expanded,structure_key:key},controller.signal,true);
       if(reply.structure?.key!==key)throw Error('行情已变化，请重新计算参考笔。');
       if(!controller.signal.aborted)setReading(reply.analysis);
     }catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
@@ -146,7 +167,10 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     const controller=new AbortController();
     pending.current=controller;setBusy(true);setResult(null);setError('');setNotice('');
     try {
-      const data=focus==='strokes'?await readStrokes(chart,controller.signal):await marketAnalysisRequest<Result>({...chart,drawing_focus:focus,extensions,references:[]},controller.signal);
+      const body={...chart,drawing_focus:focus,extensions,references:[]};
+      const sample=await checkSample(body,controller.signal);
+      if(!sample)return;
+      const data=await marketAnalysisRequest<Result>({...body,...sample},controller.signal,true);
       if(!controller.signal.aborted){setResult(data);setSelected(data.proposals.map(p=>p.id))}
     } catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
     finally{pending.current=null;if(!controller.signal.aborted)setBusy(false)}
@@ -167,8 +191,11 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     <p>使用{periodNames[chart.period]}已完成的 K 线生成候选，勾选后可指定显示周期。</p>
     <button className="analysis-run" type="button" disabled={busy||interpreting} onClick={()=>void generate()}>{busy?'正在生成候选…':focus==='strokes'?'计算缠论参考笔':'生成画线建议'}</button>
     </div>
-    {error&&<p role="alert">{error}</p>}
+    {error&&!result&&<p role="alert">{error}</p>}
     {result&&<section className="analysis-card" aria-label="画线预览"><h3>候选预览 <small>{result.trace.length} 根已完成 K 线{result.stale?' · 缓存未同步':''}</small></h3>
+      <small>已存入归档 · {result.ref_periods?.length?'参考 '+result.ref_periods.join('、'):'当前周期'}</small>
+      {result.references?.filter(d=>d.strokes).map(d=><details key={d.period}><summary>{d.period} 参考结构</summary>
+        <StructurePanel data={d} us={chart.symbol.startsWith('US.')}/></details>)}
       {result.lookback&&<p>参与计算的已收盘 K 线：{result.lookback.counts.join(' → ')} 根。{lookbackMessages[result.lookback.status]}</p>}
 
       {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={result.structure} us={chart.symbol.startsWith('US.')}/>
@@ -178,6 +205,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
           {localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="analysis-run"
             disabled={interpreting||!!reading||result.stale||!result.structure.key} onClick={()=>void interpret()}>
             {interpreting?'AI 正在解读…':'AI 解读这组笔'}</button>}
+          {error&&<p role="alert">{error}</p>}
           {reading&&<section aria-label="AI 解读"><h3>AI 解读 · {chart.symbol} {periodNames[chart.period]}</h3>
             <div style={{whiteSpace:'pre-wrap',lineHeight:1.8}}>{reading}</div></section>}
           <h3>添加到主图</h3>
@@ -188,11 +216,10 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
           <small>{p.evidence}</small>
           {p.id==='swing-strokes'&&<StrokeDetails lines={p.lines} symbol={chart.symbol}/>}
           {p.fibonacci&&<FibonacciLevels value={p.fibonacci} symbol={chart.symbol} period={chart.period}/>}</li>)}</ul>
-        <label className="analysis-select">周期显示<select aria-label="新增画线周期显示" value={scope} onChange={e=>setScope(e.target.value as 'all'|'current')}>
-          <option value="current">仅 {periodNames[chart.period]}</option><option value="all">所有周期</option>
-        </select></label>
+        {error&&!result.structure&&<p role="alert">{error}</p>}
+        <DrawingPeriods period={chart.period} value={scope} name="新增画线" onChange={setScope}/>
         <button className="analysis-run" type="button" disabled={!checked.length||!!notice} onClick={()=>{
-          try{onApply(batchFor(checked,scope));setError('');setNotice('已添加到主图，可在「画线管理」中调整。')}
+          try{onApply(batchFor(checked,scope,result,chart.period,focus));setError('');setNotice('已添加到所选周期，可在「画线管理」中调整。')}
           catch(e){setError((e as Error).message)}
         }}>添加所选画线</button> {notice&&<p role="status">{notice}</p>}</>}
       {!result.proposals.length&&<p>{focus==='strokes'?'这段行情还没有能连成一笔的顶底分型。合并包含 K 线后，两个分型之间至少要留一根独立 K 线。':result.evaluated?'AI 判断本次候选依据不足。':'这段行情没有形成所选结构。'}</p>}

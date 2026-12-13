@@ -90,12 +90,41 @@ def verify(root, server):
                     assert state['result']['structure'] == preview
                 else:
                     assert '行情已变化' in state['message']
-            print(market,'archive, chart structure, AI evidence, stale rejection and liquidity OK')
+            query = dict(symbol=symbol, period='5m', drawing_focus='strokes', references=[])
+            for preflight in (True,False):
+                job = call('market-analysis/jobs','POST',dict(query,preflight=preflight),202,service='trade',extra=owner)['id']
+                state = wait_until(lambda: call('market-analysis/jobs/'+job, service='trade'),
+                                   lambda row: row['state']!='running')
+                assert state['state']=='done',state.get('message')
+                if preflight:
+                    assert state['result']['higher'] and state['result']['issues']
+                else:
+                    assert state['result']['structure']==preview
+                    page = call('market-analysis/archive',service='trade',extra=owner)
+                    assert page['reports'][0]['id']=='draw-strokes-'+job
+                    assert call('market-analysis/archive/draw-strokes-'+job,service='trade',extra=owner)==state['result']
+            print(market,'archive, drawing replay, AI evidence, stale rejection, preflight and liquidity OK')
 
 
 if __name__=='__main__':
     if not __debug__ or {i for _,i in socket.if_nameindex()}!={'lo'}:
         raise SystemExit('Use --network none in an isolated test container')
+    import nasmarket_scan_native as native
+    import random
+    from app import structure as s
+    rng = random.Random(240)
+    for _ in range(35):
+        bars = [[i+1,v,v+1,v-1,v,100] for i in range(200) for v in [rng.uniform(10,120)]]
+        assert s.report_anchors(bars) == s._reference_anchors(bars)
+        p = [bars[i][col] for i,col in s.report_anchors(bars)]
+        zones = s.centers(p)
+        assert zones == s._reference_centers(p)
+        indices = [i for i,_ in s.report_anchors(bars)]
+        hist = s.momentum(bars)
+        assert hist == s._reference_momentum(bars)
+        assert s.candidates(p,zones,indices,hist) == s._reference_candidates(p,zones,indices,hist)
+    assert native.overlaps([100.,110.,103.,115.]) == [(0,103.,110.,0)]
+    assert native.sample_issues([36000,39600], '30m',False,False,2)
     os.chdir('/app')
     with tempfile.TemporaryDirectory(dir='/tmp') as tmp, ThreadingHTTPServer(('127.0.0.1',0),ChartFixture) as server:
         server.secret = secrets.token_urlsafe(32)

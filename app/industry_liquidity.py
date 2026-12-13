@@ -49,7 +49,13 @@ def snapshot(radar, market, now):
             break
     if total and total != len(rows):
         raise ValueError('行业分页不完整')
-    amount = sum(r['turnover'] or 0 for r in rows.values())
+    values = [r['turnover'] for r in rows.values()]
+    try:
+        from nasmarket_scan_native import flow_totals
+    except ImportError:
+        amount = sum(v or 0 for v in values)
+    else:
+        amount, _ = flow_totals(values)
     if not amount:
         raise ValueError('无有效行业成交额')
     for r in rows.values():
@@ -132,6 +138,10 @@ def history(connect_db, market):
         records = db.execute('SELECT day,source,captured,payload FROM industry_daily '
                              'WHERE market=? ORDER BY day DESC LIMIT 35', (market,)).fetchall()
     series = [(day, src, stamp, json.loads(payload)) for day, src, stamp, payload in records]
+    try:
+        from nasmarket_scan_native import relative_flow
+    except ImportError:
+        relative_flow = None
     days = []
     for i, (day, src, stamp, rows) in enumerate(series[:30]):
         prior = series[i+1:i+6]
@@ -139,6 +149,9 @@ def history(connect_db, market):
             values = [past.get(key, {}).get('turnover') if provider == src else None
                       for _, provider, _, past in prior]
             amount = row['turnover']
+            if relative_flow:
+                row['change'], row['relative'] = relative_flow(values, amount)
+                continue
             prev = values[0] if values else None
             row['change'] = amount/prev-1 if amount is not None and prev else None
             row['relative'] = (amount*5/sum(values) if amount is not None and len(values) == 5

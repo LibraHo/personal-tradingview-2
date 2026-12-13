@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import {zoneKind,textNote} from './drawingNames';
 import {drawingsForPeriod, normalizeDrawingRecords, type TrendDrawing} from './drawingTools';
 import {planDraftModel} from './planDraftModel';
 import type {PlanCondition} from './tradePlanAnalysis';
@@ -29,7 +30,7 @@ export default function PlanTrendPicker({market, symbol, condition, name, onChan
   const {options:choices,selected,hint,zone}=planDraftModel<{
     options:[string,PlanCondition['params']][];selected:string;hint:string;zone:string;
   }>('trend_choices',{
-    market,params:condition.params,lines:drawingsForPeriod(records,symbol,condition.period).map(line=>line.points),
+    market,params:condition.params,lines:drawingsForPeriod(records,symbol,condition.period).filter(line=>!zoneKind(line.id)&&!textNote(line.id)).map(line=>line.points),
   });
   const options=new Map(choices);
   const formatTime = (t:unknown) => new Date(Number(t)*1000).toLocaleString('zh-CN',{

@@ -3,6 +3,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import os
 import json
 from pathlib import Path
 import re
@@ -31,8 +32,13 @@ def bundle():
         with zipfile.ZipFile(Path(__file__).parent) as package:
             return package.read('features.tar.gz')
     files = {'Dockerfile': (f'FROM {BASE}\nLABEL org.opencontainers.image.version="v{VERSION}"\n'
+                            'COPY nasmarket_scan_native.abi3.so /app/\n'
                             'COPY app/ /app/app/\n'
                             'COPY checks/ /opt/feature-checks/\n').encode()}
+    extension = Path(os.environ.get('NAS_MARKET_NATIVE', ROOT/'native/scan/target/release/libnasmarket_scan_native.so'))
+    files['nasmarket_scan_native.abi3.so'] = extension.read_bytes()
+    if not files['nasmarket_scan_native.abi3.so'].startswith(b'\x7fELF'):
+        raise ValueError('Expected the Linux Rust extension')
     for name in ('main','market_analysis','radar','structure','industry_liquidity'):
         path = 'app/'+name+'.py'
         files[path] = (ROOT/path).read_bytes()

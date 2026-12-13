@@ -2,6 +2,18 @@ import type {IChartApi,ISeriesPrimitive,Time,SeriesAttachedParameter,UTCTimestam
 import {drawingStyle,type TrendDrawing} from './drawingTools';
 import {drawingBracket,projectDrawingTime,type DrawingGeometry} from './trendGeometry';
 
+import {zoneKind,zoneNames,textNote,strokeLabels} from './drawingNames';
+
+function badge(ctx:CanvasRenderingContext2D,x:number,y:number,text:string,color:string,top:boolean,width:number){
+ if(!text||x<0||x>width)return;
+ ctx.save();ctx.font='600 12px system-ui';ctx.textBaseline='middle';
+ const w=ctx.measureText(text).width+12,left=Math.max(0,Math.min(x-w/2,width-w)),cy=y+(top?-16:16);
+ ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(left,cy-10,w,20,4);ctx.fill();
+ const rgb=Number.parseInt(color.slice(1),16);
+ ctx.fillStyle=((rgb>>16)*299+((rgb>>8)&255)*587+(rgb&255)*114)>148000?'#101923':'white';
+ ctx.fillText(text,left+6,cy);ctx.restore();
+}
+
 // Operation order is shared with native/chart/src/trend_paint.rs.
 const enum TrendOp {Clip, Pen, Move, Line, Stroke, HandlePen, Circle, Solid}
 
@@ -46,13 +58,40 @@ export function trendExtension(geometry:DrawingGeometry,initial:TrendDrawing,sel
   if(!attached)return;
   const [a,b]=[...line.points].sort((a,b)=>a.time-b.time),{chart,series}=attached;
   const x1=timeToX?timeToX(a.time):chart.timeScale().timeToCoordinate(a.time as UTCTimestamp),x2=timeToX?timeToX(b.time):chart.timeScale().timeToCoordinate(b.time as UTCTimestamp),y1=series.priceToCoordinate(a.price),y2=series.priceToCoordinate(b.price);
-  if(x1===null||x2===null||y1===null||y2===null||x1===x2)return;
+  const note=textNote(line.id),zone=zoneKind(line.id),labels=strokeLabels(line.id);
+  if(x1===null||y1===null)return;
   const style=drawingStyle(line,'trend');
   target.useMediaCoordinateSpace(({context:ctx,mediaSize}:{context:CanvasRenderingContext2D;mediaSize:{width:number;height:number}})=>{
+   if(note){
+    badge(ctx,x1,y1,note,style.color,y1>32,mediaSize.width);
+    ctx.save();ctx.fillStyle=style.color;ctx.beginPath();ctx.arc(x1,y1,selected?5:3,0,Math.PI*2);ctx.fill();ctx.restore();return;
+   }
+   if(x2===null||y2===null||x1===x2)return;
+   if(zone){
+    const top=Math.min(y1,y2),height=Math.abs(y2-y1);
+    ctx.save();ctx.fillStyle=style.color;ctx.strokeStyle=style.color;
+    ctx.globalAlpha=zone==='center'?.16:.07;ctx.fillRect(x1,top,x2-x1,height);
+    ctx.globalAlpha=1;ctx.lineWidth=style.lineWidth+(selected?1:0);
+    ctx.setLineDash(style.lineStyle===1?[2,3]:style.lineStyle===2?[6,4]:[]);
+    ctx.strokeRect(x1,top,x2-x1,height);
+    if(zone==='channel'){
+     ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(x1,top+height/2);ctx.lineTo(x2,top+height/2);ctx.stroke();
+    }
+    if(selected)for(const [x,y] of [[x1,y1],[x2,y2]])ctx.fillRect(x-4,y-4,8,8);
+    if(x2-x1>65&&x2>0&&x1<mediaSize.width&&height>18){
+     ctx.font='600 12px system-ui';ctx.fillText(zoneNames[zone],Math.max(2,x1)+5,zone==='center'?top+height-4:top+13);
+    }
+    ctx.restore();return;
+   }
    const count=geometry.trend_commands(x1,y1,x2,y2,mediaSize.width,mediaSize.height,
     line.extend==='left'||line.extend==='both',line.extend==='right'||line.extend==='both',selected,style.lineWidth,style.lineStyle);
    drawStrokes(geometry,count,ctx,chart,style.color);
    ctx.restore();
+   if(labels){
+    const color=(s:string)=>s.includes('B')?'#b73a43':s.includes('S')?'#08795a':style.color;
+    badge(ctx,x1,y1,labels[0],color(labels[0]),y1<y2,mediaSize.width);
+    badge(ctx,x2,y2,labels[1],color(labels[1]),y2<y1,mediaSize.width);
+   }
   });
  }})};
  return {attached:p=>{attached=p;p.requestUpdate()},detached:()=>{attached=null},paneViews:()=>[view],updateDrawing:next=>{line=next;attached?.requestUpdate()}};

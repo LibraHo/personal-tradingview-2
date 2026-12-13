@@ -181,6 +181,7 @@ mod drawing_edits;
 mod plan_inheritance;
 mod indicator_rules;
 mod drawing_records;
+mod market_v2;
 mod scanner_editor;
 mod workspace_defaults;
 mod workspace_quotes;

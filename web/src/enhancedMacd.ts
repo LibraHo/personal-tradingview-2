@@ -1,3 +1,5 @@
+import {workspaceView} from './workspaceModel';
+import {browserInstance} from './browserModel';
 import {directional,macd} from './indicatorMath';
 import type {Bar} from './indicators';
 
@@ -9,12 +11,10 @@ export type Point={dif:number;dea:number;h:number};
 type State=Point&{fast:number;slow:number};
 export type Event={i:number;label:string;side:number;from?:number;peak?:number;fromPrice?:number;peakPrice?:number;big:boolean};
 export function trial(price:number,base:State|null,o:Options){
-  const a=2/(1+o.bFast),b=2/(1+o.bSlow),s=2/(1+o.bSignal);
-  const fast=base?base.fast+a*(price-base.fast):price;
-  const slow=base?base.slow+b*(price-base.slow):price;
-  const dif=fast-slow,dea=base?base.dea+s*(dif-base.dea):0;
-  const critical=base&&a!==b&&s!==1?(base.dea-(1-a)*base.fast+(1-b)*base.slow)/(a-b):null;
-  return {fast,slow,dif,dea,h:dif-dea,critical};
+  const core=browserInstance() as unknown as {memory:WebAssembly.Memory;v2_macd_trial:(...args:number[])=>number};
+  const ptr=core.v2_macd_trial(price,base?.fast??price,base?.slow??price,base?.dea??0,o.bFast,o.bSlow,o.bSignal);
+  const [fast,slow,dif,dea,h,value]=new Float64Array(core.memory.buffer,ptr,6);
+  return {fast,slow,dif,dea,h,critical:base&&Number.isFinite(value)?value:null};
 }
 
 const clocks=[new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',hourCycle:'h23',hour:'2-digit',minute:'2-digit'}),
@@ -38,38 +38,8 @@ const cross=(a:number,b:number)=>a<=0&&b>0?1:a>=0&&b<0?-1:0;
 const name=(side:number)=>side===1?'金叉':'死叉';
 
 function structures(records:{bar:Bar;p:Point;i:number}[],n:number,big:boolean,events:Event[]){
-  for(const side of [1,-1]){
-    const title=side===1?'顶':'底';
-    const value=(j:number)=>side===1?records[j].bar.high:-records[j].bar.low;
-    let previous=-1,dull=false,chain=0,active=-1;
-    for(let k=0;k<records.length;k++){
-      const {i,p}=records[k];
-      if(active>=0&&side*(p.dif-records[active].p.dif)>=0){
-        events.push({i,label:title+'背离失效',side,big});active=-1;chain=0;
-      }
-      if(previous>=0){
-        const weak=side*(p.dif-records[previous].p.dif)<0;
-        if(value(k)>value(previous)&&weak&&!dull){
-          events.push({i,label:title+'部钝化',side,big});dull=true;
-        }else if(dull&&!weak){
-          events.push({i,label:title+'部钝化消失',side,big});dull=false;
-        }
-      }
-      if(k<2*n)continue;
-      const j=k-n;
-      let pivot=true;
-      for(let r=j-n;r<=k;r++)if(r!==j&&value(r)>=value(j)){pivot=false;break}
-      if(!pivot)continue;
-      const peak=records[j].i;
-      events.push({i,peak,label:'局部'+title,side,big});
-      if(previous>=0&&value(j)>value(previous)&&side*(records[j].p.dif-records[previous].p.dif)<0){
-        chain++;
-        events.push({i,peak,from:records[previous].i,fromPrice:side*value(previous),peakPrice:side*value(j),label:(chain>1?'连续'+chain+'次':'')+title+'背离',side,big});
-        active=previous;
-      }else chain=0;
-      previous=j;dull=false;
-    }
-  }
+  const rows=records.map(({i,bar,p})=>[i,bar.high,bar.low,p.dif]);
+  for(const event of workspaceView<Event[]>('market_v2',{op:'structures',rows,n,big}))events.push(event);
 }
 
 export function calculate(bars:Bar[],o:Options,us:boolean,now:number,history:Bar[]=[]){

@@ -1,3 +1,4 @@
+import {workspaceView} from './workspaceModel';
 export type Metric='turnover'|'share'|'change'|'relative'|'flow';
 export type Row={symbol:string;name:string}&Record<Metric,number|null>;
 export type Snapshot={day:string;source:string;captured:number;rows:Row[]};
@@ -6,14 +7,12 @@ export function rankWindow(days:Snapshot[],selected:Snapshot,count:number,key:Me
  const dates=days.filter(d=>d.day<=selected.day&&d.source===selected.source)
   .sort((a,b)=>b.day.localeCompare(a.day)).slice(0,count).reverse();
  const industries=new Map<string,string>();
- const columns=dates.map(d=>{
-  const sorted=d.rows.filter(r=>Number.isFinite(r[key])).sort((a,b)=>b[key]!-a[key]!);
+ const indexed=workspaceView<[number,number][][]>('market_v2',{op:'ranks',columns:dates.map(d=>d.rows.map(r=>r[key]))});
+ const columns=dates.map((d,i)=>{
   const ranks=new Map<string,{rank:number;value:number}>();
-  let rank=0;
-  sorted.forEach((row,i)=>{
-   if(!i||row[key]!==sorted[i-1][key])rank=i+1;
-   ranks.set(row.symbol,{rank,value:row[key]!});
-  });
+  for(const [index,rank] of indexed[i]){
+   const row=d.rows[index];ranks.set(row.symbol,{rank,value:row[key]!});
+  }
   for(const r of d.rows)industries.set(r.symbol,r.name);
   return ranks;
  });

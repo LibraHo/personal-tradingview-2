@@ -1,3 +1,4 @@
+import {zoneKind,textNote} from './drawingNames';
 import {selectedDrawings} from './drawingRecords';
 import {drawingRatio,drawingStyle,fibPrice} from './drawingValues';
 import type {DrawingGeometry} from './trendGeometry';
@@ -12,7 +13,7 @@ export function measurePoints(axis:MeasureAxis,start:DrawingPoint,end:DrawingPoi
 }
 
 export {measureLabel} from './drawingValues';
-export type DrawingStyle={color?:string;lineWidth?:1|2|3|4;lineStyle?:0|1|2;visible?:boolean;timeframeScope?:'current'|'all'};
+export type DrawingStyle={periods?:string[];color?:string;lineWidth?:1|2|3|4;lineStyle?:0|1|2;visible?:boolean;timeframeScope?:'current'|'all'};
 export type HorizontalDrawing=DrawingStyle&{id:string;price:number};
 export type TrendDrawing=DrawingStyle&{id:string;points:DrawingPoint[];extend?:'none'|'left'|'right'|'both'};
 export type FibDrawing=DrawingStyle&{id?:string;points:DrawingPoint[];levels?:number[];levelColors?:Record<string,string>};
@@ -67,6 +68,16 @@ export function hitTestDrawing(geometry:DrawingGeometry,point:{x:number;y:number
   if(line.visible===false||line.points.length!==2)continue;
   const [a,b]=[...line.points].sort((a,b)=>a.time-b.time),x1=timeToX(a.time),x2=timeToX(b.time),y1=priceToY(a.price),y2=priceToY(b.price);
   if(x1===null||x2===null||y1===null||y2===null)continue;
+  if(textNote(line.id)){
+   const dx=Math.max(0,Math.abs(point.x-x1)-textNote(line.id).length*6-6);
+   const dy=Math.max(0,Math.abs(point.y-y1-(y1>32?-16:16))-10);
+   consider('trend',line.id,Math.min(Math.hypot(point.x-x1,point.y-y1),Math.hypot(dx,dy)));continue;
+  }
+  if(zoneKind(line.id)){
+   const top=Math.min(y1,y2),bottom=Math.max(y1,y2);
+   const dx=Math.abs(point.x-Math.max(x1,Math.min(x2,point.x))),dy=Math.abs(point.y-Math.max(top,Math.min(bottom,point.y)));
+   consider('trend',line.id,dx||dy?Math.hypot(dx,dy):Math.min(point.x-x1,x2-point.x,point.y-top,bottom-point.y));continue;
+  }
   const distance=geometry.ray_distance(point.x,point.y,x1,y1,x2,y2,
    line.extend==='left'||line.extend==='both',line.extend==='right'||line.extend==='both');
   consider('trend',line.id,distance);

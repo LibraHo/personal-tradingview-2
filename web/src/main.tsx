@@ -85,6 +85,7 @@ import {createSessionBackground} from './SessionBackground';
 import {seriesPlan,plotSettings,plotRows,candleRows,volumeRows,selectedColor,indicatorDefaultColor} from './histogramColors';
 import IndicatorAppearance from './IndicatorAppearance';
 import DrawingsPanel from './DrawingsPanel';
+import {drawingName,zoneNames,noteId,textNote,zoneKind,type ZoneKind} from './drawingNames';
 import ChartMenu from './ChartMenu';
 import './chart-toolbar.css';
 import {measureLine} from './MeasureLine';
@@ -236,7 +237,7 @@ function ChartPane(props:Omit<Parameters<typeof LoadedChartPane>[0],'chartEngine
  return <div role="status">{failed?<><span>K 线引擎加载失败</span> <button onClick={()=>{setFailed(false);retry(n=>n+1)}}>重试</button></>:'正在加载 K 线引擎…'}</div>;
 }
 
-function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,drawingClipboard,setDrawingClipboard,streamHost,onAnalysis,index,tile,mode,appearance,snapCrosshairTime,indicators,onIndicatorToggle,active,onActivate,drawings,onDraw:commitHorizontal,trends,onTrend:commitTrends,fibos,onFibos:commitFibos,measures,onMeasures,drawingsHidden,onDrawingsHidden,version,stockName,depthHost}:{chartEngine:WebAssembly.Module;snapshot?:StockQuote;cachedQuote:boolean;onWatch:(tile:Tile)=>void;onBasis:(basis?:'none')=>void;onFillHistory:(target?:FillChartTarget)=>void;dateHost:HTMLDivElement|null;drawingClipboard:DrawingClipboard;setDrawingClipboard:(clip:DrawingClipboard)=>void;streamHost:HTMLSpanElement|null;onAnalysis:(tile:Tile,mode:Mode)=>void;index:number;tile:Tile;mode:Mode;appearance:CandleAppearance;snapCrosshairTime:boolean;indicators:Indicator[];onIndicatorToggle:(id:string,visible:boolean)=>void;active:boolean;onActivate:()=>void;drawings:HorizontalDrawing[];onDraw:(v:HorizontalDrawing[])=>void;trends:TrendDrawing[];onTrend:(v:TrendDrawing[])=>void;fibos:FibDrawing[];onFibos:(v:FibDrawing[])=>void;measures:MeasureDrawing[];onMeasures:(v:MeasureDrawing[])=>void;drawingsHidden:boolean;onDrawingsHidden:(value:boolean)=>void;version:number;stockName?:string;depthHost:HTMLDivElement|null}){
+function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,drawingClipboard,setDrawingClipboard,streamHost,onAnalysis,index,tile,mode,appearance,snapCrosshairTime,indicators,onIndicatorToggle,active,onActivate,drawings,onDraw:commitHorizontal,trends,onTrend:commitTrends,fibos,onFibos:commitFibos,measures,onMeasures,drawingsHidden,onDrawingsHidden,onClearLines,version,stockName,depthHost}:{chartEngine:WebAssembly.Module;snapshot?:StockQuote;cachedQuote:boolean;onWatch:(tile:Tile)=>void;onBasis:(basis?:'none')=>void;onFillHistory:(target?:FillChartTarget)=>void;dateHost:HTMLDivElement|null;drawingClipboard:DrawingClipboard;setDrawingClipboard:(clip:DrawingClipboard)=>void;streamHost:HTMLSpanElement|null;onAnalysis:(tile:Tile,mode:Mode)=>void;index:number;tile:Tile;mode:Mode;appearance:CandleAppearance;snapCrosshairTime:boolean;indicators:Indicator[];onIndicatorToggle:(id:string,visible:boolean)=>void;active:boolean;onActivate:()=>void;drawings:HorizontalDrawing[];onDraw:(v:HorizontalDrawing[])=>void;trends:TrendDrawing[];onTrend:(v:TrendDrawing[])=>void;fibos:FibDrawing[];onFibos:(v:FibDrawing[])=>void;measures:MeasureDrawing[];onMeasures:(v:MeasureDrawing[])=>void;drawingsHidden:boolean;onClearLines:()=>void;onDrawingsHidden:(value:boolean)=>void;version:number;stockName?:string;depthHost:HTMLDivElement|null}){
  const chartGroup=useMemo(()=>linkedCharts(chartEngine),[chartEngine]);
  const geometry=useMemo(()=>createViewport(chartEngine),[chartEngine]);
  const sessionBackground=useMemo(()=>createSessionBackground(chartEngine),[chartEngine]);
@@ -257,7 +258,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const [drawingUndo,setDrawingUndo]=useState<DrawingSnapshot|null>(null);
  const [selectedDrawing,setSelectedDrawing]=useState<DrawingSelection|null>(null),[hoveredDrawing,setHoveredDrawing]=useState<DrawingSelection|null>(null),[editorRequest,setEditorRequest]=useState(0);
  const drawingHover=useRef<(p:any)=>void>(()=>{});
- const drawingLabel=(selection:DrawingSelection)=>{if(selection.kind==='measure'){const i=measures.findIndex(v=>v.id===selection.id);return i<0?'测量线':measureNames[measures[i].axis]+' '+(i+1)}const items=selection.kind==='horizontal'?drawings:selection.kind==='trend'?trends:fibos;return `${({horizontal:'水平线',trend:'趋势线',fib:'斐波那契'})[selection.kind]} ${items.findIndex(v=>v.id===selection.id)+1}`};
+ const drawingLabel=(selection:DrawingSelection)=>{const name=drawingName(selection.id);if(name)return name;if(selection.kind==='measure'){const i=measures.findIndex(v=>v.id===selection.id);return i<0?'测量线':measureNames[measures[i].axis]+' '+(i+1)}const items=selection.kind==='horizontal'?drawings:selection.kind==='trend'?trends:fibos;return `${({horizontal:'水平线',trend:'趋势线',fib:'斐波那契'})[selection.kind]} ${items.findIndex(v=>v.id===selection.id)+1}`};
  const drawingSnapshot={horizontal:drawings,trend:trends,fib:fibos,measure:measures,hidden:drawingsHidden};
  const edits=drawingEdits(drawingSnapshot,{
   horizontal:commitHorizontal,trend:commitTrends,fib:commitFibos,measure:onMeasures,hidden:onDrawingsHidden,
@@ -269,7 +270,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const saveMeasures=(rows:MeasureDrawing[])=>edits.save('measure',rows);
  const toggleAllDrawings=edits.visibility;
  const deleteSelectedDrawing=()=>{if(selectedDrawing)edits.remove(selectedDrawing)};
- const [bars,setBars]=useState<Bar[]>([]),[loadedKey,setLoadedKey]=useState(''),[error,setError]=useState(''),[formulaError,setFormulaError]=useState(''),[stale,setStale]=useState(false),[live,setLive]=useState(false),[draw,setDraw]=useState<'off'|'horizontal'|'trend'|'fib'|'measureTime'|'measurePrice'|Pattern>('off'),[trendStart,setTrendStart]=useState<TrendPoint|null>(null);
+ const [bars,setBars]=useState<Bar[]>([]),[loadedKey,setLoadedKey]=useState(''),[error,setError]=useState(''),[formulaError,setFormulaError]=useState(''),[stale,setStale]=useState(false),[live,setLive]=useState(false),[draw,setDraw]=useState<'off'|'horizontal'|'trend'|'fib'|'measureTime'|'measurePrice'|'text'|ZoneKind|Pattern>('off'),[trendStart,setTrendStart]=useState<TrendPoint|null>(null);
  const measureAxis:MeasureAxis|null=draw==='measureTime'?'horizontal':draw==='measurePrice'?'vertical':null;
  const measurePreview=useRef<ReturnType<typeof measureLine>|null>(null);
  const volumeSeries=useRef<{series:ISeriesApi<any>;colors?:Record<string,string>}[]>([]);
@@ -616,8 +617,8 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const capitalIds=new Set(capitalIndicators.map(ind=>ind.id));
   for(const [id,controller] of capitalControllers.current)if(!capitalIds.has(id)){controller.destroy();capitalControllers.current.delete(id)}
   if(!drawingsHidden){
-   for(const item of drawings){const style=drawingStyle(item,'horizontal');if(!style.visible)continue;const selected=selectedDrawing?.kind==='horizontal'&&selectedDrawing.id===item.id;lines.push(candle.createPriceLine({price:item.price,color:style.color,lineWidth:(selected?Math.min(4,style.lineWidth+2):style.lineWidth) as 1|2|3|4,lineStyle:style.lineStyle,axisLabelVisible:true,title:`${selected?'✓ ':''}水平线 ${drawings.indexOf(item)+1}`}))}
-   for(const trend of trends){const style=drawingStyle(trend,'trend');if(!style.visible||trend.points.length!==2)continue;const selected=selectedDrawing?.kind==='trend'&&selectedDrawing.id===trend.id;const shown=dragState.current?.id===trend.id?dragState.current.draft:trend;const primitive=trendExtension(geometry,shown,selected,time=>drawingTimeCoordinate(geometry,chart,time,barTimes,drawingStep));candle.attachPrimitive(primitive);primitives.push(primitive);trendVisuals.current.set(trend.id,primitive)}
+   for(const item of drawings){const style=drawingStyle(item,'horizontal');if(!style.visible)continue;const selected=selectedDrawing?.kind==='horizontal'&&selectedDrawing.id===item.id;lines.push(candle.createPriceLine({price:item.price,color:style.color,lineWidth:(selected?Math.min(4,style.lineWidth+2):style.lineWidth) as 1|2|3|4,lineStyle:style.lineStyle,axisLabelVisible:true,title:`${selected?'✓ ':''}${drawingName(item.id)??'水平线 '+(drawings.indexOf(item)+1)}`}))}
+
    for(const fib of fibos){const style=drawingStyle(fib,'fib');if(!style.visible)continue;const selected=selectedDrawing?.kind==='fib'&&selectedDrawing.id===fib.id;for(const level of fibPrices(fib))lines.push(candle.createPriceLine({price:level.price,color:level.color,lineWidth:(selected?Math.min(4,style.lineWidth+2):style.lineWidth) as 1|2|3|4,lineStyle:style.lineStyle,axisLabelVisible:[0,.5,.618,1].includes(level.ratio),title:`${selected?'✓ ':''}Fib ${fibos.indexOf(fib)+1} ${(level.ratio*100).toFixed(1)}%`}))}
   }
   let pane=1;let indicatorIssue='';for(const {ind,extra} of panePlan){
@@ -774,6 +775,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   setCapitalHosts(old=>!capitalIssueChanged&&old.length===readoutHosts.length&&old.every((h,i)=>h===readoutHosts[i])?old:readoutHosts);
   signalMarkers.sort((a,b)=>Number(a.time)-Number(b.time));
   const signalPlugin=signalMarkers.length?chartSignalMarkers(chart,chartEngine,candle,signalMarkers):null;
+   if(!drawingsHidden)for(const trend of [...trends].sort((a,b)=>Number(!!zoneKind(b.id))-Number(!!zoneKind(a.id)))){const style=drawingStyle(trend,'trend');if(!style.visible||trend.points.length!==2)continue;const selected=selectedDrawing?.kind==='trend'&&selectedDrawing.id===trend.id;const shown=dragState.current?.id===trend.id?dragState.current.draft:trend;const primitive=trendExtension(geometry,shown,selected,time=>drawingTimeCoordinate(geometry,chart,time,barTimes,drawingStep));candle.attachPrimitive(primitive);primitives.push(primitive);trendVisuals.current.set(trend.id,primitive)}
   setFormulaError(indicatorIssue);
   chartGroup.ready(index,data.length>0);
   if(data.length&&fittedKey.current!==key){historyInteraction.current=false;chartGroup.defer(index);resetChartViewport(chart,data.length,geometry);fittedKey.current=key}
@@ -814,10 +816,15 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  useEffect(()=>{setHoverTime(null);setDrawingIssue('');setDraw('off');setAnchors([]);setTrendStart(null);setDrawingUndo(null);setSelectedDrawing(null);setHoveredDrawing(null);setDateTarget(fillHistory?.day||'');setHistoryNotice('')},[key]);
  useEffect(()=>{const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){cancelDrag.current();setDraw('off');setAnchors([]);setTrendStart(null);setSelectedDrawing(null);setHoveredDrawing(null)}};window.addEventListener('keydown',escape);return()=>window.removeEventListener('keydown',escape)},[]);
  const findDrawing=(p:any)=>{const candle=candleRef.current,chart=chartRef.current;return !candle||!chart||!p.point||drawingsHidden||(p.paneIndex!==undefined&&p.paneIndex!==0)?null:hitTestDrawing(geometry,p.point,drawings,trends,fibos,v=>candle.priceToCoordinate(v),timeToDrawingX,measures)};
+ const zoneTool=draw in zoneNames?draw as ZoneKind:null;
  const actionAt=(point:{x:number;y:number},eventTime?:unknown,preview=false)=>{
   const chart=chartRef.current,candle=candleRef.current;
   if(!chart||!candle||draw==='off')return null;
   const scale=chart.timeScale(),price=candle.coordinateToPrice(point.y);
+  if(draw==='text'){
+   const t=typeof eventTime==='number'?eventTime:timeAtX(geometry,scale,point.x);
+   return typeof t==='number'?drawingAction('trend',price,t,null):null;
+  }
   if(isPattern(draw)||measureAxis){
    if(!barTimes.length||loadedKey!==key)return null;
    const time=timeAtX(geometry,scale,point.x);
@@ -825,12 +832,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     logical:indexAtX(geometry,scale,point.x),first:gridTimes[0],last:gridTimes[gridTimes.length-1],
     lastIndex:gridTimes.length-1,step:drawingStep
    }:undefined;
-   return drawingAction(draw,price,typeof time==='number'?time:null,trendStart,anchors,grid,preview);
+   return drawingAction(draw==='center'||draw==='band'||draw==='channel'?'trend':draw,price,typeof time==='number'?time:null,trendStart,anchors,grid,preview);
   }
   if(draw==='horizontal')return drawingAction(draw,price,null,null);
-  if(typeof eventTime==='number')return drawingAction(draw,price,eventTime,trendStart);
+  if(typeof eventTime==='number')return drawingAction(draw==='center'||draw==='band'||draw==='channel'?'trend':draw,price,eventTime,trendStart);
   const samples=gridTimes.flatMap(time=>{const x=scale.timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});
-  return drawingAction(draw,price,drawingTimeAtX(geometry,point.x,samples,drawingStep,scale.options().barSpacing),trendStart);
+  return drawingAction(draw==='center'||draw==='band'||draw==='channel'?'trend':draw,price,drawingTimeAtX(geometry,point.x,samples,drawingStep,scale.options().barSpacing),trendStart);
  };
  drawingHover.current=(p:any)=>{
   if(measurePreview.current&&measureAxis&&trendStart&&p.point&&(p.paneIndex??0)===0){
@@ -867,13 +874,25 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    if(action.finish&&isPattern(draw))finishPattern(draw,next);else setAnchors(next);
    return;
   }
+  if(draw==='text'&&action.action==='start'){
+   const text=window.prompt('输入文字标注（最多 60 字节，约 20 个汉字）');
+   if(!text?.trim())return;
+   const id=noteId(newDrawingId(),text);
+   if(!id){setDrawingIssue('标注过长，请缩短后重试');return}
+   const point=action.point;
+   saveTrends([...trends,{id,points:[point,{...point,time:point.time+1}],extend:'none',...drawingStyle({color:'#387bd6'},'trend')}]);
+   setSelectedDrawing({kind:'trend',id});setDrawingIssue('');setDraw('off');return;
+  }
   if(action.action==='start'){setTrendStart(action.point);return}
-  const id=newDrawingId();
+  if(zoneTool&&action.action==='trend'&&action.points[0].price===action.points[1].price){
+   setDrawingIssue('请选择不同价格的对角点');return;
+  }
+  const id=(zoneTool?'zone-'+zoneTool+'-':'')+newDrawingId();
   switch(action.action){
    case 'measure':saveMeasures([...measures,{id,axis:action.axis,points:action.points,...drawingStyle({},'measure')}]);break;
    case 'horizontal':saveHorizontal([...drawings,{id,price:action.price,...drawingStyle({},'horizontal')}]);break;
    case 'fib':saveFibos([...fibos,{id,points:action.points,...drawingStyle({},'fib')}]);break;
-   case 'trend':saveTrends([...trends,{id,points:action.points,extend:'none',...drawingStyle({},'trend')}]);break;
+   case 'trend':saveTrends([...trends,{id,points:action.points,extend:'none',...drawingStyle({color:zoneTool?{center:'#479deb',band:'#32b89a',channel:'#aa83ec'}[zoneTool]:undefined},'trend')}]);break;
   }
   setSelectedDrawing({kind:action.action,id});setTrendStart(null);setDraw('off');
  };
@@ -898,7 +917,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(event.button!==0||draw!=='off'||drawingsHidden||!selectedTrend||dragState.current)return;
   const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle)return;
   const point=pointerPoint(event),height=chart.panes()[0]?.getHeight()||0,width=chart.paneSize().width;if(point.x<0||point.x>width||point.y<0||point.y>height)return;
-  const index=hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX);if(index===null)return;
+  const index=hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX);if(index===null||textNote(selectedTrend.id))return;
   const samples=gridTimes.flatMap(time=>{const x=chart.timeScale().timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});if(!samples.length)return;
   event.preventDefault();event.stopPropagation();onActivate();historyInteraction.current=false;
   const options=chart.options();dragState.current={id:selectedTrend.id,index,pointerId:event.pointerId,original:selectedTrend,draft:selectedTrend,samples,step:drawingStep,spacing:chart.timeScale().options().barSpacing,scroll:JSON.parse(JSON.stringify(options.handleScroll)),scale:JSON.parse(JSON.stringify(options.handleScale)),autoScale:chart.priceScale('right').options().autoScale,start:point,moved:false};
@@ -918,7 +937,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const {hoverIndex,projected,quoteIndex,quoteChange}=feedModel.readout(filtered,hoverTime,loadedKey===key);
  const quoteBar=filtered[quoteIndex];
  const canFinish=useMemo(()=>isPattern(draw)&&canFinishPattern(draw,anchors.length),[draw,anchors.length]);
- const hint=isPattern(draw)?'第 '+(anchors.length+1)+' 点 · '+anchorHint(draw,anchors.length):draw==='off'?'':draw==='horizontal'?'点击价格':!trendStart?'点击起点':'点击终点';
+ const hint=draw==='text'?'点击 K 线位置输入文字':zoneTool?(trendStart?'点击另一个对角点':'点击区间起点'):isPattern(draw)?'第 '+(anchors.length+1)+' 点 · '+anchorHint(draw,anchors.length):draw==='off'?'':draw==='horizontal'?'点击价格':!trendStart?'点击起点':'点击终点';
  const candleReadout=<div className="candle-readout" role="group" aria-label={projected?'预测时间格':hoverIndex>=0?'所指 K 线行情':'最新 K 线行情'}>
 
   {projected&&<time>{typeof hoverTime==='number'?'预计 '+formatGridTime(hoverTime):forecast.issue}</time>}
@@ -946,7 +965,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   <span><i style={{background:resonanceColors.buy}}/>共振买点</span>
   {resonanceBar?<button type="button" onClick={locateResonance}>定位最近买点 · {resonanceBar.trade_date}{!isLongPeriod(tile.period)&&` ${((isUS?etClock:cnClock).format(resonanceBar.time*1000))}`}</button>:<span>{resonanceValues?.['共振'].includes(0)?'已载入 K 线暂无共振':'等待有效量价数据'}</span>}
  </div>:null;
- const toolsList={off:'选择',horizontal:'水平线',trend:'趋势线',fib:'斐波那契',measureTime:'水平测量',measurePrice:'垂直测量',...patternNames} as const;
+ const toolsList={off:'选择',horizontal:'水平线',trend:'趋势线',text:'文字标注',...zoneNames,fib:'斐波那契',measureTime:'水平测量',measurePrice:'垂直测量',...patternNames} as const;
  const startTool=(tool:typeof draw)=>{
   setDraw(tool);setAnchors([]);setDrawingIssue('');setTrendStart(null);setSelectedDrawing(null);
   if(tool!=='off')onDrawingsHidden(false);
@@ -991,7 +1010,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    <button disabled={!selectedDrawing} onClick={deleteSelectedDrawing}>删除 <kbd>Del</kbd></button>
    <button disabled={!drawingUndo} onClick={undoDrawing}>撤销</button>
   </ChartMenu>
-  <DrawingsPanel period={tile.period} hidden={drawingsHidden} onHidden={toggleAllDrawings} selected={selectedDrawing} onSelect={setSelectedDrawing} editorRequest={editorRequest} measures={measures} onMeasures={saveMeasures} barTimes={gridTimes} formatTime={formatGridTime} horizontal={drawings} trends={trends} fibos={fibos} onHorizontal={saveHorizontal} onTrends={saveTrends} onFibos={saveFibos}/>
+  <DrawingsPanel onClear={()=>{onClearLines();setDrawingUndo(null)}} period={tile.period} hidden={drawingsHidden} onHidden={toggleAllDrawings} selected={selectedDrawing} onSelect={setSelectedDrawing} editorRequest={editorRequest} measures={measures} onMeasures={saveMeasures} barTimes={gridTimes} formatTime={formatGridTime} horizontal={drawings} trends={trends} fibos={fibos} onHorizontal={saveHorizontal} onTrends={saveTrends} onFibos={saveFibos}/>
   <QuickIndicators indicators={indicators} index={index} period={tile.period} symbol={tile.symbol} onToggle={onIndicatorToggle}/>
   <ChartMenu label="视图">
    <button disabled={!!fillHistory} aria-pressed={!fillHistory&&!tile.adjustment} onClick={()=>onBasis(undefined)}>价格口径 · 自动{needsRaw?'（主力共振使用不复权）':''}</button>
@@ -1125,15 +1144,14 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     let full=false;
     flushSync(()=>setState(previous=>{
       const workspace=previous.markets[market];
-      const current={horizontal:workspace.drawings[key]||[],trends:workspace.trends[key]||[],fibos:workspace.fibos[key]||[]};
+      const current={horizontal:drawingsForPeriod(workspace.drawings,symbol,period),trends:drawingsForPeriod(workspace.trends,symbol,period),fibos:drawingsForPeriod(workspace.fibos,symbol,period)};
       const selected=drawingSelection(current,batch);
       if(!selected){full=true;return previous}
-      const horizontal=[...current.horizontal,...selected.horizontal.map(i=>batch.horizontal[i])];
-      const trends=[...current.trends,...selected.trends.map(i=>batch.trends[i])];
-      const fibos=[...current.fibos,...selected.fibos.map(i=>batch.fibos[i])];
-      return {...previous,markets:{...previous.markets,[market]:{...workspace,
-        drawings:{...workspace.drawings,[key]:horizontal},trends:{...workspace.trends,[key]:trends},
-        fibos:{...workspace.fibos,[key]:fibos},
+      const drawings=updateDrawingRecords(workspace.drawings,symbol,period,[...current.horizontal,...selected.horizontal.map(i=>batch.horizontal[i])]);
+      const trends=updateDrawingRecords(workspace.trends,symbol,period,[...current.trends,...selected.trends.map(i=>batch.trends[i])]);
+      const fibos=updateDrawingRecords(workspace.fibos,symbol,period,[...current.fibos,...selected.fibos.map(i=>batch.fibos[i])]);
+      if(drawings===workspace.drawings||trends===workspace.trends||fibos===workspace.fibos){full=true;return previous}
+      return {...previous,markets:{...previous.markets,[market]:{...workspace,drawings,trends,fibos,
         drawingsHidden:{...workspace.drawingsHidden,[key]:false},
       }}};
     }));
@@ -1527,7 +1545,13 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
         <option value="all">24H 全时段</option><option value="extended">盘前盘后</option><option value="regular">常规时段</option>
        </select>:<small title="沪深常规交易时段">北京时间</small>}</div>
       </div>
-      {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{sync.retry();setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(focus.hasCharts?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment},i)} onFillHistory={fillHistory=>setTile({fillHistory},i)} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} active={active===i} onActivate={()=>setActive(i)} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>({...w,drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>({...w,trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>({...w,fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>({...w,measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
+      {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{sync.retry();setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(focus.hasCharts?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment},i)} onFillHistory={fillHistory=>setTile({fillHistory},i)} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} active={active===i} onActivate={()=>setActive(i)} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>({...w,drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>({...w,trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>({...w,fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>({...w,measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onClearLines={()=>{
+          if(!window.confirm('删除 '+tile.symbol+' 所有周期的全部画线？包括隐藏画线，此操作无法撤销。'))return;
+          updateMarket(w=>{
+            const keep=<T,>(records:Record<string,T[]>)=>Object.fromEntries(Object.entries(records).filter(([k])=>!k.startsWith(tile.symbol+':')));
+            return {...w,drawings:keep(w.drawings),trends:keep(w.trends),fibos:keep(w.fibos),measures:keep(w.measures)};
+          });
+        }} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
         <div className="empty-watchlist"><strong>{selectedGroup.name}还是空的</strong><p>在左侧输入股票代码，就能开始看盘。</p><small>{market==='US'?'示例：AAPL、US.SNDK':'示例：SH.600519、SZ.000001'}</small></div>)}
       {focus.quick&&<div className="market-trade-strip"><div><strong>{current?.symbol||'US.SNDK'}</strong><span>当前图表 · 快捷交易</span></div><div className="market-trade-buttons"><button className="buy" onClick={()=>openTrading(current?.symbol||'US.SNDK','buy')}>买入</button><button className="close" onClick={()=>openTrading(current?.symbol||'US.SNDK','close')}>平仓</button><button className="stop" onClick={()=>openTrading(current?.symbol||'US.SNDK','stop')}>设置止损</button><button onClick={()=>openTrading(current?.symbol||'US.SNDK','options')}>期权</button><button className="strategy-entry" onClick={()=>openTrading(current?.symbol||'US.SNDK','strategy')}>自定义策略</button><button aria-label="订单流与期权成交量" title="订单流与期权成交量" onClick={()=>openTab('flow')}>订单流<span className="flow-entry-detail">与期权成交量</span></button></div><small>图内交易面板 · 自定义快捷方案 · 实盘需解锁</small></div>}
       {focus.dock&&showStrategies&&<Suspense fallback={<p>正在打开策略编辑器…</p>}><StrategyPanel symbol={current?.symbol||'US.SNDK'} period={current?.period||'5m'} mode={ws.mode} indicators={ws.indicators} onClose={()=>setShowStrategies(false)} onOpenTrading={()=>openTrading(current?.symbol||'US.SNDK','overview')}/></Suspense>}
@@ -1540,7 +1564,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     {backgroundReport.busy&&!analysisChart&&<div className="background-report-status" role="status">AI分析进行中，完成后自动打开报告</div>}
     {analysisChart&&<Suspense fallback={<p role="status">正在打开AI分析…</p>}><MarketAnalysis key={[analysisChart.symbol,analysisChart.period,analysisChart.mode].join(':')} chart={analysisChart}
       busy={backgroundReport.busy} opened={openedReport} onOpen={showReport}
-      onStart={(refs,indicators)=>{setOpenedReport(null);void backgroundReport.start(analysisChart,refs,indicators)}} onApply={applyAnalysisDrawings} onClose={()=>setAnalysisChart(null)} onSettings={()=>{setAnalysisChart(null);setSettingsTab('agents')}}/></Suspense>}
+      onStart={(refs,indicators,expanded)=>{setOpenedReport(null);void backgroundReport.start(analysisChart,refs,indicators,expanded)}} onApply={applyAnalysisDrawings} onClose={()=>setAnalysisChart(null)} onSettings={()=>{setAnalysisChart(null);setSettingsTab('agents')}}/></Suspense>}
     {workspaceView!=='chart'&&hasDepthIndicator&&depthHost&&<DepthPanel key={current.symbol} symbol={current.symbol} settingsHost={depthHost}/>}
     {watchTile&&<Suspense fallback={<p role="status">正在打开盯盘…</p>}><StockWatchDialog symbol={watchTile.symbol} initialPeriod={watchTile.period} stockName={stockNames[watchTile.symbol]||quotes[watchTile.symbol]?.name} onClose={()=>setWatchTile(null)}/></Suspense>}
     {settingsTab&&<SettingsPanel secure={secureChart&&location.protocol==='https:'} loginUrl={new URL('/chart?settings='+settingsTab,tradingUrl).href} tab={settingsTab} onTab={openSettings} onClose={()=>setSettingsTab(null)}>{!secureChart&&requiresLogin(settingsTab)?<section className="access-prompt"><h3>{settingsTab==='connection'?'OpenD 连接':settingsTab==='notifications'?'消息推送':'AI 助手'}</h3><p>此处包含私有配置，请在安全页面登录后管理。</p><a href={new URL('/chart?settings='+settingsTab,tradingOrigin).href}>登录后管理</a></section>:settingsTab==='api'?<ApiManagement mode="settings"/>:settingsTab==='notifications'?<NotificationSettings secureUrl={new URL('/chart?settings=notifications',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='agents'?<AgentSettings secureUrl={new URL('/chart?settings=agents',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='connection'?<><p>{market==='US'?'美股':'沪深'}历史行情 {status.routes?.[market]?.history} · 报价 {status.routes?.[market]?.snapshots} · 实时 {status.routes?.[market]?.live}</p>{status.historical_chips===false&&<p>机构动向需要逐根历史筹码；当前历史源未声明提供这项数据。</p>}{status.capabilities?.chip_summary&&<ChipSummary key={market} market={market}/>}{status.opend_configured&&<OpenDPanel tradingUrl={tradingUrl} onReady={()=>setRefresh(v=>v+1)}/>}</>:settingsTab==='appearance'?<CandleSettings snapCrosshairTime={snapCrosshairTime} onCrosshairSnapChange={changeCrosshairSnap} market={appearanceMarket} onMarket={setAppearanceMarket} appearance={state.markets[appearanceMarket].chartAppearance} onChange={patch=>setState(old=>({...old,markets:{...old.markets,[appearanceMarket]:{...old.markets[appearanceMarket],chartAppearance:{...old.markets[appearanceMarket].chartAppearance,...patch}}}}))}/>:settingsTab==='indicators'?indicatorSettings:<CachePanel embedded symbol={current?.symbol} onClose={()=>setSettingsTab(null)}/>}</SettingsPanel>}

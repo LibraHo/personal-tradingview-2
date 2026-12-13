@@ -1,3 +1,5 @@
+import {workspaceView} from './workspaceModel';
+import {browserInstance} from './browserModel';
 import {plotRows} from './histogramColors';
 import {macdDisplay} from './indicatorMath';
 import {dullEvidence,macdStructure,macdDivergences,macdNearCross} from './macdStructure';
@@ -25,7 +27,8 @@ export function secondPeriod(period:string,selected:unknown){
   const small=parseInt(period);
   if(!small)return null;
   const large=secondPeriods.find(n=>n===Number(selected||30));
-  return large&&small<large?{small,large}:null;
+  const core=browserInstance() as unknown as {v2_macd_upper:(a:number,b:number)=>boolean};
+  return large&&core.v2_macd_upper(small,large)?{small,large}:null;
 }
 
 // A render-only sibling. Never add it to the workspace, main marks, scans or subscriptions.
@@ -82,12 +85,7 @@ export function sizeStrips(panes:Pane[],previous:Position[],current:Position[]){
 
 // Measure actual displayed samples, never repeated cursor values between closes.
 export function adhesionRuns(gaps:number[],ratio:number){
-  let streak=0;
-  return gaps.map((gap,i)=>{
-    const peak=Math.max(0,...gaps.slice(Math.max(0,i-20),i));
-    streak=peak>0&&gap<=ratio*peak?streak+1:0;
-    return streak;
-  });
+  return workspaceView<number[]>('market_v2',{op:'adhesion',values:gaps,ratio});
 }
 
 type Signal={index:number;text:string;marker:Omit<SeriesMarkerBar<Time>,'time'>};
