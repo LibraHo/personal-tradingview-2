@@ -246,6 +246,9 @@ async def lifespan(app):
     async with AsyncExitStack() as cleanup:
         try:
             await drive(market_start(sys.modules[__name__], cleanup))
+            if 'NAS_MARKET_SNAPSHOT_DATE' not in os.environ:
+                from .industry_liquidity import daily_collection
+                await cleanup.enter_async_context(daily_collection(scan_service))
             yield
         finally:
             from . import market_analysis

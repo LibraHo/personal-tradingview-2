@@ -29,7 +29,7 @@ type Route={path:string;method:string;summary:string;category:string;source:stri
 type Inventory={items:Route[];errors:string[];schemas:Record<string,{components?:unknown}>;websockets:{path:string;auth:string}[]};
 type Token={id:string;name:string;created:number;scopes:string[];revoked:boolean};
 
-export function mountApiManagement(root:HTMLElement){
+export function mountApiManagement(root:HTMLElement,mode:'settings'|'directory'){
   const wasm=browserInstance() as unknown as Catalog;
   const decoder=new TextDecoder();
   const output=()=>decoder.decode(new Uint8Array(wasm.memory.buffer,wasm.catalog_output(),wasm.catalog_length()));
@@ -42,8 +42,14 @@ export function mountApiManagement(root:HTMLElement){
   const secure=wasm.catalog_init(location.protocol==='https:',secureChart,location.pathname.startsWith('/trade'));
   root.innerHTML=output().trim();
   const el=<T extends HTMLElement=HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
+  const directory=mode==='directory';
+  el('h2').remove();
+  el('p').remove();
   if(!secure){
-    el<HTMLAnchorElement>('a').href=new URL('/chart?view=api',tradingOrigin).href;
+    const link=el<HTMLAnchorElement>('a');
+    link.href=new URL(directory?'/chart?view=api':'/chart?settings=api',tradingOrigin).href;
+    link.textContent=directory?'登录后查看全部接口':'登录后管理 API';
+    link.parentElement!.replaceChildren(directory?'接口目录仅向已登录用户开放。':'管理地址与凭证需要登录安全看盘页。',link);
     return ()=>root.replaceChildren();
   }
   const notice=root.lastElementChild!, routes=el('.api-routes'), filters=el('.api-filters');
@@ -52,13 +58,23 @@ export function mountApiManagement(root:HTMLElement){
   const secretBox=el('.api-secret'),password=el<HTMLInputElement>('.api-secret input');
   const create=el<HTMLButtonElement>('[data-action=create]'), refresh=el<HTMLButtonElement>('[data-action=refresh]');
   const download=el<HTMLButtonElement>('[data-action=download]'), tableBox=el('.api-table');
-  const disposeDrawing=mountDrawingAccess(el('.drawing-api-access'));
+  const drawing=el('.drawing-api-access');
+  const disposeDrawing=directory?()=>{}:mountDrawingAccess(drawing);
   const template=el<HTMLTemplateElement>('template[data-streams]');
   const streamHeader=template.content.querySelector('h3')!,components=template.content.querySelector('details')!;
   let streams:HTMLElement[]=[], alerts:HTMLElement[]=[], inventory:Inventory|undefined,csrf='',active=true;
   let tokens:Token[]=[],visible=new Map<string,HTMLDetailsElement>();
-  secretBox.remove();
   el('[data-base]').textContent=location.origin+'/api/v1';
+  // Keep each view independent, including network reads. Never load credentials in the directory.
+  const heading=filters.previousElementSibling!.previousElementSibling!;
+  const intro=heading.nextElementSibling!;
+  heading.remove();
+  if(directory){
+    while(root.firstElementChild&&root.firstElementChild!==intro)root.firstElementChild.remove();
+  }else{
+    intro.remove();filters.remove();routes.remove();template.remove();
+  }
+  secretBox.remove();
   function controls(){
     form.disabled=wasm.catalog_disabled(0);
     create.disabled=wasm.catalog_disabled(1);
@@ -68,7 +84,7 @@ export function mountApiManagement(root:HTMLElement){
   }
   wasm.catalog_selected();
   const selected=output().split(',');
-  for(let i=0;i<wasm.catalog_scope_count();i++){
+  if(!directory)for(let i=0;i<wasm.catalog_scope_count();i++){
     const label=document.createElement('label'),check=document.createElement('input');
     wasm.catalog_scope_text(i,false);
     check.type='checkbox';check.checked=selected.includes(output());
@@ -161,6 +177,7 @@ export function mountApiManagement(root:HTMLElement){
   root.onclick=e=>{
     const button=(e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
     if(!button||button.disabled)return;
+    if(directory!==['refresh','download'].includes(button.dataset.action||''))return;
     const id=button.closest('tr')?.dataset.id||'';
     switch(button.dataset.action){
       case 'create':void action(async()=>{
@@ -187,7 +204,7 @@ export function mountApiManagement(root:HTMLElement){
     if(!active)return;
     if(!auth.authenticated)throw Error(text(1));
     csrf=auth.csrf;wasm.catalog_authorize(!!csrf);controls();
-    await Promise.all([reloadInventory(''),reloadTokens('')]);
+    if(directory)await reloadInventory('');else await reloadTokens('');
   });
   return ()=>{active=false;root.onclick=null;password.value='';disposeDrawing();root.replaceChildren()};
 }

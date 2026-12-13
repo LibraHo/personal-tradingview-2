@@ -31,12 +31,13 @@ type Mode='all'|'regular'|'extended';
 export function workspaceEntry<P extends string>(search:string,secure:boolean,periods:P[]){
   const query=new URLSearchParams(search);
   const fields=Object.fromEntries(['symbol','period','mode','view','settings','strategy','intent','analysis'].map(key=>[key,query.get(key)]));
-  return workspaceView<{
+  const entry=workspaceView<{
     view:'chart'|'review'|'api'|'scanner';strategies:boolean;
     settings:'appearance'|'indicators'|'cache'|'connection'|'agents'|'notifications'|null;
     dock:boolean;symbol:string;product:'stocks'|'options';
     link:null|{symbol:string;period:P;mode:Mode;analysis:boolean};
   }>('entry',{...fields,secure,periods});
+  return fields.settings==='api'?{...entry,settings:'api' as const}:entry;
 }
 export function marketDisplay(market:string,raw?:{layout?:number;mode?:Mode}){
   return workspaceView<{layout:number;mode:Mode}>('market',{market,layout:raw?.layout,mode:raw?.mode});

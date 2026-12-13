@@ -36,7 +36,9 @@ export function mountCachePanel(root:HTMLDivElement,embedded:boolean,close:()=>v
   wasm.cache_shell(embedded);
   root.innerHTML=html();
   const box=root.querySelector<HTMLElement>('.cache-dialog')!;
-  const section=box.querySelector('section')!,disposeAccess=mountDrawingAccess(section);
+  const section=box.querySelector('section')!;
+  section.hidden=embedded;
+  const disposeAccess=embedded?()=>{}:mountDrawingAccess(section);
   const button=box.querySelector<HTMLButtonElement>('.cache-title button');
   if(button)button.onclick=close;
   box.onkeydown=e=>{

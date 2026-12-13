@@ -2,6 +2,7 @@ import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ChartNoAxesCombined, History, LoaderCircle, PencilRuler, Sparkles, X} from 'lucide-react';
 import {analysisPath} from './marketAnalysisClient';
+import StructurePanel from './StructurePanel';
 import AnalysisDrawings, {type AnalysisDrawingBatch} from './AnalysisDrawings';
 import {analysisForm,type AnalysisOptions} from './analysisFormHost';
 import {mountReportHistory} from './reportHistoryHost';
@@ -81,7 +82,7 @@ export default function MarketAnalysis({chart,onClose,onSettings,onApply,busy,on
   const [error,setError] = useState('');
   const result=opened?.result;
   useEffect(()=>{if(opened)setView('analysis')},[opened]);
-  const us = chart.symbol.startsWith('US.');
+  const us = (opened?.chart.symbol??chart.symbol).startsWith('US.');
   useEffect(()=>{
     const element=dialog.current;
     element?.showModal();
@@ -123,7 +124,7 @@ export default function MarketAnalysis({chart,onClose,onSettings,onApply,busy,on
       </div>}
     </> : view!=='history'&&<p>启用 AI 助手后即可分析当前图表。 <button onClick={onSettings}>打开 AI 助手设置</button></p>)}
     {view==='analysis' && (error||opened?.error) && <p role="alert">{error||opened?.error} {!options && <button onClick={()=>setAttempt(a=>a+1)}>重试</button>}</p>}
-    {view==='analysis' && result && <ReportResult html={form.report(result,us)}/>}
+    {view==='analysis' && result && <>{result.structure?.volume&&<StructurePanel data={result.structure} us={us}/>}<ReportResult html={form.report(result,us)}/></>}
     </div>
   </dialog>,document.body);
 }

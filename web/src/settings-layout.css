@@ -1,0 +1,32 @@
+
+.settings-panel .settings-heading h2 span{font-weight:400;font-size:14px;color:var(--theme-muted,#91a6be)}
+.settings-panel .settings-section-heading:has(.settings-indicator-title){display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.settings-panel .settings-section-heading input[type=search]{max-width:100%;width:200px}
+.settings-panel .add-indicator-panel>summary{display:inline-flex;cursor:pointer;background:#1567b4;color:white;padding:7px 14px;border-radius:6px;font-size:13px}
+.settings-panel .indicator-card-options>details,.settings-panel .indicator-parameters>details,.macd-extension>details{border-top:1px solid var(--theme-border,#304156);padding:9px 0 2px;margin:0}
+.settings-panel .indicator-card-options summary{cursor:pointer;font-size:13px}
+.settings-panel .indicator-card-options details[open]>summary,.macd-extension details[open]>summary{margin-bottom:10px}
+.settings-panel .indicator-card:has(.indicator-card-options){border-color:var(--theme-border-active,#4683be)}
+.settings-panel .indicator-parameters .macd-extension .scope-chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:9px}
+.settings-panel .indicator-parameters .macd-extension .scope-chips label{display:flex;align-items:center;gap:5px}
+.settings-panel .indicator-card-options .indicator-pane-badge{display:none}
+@media(min-width:801px){
+ .settings-backdrop .settings-panel{display:grid;grid-template-columns:158px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:min(790px,calc(100dvh - 48px));width:min(1020px,96vw)}
+ .settings-panel .settings-heading{grid-column:1/-1}
+ .settings-panel nav.settings-sections{display:flex;flex-direction:column;gap:5px;padding:16px 10px;border:0;border-right:1px solid var(--theme-border,#304156);overflow:auto}
+ .settings-panel nav.settings-sections button{text-align:left;min-height:38px;background:transparent;border:1px solid transparent;padding:9px 12px;font-size:13px}
+ .settings-panel nav.settings-sections button:is(:hover,[aria-selected=true]){background:var(--control-selected-background,#22456a);border-color:var(--control-selected-border,#4676a5)}
+ .settings-panel .settings-content{min-width:0;padding:20px 24px;scrollbar-gutter:stable}
+}
+@media(max-width:800px){
+ .settings-panel nav.settings-sections{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:8px}
+ .settings-panel nav.settings-sections button{padding:7px 3px;font-size:12px}
+ .settings-panel .settings-content{padding:12px}
+}
+
+.settings-panel nav.settings-sections small{display:block;font-size:10px;opacity:.75}
+.settings-panel .settings-session a{color:var(--theme-link,#88cafa)}
+.settings-panel .api-management{padding:0;max-width:100%;overflow-wrap:anywhere}
+.api-management .api-view-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.settings-panel .api-management .api-summary{grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr))}
+@media(min-width:801px){.settings-panel nav.settings-sections button{display:flex;align-items:center;justify-content:space-between;gap:4px}}

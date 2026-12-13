@@ -1,0 +1,16 @@
+
+.rank-history{margin:18px 0 22px}
+.rank-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.rank-controls strong{margin-right:12px}
+.rank-controls input{margin-left:auto;width:130px}
+.rank-controls button[aria-pressed=true]{background:#12677e;color:white}
+.rank-history p{font-size:12px;color:var(--theme-muted,#9baec6)}
+.rank-scroll{overflow:auto;max-height:420px;isolation:isolate}
+.rank-scroll table{margin:0;width:100%;border-spacing:2px;border-collapse:separate;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rank-scroll tr>:is(td,th){text-align:center;padding:6px 8px;font-size:12px;min-width:44px;border:0;border-radius:3px}
+.rank-scroll th,.rank-scroll tr>:last-child{position:sticky;background:var(--theme-surface-raised,#142236);z-index:1}
+.rank-scroll tr>:first-child{left:0;text-align:left;min-width:86px}
+.rank-scroll tr>:last-child{right:0}
+.rank-scroll thead th{top:0;z-index:2}
+.rank-scroll thead th:first-child,.rank-scroll thead th:last-child{z-index:3}
+.rank-scroll tbody tr:hover{background:#7399cc30}

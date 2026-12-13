@@ -1,0 +1,157 @@
+"""Build an offline V2 trial overlay. Run with --apply to update only the review container."""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tarfile
+import time
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT = 'nas-market-v2-review'
+BASE = 'nas-market:v2.0.0-rc.1_nas.5'
+VERSION = '2.1.0'
+IMAGE = 'nas-market:v'+VERSION
+CHECKS = ['check_feature_review.py','check_trial_analysis.py','check_trial_restore.py','check_trial_tls.py']
+
+
+def bundle():
+    if zipfile.is_zipfile(Path(__file__).parent):
+        with zipfile.ZipFile(Path(__file__).parent) as package:
+            return package.read('features.tar.gz')
+    files = {'Dockerfile': (f'FROM {BASE}\nCOPY app/ /app/app/\n'
+                            'COPY checks/ /opt/feature-checks/\n').encode()}
+    for name in ('main','market_analysis','radar','structure','industry_liquidity'):
+        path = 'app/'+name+'.py'
+        files[path] = (ROOT/path).read_bytes()
+    for name in CHECKS:
+        files['checks/'+name] = (ROOT/'scripts'/name).read_bytes()
+    files['checks/test_structure_liquidity.py'] = (ROOT/'tests/test_structure_liquidity.py').read_bytes()
+    static = ROOT/'app/static'
+    files['app/static/index.html'] = (static/'index.html').read_bytes()
+    if f'name="application-version" content="{VERSION}"'.encode() not in files['app/static/index.html']:
+        raise ValueError('Unexpected static asset version')
+    for asset in sorted((static/'assets').iterdir()):
+        if asset.suffix not in {'.js','.css','.wasm','.svg','.png','.woff2'}:
+            raise ValueError('Unexpected file '+asset.name)
+        data = asset.read_bytes()
+        files['app/static/assets/'+asset.name] = data
+        if asset.suffix in {'.js','.css','.wasm'} and len(data)>=4096:
+            packed = gzip.compress(data,mtime=0)
+            if len(packed)<len(data):
+                files['app/static/gzip/'+asset.name] = packed
+    for name,data in files.items():
+        if name.endswith('.py'):
+            compile(data,name,'exec')
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output,mode='w') as tar:
+        for name,data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info,io.BytesIO(data))
+    return gzip.compress(output.getvalue(),mtime=0)
+
+
+def remote(command, data=None, timeout=120):
+    cmd=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=7','zspace-nas',command]
+    return subprocess.run(cmd,input=data or b'',stdout=subprocess.PIPE,
+                          check=True,timeout=timeout).stdout.decode().strip()
+
+
+def inspect(field):
+    return remote('docker inspect --format '+shlex.quote('{{'+field+'}}')+' '+PROJECT)
+
+
+def check():
+    if inspect('.State.Health.Status')!='healthy':
+        raise RuntimeError('Trial is not healthy')
+    if inspect('.HostConfig.NetworkMode')!=PROJECT+'_review':
+        raise RuntimeError('Unexpected trial network')
+    if inspect('index .Config.Labels "com.docker.compose.project"')!=PROJECT:
+        raise RuntimeError('Trial project mismatch')
+    return inspect('.Config.Image')
+
+
+def apply(data):
+    current = check()
+    if current==IMAGE:
+        print('Trial already uses',IMAGE)
+        return
+    if current!=BASE or not inspect('.Image').startswith('sha256:0f9be6eec322'):
+        raise RuntimeError('Expected the verified R5 review image')
+    if remote('docker image inspect --format "{{.Id}}" '+BASE)!=inspect('.Image'):
+        raise RuntimeError('Local R5 image tag changed')
+    folder = inspect('index .Config.Labels "com.docker.compose.project.working_dir"')
+    manifest = inspect('index .Config.Labels "com.docker.compose.project.config_files"')
+    if not folder.startswith('/') or not re.fullmatch(r'[^,]+\.ya?ml',manifest) or not manifest.startswith(folder+'/'):
+        raise RuntimeError('Unexpected review Compose configuration')
+    compose = ('cd '+shlex.quote(folder)+' && test -f review.env && REVIEW_IMAGE={image} '
+               'docker compose --env-file review.env -p '+PROJECT+' -f '+shlex.quote(manifest))
+    if IMAGE not in remote(compose.format(image=IMAGE)+' config --images').splitlines():
+        raise RuntimeError('Review Compose does not select the new image')
+    remote('docker exec '+PROJECT+' python3 -B -c '+shlex.quote(
+        "import importlib.util,os;assert os.path.realpath(importlib.util.find_spec('app.main').origin)==('/app/app/main.py') "
+        "and os.environ.get('NAS_MARKET_QUOTE_TRIAL')=='1' and os.environ.get('BROKER_PROVIDER')=='disabled'"))
+    print('Building offline review image',flush=True)
+    remote('docker build --network none --pull=false -t '+IMAGE+' -',data,300)
+    run = ('docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777,size=128m '
+           '--cap-drop ALL --security-opt no-new-privileges --memory 896m -e PYTHONPATH=/app '
+           '--entrypoint python3 '+IMAGE+' -B ')
+    print(remote(run+'-m unittest discover -s /opt/feature-checks -p test_structure_liquidity.py'))
+    print(remote(run+'/opt/feature-checks/check_feature_review.py',timeout=210))
+    if check()!=BASE:
+        raise RuntimeError('Trial changed during verification')
+
+    def switch(image):
+        remote(compose.format(image=image)+' up -d --no-deps --pull never --no-build market',timeout=150)
+        for _ in range(45):
+            if inspect('.State.Health.Status')=='healthy' and check()==image:
+                return
+            time.sleep(4)
+        raise RuntimeError('Review health check failed')
+
+    try:
+        switch(IMAGE)
+        remote('docker exec -i '+PROJECT+' python3 -B -',b"""
+import json,urllib.request
+def read(path):
+    with urllib.request.urlopen('http://127.0.0.1:8000'+path,timeout=12) as r:
+        return r.read()
+assert b'name="application-version" content="2.1.0"' in read('/')
+for market in ('CN','US'):
+    data=json.loads(read('/api/radar/heatmap?kind=liquidity&market='+market))
+    assert data['market']==market and isinstance(data['days'],list)
+""")
+    except (Exception,KeyboardInterrupt):
+        print('Review update failed. Attempting rollback to R5.',flush=True)
+        switch(BASE)
+        raise
+    print('Review running on',IMAGE,'(review.env unchanged)')
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--apply',action='store_true')
+    parser.add_argument('--portable',type=Path)
+    parser.add_argument('--output',type=Path)
+    args=parser.parse_args()
+    data=bundle()
+    print('Review bundle SHA256',hashlib.sha256(data).hexdigest(),flush=True)
+    if args.output:
+        args.output.write_bytes(data)
+    if args.portable:
+        with zipfile.ZipFile(args.portable, 'w') as package:
+            package.writestr('__main__.py',Path(__file__).read_bytes())
+            package.writestr('features.tar.gz',data)
+    if args.apply:
+        try:
+            apply(data)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode==255:
+                raise SystemExit('SSH unavailable. Check access to zspace-nas and the trial status.') from None
+            raise

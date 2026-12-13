@@ -17,6 +17,7 @@ from pydantic import Field
 from .analysis_drawings import adaptive_strokes, drawing_proposals, fibonacci_for_frame, confirmed_bars, pattern_proposals
 from .analysis_archive import ReportArchive, timestamp
 from .agent_client import complete
+from .structure import ReportContext
 from .agent_settings import active_config
 from .indicators import calculate, check_inputs
 from .ledger import Input, PlanPeriod, transaction
@@ -36,6 +37,12 @@ PROMPT = (
     '每组最后一根可能尚未收盘，其成交量可能不完整。时间戳为 UTC 秒，按给定时区解释。'
     '说明已选择指标的最新读数和变化，缺失的读数不可推断。文字分析讨论量价、指标、结构和观察条件，不计算或讨论斐波那契回撤、扩展。'
     '逐周期解读 patterns 中的 W 底、M 顶、多重顶底、旗形和支撑压力趋势线。引用锚点时间、颈线或边界、确认状态。候选不可写成已突破。未检出时简述，不自行补造形态。'
+    '逐周期使用 structure，已排除末根。platforms 为三笔重叠形成的参考平台，start/end/index 为 strokes 从零开始的下标。'
+    '列出平台上下沿、所处位置和一二三类买卖候选的时间、价位与失效条件。仅按 candidates 解读，不补造。'
+    '一类为两平台同向迁移后创新极值且同向 MACD 面积减弱，二类为首次回试未越一类极值，三类为离开后首回试不入平台。均属笔级近似。'
+    'volume 按时间排列，multiple 为相对同周期同交易时段前最多20根成交量中位数的倍数，body 是实体占振幅比例，close_position 从最低0到最高1。'
+    '结合量倍数、收盘位置和平台边界解释分歧转一致、一致转分歧或状态延续，区分放量滞涨、下跌承接与方向延续，不能由单根断言资金意图。'
+    '主周期只按 paths 给出各情景的触发和失效条件，示意线不代表目标价、时间或概率。缺数据时明示。'
     '标明缺失周期、过期缓存和样本不足对结论的影响，不编造行情，不调用工具。使用简短中文段落。'
 )
 
@@ -103,7 +110,12 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         return analysis_fibonacci(host, symbol, period, mode)
 
     def analyze(body: AnalysisRequest):
-        return analysis_report(host, body, config)
+        if body.drawing_focus or body.watch_instruction:
+            return analysis_report(host, body, config)
+        context = ReportContext(host)
+        report = analysis_report(context, body, config)
+        report['structure'] = context.primary
+        return report
 
     # Keep the original authenticated API for existing callers. Browser jobs also
     # work through remote-access proxies with short response timeouts.

@@ -18,6 +18,7 @@ function input(...values:string[]){
 }
 
 export function marketEntry(path:string,query:URLSearchParams,publicEntry:boolean){
+  if(publicEntry&&path.replace(/\/$/,'')==='/chart'&&query.get('settings')==='api'&&query.get('view')!=='indicator-guide')return 2;
  const [route,view]=input(path.replace(/\/$/,''),query.get('view')??'',query.get('settings')??'');
  return kernel.entry_route(route.length,view.length,query.has('intent'),publicEntry);
 }

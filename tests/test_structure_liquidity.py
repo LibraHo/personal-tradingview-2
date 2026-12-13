@@ -1,0 +1,107 @@
+import asyncio
+import sqlite3
+import unittest
+from datetime import datetime
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+from app.industry_liquidity import collect, history, snapshot
+from app.structure import ReportContext, report_anchors, candidates, centers, structure_evidence, volume_state
+
+
+class Structure(unittest.TestCase):
+    def test_both_directions(self):
+        prices = [120, 110, 118, 108, 112, 95, 101, 91, 97, 89, 95, 92, 110, 105]
+        for sign, label in [(1, '买'), (-1, '卖')]:
+            p = [sign*x for x in prices]
+            hist = [-sign*(2 if i <= 35 else 1) for i in range(70)]
+            zones = centers(p)
+            signals = candidates(p, zones, list(range(0, 70, 5)), hist)
+            self.assertEqual([(s['index'], s['kind']) for s in signals if label in s['kind']],
+                             [(9, '一'+label), (11, '二'+label), (13, '三'+label)])
+            self.assertFalse(any(s['kind']=='一'+label for s in candidates(p,zones,list(range(14)),hist)))
+
+    def test_report_context(self):
+        rows = [[1700000000+i*300, v, v+.1, v-.1, v, i+1]
+                for i in range(80) for v in [100+abs(i%10-5)]]
+        host = SimpleNamespace(sample=lambda body,p,n:dict(period=p,bars=rows[-n:]),
+                               confirmed_bars=lambda f:f['bars'][:-1])
+        context = ReportContext(host)
+        body = SimpleNamespace(symbol='US.DEMO',period='5m')
+        first = context.sample(body,'5m',80)['structure']
+        self.assertIs(context.primary,first)
+        self.assertEqual(first['as_of'],rows[-2][0])
+        self.assertEqual(len(first['paths']),3)
+        self.assertGreater(len(first['strokes']),7)
+        second = context.sample(body,'30m',40)['structure']
+        self.assertEqual(second['period'],'30m')
+        self.assertIs(context.primary,first)
+        self.assertEqual(report_anchors([]),[])
+        self.assertIsNone(ReportContext(host).primary)
+
+    def test_volume(self):
+        rows = [[i+1, 10, 11, 9, 10, 100] for i in range(20)]
+        rows += [[21, 10, 11, 9, 10, 210], [22, 9, 11, 9, 11, 180],
+                 [23, 11, 11, 9, 9, 170], [24, 10, 11, 9, 10, None]]
+        states = volume_state(rows, '1d', ZoneInfo('Asia/Shanghai'))
+        self.assertEqual([s['state'] for s in states], ['放量分歧','看多一致','看空一致','样本不足'])
+        for stale in [True,False]:
+            facts = structure_evidence(rows, [(0,2),(5,3),(10,2),(15,3)],
+                                       dict(period='1d', stale=stale), 'Asia/Shanghai')
+            self.assertEqual(len(facts.get('paths', [])), 0 if stale else 3)
+
+class Liquidity(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
+        self.days = {f'2026-12-{i:02d}':'WHOLE' for i in (1,2,3,4,7,8)}
+        self.service = SimpleNamespace(db=lambda:self.db, radar=self,
+                                       calendar=SimpleNamespace(days=lambda _:self.days))
+        self.mode = 'valid'
+        self.amount = 100
+
+    def heatmap(self,market,kind,page):
+        return dict(rows=[dict(symbol=page or 'a',turnover=self.amount if not page else 300),
+                          *([dict(symbol='missing')] if page else [])],
+                    total=4 if self.mode=='partial' else 3, stale=self.mode=='stale',
+                    next_page='b' if not page or self.mode=='loop' else '')
+
+    def test_calendar_idempotence_and_ratios(self):
+        self.assertFalse(collect(self.service,'CN',datetime(2026,12,1,15,14)))
+        for day in range(1,9):
+            self.amount = 200 if day==8 else 100
+            for _ in range(2):
+                collect(self.service,'CN',datetime(2026,12,day,15,15))
+        data = history(self.service.db,'CN')['days']
+        self.assertEqual(len(data),6)
+        row = data[0]['rows'][0]
+        self.assertEqual((row['share'],row['relative'],row['change']),(.4,2,1))
+        self.assertIsNone(data[1]['rows'][0]['relative'])
+        self.assertIsNone(data[0]['rows'][2]['share'])
+        self.assertEqual(history(self.service.db,'US')['days'],[])
+
+    def test_bad_snapshot(self):
+        for mode in ['loop','partial','stale']:
+            self.mode = mode
+            with self.assertRaises(ValueError):
+                snapshot(self,'CN',datetime.now())
+
+
+class Lifecycle(unittest.IsolatedAsyncioTestCase):
+    async def test_collection_stops_with_market(self):
+        from app.industry_liquidity import daily_collection
+        from unittest.mock import patch
+        running = asyncio.Event()
+        finished = asyncio.Event()
+
+        async def scheduled(service):
+            try:
+                running.set()
+                await asyncio.Event().wait()
+            finally:
+                finished.set()
+
+        with patch('app.industry_liquidity.schedule',scheduled):
+            async with daily_collection(object()):
+                await asyncio.wait_for(running.wait(),1)
+            self.assertTrue(finished.is_set())

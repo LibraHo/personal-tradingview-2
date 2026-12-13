@@ -32,6 +32,44 @@ function twoDigits(value:number){
  return Math.sign(value)*Math.floor(Math.abs(value)/step+1e-10)*step;
 }
 
+// Explain only events emitted by the native structure detector. It skips the
+// incomplete first wave and compares at most two completed same-side waves.
+export function dullEvidence(bars:readonly {close:number}[],dif:number[],hist:number[],events:MacdStructureEvent[]){
+ const wanted=new Set(events.filter(e=>e.state==='dull').map(e=>e.index));
+ const result=new Map<number,string>();
+ if(!wanted.size)return result;
+ type Wave={side:number;price:number;level:number};
+ const refs=new Map<number,Wave[]>();
+ let wave:Wave|undefined,first=true;
+ const fmt=(n:number)=>Number(n.toPrecision(8));
+ for(let i=0;i<bars.length;i++){
+  const side:number=Math.sign(hist[i])||wave?.side||0;
+  if(!side)continue;
+  const price=side*bars[i].close,level=side*twoDigits(dif[i]);
+  if(!wave||side!==wave.side){
+   if(wave){
+    if(!first)refs.set(wave.side,[wave,...(refs.get(wave.side)??[])].slice(0,2));
+    first=false;
+   }
+   wave={side,price,level};
+  }
+  wave.price=Math.max(wave.price,price);
+  wave.level=Math.max(wave.level,level);
+  if(!wanted.has(i))continue;
+  let best:Wave|undefined;
+  for(const ref of refs.get(side)??[]){
+   if(price<=ref.price)break;
+   if(wave.level<=ref.level&&(!best||ref.level>best.level))best=ref;
+  }
+  if(best){
+   const top=side>0;
+   result.set(i,'收盘 '+fmt(side*price)+(top?' > 前高 ':' < 前低 ')+fmt(side*best.price)+
+    (top?' · DIF 峰值 ':' · DIF 谷值 ')+fmt(side*wave.level)+(top?' ≤ ':' ≥ ')+fmt(side*best.level));
+  }
+ }
+ return result;
+}
+
 export function macdStructure(bars:readonly {close:number}[],dif:readonly (number|null)[],hist:readonly (number|null)[]):MacdStructureEvent[]{
  return events(bars.length,0,['dull','formed','cleared'] as const,0,rows=>{
   bars.forEach((bar,i)=>{
