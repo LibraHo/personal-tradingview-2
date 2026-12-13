@@ -2,7 +2,7 @@ import {plotRows} from './histogramColors';
 import {macdDisplay} from './indicatorMath';
 import {dullEvidence,macdStructure,macdDivergences,macdNearCross} from './macdStructure';
 import {macdPaneSignals} from './mainMarks';
-import {calculate,DAILY,defaults,type Options} from './enhancedMacd';
+import {calculate,DAILY,defaults,timing,type Options} from './enhancedMacd';
 import {chartMacd,editableParameters} from './indicatorParameterModel';
 import type {Bar,Indicator} from './indicators';
 import type {SeriesMarkerBar,Time} from 'lightweight-charts';
@@ -17,13 +17,14 @@ export function upperColors(ind:Indicator,p:Settings){
   return colors;
 }
 type Settings=Record<string,unknown>;
-type Extra={owner:Indicator;params:Settings;options:Options;closed:boolean};
+type Extra={independent:boolean;owner:Indicator;params:Settings;options:Options;closed:boolean};
 type Entry={ind:Indicator;extra?:Extra};
 
 export function secondPeriod(period:string,selected:unknown){
   if(!/^\d+m$/.test(period))return null;
   const small=parseInt(period);
-  const large=secondPeriods.find(n=>n===Number(selected||30)&&n>small&&(n===DAILY||n%small===0));
+  if(!small)return null;
+  const large=secondPeriods.find(n=>n===Number(selected||30));
   return large?{small,large}:null;
 }
 
@@ -36,7 +37,8 @@ export function macdPanes(indicators:Indicator[],period:string):Entry[]{
       const pair=p.secondEnabled===true&&secondPeriod(period,p.secondPeriod);
       if(pair){
         const [fast,slow,signal]=chartMacd(p);
-        const options={...defaults,...pair,fast,slow,signal,bFast:fast,bSlow:slow,bSignal:signal};
+        const independent=pair.large!==DAILY&&pair.large%pair.small!==0;
+        const options={...defaults,...pair,small:independent?pair.large:pair.small,fast,slow,signal,bFast:fast,bSlow:slow,bSignal:signal};
         for(const key of ['bFast','bSlow','bSignal','near','pivot','window','zero','cross','strength','er','adx','votes'] as const){
           const value=p['second_'+key];
           if(typeof value==='number'&&value>=0&&value<=500){
@@ -49,7 +51,7 @@ export function macdPanes(indicators:Indicator[],period:string):Entry[]{
         }
         const closed=p.secondMode==='close';
         entries.push({ind:{...ind,id:ind.id+'::second',pane:'separate',
-          colors:upperColors(ind,p),title:'MACD · '+periodName(pair.large)+' · '+(closed?'收线':'试算')},extra:{owner:ind,options,params:p,closed}});
+          colors:upperColors(ind,p),title:'MACD · '+periodName(pair.large)+' · '+(closed?'收线':'试算')},extra:{independent,owner:ind,options,params:p,closed}});
       }
     }
     entries.push({ind});
@@ -186,4 +188,53 @@ export function secondLayer(bars:Bar[],extra:Extra,us:boolean,light:boolean,now:
     return notes.join(' · ');
   };
   return {plotted,signals,detail,data,opacity,structure:false};
+}
+
+
+// Keep the shared time scale on the chart candles. A slot can hold several
+// independent MACD samples, each calculated before aligning it to that slot.
+export function independentLayer(chart:Bar[],source:Bar[],extra:Extra,us:boolean,light:boolean,now:number,minutes:number){
+  const options=extra.options;
+  const ends=chart.map(bar=>bar.bar_label==='end'?bar.time:
+    timing(bar,{...options,small:minutes,large:minutes},us).end);
+  const slots:number[][]=chart.map(()=>[]);
+  const targets=new Map<number,number>();
+  let slot=0;
+  for(const [i,bar] of source.entries()){
+    const end=bar.bar_label==='end'?bar.time:timing(bar,options,us).end;
+    while(slot<ends.length&&ends[slot]<end)slot++;
+    if(slot===ends.length)break;
+    if(end<=ends[slot]-minutes*60||end>now)continue;
+    slots[slot].push(i);
+    targets.set(i,slot);
+  }
+  const layer=secondLayer(source,extra,us,light,now);
+  const plotted:Record<string,(number|null)[]>={};
+  const originals=new Map<(number|null)[],(number|null)[]>();
+  for(const [name,values] of Object.entries(layer.plotted)){
+    const aligned=slots.map(group=>values[group.at(-1)??-1]??null);
+    plotted[name]=aligned;
+    originals.set(aligned,values);
+  }
+  function data(plot:Parameters<typeof plotRows>[0],aligned:(number|null)[]){
+    const values=originals.get(aligned)!;
+    const samples=plotRows(plot,source,values);
+    const byTime=new Map(samples.map(row=>[Number(row.time),row]));
+    return slots.flatMap((group,index)=>{
+      const points=group.flatMap(i=>{
+        const row=byTime.get(source[i].time);
+        return row?.value==null?[]:[{value:row.value,color:row.color}];
+      });
+      return points.length?[{time:chart[index].time,value:points.at(-1)!.value,points}]:[];
+    });
+  }
+  const signals=layer.signals.flatMap(signal=>{
+    const index=targets.get(signal.index);
+    return index===undefined?[]:[{...signal,index}];
+  });
+  const detail=(index:number)=>{
+    const i=slots[index]?.at(-1);
+    return i===undefined?'':layer.detail(i);
+  };
+  return {...layer,plotted,signals,detail,data};
 }

@@ -9,6 +9,10 @@ export function mountPublicEntry(root:HTMLElement){
  const data=document.documentElement.dataset;
  const origin=secureEntryOrigin(location.href,false,data.lanOrigin,data.publicOrigin);
  const target=new URL(location.pathname.replace(/\/$/,'')+location.search,origin);
+ if(target.origin!==location.origin && target.protocol==='https:'){
+  location.replace(target.href);
+  return ()=>{};
+ }
  const page=document.createElement('main'),section=document.createElement('section');
  page.className='trade-login';
  const heading=document.createElement('h2');heading.textContent='打开安全入口';section.append(heading);

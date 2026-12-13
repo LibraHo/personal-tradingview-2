@@ -13,6 +13,9 @@ for(const [source,authenticated,configured,expected] of [
  ['https://gateway.example.test:10443/chart',true,external,'https://gateway.example.test:10443'],
  ])assert.equal(secureEntryOrigin(source,authenticated,lan,configured),expected,source);
 
+const tunnel='https://127.0.0.1:28443';
+assert.equal(secureEntryOrigin('http://nas.local:28088/chart',false,tunnel),tunnel);
+assert.equal(secureEntryOrigin('http://nas.local:8088/chart',false,tunnel),'https://nas.local:28443');
 for(const path of ['/','/chart','/chart/','/chart//','/trade','/trade/','/trades']){
  for(const query of ['', 'intent=', 'view=api','settings=agents','settings=notifications','settings=connection',
   'settings=cache','settings=agents%00','settings=Agents','view=review','view=indicator-guide&intent=',

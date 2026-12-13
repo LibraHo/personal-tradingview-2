@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
-const {adhesionRuns,macdPanes,secondLayer,secondPeriod,secondLineStyle,sizeStrips,stripRatio}=await loadTS('macdExtension');
+const {adhesionRuns,independentLayer,macdPanes,secondLayer,secondPeriod,secondLineStyle,sizeStrips,stripRatio}=await loadTS('macdExtension');
 const {macd}=await loadTS('indicatorMath');
 const {dullEvidence,macdStructure}=await loadTS('macdStructure');
 const {macdLayers}=await loadTS('mainMarks');
@@ -14,13 +14,18 @@ const origin={id:'base',name:'MACD',params:'{"fast":12,"slow":26,"signal":9}',pa
 const other={id:'vol',name:'VOLUME',params:'{}'};
 const make=p=>({...origin,params:JSON.stringify({...JSON.parse(origin.params),secondEnabled:true,...p})});
 assert.deepEqual(macdPanes([origin,other],'5m'),[{ind:origin},{ind:other}]);
-for(const period of ['30m','60m','1d','1w'])assert.equal(macdPanes([make({secondPeriod:30})],period).length,1);
-assert.equal(secondPeriod('30m',0),null);
+for(const period of ['1d','1w'])assert.equal(macdPanes([make({secondPeriod:30})],period).length,1);
+for(const period of ['5m','30m','60m','120m','240m']){
+ const panes=macdPanes([make({})],period);
+ assert.equal(panes[0].extra.options.large,30);
+ assert.equal(panes[0].extra.independent,parseInt(period)>30);
+ assert.equal(panes[1].ind.id,'base');
+}
 for(const large of [30,60,1440]){
  const ind=make({secondPeriod:large,secondColors:{macd:'#ffbb44'}});
  for(const small of [1,5,15,30,60,240]){
   const entries=macdPanes([ind],small+'m');
-  assert.equal(entries.length,small<large?2:1);
+  assert.equal(entries.length,2);
   if(small<large){
    assert.equal(entries[0].extra.options.large,large);
    assert.equal(entries[0].ind.colors.macd,'#ffbb44');
@@ -35,6 +40,20 @@ const plan=macdPanes([enabled,other],'5m');
 assert.deepEqual(plan.map(x=>x.ind.id),['base::second','base','vol']);
 assert.equal(plan[1].ind,enabled);
 const base=macd(bars.map(r=>r.close),12,26,9);
+const hourPlan=macdPanes([make({secondPeriod:30})],'60m')[0];
+const halfHours=bars.filter((_,i)=>i%6===5).map(bar=>({...bar,bar_label:'end',time:bar.time+300}));
+const hours=halfHours.filter((_,i)=>i%13%2===1||i%13===12);
+const halfHourLayer=independentLayer(hours,halfHours,hourPlan.extra,true,false,Infinity,60);
+const reference=macd(halfHours.map(bar=>bar.close),12,26,9);
+const packed=halfHourLayer.data(plotSettings(hourPlan.ind,'hist',2,{},true,false),halfHourLayer.plotted.hist);
+assert.equal(packed.length,hours.length);
+assert.equal(packed[0].points.length,2);
+assert.equal(packed[6].points.length,1);
+assert.equal(packed.flatMap(row=>row.points).length,halfHours.length);
+for(const [i,hour] of hours.entries()){
+ const index=halfHours.findIndex(bar=>bar.time===hour.time);
+ assert.ok(Math.abs(halfHourLayer.plotted.macd[i]-reference.macd[index])<1e-9);
+}
 const original=ind=>macdLayers(ind,bars,base,JSON.parse(ind.params),false);
 assert.deepEqual(original(origin),original(enabled));
 const layer=(p={},b=bars)=>secondLayer(b,macdPanes([make(p)],'5m')[0].extra,true,false,Infinity);

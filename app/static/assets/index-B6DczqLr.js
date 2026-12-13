@@ -1,4 +1,4 @@
-import{c as E}from"./marketAnalysisClient-BBpI_O27.js";import{a as R}from"./index-oYWYfcD8.js";/**
+import{c as E}from"./marketAnalysisClient-CuUgedsw.js";import{a as R}from"./index-oYWYfcD8.js";/**
  * @license lucide-react v0.468.0 - ISC
  *
  * This source code is licensed under the ISC license.

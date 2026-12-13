@@ -13,7 +13,7 @@ import {addMainCandles} from './mainCandleSeries';
 import {loadEngine} from './rustCandleChart';
 import MainMarkSettings from './MainMarkSettings';
 import {timing,DAILY} from './enhancedMacd';
-import {macdPanes,secondLayer,secondLineStyle,sizeStrips} from './macdExtension';
+import {macdPanes,independentLayer,secondLayer,secondLineStyle,sizeStrips} from './macdExtension';
 import {macdLayers,adhesionSignals,mainMarks,markDefinitions} from './mainMarks';
 import CapitalReadout from './CapitalReadout';
 import IndicatorReadout,{type PaneReadout} from './IndicatorReadout';
@@ -55,6 +55,7 @@ import './style.css';
 import './workspace-navigation.css';
 import {ThemeProvider,ThemeToggle,useTheme} from './Theme';
 import TradeTerminal from './TradeTerminal';
+import {requiresLogin} from './settingsNavigation';
 import {secureChart,setChartCsrf,tradingOrigin} from './secureChart';
 import MarketFlowPanel from './MarketFlowPanel';
 import {readFillDay,type FillChartTarget} from './fillChartHistory';
@@ -63,7 +64,7 @@ import CachePanel from './CachePanel';
 import StockSearch from './StockSearch';
 import {createMarketChart} from './timeAxis';
 import {linkedCharts} from './chartLinks';
-import {addIndicatorPlot} from './indicatorPlot';
+import {addIndicatorPlot,addPackedPlot} from './indicatorPlot';
 import {bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX,resetChartViewport,resetPriceScales} from './chartViewport';
 import SettingsPanel,{type SettingsTab} from './SettingsPanel';
 import AgentSettings from './AgentSettings';
@@ -94,6 +95,7 @@ import {flushSync} from 'react-dom';
 import './controls.css';
 import './watchlist-quotes.css';
 import './settings-layout.css';
+import './marketAccess.css';
 const MarketAnalysis=lazy(()=>import('./MarketAnalysis'));
 const StrategyPanel=lazy(()=>import('./StrategyPanel'));
 const DailyReview=lazy(()=>import('./DailyReview'));
@@ -415,6 +417,29 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  },[key,historyCursor,hasMore,loadingOlder,loadedKey,historyError]);
  const filtered=useMemo(()=>sessionBars(bars,mode),[bars,mode]);
  const latestBar=filtered.at(-1);
+ const independentPeriod=panePlan.find(item=>item.extra?.independent)?.extra?.options.large;
+ const independentUrl=independentPeriod
+   ?'/api/bars?symbol='+encodeURIComponent(tile.symbol)+'&period='+independentPeriod+'m&mode='+mode+'&limit=5000'+basisQuery:'';
+ const [independentData,setIndependentData]=useState<{url:string;bars:Bar[];failed:boolean}>();
+ useEffect(()=>{
+  if(!independentUrl)return;
+  const controller=new AbortController();
+  let timer:number;
+  async function loadPeriod(){
+   try{
+    const response=await fetch(independentUrl,{signal:controller.signal});
+    if(!response.ok)throw Error();
+    const result=await response.json();
+    if(!Array.isArray(result.bars))throw Error();
+    if(!controller.signal.aborted)setIndependentData({url:independentUrl,bars:sessionBars(result.bars,mode),failed:false});
+   }catch{
+    if(!controller.signal.aborted)setIndependentData(old=>({url:independentUrl,bars:old?.url===independentUrl?old.bars:[],failed:true}));
+   }
+   if(!controller.signal.aborted)timer=window.setTimeout(loadPeriod,60000-Date.now()%60000+500);
+  }
+  void loadPeriod();
+  return ()=>{controller.abort();window.clearTimeout(timer)};
+ },[independentUrl,mode]);
  const dailyUrl=panePlan.some(item=>item.extra?.options.large===DAILY)
    ?'/api/bars?symbol='+encodeURIComponent(tile.symbol)+'&period=1d&mode=regular&limit=1000'+basisQuery:'';
  const [dailySeed,setDailySeed]=useState<{url:string;bars:Bar[]}>();
@@ -563,7 +588,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   }
   let pane=1;let indicatorIssue='';for(const {ind,extra} of panePlan){
    let values:Record<string,(number|null)[]>;
-   let second:ReturnType<typeof secondLayer>|undefined;
+   let second:ReturnType<typeof secondLayer>|ReturnType<typeof independentLayer>|undefined;
    try{
    if(ind.name==='PRICE_GAP'){
     const overlay=gapOverlay(filtered,JSON.parse(ind.params));
@@ -584,7 +609,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    const issue=inputIssue(filtered,ind.name,ind.params);
    if(issue)throw Error(issue);
    if(extra){
-    second=secondLayer(filtered,extra,tile.symbol.startsWith('US.'),theme==='light',Date.now()/1000,dailySeed?.url===dailyUrl?dailySeed.bars:undefined);
+    if(extra.independent){
+     if(independentData?.url!==independentUrl)continue;
+     if(independentData.failed)indicatorIssue+='第二周期行情读取失败，正在重试。';
+     if(!independentData.bars.length)throw Error('暂无所选周期的 K 线');
+     second=independentLayer(filtered,independentData.bars,extra,tile.symbol.startsWith('US.'),theme==='light',Date.now()/1000,parseInt(tile.period));
+    }else second=secondLayer(filtered,extra,tile.symbol.startsWith('US.'),theme==='light',Date.now()/1000,dailySeed?.url===dailyUrl?dailySeed.bars:undefined);
     values=second.plotted;
    }else if(ind.name==='PYTHON'){
     const result=pythonResults[ind.id];if(!result)continue;
@@ -644,7 +674,8 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     const label=keys[idx],arr=plotted[label];
     const plot=plotSettings(ind,label,idx,appearance,target>0,macd?.structure??false);
     if(plot.hidden)return;
-    const s=addIndicatorPlot(chart,chartEngine,plot.histogram,{
+    const addPlot=extra?.independent?addPackedPlot:addIndicatorPlot;
+    const s:ISeriesApi<any>=addPlot(chart,chartEngine,plot.histogram,{
      ...plot.options,
      ...(extra&&!plot.histogram?secondLineStyle(extra.params):{}),
      ...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),
@@ -714,7 +745,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(data.length&&fittedKey.current!==key){historyInteraction.current=false;chartGroup.defer(index);resetChartViewport(chart,data.length,geometry);fittedKey.current=key}
   if(pendingHistoryJump.current){historyInteraction.current=false;chartGroup.defer(index);resetPriceScales(chart);const jump=pendingHistoryJump.current;pendingHistoryJump.current=null;chart.timeScale().setVisibleRange({from:toTime(jump.from),to:toTime(jump.to)})}
   return()=>{if(chartRef.current!==chart)return;volumeSeries.current=[];signalPlugin?.detach();for(const plugin of macdMarkers)plugin.detach();for(const cleanup of tdxCleanup)cleanup();for(const primitive of msigPrimitives)candle.detachPrimitive(primitive);for(const primitive of levelPrimitives)candle.detachPrimitive(primitive);for(const {series,primitive} of sixPrimitives)series.detachPrimitive(primitive);for(const {series,primitive} of sessionPrimitives)series.detachPrimitive(primitive);for(const primitive of primitives)candle.detachPrimitive(primitive);trendVisuals.current.clear();for(const line of lines)candle.removePriceLine(line);for(const s of series)chart.removeSeries(s)}
- },[filtered,panePlan,dailyUrl,dailySeed,closedTick,pythonResults,drawings,trends,fibos,drawingsHidden,selectedDrawing,key,loadedKey,resonanceName,resonanceValues,theme,appearance.showWicks]);
+ },[filtered,panePlan,independentUrl,independentData,dailyUrl,dailySeed,closedTick,pythonResults,drawings,trends,fibos,drawingsHidden,selectedDrawing,key,loadedKey,resonanceName,resonanceValues,theme,appearance.showWicks]);
  useEffect(()=>{
   if(loadedKey!==key)return;
   let issueChanged=false;
@@ -1131,7 +1162,19 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   const panel=useMemo(()=>panelView(workspaceView,market,ws.groups,scanSelection,emotionBoard?.symbol),
     [workspaceView,market,ws.groups,scanSelection,emotionBoard?.symbol]);
   const {showReview,showApi,showScanner,showRadar}=panel;
+  function openSettings(tab:SettingsTab){
+    if(!secureChart && requiresLogin(tab)){
+      location.assign(new URL('/chart?settings='+tab,tradingOrigin));
+      return;
+    }
+    if(tab==='appearance')setAppearanceMarket(market);
+    setSettingsTab(tab);
+  }
   function openTab(next:Page){
+    if(next==='api'&&!secureChart){
+      location.assign(new URL('/chart?view=api',tradingOrigin));
+      return;
+    }
     const plan=transition(workspaceView,market,'tab',next);
     if(plan.clearScan)setScanSelection(null);
     if(plan.clearBoard)setEmotionBoard(null);
@@ -1413,7 +1456,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
         <button aria-pressed={showReview} onClick={()=>openTab('review')}>每日复盘</button>
         <button aria-pressed={showApi} onClick={()=>openTab('api')}>接口目录</button>
       </nav>
-      <div className="workspace-actions"><button className="secondary" aria-label="设置" disabled={!ready} onClick={()=>setSettingsTab('indicators')}><Settings2 size={16}/> 设置</button><div className="layout-picker"><LayoutGrid size={15}/>{[1,2,4].map(n=><button key={n} className={ws.layout===n?'chosen':''} onClick={()=>changeLayout(n)}>{n}</button>)}</div></div><div className="header-right"><button className="watch-toggle" aria-label="切换自选侧栏" aria-expanded={!watchCollapsed} onClick={toggleWatch}>自选</button><button className="connection" aria-label="OpenD 连接与登录" aria-describedby="active-chart-stream" title="OpenD 连接与当前图行情订阅" onClick={()=>setSettingsTab('connection')}>{status.opend_connected?<><span className="dot green"/> OpenD 已连接</>:status.last_error?<><span className="dot red"/> OpenD 连接异常</>:<><span className="dot idle"/> OpenD 按需连接</>}<span className="header-stream-host" ref={setStreamHost}/></button><ThemeToggle/><button className="icon-button" aria-label="刷新行情" title="刷新行情" onClick={()=>setRefresh(x=>x+1)}><RotateCw size={17}/></button></div>
+      <div className="workspace-actions"><button className="secondary" aria-label="设置" disabled={!ready} onClick={()=>setSettingsTab('indicators')}><Settings2 size={16}/> 设置</button><div className="layout-picker"><LayoutGrid size={15}/>{[1,2,4].map(n=><button key={n} className={ws.layout===n?'chosen':''} onClick={()=>changeLayout(n)}>{n}</button>)}</div></div><div className="header-right"><button className="watch-toggle" aria-label="切换自选侧栏" aria-expanded={!watchCollapsed} onClick={toggleWatch}>自选</button><button className="connection" aria-label="OpenD 连接与登录" aria-describedby="active-chart-stream" title="OpenD 连接与当前图行情订阅" onClick={()=>openSettings('connection')}>{status.opend_connected?<><span className="dot green"/> OpenD 已连接</>:status.last_error?<><span className="dot red"/> OpenD 连接异常</>:<><span className="dot idle"/> OpenD 按需连接</>}<span className="header-stream-host" ref={setStreamHost}/></button><ThemeToggle/><button className="icon-button" aria-label="刷新行情" title="刷新行情" onClick={()=>setRefresh(x=>x+1)}><RotateCw size={17}/></button></div>
     </header>
     <div className="app-body"><aside className={mobileWatchOpen?'mobile-open':''}>
       <div className="side-title"><span>自选行情</span><span className="side-title-caption">WATCHLIST</span></div>
@@ -1446,7 +1489,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     </aside><main className={workspaceView!=='chart'?"workspace-panel-view":undefined}>
 
       {panel.showFlow&&<MarketFlowPanel symbol={current.symbol} onBack={()=>openTab('chart')}/>}
-       {showApi&&<ApiManagement mode="directory" onSwitch={()=>setSettingsTab('api')}/>}
+       {showApi&&settingsTab!=='api'&&<ApiManagement mode="directory" onSwitch={()=>openSettings('api')}/>}
       {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,undefined,target,true)}/></Suspense>}
       {showRadar&&<MarketRadar key={market} market={market} view={workspaceView==='emotion'?'emotion':'radar'} emotionBoard={panel.showBoard?emotionBoard:null} onShowEmotion={openBoard} favorites={panel.favorites} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
       {showScanner&&<ScannerPanel key={panel.scannerKey} market={market} groups={panel.scanGroups} savedGroups={savedScanGroups[market]} initialScope={panel.initialScope??undefined} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>openTab('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
@@ -1478,7 +1521,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       onStart={(refs,indicators)=>{setOpenedReport(null);void backgroundReport.start(analysisChart,refs,indicators)}} onApply={applyAnalysisDrawings} onClose={()=>setAnalysisChart(null)} onSettings={()=>{setAnalysisChart(null);setSettingsTab('agents')}}/></Suspense>}
     {workspaceView!=='chart'&&hasDepthIndicator&&depthHost&&<DepthPanel key={current.symbol} symbol={current.symbol} settingsHost={depthHost}/>}
     {watchTile&&<Suspense fallback={<p role="status">正在打开盯盘…</p>}><StockWatchDialog symbol={watchTile.symbol} initialPeriod={watchTile.period} stockName={stockNames[watchTile.symbol]||quotes[watchTile.symbol]?.name} onClose={()=>setWatchTile(null)}/></Suspense>}
-    {settingsTab&&<SettingsPanel secure={secureChart&&location.protocol==='https:'} loginUrl={new URL('/chart?settings='+settingsTab,tradingUrl).href} tab={settingsTab} onTab={tab=>{if(tab==='appearance')setAppearanceMarket(market);setSettingsTab(tab)}} onClose={()=>setSettingsTab(null)}>{settingsTab==='api'?<ApiManagement mode="settings" onSwitch={()=>{setSettingsTab(null);openTab('api')}}/>:settingsTab==='notifications'?<NotificationSettings secureUrl={new URL('/chart?settings=notifications',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='agents'?<AgentSettings secureUrl={new URL('/chart?settings=agents',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='connection'?<><p>{market==='US'?'美股':'沪深'}历史行情 {status.routes?.[market]?.history} · 报价 {status.routes?.[market]?.snapshots} · 实时 {status.routes?.[market]?.live}</p>{status.historical_chips===false&&<p>机构动向需要逐根历史筹码；当前历史源未声明提供这项数据。</p>}{status.capabilities?.chip_summary&&<ChipSummary key={market} market={market}/>}{status.opend_configured&&<OpenDPanel tradingUrl={tradingUrl} onReady={()=>setRefresh(v=>v+1)}/>}</>:settingsTab==='appearance'?<CandleSettings snapCrosshairTime={snapCrosshairTime} onCrosshairSnapChange={changeCrosshairSnap} market={appearanceMarket} onMarket={setAppearanceMarket} appearance={state.markets[appearanceMarket].chartAppearance} onChange={patch=>setState(old=>({...old,markets:{...old.markets,[appearanceMarket]:{...old.markets[appearanceMarket],chartAppearance:{...old.markets[appearanceMarket].chartAppearance,...patch}}}}))}/>:settingsTab==='indicators'?indicatorSettings:<CachePanel embedded symbol={current?.symbol} onClose={()=>setSettingsTab(null)}/>}</SettingsPanel>}
+    {settingsTab&&<SettingsPanel secure={secureChart&&location.protocol==='https:'} loginUrl={new URL('/chart?settings='+settingsTab,tradingUrl).href} tab={settingsTab} onTab={openSettings} onClose={()=>setSettingsTab(null)}>{settingsTab==='api'?<ApiManagement mode="settings" onSwitch={()=>{setSettingsTab(null);openTab('api')}}/>:settingsTab==='notifications'?<NotificationSettings secureUrl={new URL('/chart?settings=notifications',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='agents'?<AgentSettings secureUrl={new URL('/chart?settings=agents',secureChart?location.origin:tradingUrl).href}/>:settingsTab==='connection'?<><p>{market==='US'?'美股':'沪深'}历史行情 {status.routes?.[market]?.history} · 报价 {status.routes?.[market]?.snapshots} · 实时 {status.routes?.[market]?.live}</p>{status.historical_chips===false&&<p>机构动向需要逐根历史筹码；当前历史源未声明提供这项数据。</p>}{status.capabilities?.chip_summary&&<ChipSummary key={market} market={market}/>}{status.opend_configured&&<OpenDPanel tradingUrl={tradingUrl} onReady={()=>setRefresh(v=>v+1)}/>}</>:settingsTab==='appearance'?<CandleSettings snapCrosshairTime={snapCrosshairTime} onCrosshairSnapChange={changeCrosshairSnap} market={appearanceMarket} onMarket={setAppearanceMarket} appearance={state.markets[appearanceMarket].chartAppearance} onChange={patch=>setState(old=>({...old,markets:{...old.markets,[appearanceMarket]:{...old.markets[appearanceMarket],chartAppearance:{...old.markets[appearanceMarket].chartAppearance,...patch}}}}))}/>:settingsTab==='indicators'?indicatorSettings:<CachePanel embedded symbol={current?.symbol} onClose={()=>setSettingsTab(null)}/>}</SettingsPanel>}
 
   </div>;
 }

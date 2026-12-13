@@ -1,4 +1,4 @@
-import{r as c}from"./index-oYWYfcD8.js";import{b as y}from"./browserModel-j8C5rL8G.js";import{s as w,g as b}from"./secureChart-Di_a-xhI.js";/**
+import{r as c}from"./index-oYWYfcD8.js";import{b as y}from"./browserModel-j8C5rL8G.js";import{s as w,g as b}from"./secureChart-C_fhiWd2.js";/**
  * @license lucide-react v0.468.0 - ISC
  *
  * This source code is licensed under the ISC license.

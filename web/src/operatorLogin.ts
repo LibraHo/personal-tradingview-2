@@ -1,3 +1,4 @@
+import {destination} from './settingsNavigation';
 import {browserInstance} from './browserModel';
 
 type Engine={
@@ -29,6 +30,22 @@ export function mountLoginCard(card:HTMLElement,setupCode:string,submit:SubmitLo
   const caption=form.querySelector('span')!,password=form.querySelector('input')!,button=form.querySelector('button')!;
   const error=card.querySelector<HTMLElement>('.trade-error')!,notice=card.querySelector<HTMLElement>('.trade-notice')!;
   const footer=card.querySelector('small')!;
+  const target=destination(new URL(location.href));
+  const description=card.querySelector('h1 + p')!;
+  const brand=card.querySelector('.trade-brand span')!;
+  brand.textContent='NAS MARKET';
+  const icon=card.querySelector('.trade-brand svg')!;
+  icon.replaceChildren();
+  const pulse=document.createElementNS('http://www.w3.org/2000/svg','path');
+  pulse.setAttribute('d','M22 12h-4l-3 9L9 3l-3 9H2');
+  icon.append(pulse);
+  const note=card.querySelector('.trade-lock-note')!;
+  note.lastChild!.textContent='使用 NAS Market 平台密码，券商密码仅用于交易解锁。';
+  const back=document.createElement('a');
+  back.textContent='返回看盘';
+  back.href=location.port==='28443' && location.hostname==='127.0.0.1'
+    ? 'http://127.0.0.1:28088/chart' : '/';
+  footer.replaceChildren(back);
   token.value=setupCode;
 
   function message(node:HTMLElement,value:string,anchor:Node){
@@ -40,7 +57,12 @@ export function mountLoginCard(card:HTMLElement,setupCode:string,submit:SubmitLo
   function update(auth:LoginAuth|null,busy:boolean,problem='',info=''){
     engine.login_status(!!auth,!!auth?.setup_required,busy);
     if(auth?.setup_required){if(!setup.parentNode)form.before(setup)}else setup.remove();
-    heading.textContent=text(1);caption.textContent=text(2);
+    heading.textContent=auth?.setup_required?'首次设置平台密码':'登录 NAS Market';
+    description.textContent=(auth?.setup_required?'设置完成后进入':'登录后进入')+' · '+target;
+    if(auth?.setup_required && location.hostname==='127.0.0.1' && location.port==='28443'){
+      description.textContent+='。没有初始化码？打开桌面的「NAS Market V2」，按提示设置密码。';
+    }
+    caption.textContent=text(2);
     button.textContent=text(3);password.setAttribute('autocomplete',text(4));
     button.disabled=!!engine.login_disabled();
     message(notice,info,footer);

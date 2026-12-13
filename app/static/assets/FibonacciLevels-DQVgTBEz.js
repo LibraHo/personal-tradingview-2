@@ -1,4 +1,4 @@
-import{c as N,a as C}from"./marketAnalysisClient-BBpI_O27.js";import{r as m,j as x}from"./index-oYWYfcD8.js";import{b as M}from"./browserModel-j8C5rL8G.js";import{p as T,d as j}from"./tradeBookClient-BqayIrWs.js";/**
+import{c as N,a as C}from"./marketAnalysisClient-CuUgedsw.js";import{r as m,j as x}from"./index-oYWYfcD8.js";import{b as M}from"./browserModel-j8C5rL8G.js";import{p as T,d as j}from"./tradeBookClient-BqayIrWs.js";/**
  * @license lucide-react v0.468.0 - ISC
  *
  * This source code is licensed under the ISC license.

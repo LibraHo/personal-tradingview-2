@@ -65,3 +65,50 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
  };
  return registerMagnetSource(addMarketSeries(chart,'histogram',view,options,pane),'histogram');
 }
+
+
+type PackedSample=Input & {points:{value:number;color?:string}[]};
+
+// Draw all samples inside their parent candle without inserting extra times
+// into the price chart. Include every point in the visible price range.
+export function addPackedPlot(chart:IChartApi,module:WebAssembly.Module,histogram:boolean,
+ options:LineSeriesPartialOptions,pane:number,opacity=1){
+ let data:PaneRendererCustomData<Time,PackedSample>;
+ const view:ICustomSeriesPaneView<Time,PackedSample,Options>={
+  defaultOptions:()=>seriesPreset(module,'histogram'),
+  priceValueBuilder:bar=>{
+   const values=bar.points.map(point=>point.value);
+   return histogram?[0,...values]:values;
+  },
+  isWhitespace:(bar):bar is WhitespaceData<Time>=>!('points' in bar),
+  update(next){data=next},
+  renderer:()=>({draw(target,priceToY){
+   const zero=priceToY(0);
+   if(!data.visibleRange||zero===null)return;
+   target.useMediaCoordinateSpace(({context})=>{
+    context.save();
+    context.lineWidth=options.lineWidth??2;
+    context.strokeStyle=options.color??'#8ccaff';
+    if(options.lineStyle===2)context.setLineDash([6,4]);
+    if(histogram)context.globalAlpha*=opacity;
+    context.beginPath();
+    for(const bar of data.bars){
+     const points=bar.originalData.points;
+     const width=data.barSpacing/points.length;
+     for(const [i,point] of points.entries()){
+      const x=bar.x-data.barSpacing/2+width*(i+.5);
+      const y=priceToY(point.value);
+      if(y===null)continue;
+      if(histogram){
+       context.fillStyle=point.color??bar.barColor;
+       context.fillRect(x-width*.43,zero,width*.86,y-zero);
+      }else context.lineTo(x,y);
+     }
+    }
+    if(!histogram)context.stroke();
+    context.restore();
+   });
+  }}),
+ };
+ return addMarketSeries(chart,'histogram',view,{color:options.color,lastValueVisible:false,priceLineVisible:false},pane);
+}

@@ -8,6 +8,7 @@ import './theme.css';
 import './trading.css';
 import './workflow.css';
 import './controls.css';
+import './marketAccess.css';
 
 function mountLoginTheme(host:HTMLElement){
   const model=createThemeModel(initialTheme);

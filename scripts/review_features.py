@@ -15,7 +15,13 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = 'nas-market-v2-review'
 BASE = 'nas-market:v2.0.0-rc.1_nas.5'
-VERSION = '2.1.0'
+if zipfile.is_zipfile(Path(__file__).parent):
+    with zipfile.ZipFile(Path(__file__).parent) as package:
+        VERSION = package.read('version').decode('ascii')
+else:
+    VERSION = json.loads((ROOT/'web/package.json').read_text(encoding='utf-8'))['version']
+if not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', VERSION):
+    raise ValueError('Expected major.minor.patch')
 IMAGE = 'nas-market:v'+VERSION
 CHECKS = ['check_feature_review.py','check_trial_analysis.py','check_trial_restore.py','check_trial_tls.py']
 
@@ -24,7 +30,8 @@ def bundle():
     if zipfile.is_zipfile(Path(__file__).parent):
         with zipfile.ZipFile(Path(__file__).parent) as package:
             return package.read('features.tar.gz')
-    files = {'Dockerfile': (f'FROM {BASE}\nCOPY app/ /app/app/\n'
+    files = {'Dockerfile': (f'FROM {BASE}\nLABEL org.opencontainers.image.version="v{VERSION}"\n'
+                            'COPY app/ /app/app/\n'
                             'COPY checks/ /opt/feature-checks/\n').encode()}
     for name in ('main','market_analysis','radar','structure','industry_liquidity'):
         path = 'app/'+name+'.py'
@@ -82,10 +89,12 @@ def apply(data):
     if current==IMAGE:
         print('Trial already uses',IMAGE)
         return
-    if current!=BASE or not inspect('.Image').startswith('sha256:0f9be6eec322'):
+    if current!=BASE and not re.fullmatch(r'nas-market:v[0-9]+[.][0-9]+[.][0-9]+',current):
+        raise RuntimeError('Unexpected review image')
+    if current==BASE and not inspect('.Image').startswith('sha256:0f9be6eec322'):
         raise RuntimeError('Expected the verified R5 review image')
-    if remote('docker image inspect --format "{{.Id}}" '+BASE)!=inspect('.Image'):
-        raise RuntimeError('Local R5 image tag changed')
+    if remote('docker image inspect --format "{{.Id}}" '+current)!=inspect('.Image'):
+        raise RuntimeError('Local review image tag changed')
     folder = inspect('index .Config.Labels "com.docker.compose.project.working_dir"')
     manifest = inspect('index .Config.Labels "com.docker.compose.project.config_files"')
     if not folder.startswith('/') or not re.fullmatch(r'[^,]+\.ya?ml',manifest) or not manifest.startswith(folder+'/'):
@@ -104,7 +113,7 @@ def apply(data):
            '--entrypoint python3 '+IMAGE+' -B ')
     print(remote(run+'-m unittest discover -s /opt/feature-checks -p test_structure_liquidity.py'))
     print(remote(run+'/opt/feature-checks/check_feature_review.py',timeout=210))
-    if check()!=BASE:
+    if check()!=current:
         raise RuntimeError('Trial changed during verification')
 
     def switch(image):
@@ -122,14 +131,14 @@ import json,urllib.request
 def read(path):
     with urllib.request.urlopen('http://127.0.0.1:8000'+path,timeout=12) as r:
         return r.read()
-assert b'name="application-version" content="2.1.0"' in read('/')
+assert b'name="application-version" content="__VERSION__"' in read('/')
 for market in ('CN','US'):
     data=json.loads(read('/api/radar/heatmap?kind=liquidity&market='+market))
     assert data['market']==market and isinstance(data['days'],list)
-""")
+""".replace(b"__VERSION__",VERSION.encode("ascii")))
     except (Exception,KeyboardInterrupt):
-        print('Review update failed. Attempting rollback to R5.',flush=True)
-        switch(BASE)
+        print('Review update failed. Attempting rollback to previous image.',flush=True)
+        switch(current)
         raise
     print('Review running on',IMAGE,'(review.env unchanged)')
 
@@ -147,6 +156,7 @@ if __name__=='__main__':
     if args.portable:
         with zipfile.ZipFile(args.portable, 'w') as package:
             package.writestr('__main__.py',Path(__file__).read_bytes())
+            package.writestr('version',VERSION)
             package.writestr('features.tar.gz',data)
     if args.apply:
         try:

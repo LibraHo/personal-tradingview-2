@@ -26,6 +26,10 @@ export function marketEntry(path:string,query:URLSearchParams,publicEntry:boolea
 export function secureEntryOrigin(current:string,authenticatedEntry:boolean,lanOrigin='',publicOrigin='') {
  const page=new URL(current);
  // On an authenticated HTTPS page the configured fallbacks are never parsed.
+ // Review HTTPS is forwarded to the workstation, even when charts use the LAN relay.
+ if(page.protocol==='http:' && page.port==='28088' && lanOrigin==='https://127.0.0.1:28443'){
+   return lanOrigin;
+ }
  const lan=lanOrigin&&!(authenticatedEntry&&page.protocol==='https:')?new URL(lanOrigin):null;
  input(page.hostname.toLowerCase());
  switch(kernel.entry_origin(page.protocol==='https:',page.protocol==='http:',authenticatedEntry,lan?.hostname===page.hostname,Boolean(publicOrigin))){

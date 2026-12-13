@@ -7,7 +7,8 @@ import {defaults} from './enhancedMacd';
 
 type Props={indicator:Indicator;p:Record<string,unknown>;patch:(key:string,value:unknown)=>void;period?:string};
 export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
-  const pair=period&&secondPeriod(period,p.secondPeriod);
+  const pair=period?secondPeriod(period,p.secondPeriod):null;
+  const independent=pair&&pair.large!==DAILY&&pair.large%pair.small!==0;
   const [fast,slow,signal]=chartMacd(p);
   const toggle=(key:string,label:string,initial=false)=><label>
     <input type="checkbox" checked={initial?p[key]!==false:p[key]===true} onChange={e=>patch(key,e.target.checked)}/> {label}
@@ -36,13 +37,13 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
           <option value="dashed">虚线</option>
         </select></label>
         <label>更新方式<select value={p.secondMode==='close'?'close':'trial'} onChange={e=>patch('secondMode',e.target.value)}>
-          <option value="trial">{pair?'每 '+pair.small+' 分钟试算':'随本周期试算'}</option>
+          <option value="trial">{independent?'按所选周期更新':pair?'每 '+pair.small+' 分钟试算':'随本周期试算'}</option>
           <option value="close">{pair?periodName(pair.large)+'收线确认':'第二周期收线确认'}</option>
         </select></label>
       </div>
-      {pair?<small>上方 {periodName(pair.large)}，下方 {pair.small} 分钟。{p.secondMode==='close'?'每次收线画一个点和一根柱，光标读数沿用最近的确认值。':'每根小周期都用上一根已收线的大周期 EMA 试算。'}</small>:
-        <small>当前周期达到或超过第二周期时，自动隐藏上图。分钟周期需能整除第二周期。</small>}
-      {p.secondPeriod===DAILY&&<small>按常规交易时段计算，每个交易日收盘确认一次。</small>}
+      {independent?<small>上图独立读取{periodName(pair.large)} K 线，下图为{periodName(pair.small)}。光标显示当前区间最后一个有效读数。</small>:pair?<small>上方 {periodName(pair.large)}，下方 {pair.small} 分钟。{p.secondMode==='close'?'每次收线画一个点和一根柱，光标读数沿用最近的确认值。':'每根小周期都用上一根已收线的大周期 EMA 试算。'}</small>:
+        <small>请切换到分钟或小时图。日线及以上周期暂不支持第二周期副图。</small>}
+      {pair?.large===DAILY&&<small>按常规交易时段计算，每个交易日收盘确认一次。</small>}
       <details><summary>上图配色与柱状图</summary>
       <IndicatorAppearance indicator={{...indicator,title:'第二周期 MACD',colors:upperColors(indicator,p)}}
         onChange={v=>patch('secondColors',v.colors)}/>
