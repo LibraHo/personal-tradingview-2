@@ -3,3 +3,8 @@
 .market-analysis .analysis-proposals label {display:flex;gap:8px;margin:0}
 .analysis-proposals label span {margin-left:auto;font-variant-numeric:tabular-nums}
 .analysis-proposals small {display:block;margin:4px 0 0 22px}
+
+.pattern-tools {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.pattern-tools span {flex:1 1 230px;font-size:13px;color:var(--theme-muted)}
+.market-analysis .pattern-tools button,.market-analysis .pattern-only {font-size:12px;padding:4px 9px;border:1px solid var(--theme-border);border-radius:6px;background:var(--theme-surface);color:var(--theme-link)}
+.market-analysis .pattern-only {margin:6px 0 0 22px}

@@ -49,6 +49,44 @@ class ChartPatternsTest(unittest.TestCase):
             dif[6]=dif[2]
             self.assertFalse(any(divergence_lines(bars,dif)[name]))
 
+    def test_local_reversals_exclude_neckline_extension(self):
+        rows = sample([(0,110),(4,98),(7,108),(9,98.3),(23,106)])
+        w = next(p for p in pattern_proposals(rows) if p['label']=='W 底')
+        self.assertEqual((w['span'],w['visible'],w['group']),(6,False,'局部'))
+        trend = sample([(0,105),(4,99),(8,106),(13,101),(18,108),(23,103),(27,110)])
+        self.assertTrue(next(p for p in pattern_proposals(trend) if p['label']=='上升支撑趋势线')['visible'])
+
+    def test_engulfing_and_closed_only(self):
+        for sign,name in [(1,'看涨吞没'),(-1,'看跌吞没')]:
+            rows=[]
+            for i,(o,c) in enumerate([(6,5),(5,4),(4,3),(3,2),(2,4)]):
+                a,b=100+sign*o,100+sign*c
+                rows.append([1000+i,a,max(a,b)+1,min(a,b)-1,b,100])
+            self.assertNotIn(name,[p['label'] for p in pattern_proposals(confirmed_bars({'bars':rows}))])
+            p=next(p for p in pattern_proposals(rows) if p['label']==name)
+            self.assertEqual(p['lines'][0]['kind'],'marker')
+            self.assertEqual(p['lines'][0]['points'][0]['time'],1004)
+            self.assertFalse(p['visible'])
+            rows[-2][1]=rows[-2][4]
+            self.assertNotIn(name,[p['label'] for p in pattern_proposals(rows)])
+
+    def test_fractal_requires_right_bar(self):
+        rows=sample([(0,101),(4,108),(8,100),(10,103)])
+        self.assertNotIn('顶分型',[p['label'] for p in pattern_proposals(rows[:5])])
+        marks={p['label']:p['lines'][0]['points'][0]['time'] for p in pattern_proposals(rows)}
+        self.assertEqual((marks['顶分型'],marks['底分型']),(1004,1008))
+
+    def test_cup_roundness_handle_and_sharp_v(self):
+        def labels(values):
+            rows=[[1000+i,v,v+.1,v-.1,v,100] for i,v in enumerate(values)]
+            return {p['label'] for p in pattern_proposals(rows)}
+        lead=[94,95,96,97,98,99]
+        bowl=lead+[90+10*((i-18)/18)**2 for i in range(37)]
+        self.assertIn('杯形',labels(bowl))
+        self.assertIn('杯柄形',labels(bowl+[99,98,99,101]))
+        self.assertNotIn('杯柄形',labels(bowl+[99,92,99,101]))
+        self.assertNotIn('杯形',labels(lead+[90+10*abs(i-18)/18 for i in range(37)]))
+
     def test_flat_and_invalidated(self):
         self.assertEqual(pattern_proposals(sample([(0,100),(40,100)])),[])
         rows=sample([(0,110),(4,98),(9,108),(14,98.3),(18,104),(23,93)])

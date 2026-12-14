@@ -114,6 +114,24 @@ fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
     Ok(candles)
 }
 
+pub(super) fn recent_fractals(rows: &[(f64, f64)]) -> PyResult<Vec<(usize, usize)>> {
+    let merged = merge(rows)?;
+    let mut out = Vec::new();
+    for triple in merged.windows(3).rev().take(12) {
+        let [a,b,c] = triple else { continue };
+        let high = |p: &Candle| rows[p.high].0;
+        let low = |p: &Candle| rows[p.low].1;
+        let point = if high(b)>high(a).max(high(c)) && low(b)>low(a).max(low(c)) {
+            (b.high,2)
+        } else if low(b)<low(a).min(low(c)) && high(b)<high(a).min(high(c)) {
+            (b.low,3)
+        } else {continue};
+        if !out.iter().any(|&(_,col)| col==point.1) {out.push(point);}
+        if out.len()==2 {break;}
+    }
+    Ok(out)
+}
+
 fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, usize)>)> {
     let candles = merge(rows)?;
     let high = |c: &Candle| &rows[c.high].0;

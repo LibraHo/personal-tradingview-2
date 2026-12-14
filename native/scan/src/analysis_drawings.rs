@@ -221,6 +221,9 @@ fn grids<'py>(bars: &Obj<'py>, extensions: &str) -> PyResult<List<'py>> {
     Ok(out)
 }
 
+#[path = "analysis_motifs.rs"]
+mod motifs;
+
 #[pyfunction]
 pub fn analysis_patterns_for_chart<'py>(
     bars: &Obj<'py>,
@@ -246,6 +249,7 @@ pub fn analysis_patterns_for_chart<'py>(
         let status = shape.get_item("status")?;
         let proposal = PyDict::new(py);
         proposal.set_item("id", &label)?;
+        motifs::classify(&shape, &proposal)?;
         proposal.set_item("label", label)?;
         proposal.set_item("status", &status)?;
         proposal.set_item(
@@ -255,6 +259,7 @@ pub fn analysis_patterns_for_chart<'py>(
         proposal.set_item("lines", lines)?;
         result.append(proposal)?;
     }
+    motifs::extend(bars, &result)?;
     Ok(result)
 }
 

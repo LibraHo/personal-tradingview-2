@@ -133,6 +133,11 @@ class AnalysisStrokeParityTests(unittest.TestCase):
                     return [analysis_geometry('trend',a,b) for a,b in zip(ends,ends[1:])]
                 self.assertEqual(lines,geometry(_reference_anchors(bars,recent=True)))
                 outcome[0][0]['lines'] = geometry(_reference_anchors(bars)[-7:])
+            # The frozen digest covers the original eight templates and fields.
+            legacy = {'W 底','M 顶','多重顶','多重底','上升旗形','下降旗形','上升支撑趋势线','下降压力趋势线'}
+            original = [{k:v for k,v in p.items() if k not in ('visible','group','span')}
+                        for p in outcome[-1] if p['label'] in legacy]
+            outcome = (*outcome[:-1],original)
             encoded = json.dumps(outcome,sort_keys=True)
             if ref:
                 self.assertEqual(encoded, json.dumps(compare(ref),sort_keys=True))

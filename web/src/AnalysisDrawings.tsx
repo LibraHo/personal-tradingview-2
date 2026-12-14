@@ -4,14 +4,15 @@ import type {AnalysisChart} from './MarketAnalysis';
 import {fibPrices, type DrawingPoint, type FibDrawing, type HorizontalDrawing, type TrendDrawing} from './drawingTools';
 import {FibonacciLevels, type Retracement} from './FibonacciLevels';
 import StructurePanel,{pointLabel,type Evidence} from './StructurePanel';
+import {noteId} from './drawingNames';
 import {DrawingPeriods,type Scope} from './DrawingPeriods';
 import {checkSample,marketAnalysisRequest} from './marketAnalysisClient';
 import './analysis-drawings.css';
 
-const focusNames = {strokes:'缠论 · 参考笔、背驰与买卖点',patterns:'顶底形态、旗形与趋势线',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',fibonacci:'斐波那契回撤与扩展'};
+const focusNames = {strokes:'缠论 · 参考笔、背驰与买卖点',patterns:'趋势线、图形、吞没与分型',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',fibonacci:'斐波那契回撤与扩展'};
 type Focus = keyof typeof focusNames;
-type Line = {id:string;kind:'horizontal'|'trend'|'fib';points:DrawingPoint[];levels?:number[]};
-type Proposal = {id:string;label:string;evidence:string;lines:Line[];fibonacci?:Retracement};
+type Line = {id:string;kind:'horizontal'|'trend'|'fib'|'marker';points:DrawingPoint[];levels?:number[]};
+type Proposal = {visible?:boolean;group?:string;span?:number;id:string;label:string;evidence:string;lines:Line[];fibonacci?:Retracement};
 type Candle = [number,number,number,number,number];
 const lookbackMessages = {
   stable:'最近 6 笔的端点时间和价格在最后两次计算中一致。',
@@ -25,6 +26,9 @@ export type Result = {expanded?:boolean;ref_periods?:string[];references?:Eviden
   lookback?:{status:keyof typeof lookbackMessages;counts:number[]}};
 export type AnalysisDrawingBatch = {horizontal:HorizontalDrawing[];trends:TrendDrawing[];fibos:FibDrawing[]};
 const colors:Record<string,string> = {
+  '下降压力趋势线':'#508deb','上升支撑趋势线':'#159e88','杯形':'#9775de','杯柄形':'#9775de',
+  'W 底':'#159e88','M 顶':'#e78048','多重底':'#159e88','多重顶':'#e78048',
+  '看涨吞没':'#d05258','看跌吞没':'#159e88','顶分型':'#be7020','底分型':'#357ade',
   'chan-center':'#479deb','chan-range':'#32b89a',resistance:'#ef9474',support:'#4ac6a1',consolidation:'#72a8ed','volume-band':'#af94da','swing-strokes':'#e7b85d',
 };
 const price = (value:number)=>value.toLocaleString('zh-CN',{maximumFractionDigits:6});
@@ -71,13 +75,20 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
     }) : <polyline points={path} fill="none" stroke="currentColor" opacity=".65" strokeWidth="1.4"/>}
     {proposals.flatMap(p=>p.lines.map(line=>{
       const [a,b]=line.points;
+      if(line.kind==='marker'){
+        const cx=tx(a.time),cy=y(a.price),below=['底分型','看涨吞没'].includes(p.id);
+        const offset=p.group==='分型'?12:24;
+        return <g key={p.id} fill={colors[p.id]}><title>{p.label+' · '+price(a.price)}</title>
+          <circle cx={cx} cy={cy} r="3"/><text x={Math.min(width-30,cx)} y={cy+(below?offset:-offset)}
+            fontSize="10" textAnchor="middle">{p.label}</text></g>;
+      }
       if(line.kind==='fib') return <g key={line.id}>{fibPrices(line).map(level=>
         <line key={level.ratio} x1={pad} x2={width-pad} y1={y(level.price)} y2={y(level.price)} stroke={level.color} strokeDasharray="5 3"/>
       )}</g>;
       const horizontal=line.kind==='horizontal';
       return <line key={p.id+line.id} x1={horizontal?bound?.[0]??pad:x(trace.findIndex(([t])=>t===a.time))}
         y1={y(a.price)} x2={horizontal?bound?.[1]??width-pad:x(trace.findIndex(([t])=>t===b.time))}
-        y2={y(horizontal?a.price:b.price)} stroke={colors[p.id]||'#72a8ed'} strokeWidth="2" strokeDasharray={horizontal?'5 3':undefined}/>;
+        y2={y(horizontal?a.price:b.price)} stroke={colors[p.id]||'#72a8ed'} strokeWidth="2" strokeDasharray={horizontal||p.group==='局部'?'5 3':undefined}><title>{p.label+' · '+p.evidence}</title></line>;
     }))}
     {strokeLines?.length&&data?.tail?.length ? <g fill="#b27a02">
       <polyline points={data.tail.map(([t,v])=>tx(t)+','+y(v)).join(' ')} fill="none" stroke="currentColor" style={{color:'#c48a13'}} strokeWidth="2" strokeDasharray="4 3"/>
@@ -132,6 +143,11 @@ function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Re
       }
     }
     for(const line of proposal.lines){
+      if(line.kind==='marker'){
+        const a=line.points[0],id=noteId(line.id,proposal.label);
+        if(id)batch.trends.push({id,color,points:[a,{...a,time:a.time+1}],lineWidth:1,extend:'none',...scope});
+        continue;
+      }
       if(ids.has(line.id))continue;
       ids.add(line.id);
       const i=proposal.lines.indexOf(line);
@@ -158,7 +174,7 @@ export function ArchivedDrawing({data,chart}:{data:Result;chart:AnalysisChart}){
  const index=start?Math.max(0,data.trace.findIndex(([time])=>time===start)-3):0;
  return <section className="analysis-card"><h3>{chart.symbol} · {periodNames[chart.period]} · {focusNames[data.query_kind as Focus]}</h3>
    <p>查询时的快照 · {data.trace.length} 根 K 线{data.stale?' · 当时缓存过期':''}</p>
-   <Preview trace={data.trace.slice(index)} candles={data.candles?.slice(index)} proposals={data.proposals} data={data.structure} us={chart.symbol.startsWith('US.')}/>
+   <Preview trace={data.trace.slice(index)} candles={data.candles?.slice(index)} proposals={data.proposals.filter(p=>p.visible!==false)} data={data.structure} us={chart.symbol.startsWith('US.')}/>
    {data.structure&&<StructurePanel data={data.structure} us={chart.symbol.startsWith('US.')}/>}
    {!data.proposals.length&&<p>本次未检出候选。</p>}
    {data.proposals.map(p=><details key={p.id}><summary>{p.label}</summary><p>{p.evidence}</p>
@@ -201,7 +217,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
       const sample=await checkSample(body,controller.signal);
       if(!sample)return;
       const data=await marketAnalysisRequest<Result>({...body,...sample},controller.signal,true);
-      if(!controller.signal.aborted){setResult(data);setShowSignals(false);setIncludeTail(true);setSelected(data.proposals.filter(p=>p.id!=='chan-range').map(p=>p.id))}
+      if(!controller.signal.aborted){setResult(data);setShowSignals(false);setIncludeTail(true);setSelected(data.proposals.filter(p=>p.id!=='chan-range'&&p.visible!==false).map(p=>p.id))}
     } catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
     finally{pending.current=null;if(!controller.signal.aborted)setBusy(false)}
   }
@@ -214,6 +230,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     <fieldset className="analysis-choices" disabled={busy||interpreting}><legend>画线类型</legend>{(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
       <label key={k}><input type="radio" name="analysis-focus" checked={focus===k} onChange={()=>{setFocus(k);setResult(null);setError('');setNotice('')}}/>{focusNames[k]}</label>)}</fieldset>
     {focus==='strokes'&&<p>优先展示最近能连续成三笔的路径，再按参考笔计算重叠区和买卖候选。默认只画参考中枢，勾选震荡区间可对照外围高低点。</p>}
+    {focus==='patterns'&&<p>自动筛选趋势线、W 底、M 顶、多重顶底、旗形、杯形和杯柄形。最近的吞没与顶底分型可单独标注。</p>}
     {focus==='fibonacci'&&<label className="analysis-select">顺势扩展
       <select aria-label="顺势扩展" disabled={busy} value={extensions} onChange={e=>{setExtensions(e.target.value);setResult(null);setNotice('')}}>
         <option value="auto">自动 · 收盘突破波段终点时显示</option><option value="always">包含扩展线</option><option value="off">仅回撤线</option>
@@ -230,6 +247,11 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
 
       {result.structure?.tail&&selected.includes('swing-strokes')&&<label><input type="checkbox" checked={includeTail} onChange={e=>setIncludeTail(e.target.checked)}/>主图显示末笔至最新收盘的虚线（未确认，按本次快照绘制）</label>}
       {result.structure&&!!result.structure.candidates.length&&<label><input type="checkbox" checked={showSignals} onChange={e=>setShowSignals(e.target.checked)}/>显示历史 B/S 候选并随画线添加（仅复核，可能修订）</label>}
+      {focus==='patterns'&&!!result.proposals.length&&<div className="pattern-tools">
+        <span>已选 {checked.length} / {result.proposals.length} · 少于 13 根的局部形态和单点标注默认隐藏</span>
+        <button type="button" onClick={()=>{setSelected(result.proposals.filter(p=>p.visible).map(p=>p.id));setNotice('')}}>恢复默认</button>
+        <button type="button" onClick={()=>{setSelected([]);setNotice('')}}>清空选择</button>
+      </div>}
       {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[]}} us={chart.symbol.startsWith('US.')}/>
         {result.structure&&<>
           <small>金色实线连接参考顶底，金色虚线跟踪后续走势至最新收盘，末笔可能延伸。蓝框为参考中枢，绿色虚线为同一平台的外围高低点。顶背、底背为背驰候选，问号表示尚缺反向笔。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
@@ -242,10 +264,11 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
             <div style={{whiteSpace:'pre-wrap',lineHeight:1.8}}>{reading}</div></section>}
           <h3>添加到主图</h3>
         </>}
-        <ul className="analysis-proposals">{result.proposals.map(p=><li key={p.id}>
+        <ul className="analysis-proposals">{[...result.proposals].sort((a,b)=>Number(!!b.visible)-Number(!!a.visible)).map(p=><li key={p.id}>
           <label><input type="checkbox" checked={selected.includes(p.id)} onChange={e=>{setSelected(e.target.checked?[...selected,p.id]:selected.filter(id=>id!==p.id));setNotice('')}}/>
-            <strong>{p.label}</strong><span>{p.lines.length===1&&p.lines[0].kind==='horizontal'?price(p.lines[0].points[0].price):p.lines[0].kind==='horizontal'?p.lines.map(l=>l.points[0].price).sort((a,b)=>a-b).map(price).join(' – '):p.fibonacci?p.fibonacci.levels.length+' 档':p.lines.length+(p.id==='swing-strokes'?' 笔':' 段')}</span></label>
-          <small>{p.evidence}</small>
+            <strong style={{borderLeft:p.group?'4px solid '+(colors[p.id]||'#72a8ed'):undefined,paddingLeft:p.group?6:0}}>{p.label}</strong><span>{p.group?p.group+' · '+(p.lines[0].kind==='marker'?price(p.lines[0].points[0].price):p.span+' 根'):p.lines.length===1&&p.lines[0].kind==='horizontal'?price(p.lines[0].points[0].price):p.lines[0].kind==='horizontal'?p.lines.map(l=>l.points[0].price).sort((a,b)=>a-b).map(price).join(' – '):p.fibonacci?p.fibonacci.levels.length+' 档':p.lines.length+(p.id==='swing-strokes'?' 笔':' 段')}</span></label>
+          <small>{p.group&&new Date(p.lines[0].points[0].time*1000).toLocaleString('zh-CN',{timeZone:chart.symbol.startsWith('US.')?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})+' · '}{p.evidence}</small>
+          {p.group&&<button type="button" className="pattern-only" onClick={()=>{setSelected([p.id]);setNotice('')}}>只看此项</button>}
           {p.id==='swing-strokes'&&<StrokeDetails lines={p.lines} symbol={chart.symbol}/>}
           {p.fibonacci&&<FibonacciLevels value={p.fibonacci} symbol={chart.symbol} period={chart.period}/>}</li>)}</ul>
         {error&&!result.structure&&<p role="alert">{error}</p>}
