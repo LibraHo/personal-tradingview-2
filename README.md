@@ -1,4 +1,6 @@
-# NAS Market V2 · v2.4.3
+# NAS Market V2 · v2.4.4
+
+「设置 → 消息推送 → 新建方案」可选 Webhook 或邮件。邮件使用发件邮箱作为 SMTP 账号，支持 465 隐式 TLS 和 587 STARTTLS。每个方案填写一个收件邮箱，使用服务商签发的授权码。保存后可发送测试消息，再将方案绑定到监控。要同时收到 PushDeer 和邮件，请分别创建并选中两个方案。
 
 「设置 → AI 助手」按接口类型选择服务。Agent 网关包括 OpenClaw、Hermes、Open WebUI，以及提供 Chat Completions 接口的自建 Agents SDK 服务。模型预设包括 OpenAI、DeepSeek、Gemini、千问、MiniMax 和 Claude。自定义服务可选 Chat Completions 或 Messages，填写包含版本路径的 HTTPS 基础地址。选择直连服务后核对模型 ID，填写该服务的 API Key 并保存。切换服务后可留空沿用该服务已保存的密钥。云端分析和计划填表会将相关输入发给所选服务商，可能产生费用。
 
@@ -30,9 +32,9 @@
 
 ### 版本约定
 
-以 [web/package.json](web/package.json) 的 `version` 为准。页面、Git 标签与镜像统一使用 `v2.4.3` 这样的版本号，已发布的标签不覆盖。
+以 [web/package.json](web/package.json) 的 `version` 为准。页面、Git 标签与镜像统一使用 `v2.4.4` 这样的版本号，已发布的标签不覆盖。
 
-- 统一使用 `v主版本.次版本.修订号`，不附加环境或界面后缀。后续修复问题用 `v2.4.4`，增加兼容功能用 `v2.5.0`，引入不兼容改动时再升级主版本。
+- 统一使用 `v主版本.次版本.修订号`，不附加环境或界面后缀。后续修复问题用 `v2.4.5`，增加兼容功能用 `v2.5.0`，引入不兼容改动时再升级主版本。
 - 发布时在 `web/` 执行 `npm version <版本号> --no-git-tag-version` 同步包文件和锁文件，然后执行 `npm run build:static`。核对本页版本、构建产物和测试结果后，给同一提交和对应镜像打标签。
 
 ## 项目缘起

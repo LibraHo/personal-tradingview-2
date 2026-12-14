@@ -88,6 +88,8 @@ struct Form {
     daily_limit: f64,
     url: String,
     headers: String,
+    #[serde(default)]
+    smtp: Option<Fields>,
     extra_fields: String,
 }
 #[derive(Serialize)]
@@ -102,6 +104,8 @@ struct Save<'a> {
     daily_limit: serde_json::Number,
     url: Option<&'a str>,
     headers: Option<Fields>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    smtp: Option<Fields>,
     extra_fields: Fields,
 }
 impl Form {
@@ -111,6 +115,7 @@ impl Form {
             name: trim(&self.name),
             enabled: self.enabled,
             format: &self.format,
+            smtp: self.smtp.clone(),
             title_field: &self.title_field,
             body_field: &self.body_field,
             success_field: &self.success_field,

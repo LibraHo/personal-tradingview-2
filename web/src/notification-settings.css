@@ -16,6 +16,10 @@
 .notification-settings button:disabled {opacity:.5;cursor:default}
 .notification-settings .notify-primary {background:var(--theme-primary,#316bb0);border-color:var(--theme-primary,#316bb0);color:white;text-decoration:none}
 .notify-library {align-items:flex-end;padding:12px 0 16px;border-block:1px solid var(--notify-line)}
+.notification-settings .notify-form [hidden] {display:none}
+.notify-mail small {display:block;font-size:12px;color:var(--notify-muted)}
+.notify-mail .notify-fields {padding-top:0}
+.notify-actions .notify-delete {margin-left:auto}
 .notify-library label {flex:1;min-width:0}
 .notify-library label,.notify-form .notify-field,.notify-fields label {display:grid;gap:5px;font-size:13px;font-weight:550}
 .notification-settings input:not([type=checkbox]),.notification-settings select,.notification-settings textarea {

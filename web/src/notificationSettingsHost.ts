@@ -29,6 +29,23 @@ export function mountNotificationSettings(host:HTMLElement,secureUrl:string){
  const hint=el<HTMLElement>('.notify-hint'),notice=el<HTMLElement>('.notify-notice'),error=el<HTMLElement>('.notify-error');
  const empty=history.querySelector('p')!,links=[...host.querySelectorAll('a')],login=loading.querySelector('a')!;
  const loadingText=loading.firstChild as Text;loadingText.after(document.createTextNode(' '));
+ const delivery=input('delivery'),mail=el<HTMLElement>('.notify-mail');
+ const smtpNames=['host','port','sender','recipient','password'];
+ const smtp=(key:string)=>input('smtp_'+key);
+ function transport(saved:boolean){
+  const email=delivery.value==='email';
+  delivery.disabled=saved;
+  mail.hidden=!email;
+  advanced.hidden=email;
+  input('url').parentElement!.hidden=email;
+  input('url').disabled=email;
+  for(const item of advanced.querySelectorAll<HTMLInputElement>('input,select,textarea'))item.disabled=email;
+  for(const key of smtpNames){
+   smtp(key).disabled=!email;
+   smtp(key).required=email&&!saved;
+  }
+  smtp('port').querySelector('option')!.hidden=!saved;
+ }
  const stageNodes=[...host.querySelectorAll<HTMLElement>('[data-region]')];
  // Detach inactive pieces at a stable marker. Existing inputs retain their DOM identity while typing.
  const anchors=new Map<Node,Comment>();
@@ -55,6 +72,17 @@ export function mountNotificationSettings(host:HTMLElement,secureUrl:string){
    for(const name of fieldNames)input(name).value=String(draft[name]);
    input('enabled').checked=draft.enabled;input('url').value='';input('headers').value='';
    input('extra_fields').value=view.extra??'{}';advanced.open=false;
+   delivery.value=draft.format==='email'?'email':'webhook';
+   for(const key of smtpNames)smtp(key).value='';
+   const saved=!!draft.id;
+   if(!saved)smtp('port').value='465';
+   if(saved&&draft.format==='email'){
+    for(const key of ['host','sender','recipient','password'])smtp(key).placeholder='已保存 · 留空沿用';
+   }else{
+    smtp('host').placeholder='smtp.example.com';smtp('sender').placeholder='用作 SMTP 登录账号';
+    smtp('password').placeholder='由邮箱服务商提供';smtp('recipient').placeholder='每个方案一个收件邮箱';
+   }
+   transport(saved);
    input('url').required=!draft.has_url;
    input('url').placeholder=draft.has_url?'已保存地址，留空沿用':'粘贴接收服务提供的完整 HTTP / HTTPS 地址';
    input('headers').placeholder=draft.has_headers?'已保存，留空沿用':'例如 {"Authorization":"Bearer …"}';
@@ -114,10 +142,16 @@ export function mountNotificationSettings(host:HTMLElement,secureUrl:string){
  reload.onclick=()=>request('reload','loaded');
  form.oninput=e=>{const target=e.target as HTMLInputElement;if(target.type==='number'&&target.value==='')target.value='0';if(target.name&&target.type!=='checkbox'&&target.tagName!=='SELECT')
    step(['url','headers','extra_fields'].includes(target.name)?'secret':'edit')};
- form.onchange=e=>{const target=e.target as HTMLInputElement;if(target.type==='checkbox'||target.tagName==='SELECT')step('edit')};
+ form.onchange=e=>{const target=e.target as HTMLInputElement;if(target===delivery)transport(view.saved);if(target.type==='checkbox'||target.tagName==='SELECT')step('edit')};
  form.onsubmit=e=>{
   e.preventDefault();
   const fields=Object.fromEntries(fieldNames.map(n=>[n,n==='daily_limit'?Number(input(n).value):input(n).value]));
+  if(delivery.value==='email'){
+   const smtp=Object.fromEntries(smtpNames.map(k=>[k,input('smtp_'+k).value]));
+   request('save','saved',JSON.stringify({...fields,enabled:input('enabled').checked,format:'email',smtp,
+    title_field:'title',body_field:'body',success_field:'',success_value:'',url:'',headers:'',extra_fields:''}));
+   return;
+  }
   request('save','saved',JSON.stringify({...fields,enabled:input('enabled').checked,url:input('url').value,
    headers:input('headers').value,extra_fields:input('extra_fields').value}));
  };
@@ -126,5 +160,5 @@ export function mountNotificationSettings(host:HTMLElement,secureUrl:string){
  history.ontoggle=()=>{if(!disposed&&view.stage==='editor'&&view.history!==history.open)step('history',String(history.open))};
  const setUrl=(url:string)=>{for(const a of links)a.href=url};
  setUrl(secureUrl);request(location.protocol==='https:'&&secureSettings?'secure':'public','loaded');
- return {setUrl,dispose(){disposed=true;abort.abort();input('url').value='';input('headers').value='';host.replaceChildren()}};
+ return {setUrl,dispose(){disposed=true;abort.abort();for(const key of smtpNames)smtp(key).value='';input('url').value='';input('headers').value='';host.replaceChildren()}};
 }

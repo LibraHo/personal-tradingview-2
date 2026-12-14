@@ -26,6 +26,7 @@ pub struct Input {
     enabled: bool,
     url: Option<String>,
     headers: Option<Fields>,
+    smtp: Option<Mail>,
     monitor_ids: Option<Vec<String>>,
     all_monitors: Option<bool>,
     confirmation: Option<String>,
@@ -42,6 +43,83 @@ pub struct Input {
 struct Secret {
     url: String,
     headers: Fields,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    smtp: Option<Mail>,
+}
+
+#[derive(Deserialize, Serialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Mail {
+    host: String,
+    port: String,
+    sender: String,
+    recipient: String,
+    password: String,
+}
+
+fn domain(s: &str) -> bool {
+    s.len() <= 253
+        && s.contains('.')
+        && s.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+fn mailbox(s: &str) -> bool {
+    s.len() <= 254
+        && s.split_once('@').is_some_and(|(name, host)| {
+            (1..=64).contains(&name.len())
+                && !name.starts_with('.')
+                && !name.ends_with('.')
+                && !name.contains("..")
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+                && domain(host)
+        })
+}
+
+impl Mail {
+    fn merge(mut self, old: Option<Mail>) -> Result<Self, &'static str> {
+        let old = old.unwrap_or_default();
+        for (v, previous) in [
+            (&mut self.host, &old.host),
+            (&mut self.port, &old.port),
+            (&mut self.sender, &old.sender),
+            (&mut self.recipient, &old.recipient),
+        ] {
+            *v = if v.trim().is_empty() {
+                previous.clone()
+            } else {
+                v.trim().to_owned()
+            };
+        }
+        if !domain(&self.host) || !matches!(self.port.as_str(), "465" | "587") {
+            return Err("请填写 SMTP 服务器域名并选择 465 或 587 端口");
+        }
+        if !mailbox(&self.sender) || !mailbox(&self.recipient) {
+            return Err("请分别填写有效的发件邮箱和收件邮箱");
+        }
+        if self.password.is_empty()
+            && self.host == old.host
+            && self.port == old.port
+            && self.sender == old.sender
+        {
+            self.password = old.password;
+        }
+        if self.password.is_empty()
+            || self.password.len() > 1024
+            || !self.password.bytes().all(|b| (32..=126).contains(&b))
+        {
+            return Err("请填写 SMTP 授权码，变更服务器、端口或发件邮箱后需重新填写");
+        }
+        Ok(self)
+    }
 }
 
 #[derive(Serialize)]
@@ -97,7 +175,10 @@ pub fn parse(bytes: &[u8]) -> Option<Input> {
         || size(&input.body_field) > 64
         || size(&input.success_field) > 100
         || size(&input.success_value) > 100
-        || !matches!(input.format.as_deref(), None | Some("json" | "form"))
+        || !matches!(
+            input.format.as_deref(),
+            None | Some("json" | "form" | "email")
+        )
         || !matches!(
             input.confirmation.as_deref(),
             None | Some("confirmed" | "preview" | "all")
@@ -169,11 +250,31 @@ pub fn prepare(
             },
         ),
     };
+    let email = input.format.as_deref() == Some("email");
+    if previous.is_some() && email != old_secret.smtp.is_some() {
+        return Err("更换推送类型请新建方案");
+    }
+    let smtp = if email {
+        if input.url.as_ref().is_some_and(|s| !s.is_empty())
+            || input.headers.is_some()
+            || !extra_fields.is_empty()
+        {
+            return Err("邮件方案不能同时设置 Webhook 参数");
+        }
+        Some(input.smtp.unwrap_or_default().merge(old_secret.smtp)?)
+    } else {
+        if input.smtp.is_some() {
+            return Err(INVALID);
+        }
+        None
+    };
     let url = input
         .url
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| old_secret.url.clone());
-    validate_url(&url)?;
+    if !email {
+        validate_url(&url)?;
+    }
     let explicit_headers = input.headers.is_some();
     let headers = input.headers.unwrap_or(old_secret.headers);
     if headers.len() > 20
@@ -251,7 +352,7 @@ pub fn prepare(
         .routing_revision
         .checked_add(i64::from(changed && !expanded))
         .ok_or(INVALID)?;
-    let secret = Secret { url, headers };
+    let secret = Secret { url, headers, smtp };
     let payload = serde_json::to_string(&Stored {
         value: &value,
         routing_revision: revision,
@@ -260,7 +361,7 @@ pub fn prepare(
     let credentials = serde_json::to_string(&secret).map_err(|_| INVALID)?;
     let response = serde_json::to_string(&Public {
         value: &value,
-        has_url: true,
+        has_url: !email,
         has_headers: !secret.headers.is_empty(),
     })
     .expect("public config is JSON");

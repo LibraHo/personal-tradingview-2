@@ -11,7 +11,8 @@ class ChannelInput(BaseModel):
     enabled: bool = False
     url: SecretStr | None = Field(default=None, max_length=4096)
     headers: dict[str,SecretStr] | None = None
-    format: Literal['json','form'] = 'json'
+    smtp: dict[str,SecretStr] | None = None
+    format: Literal['json','form','email'] = 'json'
     title_field: str = Field(default='title', max_length=64)
     body_field: str = Field(default='body', max_length=64)
     success_field: str = Field(default='', max_length=100)
@@ -50,7 +51,9 @@ def install(app, connect_db):
         return {'channels':s.profiles(), 'records':s.records()}
 
     def save(body, ident=None):
-        data = body.model_dump(exclude={'url','headers'})
+        data = body.model_dump(exclude={'url','headers','smtp'})
+        if body.smtp is not None:
+            data['smtp'] = {k:v.get_secret_value() for k,v in body.smtp.items()}
         for key in ('monitor_ids','all_monitors','confirmation'):
             if key not in body.model_fields_set:
                 data.pop(key)

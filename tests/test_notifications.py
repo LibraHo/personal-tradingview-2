@@ -11,6 +11,46 @@ from unittest.mock import patch
 
 
 class NotificationTests(unittest.TestCase):
+    def test_mail_transport(self):
+        import ssl
+        smtp = dict(host='smtp.example.com', sender='from@example.com',
+                    recipient='to@example.com', password='fixture-only')
+        for port, transport in [('465', 'SMTP_SSL'), ('587', 'SMTP')]:
+            channel = self.service.save(dict(name='mail'+port, format='email',
+                                             smtp=dict(smtp, port=port)))
+            self.assertNotIn('smtp', channel)
+            for field in ('host', 'sender', 'recipient', 'password'):
+                self.assertNotIn(smtp[field], str(self.service.profiles()))
+            self.service.save(dict(name='edited', format='email', smtp={}), channel['id'])
+            with self.assertRaises(ValueError):
+                self.service.save(dict(name='retarget', format='email',
+                                       smtp={'host':'other.example.com'}), channel['id'])
+            self.service.test(channel['id'])
+            with patch('smtplib.'+transport) as connect, patch('app.notifications.send_webhook') as hook:
+                self.service.deliver_one()
+                client = connect.return_value
+                hook.assert_not_called()
+                if port == '587':
+                    self.assertEqual(client.method_calls[0][0], 'starttls')
+                    context = client.starttls.call_args.kwargs['context']
+                else:
+                    context = connect.call_args.kwargs['context']
+                self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+                self.assertTrue(context.check_hostname)
+                client.login.assert_called_once_with(smtp['sender'], smtp['password'])
+                mail = client.send_message.call_args.args[0]
+                self.assertEqual(mail['To'], smtp['recipient'])
+                self.assertIn('通知测试', mail['Subject'])
+                self.assertEqual(self.service.records()[0]['status'], 'accepted')
+
+    def test_mail_rejects_invalid_inputs(self):
+        for change in ({'port':'25'}, {'recipient':'test@example.com\r\nBcc: leak@example.com'},
+                       {'host':'http://example.org'}, {'password':''}):
+            smtp = dict(host='smtp.example.com', port='465', sender='from@example.com',
+                        recipient='to@example.com', password='fixture-only')
+            with self.assertRaises(ValueError):
+                self.service.save(dict(name='mail', format='email', smtp={**smtp, **change}))
+
     def test_delayed_signal_identifies_historical_notification(self):
         from app.notifications import format_event
         event={'symbol':'SZ.159869','confirmation':'confirmed','delivery_kind':'delayed'}

@@ -42,6 +42,41 @@ def _proxy_send(request, limit):
         return response.read(limit) if limit else b''
 
 
+def send_mail(settings, message):
+    """SMTP transport only. The Rust worker owns validation, queueing and receipts."""
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    mail = EmailMessage()
+    mail['From'] = settings['sender']
+    mail['To'] = settings['recipient']
+    mail['Subject'] = ' '.join(message['title'].splitlines())
+    mail.set_content(message['body'])
+    context = ssl.create_default_context()
+    host, port = settings['host'], int(settings['port'])
+    if port not in (465, 587):
+        raise Rejected('不支持的邮件端口')
+    try:
+        client = (smtplib.SMTP_SSL(host, port, timeout=15, context=context)
+                  if port == 465 else smtplib.SMTP(host, port, timeout=15))
+        try:
+            if port == 587:
+                client.starttls(context=context)
+            client.login(settings['sender'], settings['password'])
+            client.send_message(mail)
+        finally:
+            # A failure during QUIT after DATA was accepted must not trigger a duplicate.
+            client.close()
+    except smtplib.SMTPAuthenticationError:
+        raise Rejected('邮件认证失败，请检查 SMTP 授权码') from None
+    except smtplib.SMTPRecipientsRefused:
+        raise Rejected('收件邮箱被拒绝') from None
+    except (ssl.SSLCertVerificationError, smtplib.SMTPNotSupportedError):
+        raise Rejected('邮件服务器安全连接失败') from None
+    except smtplib.SMTPResponseException:
+        raise Rejected('邮件服务器拒绝请求') from None
+
+
 def send_webhook(credentials, message, config):
     return notification_send_webhook(credentials, message, config, Rejected, _proxy_send)
 

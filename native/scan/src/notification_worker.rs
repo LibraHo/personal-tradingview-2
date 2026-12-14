@@ -78,10 +78,13 @@ pub fn notification_dispatch<'py>(
         } else {
             loads.call1((saved,))?
         };
-        host.call_method1(
-            "send_webhook",
-            (loads.call1((secret,))?, message, loads.call1((config,))?),
-        )?;
+        let credentials = loads.call1((secret,))?;
+        let config = loads.call1((config,))?;
+        if config.call_method1("get", ("format",))?.eq("email")? {
+            host.call_method1("send_mail", (credentials.get_item("smtp")?, message))?;
+        } else {
+            host.call_method1("send_webhook", (credentials, message, config))?;
+        }
         Ok(())
     };
     match send() {
