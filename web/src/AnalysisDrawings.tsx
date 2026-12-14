@@ -114,7 +114,7 @@ function StrokeDetails({lines,symbol}:{lines:Line[];symbol:string}) {
   </details>;
 }
 
-function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Result,period:string,focus:Focus,includeTail=false):AnalysisDrawingBatch {
+function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Result,period:string,focus:Focus,includeTail=true):AnalysisDrawingBatch {
   const batch:AnalysisDrawingBatch={horizontal:[],trends:[],fibos:[]};
   const ids=new Set<string>(),data=result.structure,zone=data?.platforms.at(-1);
   const signals=(i:number)=>!showSignals?'n':data?.candidates.filter(c=>c.index===i).map(c=>pointLabel(c.kind)).join('')||'n';
@@ -172,7 +172,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
   const [scope,setScope]=useState<Scope>({timeframeScope:'current'});
   const [reading,setReading]=useState(''),[interpreting,setInterpreting]=useState(false);
   const [result,setResult]=useState<Result|null>(null);
-  const [includeTail,setIncludeTail]=useState(false);
+  const [includeTail,setIncludeTail]=useState(true);
   const [showSignals,setShowSignals]=useState(false);
   const [selected,setSelected]=useState<string[]>([]);
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [busy,setBusy]=useState(false);
@@ -201,7 +201,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
       const sample=await checkSample(body,controller.signal);
       if(!sample)return;
       const data=await marketAnalysisRequest<Result>({...body,...sample},controller.signal,true);
-      if(!controller.signal.aborted){setResult(data);setShowSignals(false);setIncludeTail(false);setSelected(data.proposals.filter(p=>p.id!=='chan-range').map(p=>p.id))}
+      if(!controller.signal.aborted){setResult(data);setShowSignals(false);setIncludeTail(true);setSelected(data.proposals.filter(p=>p.id!=='chan-range').map(p=>p.id))}
     } catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
     finally{pending.current=null;if(!controller.signal.aborted)setBusy(false)}
   }
@@ -213,7 +213,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     <div className="analysis-card">
     <fieldset className="analysis-choices" disabled={busy||interpreting}><legend>画线类型</legend>{(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
       <label key={k}><input type="radio" name="analysis-focus" checked={focus===k} onChange={()=>{setFocus(k);setResult(null);setError('');setNotice('')}}/>{focusNames[k]}</label>)}</fieldset>
-    {focus==='strokes'&&<p>按参考笔计算重叠区和买卖候选。默认只画参考中枢，勾选震荡区间可对照外围高低点。</p>}
+    {focus==='strokes'&&<p>优先展示最近能连续成三笔的路径，再按参考笔计算重叠区和买卖候选。默认只画参考中枢，勾选震荡区间可对照外围高低点。</p>}
     {focus==='fibonacci'&&<label className="analysis-select">顺势扩展
       <select aria-label="顺势扩展" disabled={busy} value={extensions} onChange={e=>{setExtensions(e.target.value);setResult(null);setNotice('')}}>
         <option value="auto">自动 · 收盘突破波段终点时显示</option><option value="always">包含扩展线</option><option value="off">仅回撤线</option>
@@ -228,7 +228,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
         <StructurePanel data={d} us={chart.symbol.startsWith('US.')}/></details>)}
       {result.lookback&&<p>参与计算的已收盘 K 线：{result.lookback.counts.join(' → ')} 根。{lookbackMessages[result.lookback.status]}</p>}
 
-      {result.structure?.tail&&selected.includes('swing-strokes')&&<label><input type="checkbox" checked={includeTail} onChange={e=>setIncludeTail(e.target.checked)}/>将金色虚线一并添加到主图（未确认走势快照，不随行情更新）</label>}
+      {result.structure?.tail&&selected.includes('swing-strokes')&&<label><input type="checkbox" checked={includeTail} onChange={e=>setIncludeTail(e.target.checked)}/>主图显示末笔至最新收盘的虚线（未确认，按本次快照绘制）</label>}
       {result.structure&&!!result.structure.candidates.length&&<label><input type="checkbox" checked={showSignals} onChange={e=>setShowSignals(e.target.checked)}/>显示历史 B/S 候选并随画线添加（仅复核，可能修订）</label>}
       {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[]}} us={chart.symbol.startsWith('US.')}/>
         {result.structure&&<>

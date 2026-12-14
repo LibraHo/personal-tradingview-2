@@ -165,8 +165,13 @@ fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, u
                 path.parent = Some(k);
             }
         }
+        // Fractals arrive in time order. Within one endpoint the DP above
+        // maximizes continuity, then travel. Across endpoints prefer recency
+        // once three valid legs exist. A lone pivot or isolated pair must
+        // never displace an established path.
         let preferred = match best {
             None => true,
+            Some(_) if path.length >= 4 => true,
             Some(k) => {
                 path.length > paths[k].length
                     || (path.length == paths[k].length && path.travel.ge(&paths[k].travel)?)

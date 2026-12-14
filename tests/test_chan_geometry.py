@@ -7,6 +7,20 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_recent_chain_beats_longer_stale_chain(self):
+        prices = [97,99,100,98,96,99,96,99,97,96,95,92,94,92,91,90,88,91,90,91,
+                  89,90,88,91,94,92,95,98,97,99,97,95,96,94,93,96,95,97,94,97,
+                  98,100,99,97,98,97,99,101,98,96,99,100,98,100,97,100,98,101,
+                  98,101,98,100,103,102,103,104,106,104,101,104,102,103,106,108,107,109]
+        for sign in (1, -1):
+            values = [100 + sign*(v-100) for v in prices]
+            rows = [[1700000000+i*1800,v,v,v,v,100] for i,v in enumerate(values)]
+            sample,chain,count = window(rows)
+            self.assertEqual([i for i,_ in chain], [2,16,29,34,73])
+            result = json.loads(native.chan_report(sample,chain,'30m',True,False,count))
+            check_geometry(sample,chain,result)
+            self.assertEqual(result['tail_bars'],2)
+
     def test_divergence_states_and_symmetry(self):
         for sign, side in [(1, 'top'), (-1, 'bottom')]:
             def evaluate(points, tail=False, stale=False, warm=40):

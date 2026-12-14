@@ -54,7 +54,7 @@ def report_anchors(bars):
     return _reference_anchors(bars)
 
 
-def _reference_anchors(bars):
+def _reference_anchors(bars, *, recent=False):
     candles = chan_bars(bars)
     # For each fractal, keep the longest valid chain ending there. For competing
     # same-kind endpoints, total travel favors the more extreme price.
@@ -84,6 +84,10 @@ def _reference_anchors(bars):
         paths.append((i, top, chain, travel))
     if not paths:
         return []
+    if recent:
+        for _, _, candidate, _ in reversed(paths):
+            if len(candidate) >= 4:
+                return candidate
     _, _, chain, _ = max(paths, key=lambda p: (len(p[2]), p[3], p[0]))
     return chain
 

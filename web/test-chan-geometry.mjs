@@ -40,6 +40,7 @@ for(const line of bounds)assert.deepEqual([line.props.x1,line.props.x2],[x(1),x(
 const swing = {id:'swing-strokes',lines:[{id:'abc',kind:'trend',points:[{time:1,price:9},{time:2,price:12}]}]};
 const suffix = {structure:{strokes:[[1,9],[2,12]],platforms:[],tail:[[2,12],[3,8],[4,10]],as_of:4,close:10,key:'sample'}};
 const apply = include=>batchFor(false,[swing],{},suffix,'30m','strokes',include).trends;
+assert.deepEqual(batchFor(false,[swing],{},suffix,'30m','strokes').trends,apply(true));
 assert.equal(apply(false).length,1);
 assert.deepEqual(apply(true).slice(1).map(t=>[t.lineStyle,t.points[1].time]),[[2,3],[2,4]]);
 const image=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[]},proposals:[swing],us:true});

@@ -114,8 +114,8 @@ class AnalysisStrokeParityTests(unittest.TestCase):
                 return (service.stroke_candidates(bars), pivots, service.swing_anchors(bars,pivots),
                         service.retracement(bars,pivots),service.pattern_proposals(bars))
             outcome=compare(drawings)
-            # V1 exported only the last six strokes. Compare that suffix
-            # byte-for-byte and validate every V2 endpoint against the report.
+            # Check V2 against the recent path, then reconstruct the V1
+            # six-leg export on legacy anchors for the frozen digest.
             if outcome[0]:
                 from app.structure import report_anchors
                 lines = outcome[0][0]['lines']
@@ -126,7 +126,13 @@ class AnalysisStrokeParityTests(unittest.TestCase):
                 else:
                     for p in ends:
                         self.assertIn(p['price'], bars[p['time']-1][2:4])
-                outcome[0][0]['lines'] = lines[-6:]
+                from chan_reference import _reference_anchors
+                from nasmarket_scan_native import analysis_geometry
+                def geometry(points):
+                    ends = [dict(time=bars[i][0],price=bars[i][col]) for i,col in points]
+                    return [analysis_geometry('trend',a,b) for a,b in zip(ends,ends[1:])]
+                self.assertEqual(lines,geometry(_reference_anchors(bars,recent=True)))
+                outcome[0][0]['lines'] = geometry(_reference_anchors(bars)[-7:])
             encoded = json.dumps(outcome,sort_keys=True)
             if ref:
                 self.assertEqual(encoded, json.dumps(compare(ref),sort_keys=True))

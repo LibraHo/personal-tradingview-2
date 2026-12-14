@@ -100,7 +100,7 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
   }
   return <section className="structure-panel">
     <strong>缠论结构 · {d.period}　{date(d.as_of)}　收盘 {price(d.close)}</strong>
-    {!!d.tail_bars&&<p>末个参考端点之后还有 {d.tail_bars} 根已收盘 K 线。后续走势尚未与前笔衔接，不计入中枢或买卖点。</p>}
+    {!!d.tail_bars&&<p>最后参考端点 {date(d.strokes[d.strokes.length-1][0])}，之后 {d.tail_bars} 根已收盘 K 线以虚线跟踪至 {date(d.as_of)}。后续走势尚未与前笔衔接，不计入中枢或买卖点。</p>}
     {d.stale&&<p>缓存过期，暂停情景推演。</p>}
     {zone&&<p>参考中枢取连续三笔的重叠部分，震荡范围取整个平台的最高和最低点。两者来自同一组笔，不能重复计作信号。这里用笔近似次级别走势，尚未递归确认。</p>}
     {zone&&<div className="structure-summary">
