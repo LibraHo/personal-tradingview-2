@@ -26,11 +26,15 @@ async function run(Component:typeof Current){
  const a=row('a/b?#','US.A&A','1d','regular'),b=row('b','SH.测试','120m','all'),c=row('c','US.C','5m','extended');
  async function state(name:string){
   await settle();
-  const s=section(),text=(v:Element)=>v.textContent;
+  const s=section(),text=(v:Element)=>label(v.textContent);
+  // V2 distinguishes regular reports from drawings in the combined archive.
+  // Apply the expected label only to the frozen plain-report rows.
+  const label=(value:string|null|undefined)=>Component===Original?
+    value?.replace(/(US\.A&A · 日线|SH\.测试 · 2 小时|US\.C · 5 分钟)/g,'$1 · 盘面解读'):value;
   states.push({name,children:s?[...s.children].map(v=>[v.tagName,v.getAttribute('role'),v.className,text(v)]):null,
-   rows:s?[...s.querySelectorAll('li')].map(li=>[li.querySelector('strong')?.textContent,
+   rows:s?[...s.querySelectorAll('li')].map(li=>[label(li.querySelector('strong')?.textContent),
     li.querySelector('time')?.dateTime,li.querySelector('svg')?.getAttribute('aria-hidden')]):[],
-   focused:s?.contains(document.activeElement)?document.activeElement?.textContent:null,
+   focused:s?.contains(document.activeElement)?label(document.activeElement?.textContent):null,
    requests:pending.map(v=>[v.url,v.owner,v.signal?.aborted]),opened:[...opened]});
  }
  const last=()=>pending.at(-1)!;
@@ -68,9 +72,21 @@ async function formReplay(Component:typeof Current){
  const root=createRoot(document.getElementById('panel')!);
  const requests:{url:string;signal?:AbortSignal|null;reply:(data:unknown,status?:number)=>void}[]=[];
  const starts:unknown[]=[],states:unknown[]=[],before=window.fetch;
- window.fetch=(url,init)=>new Promise(resolve=>requests.push({url:String(url),signal:init?.signal,reply:(data,status=200)=>resolve(Response.json(data,{status}))}));
+ let checks=0,polls=0;
+ window.fetch=async(url,init)=>{
+  if(Component===Current&&String(url).endsWith('/jobs')){
+   const body=JSON.parse(String(init?.body));
+   if(!body.preflight||init?.method!=='POST')throw Error('expected sample check');
+   return Response.json({id:'sample-'+(++checks)});
+  }
+  if(Component===Current&&String(url).endsWith('/jobs/sample-'+checks)){
+   polls++;
+   return Response.json({state:'done',result:{issues:[],counts:{},higher:null}});
+  }
+  return new Promise(resolve=>requests.push({url:String(url),signal:init?.signal,reply:(data,status=200)=>resolve(Response.json(data,{status}))}));
+ };
  const options={enabled:true,higher:['5m','15m','60m','120m'],defaults:['15m','60m'],indicators:{Z:'价差 <Z>',A:'换手 & 流量'}};
- let props:Parameters<typeof Current>[0]={chart,busy:false,opened:null,onOpen(){},onClose(){},onSettings(){},onApply(){},onStart:(...args)=>starts.push(args)};
+ let props:Parameters<typeof Current>[0]={chart,busy:false,opened:null,onMode(){},onOpen(){},onClose(){},onSettings(){},onApply(){},onStart:(refs,indicators,expanded)=>starts.push([refs,indicators,Component===Original?false:expanded])};
  function render(patch:Partial<typeof props>={}){
   props={...props,...patch};flushSync(()=>root.render(<Component {...props}/>));
  }
@@ -79,6 +95,11 @@ async function formReplay(Component:typeof Current){
  const button=(word:string)=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent?.trim()===word)!;
  async function state(name:string){
   await settle();
+  if(Component===Current&&(name==='start with selection'||name==='retained indicators')){
+   for(let i=0;i<100&&starts.length<checks;i++)await new Promise(r=>setTimeout(r,25));
+   if(!checks||starts.length!==checks||polls!==checks)throw Error('missing sample check');
+   await settle();
+  }
   const result=document.querySelector<HTMLElement>('section[aria-label="分析结果"]');
   const text=(el:Element|null)=>el?.textContent?.replace(/\s+/g,' ').trim()??null;
   states.push([name,choices().map(el=>[text(el.parentElement),el.checked,el.disabled,el.matches(':disabled')]),
@@ -94,7 +115,8 @@ async function formReplay(Component:typeof Current){
   for(const i of [3,0,1,0,5,4,5]){
    const el=choices()[i];el.focus();el.click();await state('toggle '+i);
   }
-  card()?.querySelector<HTMLButtonElement>('.analysis-run')!.click();await state('start with selection');
+  const start=card()!.querySelector<HTMLButtonElement>('.analysis-run')!;
+  start.focus();start.click();await state('start with selection');
   render({busy:true});await state('running');render({busy:false});await state('idle');
   button('AI 画线').click();await state('drawings');button('盘面解读').click();await state('back to selection');
   const result={analysis:'测试 <img src=x> & 多行\n行情',started:'2026-04-15T00:11:00Z',completed:'2026-04-15T00:12:00Z',
@@ -103,9 +125,18 @@ async function formReplay(Component:typeof Current){
   render({opened:{chart,result:JSON.parse(JSON.stringify(result))}});await state('report');
   document.querySelector<HTMLDetailsElement>('.analysis-samples')!.open=true;
   render({busy:true});await state('expanded during rerender');
-  render({chart:{...chart,symbol:'SH.600000'}});await state('switch market and time zone');
+  const cn={...chart,symbol:'SH.600000'};
+  if(Component===Current){
+   // Changing the active chart must not relabel an archived US report.
+   render({chart:cn});await settle();
+   const sample=document.querySelector('.analysis-samples')?.textContent;
+   if(!sample?.includes('美东时间')||!sample.includes('19:50'))throw Error('archive time zone changed');
+  }
+  render({chart:cn,opened:{chart:cn,result:JSON.parse(JSON.stringify(result))}});
+  await state('switch market and time zone');
   requests.at(-1)!.reply({...options,defaults:[],higher:[],indicators:{A:'新名称'}});await state('new defaults and labels');
   render({busy:false});card()?.querySelector<HTMLButtonElement>('.analysis-run')!.click();await state('retained indicators');
+  if(Component===Current&&(checks!==2||polls!==2))throw Error('expected two preflights');
  }finally{flushSync(()=>root.unmount());window.fetch=before}
  return states;
 }
