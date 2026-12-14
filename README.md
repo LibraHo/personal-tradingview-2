@@ -328,12 +328,14 @@ python scripts/check_history.py --rust-reader native/cache/target/release/nas-ma
 
 ### 自动化验收
 
-普通分支推送检查 Rust 服务与 WASM 编译、Python 语法、前端构建和随仓库发布的静态文件。合并请求、标签推送和手动触发 `V1 parity` 时执行完整回归。仅手动勾选 `benchmark` 时测量完整扫描速度。
+普通分支推送检查 Rust 服务与 WASM 编译、Python 语法、前端构建和随仓库发布的静态文件，并对 Rust 缠论引擎做逐根回放，核对预览与保存后的框线。合并请求、标签推送和手动触发 `V1 parity` 时执行完整回归。仅手动勾选 `benchmark` 时测量完整扫描速度。
 
 ```bash
 python scripts/check_v1_routes.py
 python -m unittest discover -s tests -v
 (cd web && npm ci && npm run build)
 ```
+
+NAS 发布前，在源码目录运行 `node web/test-chan-geometry.mjs` 和 `python scripts/review_features.py --check-chan-image`。后者通过 SSH 按当前版本解析 NAS 候选镜像，在隔离容器中回放模拟行情。两项通过后核对输出的镜像 ID 与准备切换的镜像 ID 一致。测试失败或镜像发生变化时先保留原服务。回放核对几何关系，不评估交易收益。
 
 CI 另行编译 Rust 扩展、运行前端测试和构建通用 Docker 镜像。随仓库发布的 NAS 镜像配方依赖 NAS 上的本地 OpenD 基础镜像。行情权限、交易账户和真实成交以 NAS 单独验收为准。

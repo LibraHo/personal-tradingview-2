@@ -25,9 +25,32 @@ def window(prefix):
     chain = native.history_anchors(sample)
     lines = preview['proposals'][0]['lines'] if preview['proposals'] else []
     ends = [lines[0]['points'][0], *(line['points'][1] for line in lines)] if lines else []
-    if ends:
-        assert [(p['time'],p['price']) for p in ends] == [(sample[i][0],sample[i][k]) for i,k in chain[-len(ends):]]
+    expected = [[sample[i][0], sample[i][k]] for i, k in chain]
+    if len(expected) < 2:
+        expected = []
+    actual = [[p['time'], p['price']] for p in ends]
+    if actual != expected or any(a['points'][1] != b['points'][0] for a,b in zip(lines, lines[1:])):
+        raise AssertionError(f'incomplete or disconnected path at {prefix[-1][0]}: expected {len(expected)} endpoints, drew {len(actual)}')
+    if sample != prefix[-len(sample):]:
+        raise AssertionError('lookback contains a gap or data beyond the cutoff')
     return sample, chain, len(ends)
+
+
+def check_geometry(sample, chain, result):
+    expected = [[sample[i][0], sample[i][k]] for i, k in chain] if len(chain) >= 2 else []
+    if result['strokes'] != expected:
+        raise AssertionError('report and original wicks differ')
+    for z in result['platforms']:
+        a, b = z['start'], z['end']
+        if z['clipped'] or not (0 <= a and a+3 <= b < len(expected)) or z['origin_time'] != expected[a][0]:
+            raise AssertionError(f'invalid platform origin or extent: {z}')
+        prices = [p for _, p in expected[a:b+1]]
+        if (z['range_low'], z['range_high']) != (min(prices), max(prices)):
+            raise AssertionError(f'outer bounds not supported by platform endpoints: {z}')
+        # The initial three legs establish the overlap, extensions do not redefine it.
+        spans = [sorted(pair) for pair in zip(prices[:3], prices[1:4])]
+        if (z['low'], z['high']) != (max(lo for lo,_ in spans), min(hi for _,hi in spans)):
+            raise AssertionError(f'wrong overlap: {z}')
 
 
 def replay(group, period, rows, totals):
@@ -42,6 +65,7 @@ def replay(group, period, rows, totals):
         sample, chain, count = window(rows[:t+1])
         assert sample[-1][0] == rows[t][0]
         new = json.loads(native.chan_report(sample,chain,period,False,False,count))
+        check_geometry(sample, chain, new)
         old = previous(sample,chain,dict(period=period),'Asia/Shanghai',count)
         totals[group]['frames'] += 1
         totals[group]['marked'] += bool(new['candidates'])

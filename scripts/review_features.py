@@ -44,7 +44,8 @@ def bundle():
         files[path] = (ROOT/path).read_bytes()
     for name in CHECKS:
         files['checks/'+name] = (ROOT/'scripts'/name).read_bytes()
-    files['checks/test_structure_liquidity.py'] = (ROOT/'tests/test_structure_liquidity.py').read_bytes()
+    for name in ('test_structure_liquidity.py', 'chan_reference.py', 'replay_chan.py', 'test_chan_geometry.py'):
+        files['checks/'+name] = (ROOT/'tests'/name).read_bytes()
     static = ROOT/'app/static'
     files['app/static/index.html'] = (static/'index.html').read_bytes()
     if f'name="application-version" content="{VERSION}"'.encode() not in files['app/static/index.html']:
@@ -90,6 +91,22 @@ def check():
     return inspect('.Config.Image')
 
 
+def verify_chan_image():
+    # Check the exact image without touching the running service or mounting user data.
+    image_id = remote("docker image inspect -f '{{.Id}}' "+IMAGE)
+    if not re.fullmatch(r'sha256:[0-9a-f]{64}', image_id):
+        raise RuntimeError('Invalid image digest')
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w:gz') as tar:
+        for name in ('test_chan_geometry.py', 'replay_chan.py', 'chan_reference.py'):
+            tar.add(ROOT/'tests'/name, arcname=name)
+    run = ('docker run --rm -i --network none --read-only --tmpfs /tmp:rw,mode=1777,size=64m '
+           '--cap-drop ALL --security-opt no-new-privileges --memory 512m -e PYTHONPATH=/app '
+           '--entrypoint sh '+image_id+" -c 'cd /tmp && tar xzf - && python3 -B -m unittest -f -v test_chan_geometry'")
+    remote(run, data.getvalue(), timeout=240)
+    print('Chan geometry passed', IMAGE, image_id)
+
+
 def apply(data):
     current = check()
     if current==IMAGE:
@@ -117,6 +134,7 @@ def apply(data):
     run = ('docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777,size=128m '
            '--cap-drop ALL --security-opt no-new-privileges --memory 896m -e PYTHONPATH=/app '
            '--entrypoint python3 '+IMAGE+' -B ')
+    print(remote(run+'-m unittest discover -s /opt/feature-checks -p test_chan_geometry.py'))
     print(remote(run+'-m unittest discover -s /opt/feature-checks -p test_structure_liquidity.py'))
     print(remote(run+'/opt/feature-checks/check_feature_review.py',timeout=210))
     if check()!=current:
@@ -154,7 +172,13 @@ if __name__=='__main__':
     parser.add_argument('--apply',action='store_true')
     parser.add_argument('--portable',type=Path)
     parser.add_argument('--output',type=Path)
+    parser.add_argument('--check-chan-image',action='store_true',help='Test current V2 image on NAS without switching services')
     args=parser.parse_args()
+    if args.check_chan_image:
+        if args.apply or args.portable or args.output or zipfile.is_zipfile(Path(__file__).parent):
+            parser.error('--check-chan-image runs alone from a source checkout')
+        verify_chan_image()
+        raise SystemExit(0)
     data=bundle()
     print('Review bundle SHA256',hashlib.sha256(data).hexdigest(),flush=True)
     if args.output:

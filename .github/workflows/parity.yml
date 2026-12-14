@@ -42,9 +42,16 @@ jobs:
           for crate in chart indicators browser trading/ticket-wasm; do
             cargo check --locked --manifest-path "native/$crate/Cargo.toml" --target wasm32-unknown-unknown
           done
+      - name: Replay Chan drawings against the branch Rust engine
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/nas-market-check
+        run: |
+          cargo build --locked --manifest-path native/scan/Cargo.toml
+          cp "$CARGO_TARGET_DIR/debug/libnasmarket_scan_native.so" "$RUNNER_TEMP/nasmarket_scan_native.so"
+          PYTHONPATH="$RUNNER_TEMP" python -m unittest discover -s tests -p test_chan_geometry.py -f
       - name: Check the web bindings and bundled assets
         working-directory: web
-        run: npm ci --no-audit --no-fund && npm run build && diff -qr dist ../app/static
+        run: npm ci --no-audit --no-fund && node test-chan-geometry.mjs && npm run build && diff -qr dist ../app/static
   verify:
     if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
@@ -87,7 +94,7 @@ jobs:
           cargo test --manifest-path native/trading/Cargo.toml --locked
       - name: Verify the bundled frontend for source installations
         working-directory: web
-        run: npm ci --no-audit --no-fund && npm run build && diff -qr dist ../app/static
+        run: npm ci --no-audit --no-fund && node test-chan-geometry.mjs && npm run build && diff -qr dist ../app/static
       - name: Build and verify the Rust chart engine
         run: |
           node web/test-rust-candles.mjs
