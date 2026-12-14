@@ -72,7 +72,7 @@ class AnalysisRequest(Chart):
     structure_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     indicators: list[IndicatorName] = Field(default_factory=list, max_length=len(INDICATOR_LABELS))
     watch_instruction: str | None = Field(default=None, min_length=1, max_length=1200)
-    drawing_focus: Literal['levels', 'range', 'strokes', 'fibonacci', 'patterns'] | None = None
+    drawing_focus: Literal['levels', 'range', 'strokes', 'fibonacci', 'patterns', 'ai_trend'] | None = None
     extensions: Literal['auto','always','off'] = 'auto'
     references: list[PlanPeriod] | None = Field(default=None, max_length=3)
 

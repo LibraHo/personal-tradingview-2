@@ -44,6 +44,28 @@ class MarketAnalysisTests(unittest.TestCase):
         self.assertEqual(facts,preview.json()['proposals'])
         self.assertTrue(any(p['label']=='W 底' and p['status']=='收盘突破颈线' for p in facts))
 
+    def test_model_selects_bars_without_rule_prefilter(self):
+        import json
+        bars = [dict(time=1000+i,open=108-i,high=110-i+(0.2 if i==4 else 0),
+                     low=106-i,close=107-i,volume=100,session='regular') for i in range(11)]
+        self.bars.return_value={'bars':bars,'stale':False}
+        body={**self.chart,'references':[],'drawing_focus':'ai_trend'}
+        def run(ids):
+            self.agent.return_value=json.dumps({'lines':[dict(side='resistance',indices=ids,reason='高点下移')]})
+            return self.client.post(self.path,json=body)
+        result=run([0,4,8])
+        result.raise_for_status()
+        payload=self.agent.call_args.args[-1]
+        self.assertEqual(set(payload),{'bars','columns','symbol','period'})
+        self.assertEqual(len(payload['bars']),10)
+        p,=result.json()['proposals']
+        self.assertEqual([a['price'] for a in p['anchors']],[110,106.2,102])
+        self.assertEqual(p['lines'][0]['points'],[dict(time=1000,price=110),dict(time=1009,price=101)])
+        for bad in ([0,4,10],[0,1,1],[4,1,6],[0,2,3.2],[0,1],[-1,2,3]):
+            self.assertEqual(run(bad).status_code,502)
+        self.agent.return_value='{"lines":[]}'
+        self.assertEqual(self.client.post(self.path,json=body).json()['proposals'],[])
+
     def test_no_report_from_unclosed_candle(self):
         self.bars.return_value={'bars':[dict(time=1,open=5,high=6,low=4,close=5,volume=100,session='regular')]}
         response=self.client.post(self.path,json=self.chart)

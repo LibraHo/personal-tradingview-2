@@ -9,10 +9,10 @@ import {DrawingPeriods,type Scope} from './DrawingPeriods';
 import {checkSample,marketAnalysisRequest} from './marketAnalysisClient';
 import './analysis-drawings.css';
 
-const focusNames = {strokes:'缠论 · 参考笔、背驰与买卖点',patterns:'趋势线、图形、吞没与分型',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',fibonacci:'斐波那契回撤与扩展'};
+const focusNames = {strokes:'缠论 · 参考笔、背驰与买卖点',ai_trend:'AI 选点拟合趋势线',patterns:'规则识别 · 趋势线、图形与分型',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',fibonacci:'斐波那契回撤与扩展'};
 type Focus = keyof typeof focusNames;
 type Line = {id:string;kind:'horizontal'|'trend'|'fib'|'marker';points:DrawingPoint[];levels?:number[]};
-type Proposal = {visible?:boolean;group?:string;span?:number;id:string;label:string;evidence:string;lines:Line[];fibonacci?:Retracement};
+type Proposal = {anchors?:DrawingPoint[];visible?:boolean;group?:string;span?:number;id:string;label:string;evidence:string;lines:Line[];fibonacci?:Retracement};
 type Candle = [number,number,number,number,number];
 const lookbackMessages = {
   stable:'最近 6 笔的端点时间和价格在最后两次计算中一致。',
@@ -26,6 +26,7 @@ export type Result = {expanded?:boolean;ref_periods?:string[];references?:Eviden
   lookback?:{status:keyof typeof lookbackMessages;counts:number[]}};
 export type AnalysisDrawingBatch = {horizontal:HorizontalDrawing[];trends:TrendDrawing[];fibos:FibDrawing[]};
 const colors:Record<string,string> = {
+  'AI 压力线':'#4788ed','AI 支撑线':'#149989',
   '下降压力趋势线':'#508deb','上升支撑趋势线':'#159e88','杯形':'#9775de','杯柄形':'#9775de',
   'W 底':'#159e88','M 顶':'#e78048','多重底':'#159e88','多重顶':'#e78048',
   '看涨吞没':'#d05258','看跌吞没':'#159e88','顶分型':'#be7020','底分型':'#357ade',
@@ -90,6 +91,9 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
         y1={y(a.price)} x2={horizontal?bound?.[1]??width-pad:x(trace.findIndex(([t])=>t===b.time))}
         y2={y(horizontal?a.price:b.price)} stroke={colors[p.id]||'#72a8ed'} strokeWidth="2" strokeDasharray={horizontal||p.group==='局部'?'5 3':undefined}><title>{p.label+' · '+p.evidence}</title></line>;
     }))}
+    {proposals.flatMap(p=>p.anchors?.map((a,i)=><circle key={p.id+a.time} cx={tx(a.time)} cy={y(a.price)}
+      r="3.6" fill="var(--theme-page,#fff)" stroke={colors[p.id]} strokeWidth="1.8">
+      <title>{p.label+' · '+(i+1)+' · '+price(a.price)}</title></circle>)??[])}
     {strokeLines?.length&&data?.tail?.length ? <g fill="#b27a02">
       <polyline points={data.tail.map(([t,v])=>tx(t)+','+y(v)).join(' ')} fill="none" stroke="currentColor" style={{color:'#c48a13'}} strokeWidth="2" strokeDasharray="4 3"/>
       <circle cx={tx(data.as_of)} cy={y(data.close)} r="3"><title>{'最新收盘 '+price(data.close)}</title></circle>
@@ -169,6 +173,14 @@ function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Re
   return batch;
 }
 
+function ModelPoints({points,symbol}:{points:DrawingPoint[];symbol:string}){
+ const us=symbol.startsWith('US.');
+ return <small>模型选点 · {us?'美东时间':'北京时间'}<br/>{points.map(a=>
+   <span key={a.time} style={{display:'inline-block',marginRight:12,fontVariantNumeric:'tabular-nums'}}>
+    {displayTime(us?'US':'CN',new Date(a.time*1000).toISOString()).slice(5,16)} · {price(a.price)}
+   </span>)}</small>
+}
+
 export function ArchivedDrawing({data,chart}:{data:Result;chart:AnalysisChart}){
  const start=data.structure?.platforms.at(-1)?.clipped?undefined:data.structure?.strokes?.[0]?.[0];
  const index=start?Math.max(0,data.trace.findIndex(([time])=>time===start)-3):0;
@@ -177,7 +189,7 @@ export function ArchivedDrawing({data,chart}:{data:Result;chart:AnalysisChart}){
    <Preview trace={data.trace.slice(index)} candles={data.candles?.slice(index)} proposals={data.proposals.filter(p=>p.visible!==false)} data={data.structure} us={chart.symbol.startsWith('US.')}/>
    {data.structure&&<StructurePanel data={data.structure} us={chart.symbol.startsWith('US.')}/>}
    {!data.proposals.length&&<p>本次未检出候选。</p>}
-   {data.proposals.map(p=><details key={p.id}><summary>{p.label}</summary><p>{p.evidence}</p>
+   {data.proposals.map(p=><details key={p.id}><summary>{p.label}</summary><p>{p.evidence}</p>{p.anchors&&<ModelPoints points={p.anchors} symbol={chart.symbol}/>}
      {p.lines.map(l=><p key={l.id}>{l.points.map(a=>price(a.price)).join(' → ')}</p>)}</details>)}
  </section>
 }
@@ -230,13 +242,14 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     <fieldset className="analysis-choices" disabled={busy||interpreting}><legend>画线类型</legend>{(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
       <label key={k}><input type="radio" name="analysis-focus" checked={focus===k} onChange={()=>{setFocus(k);setResult(null);setError('');setNotice('')}}/>{focusNames[k]}</label>)}</fieldset>
     {focus==='strokes'&&<p>优先展示最近能连续成三笔的路径，再按参考笔计算重叠区和买卖候选。默认只画参考中枢，勾选震荡区间可对照外围高低点。</p>}
+    {focus==='ai_trend'&&<p>将当前周期已收盘的开高低收发给已配置的模型，由它独立选择高低点。圆点标出原始价格，实线为拟合结果。没有清晰趋势时可以不画。</p>}
     {focus==='patterns'&&<p>自动筛选趋势线、W 底、M 顶、多重顶底、旗形、杯形和杯柄形。最近的吞没与顶底分型可单独标注。</p>}
     {focus==='fibonacci'&&<label className="analysis-select">顺势扩展
       <select aria-label="顺势扩展" disabled={busy} value={extensions} onChange={e=>{setExtensions(e.target.value);setResult(null);setNotice('')}}>
         <option value="auto">自动 · 收盘突破波段终点时显示</option><option value="always">包含扩展线</option><option value="off">仅回撤线</option>
       </select></label>}
     <p>使用{periodNames[chart.period]}已完成的 K 线生成候选，勾选后可指定显示周期。</p>
-    <button className="analysis-run" type="button" disabled={busy||interpreting} onClick={()=>void generate()}>{busy?'正在生成候选…':focus==='strokes'?'计算缠论参考笔':'生成画线建议'}</button>
+    <button className="analysis-run" type="button" disabled={busy||interpreting} onClick={()=>void generate()}>{busy?(focus==='ai_trend'?'模型正在选点…':'正在生成候选…'):focus==='ai_trend'?'让 AI 选点':focus==='strokes'?'计算缠论参考笔':'生成画线建议'}</button>
     </div>
     {error&&!result&&<p role="alert">{error}</p>}
     {result&&<section className="analysis-card" aria-label="画线预览"><h3>候选预览 <small>{result.trace.length} 根已完成 K 线{result.stale?' · 缓存未同步':''}</small></h3>
@@ -268,6 +281,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
           <label><input type="checkbox" checked={selected.includes(p.id)} onChange={e=>{setSelected(e.target.checked?[...selected,p.id]:selected.filter(id=>id!==p.id));setNotice('')}}/>
             <strong style={{borderLeft:p.group?'4px solid '+(colors[p.id]||'#72a8ed'):undefined,paddingLeft:p.group?6:0}}>{p.label}</strong><span>{p.group?p.group+' · '+(p.lines[0].kind==='marker'?price(p.lines[0].points[0].price):p.span+' 根'):p.lines.length===1&&p.lines[0].kind==='horizontal'?price(p.lines[0].points[0].price):p.lines[0].kind==='horizontal'?p.lines.map(l=>l.points[0].price).sort((a,b)=>a-b).map(price).join(' – '):p.fibonacci?p.fibonacci.levels.length+' 档':p.lines.length+(p.id==='swing-strokes'?' 笔':' 段')}</span></label>
           <small>{p.group&&new Date(p.lines[0].points[0].time*1000).toLocaleString('zh-CN',{timeZone:chart.symbol.startsWith('US.')?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})+' · '}{p.evidence}</small>
+          {p.anchors&&<ModelPoints points={p.anchors} symbol={chart.symbol}/>}
           {p.group&&<button type="button" className="pattern-only" onClick={()=>{setSelected([p.id]);setNotice('')}}>只看此项</button>}
           {p.id==='swing-strokes'&&<StrokeDetails lines={p.lines} symbol={chart.symbol}/>}
           {p.fibonacci&&<FibonacciLevels value={p.fibonacci} symbol={chart.symbol} period={chart.period}/>}</li>)}</ul>
@@ -277,7 +291,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
           try{onApply(batchFor(showSignals,checked,scope,result,chart.period,focus,includeTail));setError('');setNotice('已添加到所选周期，可在「画线管理」中调整。')}
           catch(e){setError((e as Error).message)}
         }}>添加所选画线</button> {notice&&<p role="status">{notice}</p>}</>}
-      {!result.proposals.length&&<p>{focus==='strokes'?'这段行情还没有能连成一笔的顶底分型。合并包含 K 线后，两个分型之间至少要留一根独立 K 线。':result.evaluated?'AI 判断本次候选依据不足。':'这段行情没有形成所选结构。'}</p>}
+      {!result.proposals.length&&<p>{focus==='ai_trend'?'模型未找到有足够依据的趋势线，本次没有添加规则线。':focus==='strokes'?'这段行情还没有能连成一笔的顶底分型。合并包含 K 线后，两个分型之间至少要留一根独立 K 线。':result.evaluated?'AI 判断本次候选依据不足。':'这段行情没有形成所选结构。'}</p>}
     </section>}
   </div>;
 }

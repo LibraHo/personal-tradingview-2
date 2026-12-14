@@ -1,5 +1,5 @@
 //! Assemble chart drawings only from observed prices, confirmed swings and
-//! computed pattern edges. The model can select IDs but cannot supply anchors.
+//! computed pattern edges. A model may select bar indices but never prices.
 use crate::{
     analysis_price_tests::{analysis_price_levels, analysis_price_ranges},
     analysis_strokes::{analysis_pivots, analysis_stroke_points, analysis_swing_points},
@@ -223,6 +223,8 @@ fn grids<'py>(bars: &Obj<'py>, extensions: &str) -> PyResult<List<'py>> {
 
 #[path = "analysis_motifs.rs"]
 mod motifs;
+#[path = "analysis_ai_trend.rs"]
+mod ai_trend;
 
 #[pyfunction]
 pub fn analysis_patterns_for_chart<'py>(
@@ -340,11 +342,12 @@ pub fn analysis_drawing_proposals<'py>(
             payload.set_item("reference_price", &price)?;
             level_candidates(&bars, &price)?
         }
+        "ai_trend" => ai_trend::select(context, &bars, ask)?,
         "patterns" => analysis_patterns_for_chart(&bars, &app.getattr("chart_patterns")?)?,
         "fibonacci" => grids(&bars, extensions)?,
         _ => range_candidates(&bars)?,
     };
-    let selected = if items.is_empty() || matches!(focus, "fibonacci" | "patterns") {
+    let selected = if items.is_empty() || matches!(focus, "fibonacci" | "patterns" | "ai_trend") {
         items.clone()
     } else {
         payload.set_item("focus", app.getattr("FOCUS")?.get_item(focus)?)?;
@@ -358,12 +361,12 @@ pub fn analysis_drawing_proposals<'py>(
     let candles = PyList::empty(py);
     let slice = PySlice::new(py, 0, 5, 1);
     for row in bars.iter() {
-        if focus == "patterns" {
+        if matches!(focus, "patterns" | "ai_trend") {
             candles.append(row.get_item(&slice)?)?;
         }
         trace.append(PyList::new(py, [row.get_item(0)?, row.get_item(4)?])?)?;
     }
-    if focus == "patterns" {
+    if matches!(focus, "patterns" | "ai_trend") {
         out.set_item("candles", candles)?;
     }
     out.set_item("trace", trace)?;
