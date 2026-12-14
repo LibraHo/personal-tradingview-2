@@ -55,6 +55,28 @@ async function replay(Component:typeof Current){
 }
 try{
  const old=await replay(Original),current=await replay(Current);
- for(let i=0;i<old.length;i++)if(old[i]!==current[i])throw Error('state '+i+' '+old[i]+' / '+current[i]);
+ // V2 intentionally keeps raw pane signals off the price chart by default.
+ // Derive the expected controls from the frozen V1 UI, keeping explicit choices
+ // and every other field (including emitted changes) subject to exact parity.
+ const defaults:Record<string,string[]>={
+   KDJ:['低位金叉','高位死叉'],MACD:['golden','dead'],
+   SIXPULSE_SIGNAL:['sixRed','sixGreen','downThree','upThree'],
+ };
+ if(old.length!==current.length)throw Error('state count mismatch');
+ for(let i=0;i<old.length;i++){
+   const expected=JSON.parse(old[i]);
+   const {name,params}=expected.indicator;
+   const keys=defaults[name];
+   if(keys&&expected.controls.length){
+     const overrides=JSON.parse(params)?.mainMarkModes??{};
+     const modes=expected.controls.filter((control:unknown[])=>control[0]==='SELECT');
+     keys.forEach((key,index)=>{
+       if(Object.hasOwn(overrides,key))return;
+       if(modes[index]?.[3]!=='arrow')throw Error('unexpected V1 default '+key);
+       modes[index][3]='off';
+     });
+   }
+   if(JSON.stringify(expected)!==current[i])throw Error('state '+i+' '+JSON.stringify(expected)+' / '+current[i]);
+ }
  document.body.dataset.result=String(current.length);
 }catch(error){document.body.dataset.error=String(error)}
