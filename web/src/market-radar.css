@@ -16,25 +16,28 @@
 .radar-members-content { padding: 20px; }
 .radar-members-dialog .radar-header { gap: 8px; margin-bottom: 12px; }
 .radar-members-dialog h3 { margin: 0; overflow-wrap: anywhere; }
-.radar-members-dialog .radar-member-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  max-height: min(55dvh, 520px);
-  overflow-y: auto;
-}
-.radar-members-dialog .radar-member-list > span {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--theme-border, #2a3a50);
-}
-.radar-members-dialog .radar-member-list > span > button:first-child { text-align: left; overflow-wrap: anywhere; }
-.radar-members-dialog .radar-member-list small { display: block; margin-top: 4px; }
-@media (max-width: 700px) {
-  .radar-members-content { padding: 12px; }
-  .radar-members-dialog .radar-member-list { grid-template-columns: minmax(0, 1fr); }
+.radar-members-dialog .radar-member-list{max-height:min(65dvh,640px);overflow:auto}
+.radar-member-list table{width:100%;border-spacing:0;font-variant-numeric:tabular-nums}
+.radar-member-list :is(th,td){padding:8px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--theme-border,#35465a)}
+.radar-member-list th{position:sticky;top:0;z-index:1;background:var(--theme-surface,#121b29)}
+.radar-member-list :is(th,td):first-child,.radar-member-list button[data-open]{text-align:left}
+.radar-member-list tbody tr{cursor:pointer}
+.radar-member-list tbody tr:is(:hover,:focus-within){background:var(--theme-surface-raised,#233445)}
+.radar-member-list [data-open],.radar-member-list [data-sort]{background:transparent;border:none;color:inherit;padding:0;cursor:pointer}
+.radar-member-list small{display:block;margin-top:3px;color:var(--theme-muted,#93a7bb)}
+.radar-members-content .rise{color:var(--theme-up,#df5559)}
+.radar-members-content .fall{color:var(--theme-down,#15a37b)}
+.member-change{display:grid;grid-template-columns:minmax(68px,1fr) 8ch;align-items:center;gap:8px;font-weight:600}
+.member-change i{height:8px;position:relative;background:linear-gradient(90deg,transparent 49.5%,#8692a5 49.5% 50.5%,transparent 50.5%)}
+.member-change em{position:absolute;left:50%;height:100%;background:currentColor;border-radius:2px}
+.member-change.fall em{left:auto;right:50%}
+@media(max-width:700px){
+ .radar-members-content{padding:10px}
+ .radar-member-list :is(td,th){font-size:12px;padding:6px 3px}
+ .radar-member-list :is(td,th):nth-child(4){display:none}
+ .member-change{grid-template-columns:1fr;gap:2px}
+ .member-change i{height:4px;order:2}
+ .radar-member-list td:last-child button{font-size:12px;padding:4px}
 }
 
 .market-radar .review-tabs{display:flex;flex-wrap:wrap;gap:6px;height:auto}

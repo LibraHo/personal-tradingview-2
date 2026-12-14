@@ -1562,7 +1562,8 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     </main></div>
 
     {backgroundReport.busy&&!analysisChart&&<div className="background-report-status" role="status">AI分析进行中，完成后自动打开报告</div>}
-    {analysisChart&&<Suspense fallback={<p role="status">正在打开AI分析…</p>}><MarketAnalysis key={[analysisChart.symbol,analysisChart.period,analysisChart.mode].join(':')} chart={analysisChart}
+    {analysisChart&&<Suspense fallback={<p role="status">正在打开AI分析…</p>}><MarketAnalysis key={[analysisChart.symbol,analysisChart.period].join(':')} chart={analysisChart}
+      onMode={mode=>{setOpenedReport(null);setAnalysisChart({...analysisChart,mode})}}
       busy={backgroundReport.busy} opened={openedReport} onOpen={showReport}
       onStart={(refs,indicators,expanded)=>{setOpenedReport(null);void backgroundReport.start(analysisChart,refs,indicators,expanded)}} onApply={applyAnalysisDrawings} onClose={()=>setAnalysisChart(null)} onSettings={()=>{setAnalysisChart(null);setSettingsTab('agents')}}/></Suspense>}
     {workspaceView!=='chart'&&hasDepthIndicator&&depthHost&&<DepthPanel key={current.symbol} symbol={current.symbol} settingsHost={depthHost}/>}

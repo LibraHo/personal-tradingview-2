@@ -192,6 +192,10 @@ fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, u
     Ok((candles.len(), result))
 }
 
+pub(super) fn local_path(rows: &[(f64, f64)]) -> PyResult<Vec<(usize, usize)>> {
+    Ok(anchors(rows, 0.)?.1)
+}
+
 pub(super) fn price(value: &Bound<'_, PyAny>, int_limit: f64) -> Option<f64> {
     let integer = value.is_exact_instance_of::<PyInt>();
     if !integer && !value.is_exact_instance_of::<PyFloat>() {

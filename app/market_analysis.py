@@ -239,6 +239,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
             context.PROMPT = (
                 '只解读主周期 structure 的缠论参考笔，简短中文，按证据、反证、待确认条件分段。'
                 'strokes 是时间戳秒和价格，所有下标从零开始。按给定时区引用最近端点时间、价位和收盘。'
+                'tail 为最后端点至最新收盘的未确认走势，单独描述，不用来推断已确认笔、中枢或买卖点。'
                 'platforms 是最近三笔重叠，区分震荡范围与中枢。逐条解释 candidates 的一二三买卖候选，'
                 'observations 单列，pending 缺反向笔，invalid 在 invalid_at 失效，stale 和 unverified 不可用，不得当成买卖点。时间为历史拐点时间。'
                 '引用当时的 boundary、突破笔 departure、回试位置或同向 MACD 面积比 area_ratio。'

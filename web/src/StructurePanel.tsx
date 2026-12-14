@@ -6,7 +6,7 @@ type PointFact={
 };
 export type Evidence={
   key?:string;as_of:number;close:number;stale:boolean;period:string;
-  strokes:[number,number][];
+  strokes:[number,number][];tail?:[number,number][];tail_bars?:number;
   platforms:{start:number;end:number;low:number;high:number;origin_time?:number;clipped?:boolean;range_low?:number;range_high?:number}[];
   candidates:PointFact[];observations?:PointFact[];
   volume:{state:string;multiple?:number;time:number}[];
@@ -54,6 +54,7 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
   }
   return <section className="structure-panel">
     <strong>缠论结构 · {d.period}　{date(d.as_of)}　收盘 {price(d.close)}</strong>
+    {!!d.tail_bars&&<p>末个参考端点之后还有 {d.tail_bars} 根已收盘 K 线。后续走势尚未与前笔衔接，不计入中枢或买卖点。</p>}
     {d.stale&&<p>缓存过期，暂停情景推演。</p>}
     {zone&&<p>参考中枢取连续三笔的重叠部分，震荡范围取整个平台的最高和最低点。两者来自同一组笔，不能重复计作信号。这里用笔近似次级别走势，尚未递归确认。</p>}
     {zone&&<div className="structure-summary">

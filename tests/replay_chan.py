@@ -40,6 +40,17 @@ def check_geometry(sample, chain, result):
     expected = [[sample[i][0], sample[i][k]] for i, k in chain] if len(chain) >= 2 else []
     if result['strokes'] != expected:
         raise AssertionError('report and original wicks differ')
+    if expected and expected[-1][0] < sample[-1][0]:
+        tail = result['tail']
+        by_time = {row[0]: row for row in sample}
+        if tail[0] != expected[-1] or tail[-1] != [sample[-1][0], sample[-1][4]]:
+            raise AssertionError('unconfirmed tail does not reach latest close')
+        if result['tail_bars'] != len(sample) - 1 - chain[-1][0]:
+            raise AssertionError('incorrect suffix length')
+        if any(a[0] >= b[0] for a,b in zip(tail, tail[1:])):
+            raise AssertionError('tail timestamps out of order')
+        if any(p not in by_time[t][2:4] for t,p in tail[1:-1]):
+            raise AssertionError('tail contains an unobserved price')
     for z in result['platforms']:
         a, b = z['start'], z['end']
         if z['clipped'] or not (0 <= a and a+3 <= b < len(expected)) or z['origin_time'] != expected[a][0]:

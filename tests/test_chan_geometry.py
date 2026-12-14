@@ -7,6 +7,17 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_disconnected_qqq_like_suffix(self):
+        rows = [[1700000000+i*1800, v, v+1, v-1, v, 1000]
+                for i in range(160) for v in [100 + abs(i%16-8)]]
+        anchors = [(8,3),(16,2),(24,3),(32,2),(40,3),(48,2),(56,3),(64,2),(72,3)]
+        result = json.loads(native.chan_report(rows, anchors, '30m', True, False, len(anchors)))
+        check_geometry(rows, anchors, result)
+        self.assertEqual(result['tail_bars'], 87)
+        self.assertGreater(len(result['tail']), 5)
+        self.assertEqual(len(result['strokes']), len(anchors))
+        self.assertTrue(all(p['index'] < len(anchors) for p in result['candidates']))
+
     def test_early_extreme_survives_every_prefix(self):
         # An early wide swing followed by a long narrow platform reproduces
         # the six-stroke clipping bug. Mirror it to cover both price directions.

@@ -437,6 +437,10 @@ pub extern "C" fn rankings_size() -> usize {
 
 #[derive(Default)]
 struct Members {
+    sort: u32,
+    quotes: HashMap<String, Value>,
+    attempted: usize,
+    stale: bool,
     ticket: u32,
     name: String,
     busy: bool,
@@ -459,6 +463,10 @@ pub extern "C" fn members_begin() -> u32 {
     MEMBERS.with_borrow_mut(|s| {
         s.ticket = s.ticket.wrapping_add(1);
         s.name = String::from_utf8_lossy(&s.input).into_owned();
+        s.quotes.clear();
+        s.attempted = 0;
+        s.stale = false;
+        s.sort = 0;
         s.busy = true;
         s.error.clear();
         s.rows.clear();
@@ -490,15 +498,97 @@ pub extern "C" fn members_reply(ticket: u32, ok: bool) -> bool {
     })
 }
 #[no_mangle]
+pub extern "C" fn members_update(ticket: u32, count: usize, sort: u32) -> bool {
+    MEMBERS.with_borrow_mut(|s| {
+        if s.ticket != ticket { return false; }
+        if count == 0 {
+            s.sort = sort.min(3);
+            return true;
+        }
+        let Ok(data) = serde_json::from_slice::<Value>(&s.input) else { return false };
+        s.attempted += count;
+        s.stale |= data["stale"] == true;
+        if let Some(quotes) = data["quotes"].as_array() {
+            for q in quotes {
+                s.quotes.insert(string(q,"symbol").to_owned(),q.clone());
+            }
+        }
+        true
+    })
+}
+
+impl Members {
+    fn quote(&self, i: usize) -> &Value {
+        self.quotes.get(string(&self.rows[i],"symbol")).unwrap_or(&Value::Null)
+    }
+    fn summary(&self) -> String {
+        if self.rows.is_empty() {return String::new()}
+        let (mut up,mut down,mut flat) = (0,0,0);
+        for i in 0..self.rows.len() {
+            if let Some(v) = self.quote(i)["change_percent"].as_f64() {
+                if v>0. {up+=1} else if v<0. {down+=1} else {flat+=1}
+            }
+        }
+        let n = self.rows.len();
+        let mut html = format!("<b class='rise'>涨 {up}</b>　<b class='fall'>跌 {down}</b>　平 {flat}");
+        if self.attempted<n {
+            let _=write!(html,"　读取报价 {}/{n}",self.attempted);
+        } else if up+down+flat<n {
+            let _=write!(html,"　缺报价 {}",n-up-down-flat);
+        }
+        if self.stale {html.push_str("　含过期缓存")}
+        html
+    }
+    fn table(&self) -> String {
+        if self.rows.is_empty() { return String::new() }
+        let mut ids: Vec<_> = (0..self.rows.len()).collect();
+        let field = if self.sort<2 {"change_percent"} else {"price"};
+        let value = |i| self.quote(i)[field].as_f64();
+        ids.sort_by(|&i,&j| match (value(i), value(j)) {
+            (Some(a),Some(b)) if self.sort%2==0 => b.total_cmp(&a),
+            (Some(a),Some(b)) => a.total_cmp(&b),
+            (Some(_),None)=>Ordering::Less,
+            (None,Some(_))=>Ordering::Greater,
+            _=>Ordering::Equal,
+        });
+        let scale = ids.iter().filter_map(|&i| self.quote(i)["change_percent"].as_f64()).map(f64::abs).fold(0.01,f64::max);
+        let mut html=String::from("<table><thead><tr><th>股票</th>");
+        for (key,label) in [(2,"最新价"),(0,"涨跌幅")] {
+            let active = self.sort/2==key/2;
+            let (aria,arrow,next) = if !active {("none","↕",key)} else if self.sort==key {("descending","↓",key+1)} else {("ascending","↑",key)};
+            let _=write!(html,"<th aria-sort='{aria}'><button data-sort='{next}'>{label} {arrow}</button></th>");
+        }
+        html.push_str("<th>报价时间</th><th>操作</th></tr></thead><tbody>");
+        for i in ids {
+            let q=self.quote(i);
+            let item=&self.rows[i];
+            let price=q["price"].as_f64().map(|v|number(v,if v<1. {4}else{2})).unwrap_or_else(||"—".into());
+            let mut change=String::from("—");
+            if let Some(v)=q["change_percent"].as_f64() {
+                let class=if v>0. {"rise"} else if v<0. {"fall"} else {"flat"};
+                let width=v.abs()/scale*50.;
+                change=format!("<span class='member-change {class}'><i aria-hidden='true'><em style='width:{width:.2}%'></em></i>{v:+.2}%</span>");
+            }
+            let updated=string(q,"update_time");
+            let time=escape(updated.get(5..16).unwrap_or(first(updated,"—")));
+            let _=write!(html,"<tr data-index='{i}'><td><button data-open>{}<small>{}</small></button></td><td>{price}</td><td>{change}</td><td>{time}</td><td><button data-favorite>关注</button> <button data-single>扫描</button></td></tr>",text(&item["name"]),text(&item["symbol"]));
+        }
+        html.push_str("</tbody></table>");
+        html
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn members_render(part: u32) -> *const u8 {
     MEMBERS.with_borrow_mut(|s|{
         s.output=match part{
-            0=>"<div class='radar-members-content'><header class='radar-header'><h3 id='radar-members-title'></h3><button autofocus aria-label='关闭成分股' data-close>关闭</button></header><div class='radar-toolbar'><button data-scan>扫描全部成分股</button><button data-emotion>查看板块情绪</button></div><div data-msg style='display:contents'></div><div class='radar-member-list'></div></div>".into(),
+            0=>"<div class='radar-members-content'><header class='radar-header'><h3 id='radar-members-title'></h3><button autofocus aria-label='关闭成分股' data-close>关闭</button></header><div class='radar-toolbar'><button data-scan>扫描全部成分股</button><button data-emotion>查看板块情绪</button><button data-retry>刷新报价</button><span data-progress role='status'></span></div><div data-msg style='display:contents'></div><div class='radar-member-list'></div></div>".into(),
             1=>format!("{} · 成分股{}",s.name,if !s.busy&&s.error.is_empty(){format!("（{}）",s.rows.len())}else{String::new()}),
             2 if s.busy=>"<p role='status'>正在读取成分股…</p>".into(),
             2 if !s.error.is_empty()=>format!("<div class='radar-warning' role='alert'>{} <button data-retry>重试</button></div>",escape(&s.error)),
             2 if s.rows.is_empty()=>"<p role='status'>数据源暂未提供这个板块的成分股。</p>".into(),
-            3=>s.rows.iter().enumerate().map(|(i,item)|format!("<span data-index='{i}'><button data-open>{} <small>{}</small></button><button data-favorite>关注</button><button data-single>扫描</button></span>",text(&item["name"]),text(&item["symbol"]))).collect(),
+            3=>s.table(),
+            4=>s.summary(),
             _=>String::new(),
         };s.output.as_ptr()
     })

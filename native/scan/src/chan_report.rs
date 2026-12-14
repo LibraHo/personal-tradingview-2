@@ -64,6 +64,43 @@ fn volume(rows: &[Row], period: &str, us: bool) -> Vec<Value> {
         .collect()
 }
 
+// A disconnected swing cannot be spliced into a confirmed path. Keep the
+// observed suffix separate from center, signal and invalidation calculations.
+fn observed_tail(rows: &[Row], start: Anchor) -> PyResult<Vec<(i64, f64)>> {
+    let at = |(i, col): Anchor| (rows[i].0, if col == 2 { rows[i].2 } else { rows[i].3 });
+    let mut path = vec![at(start)];
+    let mut cursor = start.0;
+    let end = rows.len() - 1;
+    while cursor + 5 < end {
+        let wicks: Vec<_> = rows[cursor..].iter().map(|r| (r.2, r.3)).collect();
+        let local = crate::analysis_strokes::local_path(&wicks)?;
+        if local.len() < 2 { break; }
+        let base = cursor;
+        for (i, col) in local {
+            cursor = base + i;
+            path.push(at((cursor, col)));
+        }
+    }
+    // Preserve the intervening extremes even if the reversal has no valid
+    // pair of fractals yet. Never invent timestamps or project future bars.
+    if cursor + 1 < end {
+        let span = cursor+1..end;
+        let hi = span.clone().max_by(|&a,&b| rows[a].2.total_cmp(&rows[b].2)).unwrap();
+        let lo = span.min_by(|&a,&b| rows[a].3.total_cmp(&rows[b].3)).unwrap();
+        let last = path.last().unwrap().1;
+        let mut turns = [(hi, 2), (lo, 3)];
+        turns.sort_by_key(|p| p.0);
+        for point in turns {
+            let (t, v) = at(point);
+            if t > path.last().unwrap().0 && (v > last.max(rows[end].4) || v < last.min(rows[end].4)) {
+                path.push((t,v));
+            }
+        }
+    }
+    path.push((rows[end].0, rows[end].4));
+    Ok(path)
+}
+
 fn report(
     rows: &[Row],
     anchors: &[Anchor],
@@ -187,6 +224,13 @@ fn report(
     }
     let mut out = json!({"period":period,"stale":stale,"as_of":last.0,"close":last.4,"strokes":strokes,
    "platforms":platforms,"candidates":active,"observations":observations,"volume":volume(rows,period,us)});
+    if visible >= 2 {
+        let start = anchors[anchors.len()-1];
+        if start.0 + 1 < rows.len() {
+            out["tail"] = json!(observed_tail(rows, start)?);
+            out["tail_bars"] = json!(rows.len() - 1 - start.0);
+        }
+    }
     if !paths.is_empty() {
         out["paths"] = json!(paths)
     }

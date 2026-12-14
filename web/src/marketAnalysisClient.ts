@@ -72,6 +72,12 @@ type SampleCheck={issues:string[];counts:Record<string,number>;higher:string|nul
 export async function checkSample(body:Record<string,unknown>,signal:AbortSignal){
  const refs=(body.references??[]) as import('./tradeBookClient').PlanPeriod[];
  const check=(params:object)=>marketAnalysisRequest<SampleCheck>({...body,...params,preflight:true},signal);
+ if(body.drawing_focus){
+   const sample=await check({expanded:true});
+   signal.throwIfAborted();
+   if(sample.issues.length&&!window.confirm(sample.issues.join('\n')+'\n已按扩展样本读取，是否使用现有数据继续？'))return null;
+   return {expanded:true,references:refs};
+ }
  const first=await check({});
  signal.throwIfAborted();
  if(!first.issues.length)return {expanded:false,references:refs};

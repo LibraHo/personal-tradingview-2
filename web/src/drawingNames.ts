@@ -7,6 +7,8 @@ const origins:Record<string,string>={strokes:'缠论',levels:'AI 支撑压力',r
 export function drawingName(id:string){
  const text=textNote(id);
  if(text)return '文字 · '+text;
+ const tail=id.match(/chan-tail-(\w+)-\d+-(\d+)-/);
+ if(tail)return '缠论 · '+tail[1]+' · 未确认走势 '+tail[2];
  const zone=zoneKind(id);
  const match=id.match(/(?:^|[.@-])ai-(strokes|levels|range|patterns|fibonacci)-(\w+)-(\d+)-(up|down|line)-/);
  if(!match)return zone?zoneNames[zone]:undefined;
