@@ -25,6 +25,13 @@ console.log('Market calendar dates use exchange timezone, including 23h/25h DST 
 
 const {createChartFeed,mergeBars,sessionBars}=await loadTS('chartFeed');
 const feed=createChartFeed(),raw=createChartFeed();
+const timed=createChartFeed();
+timed.reset('SH.000001','30m','regular',false,true);
+const ticketTimeout=timed.begin(true);
+const delayed=timed.snapshot(ticketTimeout.id,false,{error:'刚收到PacketErr.Timeout'});
+assert.ok(delayed.stale && delayed.warning.includes('超时') && !delayed.warning.includes('PacketErr'));
+assert.ok(timed.message({type:'error',message:'PacketErr.Timeout'}).stale);
+assert.equal(timed.snapshot(ticketTimeout.id,false,{error:''}).warning,'');
 feed.reset('US.A+B','5m','extended',false,true);
 raw.reset('US.A','1d','all',true,false);
 assert.equal(feed.stream(),'/api/market/stream?symbol=US.A%2BB&period=5m&mode=extended');

@@ -219,8 +219,11 @@ impl Feed {
             .collect::<Vec<_>>()
             .join(" · ");
         let sync = meta["last_success"].as_f64().unwrap_or_default();
+        let warning = text(&meta["error"]);
+        let timeout = warning.contains("PacketErr.Timeout") || warning.contains("OpenD 历史 K 线请求超时");
+        let warning = if timeout {"历史 K 线更新超时，当前数据可能滞后，请稍后刷新。"} else {warning};
         json!({"first":first,"changed":changed,"feed":{"description":description,"basis":basis,"notice":notice},
-            "supported":self.supported,"stale":meta["stale"]==true,"warning":text(&meta["error"]),
+            "supported":self.supported,"stale":timeout || meta["stale"]==true,"warning":warning,
             "sync":(event["cache"]==true || sync!=0.).then_some(sync), "revalidate":meta["revalidate"]==true})
     }
 
@@ -263,6 +266,9 @@ impl Feed {
                 let denied = msg["code"] == "permission_denied";
                 if denied {
                     self.retry = DENIED_RETRY;
+                }
+                if !denied && text(&msg["message"]).contains("PacketErr.Timeout") {
+                    return json!({"live":false,"error":"OpenD 行情请求超时，正在等待连接恢复。","stale":true});
                 }
                 json!({"live":false,"error":msg["message"],"stale":denied})
             }

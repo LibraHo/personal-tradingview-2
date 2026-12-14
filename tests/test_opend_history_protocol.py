@@ -67,6 +67,8 @@ def replay(benchmark=False):
                     requests.append((ret,msg,frame,proto,serial))
                     if ret:return ret,msg,None
                     raw=pages[len(requests)-1]
+                    if raw is None:
+                        return -1,'PacketErr.Timeout',None
                     return unpack(raw)
                 return query
         with contextlib.ExitStack() as stack:
@@ -108,6 +110,13 @@ def replay(benchmark=False):
     many=run(opend_market,True,('US.AAPL','15m','extended'),'qfq',[big,spare])
     assert len(many[0])==1001 and many[2]==[0,1] and len(many[1])==2,many[2:]
     assert run(opend_market,True,('US.AAPL','15m','extended'),'qfq',[partial,spare])[2]==[0]
+    key=('US.AAPL','15m','extended')
+    recovered=run(opend_market,True,key,'qfq',[big,None,spare])
+    assert recovered[0]==many[0] and recovered[2]==[0,1,2]
+    assert recovered[1][1]==recovered[1][2] and recovered[3]==many[3]
+    failed=run(opend_market,True,key,'qfq',[None,big,None])
+    assert failed[2]==[0,1,2] and '重试后仍未返回' in failed[0][1],failed[0]
+    assert run(opend_market,True,key,'qfq',[error])[2]==[0]
     if benchmark:
         old=[];new=[]
         for i in range(12):

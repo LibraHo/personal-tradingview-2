@@ -268,9 +268,12 @@ pub fn opend_fetch_bars<'py>(
     let native = history.call_method1("supported", (&ctx,))?.is_truthy()?;
     let mut cursor = py.None().into_bound(py);
     let mut bars = PyList::empty(py).into_any();
+    // One retry budget for this entire read, never for orders or permissions.
+    // Stay on the last committed page boundary and pass through rate_limit again.
+    let mut retried = false;
     loop {
         bridge.call_method0("rate_limit")?;
-        kwargs.set_item("page_req_key", cursor)?;
+        kwargs.set_item("page_req_key", &cursor)?;
         let reply = if native {
             history.getattr("read")?.call((&ctx,), Some(&kwargs))?
         } else {
@@ -279,6 +282,15 @@ pub fn opend_fetch_bars<'py>(
         };
         let rows = reply.get_item(1)?;
         if reply.get_item(0)?.ne(sdk.getattr("RET_OK")?)? {
+            if rows.extract::<String>().is_ok_and(|s| s.trim() == "PacketErr.Timeout") {
+                if !retried {
+                    retried = true;
+                    continue;
+                }
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                    "OpenD 历史 K 线请求超时，重试后仍未返回。请稍后刷新。"
+                ));
+            }
             bridge.call_method1("raise_quote_error", (&symbol, &rows))?;
         }
         let rows = if native {
