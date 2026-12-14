@@ -95,8 +95,45 @@ async def daily_collection(service):
         await asyncio.gather(worker, return_exceptions=True)
 
 
+BAR_DDL = DDL.replace('industry_daily', 'industry_bars_daily')
+
+
+def archive_bars(connect_db):
+    # Read only the indexed OpenD daily cache. Never request or subscribe to extra symbols.
+    with connect_db() as db:
+        db.execute(DDL)
+        db.execute(BAR_DDL)
+        seed = db.execute("SELECT day,payload FROM industry_daily WHERE market='CN' "
+                          "AND source='opend' ORDER BY day DESC LIMIT 1").fetchone()
+        if not seed or not db.execute("SELECT 1 FROM sqlite_master WHERE name='bars'").fetchone():
+            return
+        day, raw = seed
+        universe = json.loads(raw)
+        grouped = {}
+        for symbol, member in universe.items():
+            records = db.execute("SELECT date(time,'unixepoch','+8 hours'), turnover FROM bars "
+                                 "WHERE scope=? AND symbol=? AND period='1d' AND mode='regular' "
+                                 "AND origin='opend' ORDER BY time DESC LIMIT 35",
+                                 ('opend/qfq/'+day, symbol))
+            for key, amount in records:
+                if key and key <= day and amount is not None and math.isfinite(amount) and amount >= 0:
+                    grouped.setdefault(key, {})[symbol] = dict(symbol=symbol, name=member['name'], turnover=amount)
+        for key, rows in grouped.items():
+            if len(rows) != len(universe):
+                continue
+            from nasmarket_scan_native import flow_totals
+            total, _ = flow_totals([row['turnover'] for row in rows.values()])
+            if not total:
+                continue
+            for row in rows.values():
+                row['share'] = row['turnover']/total
+            db.execute('INSERT OR IGNORE INTO industry_bars_daily VALUES(?,?,?,?,?)',
+                       ('CN', key, 'OpenD 行业日线', int(time.time()), json.dumps(rows, ensure_ascii=False)))
+
+
 async def schedule(service):
     finished, retry = {}, {}
+    next_cache = 0
     while True:
         for market, (tz, _, at) in MARKETS.items():
             now = datetime.now(ZoneInfo(tz))
@@ -108,6 +145,12 @@ async def schedule(service):
             except Exception:
                 retry[market] = now.timestamp() + 300
                 logging.getLogger(__name__).warning('%s 行业流动性采集失败，稍后重试', market, exc_info=True)
+        if time.time() >= next_cache:
+            try:
+                await asyncio.to_thread(archive_bars, service.db)
+            except Exception:
+                logging.getLogger(__name__).warning('行业日线归档失败', exc_info=True)
+            next_cache = time.time()+1800
         await asyncio.sleep(60)
 
 
@@ -116,6 +159,8 @@ def liquidity_report(radar, connect_db, market, page='', now=None):
         raise ValueError('未知市场')
     if not page:
         return history(connect_db, market)
+    if page == 'bars' and market == 'CN':
+        return history(connect_db, market, daily=True)
     zone, symbol, at = MARKETS[market]
     now = now or datetime.now(ZoneInfo(zone))
     if page == 'schedule':
@@ -125,17 +170,21 @@ def liquidity_report(radar, connect_db, market, page='', now=None):
         return dict(market=market, upcoming=days[:5], time=at)
     if page == 'latest':
         source, rows = snapshot(radar, market, now)
-        return dict(market=market, source=source, captured=int(now.timestamp()),
+        today = now.date().isoformat()
+        opened = now.strftime('%H:%M') >= '09:30'
+        day = max((d for d in radar.trading_days(symbol) if d < today or (d == today and opened)), default=None)
+        return dict(market=market, day=day, source=source, captured=int(now.timestamp()),
                     rows=list(rows.values()))
     raise ValueError('未知统计类型')
 
 
-def history(connect_db, market):
+def history(connect_db, market, daily=False):
     if market not in MARKETS:
         raise ValueError('未知市场')
     with connect_db() as db:
-        db.execute(DDL)
-        records = db.execute('SELECT day,source,captured,payload FROM industry_daily '
+        db.execute(BAR_DDL if daily else DDL)
+        table = 'industry_bars_daily' if daily else 'industry_daily'
+        records = db.execute(f'SELECT day,source,captured,payload FROM {table} '
                              'WHERE market=? ORDER BY day DESC LIMIT 35', (market,)).fetchall()
     series = [(day, src, stamp, json.loads(payload)) for day, src, stamp, payload in records]
     try:

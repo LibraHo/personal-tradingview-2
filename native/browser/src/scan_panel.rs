@@ -41,6 +41,51 @@ fn watch_scope(scope: &Value, symbol: &Value) -> bool {
     scope["kind"] == "symbols" && symbols.len() == 1 && symbols[0] == *symbol
 }
 
+// Convert a plan snapshot to the same rules the background scanner executes.
+fn trade_watch(d: &Value) -> Value {
+    let group = &d["conditions"];
+    let rows = items(&group["items"]);
+    let mut rules = Vec::new();
+    let price = json!({"name":"PRICE","line":"close"});
+    let number = |v:&Value| json!({"name":"NUMBER","value":v});
+    let mut period = &d["period"];
+    let mut live = true;
+    if rows.is_empty() {
+        if !d["price"].as_f64().is_some_and(|v| v > 0.) {
+            return json!({"error":"请先填写价格或添加指标条件"});
+        }
+        rules.push(json!({"left":price,"op":d["op"],"right":number(&d["price"])}));
+    } else {
+        period = &rows[0]["period"];
+        live = rows[0]["confirmation"] == "live";
+        for row in rows {
+            if row["confirmation"] != rows[0]["confirmation"] {
+                return json!({"error":"同一提醒请统一使用收盘确认或盘中预览"});
+            }
+            let signal = string(&row["signal"]);
+            let op = if matches!(signal,"below"|"bearish") {"lte"} else {"gte"};
+            let source = string(&row["source"]);
+            let indicator = |line:&str| json!({"name":source,"line":line,"params":row["params"]});
+            let value = number(&row["threshold"]);
+            let (left,right) = match source {
+                "PRICE" => (price.clone(),value),
+                "MACD" => (indicator("macd"),indicator("signal")),
+                "RSI" => (indicator("main"),value),
+                "SIXPULSE" => (indicator(if signal=="reds" {"REDS"} else {"GREENS"}),value),
+                "SMA"|"EMA"|"BOLL" => (price.clone(),indicator(string(&row["line"]))),
+                _ => return json!({"error":format!("后台暂不支持 {source}，请单独设置价格提醒")}),
+            };
+            let mut rule=json!({"left":left,"op":op,"right":right});
+            if &row["period"] != period {
+                rule["period"]=row["period"].clone();
+            }
+            rules.push(rule);
+        }
+    }
+    json!({"name":d["name"],"rules":rules,"periods":[period],"live":live,"lookback":1,
+           "join":if group["join"]=="any" {"any"} else {"all"}})
+}
+
 fn watch_state(d: &Value) -> Value {
     let busy = string(&d["busy"]);
     let mutating = matches!(busy, "save" | "toggle" | "delete");
@@ -594,6 +639,7 @@ impl Panel {
                 .enumerate()
                 .filter_map(|(i, scope)| { watch_scope(scope, &d["symbol"]).then_some(i) })
                 .collect::<Vec<_>>()),
+            "tradeWatch" => trade_watch(&d),
             "watchPlan" => {
                 if d["tab"] == "ai" {
                     return d["draft"].take();

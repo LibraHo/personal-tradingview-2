@@ -36,3 +36,10 @@
   .radar-members-content { padding: 12px; }
   .radar-members-dialog .radar-member-list { grid-template-columns: minmax(0, 1fr); }
 }
+
+.market-radar .review-tabs{display:flex;flex-wrap:wrap;gap:6px;height:auto}
+.market-radar .review-tabs button{white-space:nowrap}
+.market-radar .radar-benchmarks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px}
+.market-radar .radar-benchmarks button{display:grid;gap:10px;text-align:left;padding:16px;height:auto;white-space:normal;font-variant-numeric:tabular-nums}
+.radar-benchmarks span{font:600 19px Consolas,monospace}
+.radar-benchmarks small{opacity:.8}

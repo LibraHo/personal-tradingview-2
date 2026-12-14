@@ -39,6 +39,7 @@ import PlanConditionsEditor from './PlanConditionsEditor';
 import {PlanFibonacci} from './FibonacciLevels';
 import './trade-plans.css';
 
+import StockWatchDialog,{type TradeWatch} from './StockWatchDialog';
 type FillFields = Partial<Record<'title'|'entry_note'|'exit_note'|'risk_note'|'size'|'defense_source',string>
   & Record<'entry_price'|'stop'|'take_profit',number>>;
 type Coverage = {period:PlanPeriod; mode:string; count:number; last:number|null; stale:boolean; issue?:string|null};
@@ -171,6 +172,7 @@ function PlanEditor({
   const patchDetails = (values: Partial<PlanDetails>) => patch({ details: { ...details, ...values } });
   const patchRisk = (values: Partial<PlanRisk>) => patchDetails({ risk: { ...details.risk, ...values } });
   const patchLevels = (values: Partial<PlanLevels>) => patchDetails({ levels: { ...emptyPlanLevels, ...details.levels, ...values } });
+  const [watch,setWatch]=useState<TradeWatch>();
   let canonical = '';
   try {
     canonical = ledgerSymbol(draft.symbol, market);
@@ -437,6 +439,8 @@ function PlanEditor({
   }
 
   return (
+    <>
+    {watch&&<StockWatchDialog symbol={canonical} initialPeriod={draft.period} preset={watch} onClose={()=>setWatch(undefined)}/>}
     <form className="trade-plan-editor" onSubmit={save}>
       <fieldset disabled={busy || filling} className="plan-editor-fields">
         <div className="plan-basics">
@@ -722,6 +726,24 @@ function PlanEditor({
                 />
               </label>
             </section>
+            <section className="plan-section" aria-label="计划监控">
+              <div className="plan-section-heading"><h3>计划监控</h3><small>仅提醒，不下单</small></div>
+              <p className="plan-help">优先按指标组判断，未设指标时使用参考价格。每项单独启动，防守价按当前值固定。</p>
+              <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+              {([
+                ['入场',details.entry,details.risk.entry_price,draft.side==='BUY'?'gte':'lte'],
+                ['出场',details.exit,levels.take_profit,draft.side==='BUY'?'gte':'lte'],
+                ['止损',null,stop,draft.side==='BUY'?'lte':'gte'],
+                ['止盈',null,levels.take_profit,draft.side==='BUY'?'gte':'lte']
+              ] as const).map(([label,group,price,op])=>{
+                const conditions=group?.items.length?group:undefined;
+                if(label==='止盈'&&!details.exit.items.length)return null;
+                return <button type="button" key={label} disabled={!canonical||(!conditions&&!price)}
+                  onClick={()=>setWatch({name:'计划 · '+label,conditions,price,op})}>
+                  {label}监控 · {conditions?conditions.items.length+' 项条件':price?(op==='gte'?'≥ ':'≤ ')+price:'待填写'}</button>
+              })}
+              </div>
+            </section>
             <label className="plan-note-field">
               其他想法
               <textarea
@@ -841,6 +863,6 @@ function PlanEditor({
           {busy ? '保存中…' : '保存计划'}
         </button>
       </div>
-    </form>
+    </form></>
   );
 }

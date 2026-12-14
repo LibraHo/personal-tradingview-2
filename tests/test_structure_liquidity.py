@@ -128,8 +128,26 @@ class Liquidity(unittest.TestCase):
         plan = liquidity_report(self, self.service.db, 'CN', 'schedule', now)
         self.assertEqual(plan['upcoming'], sorted(self.days)[1:])
         preview = liquidity_report(self, self.service.db, 'CN', 'latest', now)
+        self.assertEqual(preview['day'], '2026-12-01')
         self.assertEqual(preview['rows'][0]['share'], .25)
         self.assertEqual(history(self.service.db, 'CN')['days'], [])
+
+    def test_opend_daily_history_is_separate_and_complete(self):
+        from app.industry_liquidity import archive_bars, DDL
+        self.db.execute(DDL)
+        self.db.execute('INSERT INTO industry_daily VALUES(?,?,?,?,?)',
+                        ('CN','2026-12-14','opend',1,'{"a":{"name":"a"},"b":{"name":"b"}}'))
+        self.db.execute('CREATE TABLE bars(scope,symbol,period,mode,origin,time,turnover)')
+        for n in range(21):
+            for code in ('a','b') if n else ('a',):
+                self.db.execute("INSERT INTO bars VALUES('opend/qfq/2026-12-14',?,'1d','regular','opend',?,?)",
+                                (code,1797177600-n*86400,10 if code=='a' else 30))
+        for _ in range(2):
+            archive_bars(self.service.db)
+        series = liquidity_report(self, self.service.db, 'CN', 'bars')['days']
+        self.assertEqual(len(series), 20)
+        self.assertEqual(series[0]['rows'][0]['share'], .25)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM industry_daily').fetchone()[0],1)
 
     def test_bad_snapshot(self):
         for mode in ['loop','partial','stale']:

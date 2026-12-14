@@ -355,6 +355,6 @@ def structure_evidence(bars, anchors, frame, timezone, visible_count=None):
         lo, hi = z['low'], z['high']
         evidence['paths'] = [
             dict(name='向上延续', trigger=f'放量站上 {hi:g}，回踩守住', invalid=f'收回 {hi:g} 下方'),
-            dict(name='平台震荡', trigger='回到区间，量能回落', invalid='放量突破任一边界'),
+            dict(name='平台震荡', trigger=f'回到参考中枢 {lo:g} – {hi:g}，量能回落', invalid='放量突破中枢任一边界'),
             dict(name='向下延续', trigger=f'放量跌破 {lo:g}，反抽受阻', invalid=f'收回 {lo:g} 上方')]
     return evidence

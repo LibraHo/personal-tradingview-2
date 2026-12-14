@@ -35,7 +35,24 @@ export default function MarketMembers(props:Props){
       const active=controller=new AbortController();
       put(board.name);const ticket=core.members_begin();rows=[];render();
       try{
-        const res=await fetch('/api/radar/members?'+new URLSearchParams({symbol:board.symbol}),{signal:active.signal});
+        const url='/api/radar/members?'+new URLSearchParams({symbol:board.symbol});
+        async function request(){
+          const attempt=new AbortController();
+          const cancel=()=>attempt.abort();
+          if(active.signal.aborted)cancel();
+          active.signal.addEventListener('abort',cancel);
+          const timer=setTimeout(cancel,22000);
+          try{return await fetch(url,{signal:attempt.signal,cache:'no-store'})}
+          finally{clearTimeout(timer);active.signal.removeEventListener('abort',cancel)}
+        }
+        let res:Response;
+        try{res=await request()}catch(e){
+          if(active.signal.aborted)return;
+          await new Promise(resolve=>setTimeout(resolve,700));
+          res=await request();
+        }
+        if(res.status===401||res.status===403||res.redirected)throw Error('访问会话已过期，请重新登录后重试。');
+        if(!res.headers.get('content-type')?.includes('json'))throw Error('网关未返回成分股数据，请检查远程连接并重试。');
         const data=await res.json();
         if(active.signal.aborted)return;
         if(!res.ok)throw Error(data.detail||'数据请求失败');
@@ -43,7 +60,7 @@ export default function MarketMembers(props:Props){
         rows=data.rows;
       }catch(error){
         if(active.signal.aborted)return;
-        put(error instanceof Error?error.message:String(error));core.members_reply(ticket,false);
+        put(error instanceof TypeError||error instanceof DOMException?'连接中断或超时，已自动重试。请检查网络后再试。':error instanceof Error?error.message:String(error));core.members_reply(ticket,false);
       }
       render();
     }

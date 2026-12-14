@@ -17,19 +17,20 @@ import './stock-watch.css';
 
 type Draft={name:string;rules:Rule[];periods:PlanPeriod[];join:string;live:boolean;lookback:number};
 type Monitor=Timing&MonitorExecution&{id:string;name:string;enabled:boolean;push_channels?:number;push_channel_ids?:string[];plan:Draft&{scope:{kind:string;symbols?:string[]}}};
-type Props={symbol:string;stockName?:string;initialPeriod:PlanPeriod;onClose:()=>void};
-type Tab='signals'|'ai'|'saved';
+export type TradeWatch={name:string;conditions?:unknown;price:number|null;op:string};
+type Props={preset?:TradeWatch;symbol:string;stockName?:string;initialPeriod:PlanPeriod;onClose:()=>void};
+type Tab='plan'|'signals'|'ai'|'saved';
 
 export default function StockWatchDialog(props:Props){
  // A new instrument must not inherit pending AI drafts, timing or receipts.
  return <WatchEditor key={props.symbol} {...props}/>;
 }
 
-function WatchEditor({symbol,stockName,initialPeriod,onClose}:Props){
+function WatchEditor({preset,symbol,stockName,initialPeriod,onClose}:Props){
  const dialog=useRef<HTMLDialogElement>(null);
  const aiRequest=useRef<AbortController|null>(null);
  const [panel]=useState(createScanner);
- const [tab,setTab]=useState<Tab>('signals'),[group,setGroup]=useState('MACD'),[index,setIndex]=useState(0);
+ const [tab,setTab]=useState<Tab>(preset?'plan':'signals'),[group,setGroup]=useState('MACD'),[index,setIndex]=useState(0);
  const [period,setPeriod]=useState(initialPeriod),[live,setLive]=useState(false);
  const [eventMode,setEventMode]=useState('on_enter');
  const [custom,setCustom]=useState<Rule>({left:{...operand('PRICE'),line:'close'},op:'cross_above',right:operand('SMA')});
@@ -44,7 +45,9 @@ function WatchEditor({symbol,stockName,initialPeriod,onClose}:Props){
  const [editingTime,setEditingTime]=useState('');
  const clocks=useMarketClocks(),invalidTiming=timingIssue(timing,market);
  const signal=signalGroups[group]?.[index];
- const plan=panel.watchPlan<Draft>({signal,group,custom,period,live,tab,draft});
+ const [direction,setDirection]=useState(preset?.op);
+ const converted=preset?panel.tradeWatch<Draft|{error:string}>({...preset,op:direction,period:initialPeriod}):null;
+ const plan=tab==='plan'?(converted&&'rules' in converted?converted:null):panel.watchPlan<Draft>({signal,group,custom,period,live,tab,draft});
  const {canStart,mutating,poll,generate:aiBody}=panel.watchState({
   tab,busy,symbol,period,instruction,hasPlan:!!plan,issue:invalidTiming,
  });
@@ -112,6 +115,7 @@ function WatchEditor({symbol,stockName,initialPeriod,onClose}:Props){
    });
  }
  const tabs:[Tab,string][]=[['signals','选择信号'],['ai','AI 设置'],['saved','我的提醒']];
+ if(preset)tabs.unshift(['plan',preset.name]);
  const close=()=>{if(!mutating)onClose()};
  return createPortal(<dialog ref={dialog} className="stock-watch-dialog" aria-labelledby="watch-heading"
     onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}>
@@ -125,6 +129,14 @@ function WatchEditor({symbol,stockName,initialPeriod,onClose}:Props){
      <TimingFields value={timing} onChange={setTiming} market={market}/>
      {!invalidTiming&&<p className="watch-schedule-summary">{timingText(timing,market)}</p>}
    </fieldset>}
+   {tab==='plan'&&<div className="watch-summary">
+     {!preset?.conditions&&<label>触发方向<select aria-label="触发方向" value={direction} onChange={e=>setDirection(e.target.value)}>
+       <option value="gte">价格 ≥ 参考价</option><option value="lte">价格 ≤ 参考价</option></select></label>}
+     {converted&&'error' in converted&&<p role="alert">{converted.error}</p>}
+     {plan&&<><strong>{plan.name} · {periodNames[plan.periods[0]]} · {plan.live?'盘中预览':'收盘确认'} · {plan.join==='all'?'全部满足':'任一满足'}</strong>
+     <ul>{plan.rules.map((r,i)=><li key={i}>{r.period&&periodNames[r.period as PlanPeriod]} {ruleText(r)}</li>)}</ul>
+     <p>启动后独立运行，修改或删除计划不会同步调整提醒。可在「我的提醒」管理。</p></>}
+   </div>}
    {tab==='signals'&&<>
      <div className="watch-fields"><label>指标<select aria-label="指标" value={group} onChange={e=>{setGroup(e.target.value);setIndex(0)}}>{[...Object.keys(signalGroups),'自定义'].map(g=><option key={g}>{g}</option>)}</select></label>
        <label>K 线周期<select aria-label="K 线周期" value={period} onChange={e=>setPeriod(e.target.value as PlanPeriod)}>{Object.entries(periodNames).map(([p,label])=><option key={p} value={p}>{label}</option>)}</select></label></div>

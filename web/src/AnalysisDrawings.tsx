@@ -181,7 +181,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
       const sample=await checkSample(body,controller.signal);
       if(!sample)return;
       const data=await marketAnalysisRequest<Result>({...body,...sample},controller.signal,true);
-      if(!controller.signal.aborted){setResult(data);setSelected(data.proposals.map(p=>p.id))}
+      if(!controller.signal.aborted){setResult(data);setSelected(data.proposals.filter(p=>p.id!=='chan-range').map(p=>p.id))}
     } catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
     finally{pending.current=null;if(!controller.signal.aborted)setBusy(false)}
   }
@@ -193,7 +193,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     <div className="analysis-card">
     <fieldset className="analysis-choices" disabled={busy||interpreting}><legend>画线类型</legend>{(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
       <label key={k}><input type="radio" name="analysis-focus" checked={focus===k} onChange={()=>{setFocus(k);setResult(null);setError('');setNotice('')}}/>{focusNames[k]}</label>)}</fieldset>
-    {focus==='strokes'&&<p>先在本地计算参考笔、中枢和买卖点，查看后可让 AI 解读同一组数据。</p>}
+    {focus==='strokes'&&<p>按参考笔计算重叠区和买卖候选。默认只画参考中枢，勾选震荡区间可对照外围高低点。</p>}
     {focus==='fibonacci'&&<label className="analysis-select">顺势扩展
       <select aria-label="顺势扩展" disabled={busy} value={extensions} onChange={e=>{setExtensions(e.target.value);setResult(null);setNotice('')}}>
         <option value="auto">自动 · 收盘突破波段终点时显示</option><option value="always">包含扩展线</option><option value="off">仅回撤线</option>

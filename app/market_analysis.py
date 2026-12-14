@@ -41,6 +41,8 @@ PROMPT = (
     '逐周期解读 patterns 中的 W 底、M 顶、多重顶底、旗形和支撑压力趋势线。引用锚点时间、颈线或边界、确认状态。候选不可写成已突破。未检出时简述，不自行补造形态。'
     '只有 candidates 是可复核候选。observations 中 pending 尚缺反向笔，invalid 已失效，stale 缓存过期，unverified 缺依据，不可写成有效信号。basis 是当时中枢，拐点时间不代表当时可知。'
     '逐周期使用 structure，以 as_of 为准。主周期展示最近六笔内最新三笔重叠。三类候选的 boundary 是当时边界，不可用后续重叠替代。platforms 为三笔重叠形成的参考平台，start/end/index 为 strokes 从零开始的下标。'
+    '这里以笔近似次级别走势，不能宣称已确认严格递归中枢。先给出周期、证据和不足。按参考中枢上下沿判断离开、回试和重返，外围极值仅用于描述波动，重合时合并解释，不可重复计为共振。'
+    '三买三卖必须复核离开方向、首次次级别回试与原中枢边界，普通分型和中枢内震荡不能当作三买三卖。'
     '单列「缠论结构」。列出震荡区间（平台内各笔端点的最低至最高）、参考中枢（平台三笔重叠区间）的上下沿、所处位置和一二三类买卖候选的时间、价位与失效条件。仅按 candidates 解读，不补造。'
     '一类为两平台同向迁移后创新极值且同向 MACD 面积减弱，二类为首次回试未越一类极值，三类为离开后首回试不入平台。均属笔级近似。'
     'volume 按时间排列，multiple 为相对同周期同交易时段前最多20根成交量中位数的倍数，body 是实体占振幅比例，close_position 从最低0到最高1。'
@@ -183,6 +185,8 @@ def stroke_analysis(chart, frame=None):
         for ident, label, keys in [('chan-center', '参考中枢上下沿', ('low', 'high')),
                                    ('chan-range', '平台震荡区间', ('range_low', 'range_high'))]:
             values = [z[k] for k in keys]
+            if ident == 'chan-range' and values == [z['low'], z['high']]:
+                continue
             result['proposals'].append(dict(id=ident, label=label,
                 evidence=f'最近平台 · {values[0]:g} – {values[1]:g}',
                 lines=[analysis_geometry('horizontal', dict(time=start, price=v)) for v in values]))

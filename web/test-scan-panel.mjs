@@ -3,6 +3,22 @@ import {loadTS} from './test-load-ts.mjs';
 
 const {createScanner}=await loadTS('scanPanelModel');
 const p=createScanner(), other=createScanner();
+{
+const stopPlan=p.tradeWatch({name:'计划 · 止损',op:'lte',price:100,period:'5m'});
+assert.equal(stopPlan.rules[0].right.value,100);
+assert.equal(stopPlan.rules[0].op,'lte');
+assert.equal(stopPlan.live,true);
+const row={period:'5m',source:'MACD',signal:'bullish',confirmation:'close',params:{fast:12,slow:26,signal:9}};
+const group=items=>p.tradeWatch({name:'计划 · 入场',conditions:{join:'any',items}});
+const entry=group([row,{...row,period:'30m',source:'PRICE',threshold:12,signal:'below'}]);
+assert.deepEqual(entry.periods,['5m']);
+assert.equal(entry.join,'any');
+assert.equal(entry.rules[0].right.line,'signal');
+assert.equal(entry.rules[1].period,'30m');
+assert.equal(entry.live,false);
+assert.ok(group([row,{...row,confirmation:'live'}]).error);
+assert.ok(group([{...row,source:'TREND'}]).error);
+}
 assert.ok(p.begin());
 assert.ok(!p.begin());
 assert.ok(!other.busy());

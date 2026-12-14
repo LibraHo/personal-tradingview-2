@@ -52,6 +52,7 @@ export function createScanner(){
         rows:rows.map((r,i)=>({id:tasks[r.index].id,rank:rank?rank[i]:r.last.time}))});
       return {...page,filters,detail,matching:page.indexes.map(i=>({...rows[i],task:tasks[rows[i].index]}))};
     },
+    tradeWatch:<T>(data:Row)=>apply<T>('tradeWatch',data),
     watchPlan:<T>(data:Row)=>apply<T|null>('watchPlan',data),
     watchState:(data:Row)=>apply<{mutating:boolean;canStart:boolean;generate:Row|null;poll:number}>('watchState',data),
     watchReceipt<T extends Row>(items:T[],op:'save'|'toggle'|'delete',symbol:string,id:string,result?:T){
