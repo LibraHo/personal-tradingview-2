@@ -40,9 +40,9 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
   const strokeLines=proposals.find(p=>p.id==='swing-strokes')?.lines;
   const endpoints=strokeLines?.length?[strokeLines[0].points[0],...strokeLines.map(l=>l.points[1])]:[];
   const zone=data?.platforms.at(-1);
-  const tx=(t:number)=>x(trace.findIndex(row=>row[0]===t));
+  const tx=(t:number)=>x(Math.max(0,trace.findIndex(row=>row[0]>=t)));
   const date=(t:number)=>new Date(t*1000).toLocaleDateString('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit'});
-  const bound=zone&&data?[tx(data.strokes[zone.start][0]),tx(data.strokes[zone.end][0])]:null;
+  const bound=zone&&data?[tx(zone.origin_time??data.strokes[zone.start][0]),tx(data.strokes[zone.end][0])]:null;
   return <svg className="analysis-drawing-preview" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={candles?'K 线与顶底分型画笔预览':'收盘走势和所选候选线预览'}>
     {data&&<>
       {[hi,(hi+lo)/2,lo].map((v,i)=><g key={i}>
@@ -87,7 +87,7 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
       return <g key={a.time} fill={signals?'var(--theme-text)':colors['swing-strokes']}>
         <title>{date(a.time)} · {price(a.price)} {signals}</title>
         <circle cx={cx} cy={cy} r="2.5"/>
-        <text x={cx} y={cy+(isTop?-5:14)} textAnchor="middle" fontSize="12">{pending?'待确认':signals||(isTop?'顶':'底')}</text>
+        {(signals||pending||i<2||cx-tx(endpoints[i-2].time)>17)&&<text x={cx} y={cy+(isTop?-5:14)} textAnchor="middle" fontSize="12">{pending?'待确认':signals||(isTop?'顶':'底')}</text>}
       </g>;
     })}
   </svg>;
@@ -115,7 +115,8 @@ function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Re
     if(zone&&data&&(center||proposal.id==='chan-range')){
       const low=center?zone.low:zone.range_low,high=center?zone.high:zone.range_high;
       if(low!=null&&high!=null){
-        const points=[{time:data.strokes[zone.start][0],price:low},{time:data.strokes[zone.end][0],price:high}];
+        if(zone.clipped)throw Error('旧快照缺少平台起点，请重新计算参考笔。');
+        const points=[{time:zone.origin_time??data.strokes[zone.start][0],price:low},{time:data.strokes[zone.end][0],price:high}];
         batch.trends.push({id:'zone-'+(center?'center':'band')+'-ai-strokes-'+period+'-1-line-'+proposal.lines[0].id,
           points,color,lineWidth:1,lineStyle:center?0:2,...scope});
         continue;
@@ -136,7 +137,7 @@ function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Re
 }
 
 export function ArchivedDrawing({data,chart}:{data:Result;chart:AnalysisChart}){
- const start=data.structure?.strokes?.[0]?.[0];
+ const start=data.structure?.platforms.at(-1)?.clipped?undefined:data.structure?.strokes?.[0]?.[0];
  const index=start?Math.max(0,data.trace.findIndex(([time])=>time===start)-3):0;
  return <section className="analysis-card"><h3>{chart.symbol} · {periodNames[chart.period]} · {focusNames[data.query_kind as Focus]}</h3>
    <p>查询时的快照 · {data.trace.length} 根 K 线{data.stale?' · 当时缓存过期':''}</p>
@@ -212,7 +213,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
       {result.structure&&!!result.structure.candidates.length&&<label><input type="checkbox" checked={showSignals} onChange={e=>setShowSignals(e.target.checked)}/>显示历史 B/S 候选并随画线添加（仅复核，可能修订）</label>}
       {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[]}} us={chart.symbol.startsWith('US.')}/>
         {result.structure&&<>
-          <small>金线连接实际顶底，蓝色区域标出完整历史确定的参考中枢。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
+          <small>金线连接本次回看的顶底，末笔可能延伸。蓝框为参考中枢，绿色虚线为同一平台的外围高低点。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
           <StructurePanel data={result.structure} us={chart.symbol.startsWith('US.')}/>
           {localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="analysis-run"
             disabled={interpreting||!!reading||result.stale||!result.structure.key} onClick={()=>void interpret()}>

@@ -114,7 +114,7 @@ fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
     Ok(candles)
 }
 
-fn anchors<N: Price>(rows: &[(N, N)], zero: N, limit: usize) -> PyResult<(usize, Vec<(usize, usize)>)> {
+fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, usize)>)> {
     let candles = merge(rows)?;
     let high = |c: &Candle| &rows[c.high].0;
     let low = |c: &Candle| &rows[c.low].1;
@@ -186,9 +186,6 @@ fn anchors<N: Price>(rows: &[(N, N)], zero: N, limit: usize) -> PyResult<(usize,
         } else {
             (candle.low, 3)
         });
-        if result.len() == limit {
-            break;
-        }
         best = path.parent;
     }
     result.reverse();
@@ -233,7 +230,7 @@ fn wick_rows(bars: &Bound<'_, PyAny>) -> PyResult<Option<Vec<(f64, f64)>>> {
 #[pyfunction]
 pub fn history_anchors(py: Python<'_>, bars: &Bound<'_, PyAny>) -> PyResult<Option<Vec<(usize,usize)>>> {
     let Some(rows) = wick_rows(bars)? else { return Ok(None) };
-    Ok(Some(py.allow_threads(|| anchors(&rows, 0., usize::MAX))?.1))
+    Ok(Some(py.allow_threads(|| anchors(&rows, 0.))?.1))
 }
 
 #[pyfunction]
@@ -244,7 +241,7 @@ pub fn stroke_anchors(
     let Some(rows) = wick_rows(bars)? else {
         return Ok(None);
     };
-    Ok(Some(py.allow_threads(|| anchors(&rows, 0., 7))?))
+    Ok(Some(py.allow_threads(|| anchors(&rows, 0.))?))
 }
 
 #[pyfunction]
@@ -331,7 +328,7 @@ pub fn analysis_stroke_points<'py>(
             wicks.push((fields.get_item(2)?, fields.get_item(3)?));
             original.append(fields)?;
         }
-        let (count, positions) = anchors(&wicks, 0_i32.into_pyobject(py)?.into_any(), 7)?;
+        let (count, positions) = anchors(&wicks, 0_i32.into_pyobject(py)?.into_any())?;
         (count, positions, original.into_any())
     };
     let points = PyList::empty(py);

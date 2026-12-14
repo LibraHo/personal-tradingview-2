@@ -232,11 +232,15 @@ pub fn analysis_adaptive_strokes<'py>(
             PyList::empty(py).into_any()
         };
         result = Some(preview);
-        if bars.len() == target && lines.len()? == 6 && lines.eq(&previous)? {
+        // Compare only the recent suffix for convergence. The full path must
+        // remain available to draw zones from their original starting wick.
+        let n = lines.len()?;
+        let recent = lines.get_item(PySlice::new(py, -6, n as isize, 1))?;
+        if bars.len() == target && n >= 6 && recent.eq(&previous)? {
             status = "stable";
             break;
         }
-        previous = lines;
+        previous = recent;
         if !more {
             break;
         }

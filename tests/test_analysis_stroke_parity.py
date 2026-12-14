@@ -114,13 +114,25 @@ class AnalysisStrokeParityTests(unittest.TestCase):
                 return (service.stroke_candidates(bars), pivots, service.swing_anchors(bars,pivots),
                         service.retracement(bars,pivots),service.pattern_proposals(bars))
             outcome=compare(drawings)
+            # V1 exported only the last six strokes. Compare that suffix
+            # byte-for-byte and validate every V2 endpoint against the report.
+            if outcome[0]:
+                from app.structure import report_anchors
+                lines = outcome[0][0]['lines']
+                ends = [lines[0]['points'][0], *(line['points'][1] for line in lines)]
+                if max(r[2] for r in bars) < 2**40:
+                    self.assertEqual([(p['time'], p['price']) for p in ends],
+                                     [(bars[i][0], bars[i][k]) for i,k in report_anchors(bars)])
+                else:
+                    for p in ends:
+                        self.assertIn(p['price'], bars[p['time']-1][2:4])
+                outcome[0][0]['lines'] = lines[-6:]
             encoded = json.dumps(outcome,sort_keys=True)
             if ref:
                 self.assertEqual(encoded, json.dumps(compare(ref),sort_keys=True))
             digest.update(encoded.encode())
             actual=outcome[0]
             if actual:
-                self.assertLessEqual(len(actual[0]['lines']),6)
                 hits += 1
         self.assertGreater(hits,25)
         # Frozen V1 with its own pattern and drawing implementations, for source-only test runs.

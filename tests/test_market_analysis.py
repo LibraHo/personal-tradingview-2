@@ -144,7 +144,17 @@ class MarketAnalysisTests(unittest.TestCase):
         result = response.json()
         self.assertEqual(result['lookback'], {'status':'stable', 'counts':[79,159]})
         self.assertEqual([row[0] for row in result['candles']], list(range(20,100))+list(range(101,180)))
-        self.assertEqual(len(result['proposals'][0]['lines']), 6)
+        lines = result['proposals'][0]['lines']
+        self.assertGreater(len(lines), 6)
+        structure = result['structure']
+        ends = [lines[0]['points'][0], *(line['points'][1] for line in lines)]
+        self.assertEqual([[p['time'], p['price']] for p in ends], structure['strokes'])
+        self.assertTrue(structure['platforms'])
+        for z in structure['platforms']:
+            self.assertFalse(z['clipped'])
+            self.assertEqual(ends[z['start']]['time'], z['origin_time'])
+            prices = [p['price'] for p in ends[z['start']:z['end']+1]]
+            self.assertEqual((min(prices), max(prices)), (z['range_low'], z['range_high']))
         self.bars.assert_called_once_with('US.AAPL','1m','extended',80,adjustment='none')
         self.assertEqual([c.args[0] for c in older.call_args_list], [
             dict(symbol='US.AAPL',period='1m',mode='extended',before=t,limit=80,adjustment='none')
