@@ -7,6 +7,39 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_divergence_states_and_symmetry(self):
+        for sign, side in [(1, 'top'), (-1, 'bottom')]:
+            def evaluate(points, tail=False, stale=False, warm=40):
+                prices = [100 + sign*(v-100) for v in points]
+                values = [prices[0]]*(warm+1)
+                for a,b in zip(prices, prices[1:]):
+                    values.extend(a+(b-a)*i/10 for i in range(1,11))
+                rows = [[1700000000+i*1800, v, v, v, v, 100] for i,v in enumerate(values)]
+                anchors = [(warm+i*10, 2 if (i%2==1)==(sign==1) else 3)
+                           for i in range(len(points)-int(tail))]
+                return json.loads(native.chan_report(rows, anchors, '30m', True, stale, len(anchors)))['divergence']
+
+            base = [100,120,105]
+            for endpoint in (120,119,160):
+                self.assertFalse(evaluate(base+[endpoint])['history'])
+            self.assertFalse(evaluate(base+[121], warm=5)['history'])
+            hit = evaluate(base+[121])['history'][-1]
+            self.assertEqual((hit['side'],hit['state'],hit['trend']), (side,'pending',False))
+            self.assertAlmostEqual(hit['ratio'], 2.113/10.692, places=3)
+            self.assertEqual(evaluate(base+[121,108])['history'][0]['state'], 'candidate')
+            self.assertEqual(evaluate(base+[121,108,122])['history'][0]['state'], 'invalid')
+            stale = evaluate(base+[121,108], stale=True)
+            self.assertEqual(stale['history'][0]['state'], 'stale')
+            self.assertEqual(stale['watch'], [])
+            trend = evaluate([90,96,92,95,93,120,105,115,108,121,110])['history'][-1]
+            self.assertEqual((trend['side'],trend['trend'],trend['state']), (side,True,'candidate'))
+            for endpoint,state in [(120,'watch'),(121,'forming'),(160,'strong')]:
+                report = evaluate([100,110,101,120,105,endpoint], tail=True)
+                watch = next(w for w in report['watch'] if w['side']==side)
+                self.assertEqual(watch['state'],state)
+                self.assertEqual(watch['threshold'],100+20*sign)
+                self.assertFalse(any(h['index']==5 for h in report['history']))
+
     def test_disconnected_qqq_like_suffix(self):
         rows = [[1700000000+i*1800, v, v+1, v-1, v, 1000]
                 for i in range(160) for v in [100 + abs(i%16-8)]]

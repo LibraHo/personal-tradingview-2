@@ -44,6 +44,12 @@ assert.equal(apply(false).length,1);
 assert.deepEqual(apply(true).slice(1).map(t=>[t.lineStyle,t.points[1].time]),[[2,3],[2,4]]);
 const image=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[]},proposals:[swing],us:true});
 assert.ok([...elements(image)].some(n=>n.type==='polyline'&&n.props.strokeDasharray&&n.props.points.endsWith('470,64')));
+for(const [state,expected] of [['pending','顶背?'],['candidate','顶背'],['invalid',''],['stale','']]){
+  const divergence={history:[{pivot:2,ratio:0.5,state}],watch:[]};
+  const chart=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[],divergence},proposals:[swing],us:true});
+  const labels=[...elements(chart)].filter(n=>n.type==='text').map(n=>[n.props.children].flat().join(''));
+  assert.equal(labels.find(s=>s.startsWith('顶背'))??'',expected);
+}
 zone.clipped=true;
 assert.throws(save,/重新计算/);
 console.log('Chan preview, applied rectangles and clipped snapshot rejection passed');

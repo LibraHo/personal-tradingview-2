@@ -51,6 +51,18 @@ def check_geometry(sample, chain, result):
             raise AssertionError('tail timestamps out of order')
         if any(p not in by_time[t][2:4] for t,p in tail[1:-1]):
             raise AssertionError('tail contains an unobserved price')
+    divergence = result['divergence']
+    for h in divergence['history']:
+        assert h['from'] < h['to'] < h['start'] < h['pivot'] <= sample[-1][0]
+        assert expected[h['index']] == [h['pivot'],h['price']]
+        assert 0 < h['area'] < h['base']
+        assert (h['price'] > h['threshold'] if h['side']=='top' else h['price'] < h['threshold'])
+        if h['state']=='candidate':
+            assert h['pivot'] < h['opposite'] <= sample[-1][0] and not h['invalid_at']
+    for w in divergence['watch']:
+        assert w['from'] < w['to'] <= sample[-1][0]
+        if w['state']=='forming':
+            assert w['crossed'] and 0 < w['area'] < w['base']
     for z in result['platforms']:
         a, b = z['start'], z['end']
         if z['clipped'] or not (0 <= a and a+3 <= b < len(expected)) or z['origin_time'] != expected[a][0]:

@@ -4,7 +4,53 @@ type PointFact={
   state?:'candidate'|'pending'|'invalid'|'stale'|'unverified';invalidation?:number;invalid_at?:number;opposite_time?:number;
   basis?:{start:number;end:number;low:number;high:number};exit_price?:number;
 };
+type Comparison={side:'top'|'bottom';trend:boolean;from:number;to:number;base:number;threshold:number;edge:number};
+type Divergence={
+  history:(Comparison&{index:number;state:'candidate'|'pending'|'invalid'|'stale';start:number;pivot:number;prior:number;price:number;area:number;ratio:number;invalid_at:number|null;opposite:number|null})[];
+  watch:(Comparison&{state:'forming'|'strong'|'next'|'watch';area:number|null;start:number|null;extreme:number|null;crossed:boolean})[];
+};
+function DivergenceReview({facts,date,stale}:{facts:Divergence;date:(t:number)=>string;stale:boolean}){
+  const states={candidate:'已有反向笔',pending:'等待反向笔',invalid:'已失效',stale:'行情过期'};
+  const name=(v:Comparison)=>(v.trend?'趋势':'盘整')+(v.side==='top'?'顶背驰':'底背驰');
+  const area=(n:number)=>Number(n.toPrecision(5));
+  const recent=facts.history.filter(v=>v.state==='candidate'||v.state==='pending');
+  const other=facts.history.filter(v=>v.state==='invalid'||v.state==='stale');
+  function entry(v:Divergence['history'][number]){
+    return <div className="chan-observation" key={v.pivot}>
+      <strong>{name(v)}候选 · {states[v.state]}</strong>　{date(v.pivot)}　
+      {price(v.prior)} → {price(v.price)}
+      <div>同向柱面积 {area(v.base)} → {area(v.area)}，缩小 {((1-v.ratio)*100).toFixed(1)}%</div>
+      <small>对照 {date(v.from)} – {date(v.to)}<br/>本段 {date(v.start)} – {date(v.pivot)}</small>
+      {v.invalid_at?<div>{date(v.invalid_at)} 再创新极值，原判断失效。</div>:
+        <div>{v.opposite?'反向笔端点 '+date(v.opposite)+'。':''}后续{v.side==='top'?'高于':'低于'} {price(v.price)} 时重新评估。</div>}
+    </div>
+  }
+  return <section className="chan-divergence">
+    <h3>背驰识别 · 笔级参考</h3>
+    {!recent.length&&<div>{stale?'行情过期，暂停识别与推演。':'当前没有可复核的背驰候选。'}</div>}
+    {recent.slice(-2).reverse().map(entry)}
+    {!!(other.length+Math.max(0,recent.length-2))&&<details><summary>更早记录与失效依据</summary>
+      {recent.slice(0,-2).reverse().map(entry)}{other.slice().reverse().map(entry)}</details>}
+    {!stale&&<><h3>下一段怎样才可能背驰</h3>
+      {!facts.watch.length&&<div>尚无足够的中枢或同向动能样本，等待可比较的走势。</div>}
+      {facts.watch.map(w=>{
+        const top=w.side==='top';
+        return <div className="chan-observation" key={w.side}>
+          <strong>{name(w)} · {{forming:'形成中',strong:'力度未减弱',next:'下段推演',watch:'观察中'}[w.state]}</strong>
+          {w.state==='strong'?<div>同向面积已达到或超过 {area(w.base)}，本段不符合力度减弱条件。</div>:<div>{w.state==='next'?'若后续形成新的同向笔，':w.crossed?'本段已':'需要'}{top?'突破':'跌破'} <b>{price(w.threshold)}</b>，
+            {w.crossed?'仍需':'且'}{top?'正':'负'}柱累计面积大于零且小于 <b>{area(w.base)}</b>，
+            再出现{top?'向下':'向上'}反向笔，才列为候选。</div>}
+          {w.start!=null&&<div>自 {date(w.start)} 起，{top?'最高':'最低'} {price(w.extreme!)}，同向面积 {w.area==null?'尚未出现':area(w.area)}。</div>}
+          <small>对照 {date(w.from)} – {date(w.to)}。{w.state==='strong'?'需等新一段。':'面积达到对照值或中枢改变时重新评估。'}</small>
+        </div>
+      })}
+    </>}
+    <small>MACD（12、26、9）只计算同向柱的绝对面积。两中枢同向迁移且方向匹配时对比进入笔与离开笔，其余对比平台内相邻同向笔。结果可能修订，不能单凭背驰判断反转。</small>
+  </section>;
+}
+
 export type Evidence={
+  divergence?:Divergence;
   key?:string;as_of:number;close:number;stale:boolean;period:string;
   strokes:[number,number][];tail?:[number,number][];tail_bars?:number;
   platforms:{start:number;end:number;low:number;high:number;origin_time?:number;clipped?:boolean;range_low?:number;range_high?:number}[];
@@ -67,6 +113,7 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
       {d.platforms.map((z,i)=><p key={i}>平台 {i+1}　{date(z.origin_time??d.strokes[z.start][0])} – {date(d.strokes[z.end][0])}<br/>
         震荡区间 {range(z).map(price).join(' – ')}　中枢 {price(z.low)} – {price(z.high)}</p>)}</details></>:
       <p>已识别 {Math.max(0,d.strokes.length-1)} 笔，尚未形成三笔重叠的参考中枢，暂无平台推演。</p>}
+    {d.divergence&&<DivergenceReview facts={d.divergence} date={date} stale={d.stale}/>}
     <h3>买卖点候选 · {d.candidates.length} 个</h3>
     <p>以下为历史结构复核，反向笔形成后才能观察到，仍可能修订。不可按拐点价格假设成交。</p>
     <small>一买 B1、二买 B2、三买 B3　·　一卖 S1、二卖 S2、三卖 S3</small>

@@ -8,7 +8,7 @@ import {DrawingPeriods,type Scope} from './DrawingPeriods';
 import {checkSample,marketAnalysisRequest} from './marketAnalysisClient';
 import './analysis-drawings.css';
 
-const focusNames = {strokes:'缠论 · 参考笔与买卖点',patterns:'顶底形态、旗形与趋势线',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',fibonacci:'斐波那契回撤与扩展'};
+const focusNames = {strokes:'缠论 · 参考笔、背驰与买卖点',patterns:'顶底形态、旗形与趋势线',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',fibonacci:'斐波那契回撤与扩展'};
 type Focus = keyof typeof focusNames;
 type Line = {id:string;kind:'horizontal'|'trend'|'fib';points:DrawingPoint[];levels?:number[]};
 type Proposal = {id:string;label:string;evidence:string;lines:Line[];fibonacci?:Retracement};
@@ -63,7 +63,7 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
     </>}
     {candles ? candles.map(([t,open,high,low,close],i)=>{
       const bodyWidth=Math.min(6,(width-2*pad)/candles.length*.65);
-      return <g key={t} stroke="currentColor" opacity=".62"><title>{date(t)}　开 {open}　高 {high}　低 {low}　收 {close}</title>
+      return <g key={t} stroke="currentColor" opacity=".62"><title>{date(t)+'　开 '+open+'　高 '+high+'　低 '+low+'　收 '+close}</title>
         <line x1={x(i)} x2={x(i)} y1={y(high)} y2={y(low)}/>
         <rect x={x(i)-bodyWidth/2} y={y(Math.max(open,close))} width={bodyWidth} height={Math.max(1,Math.abs(y(open)-y(close)))}
           fill={close>=open?'var(--theme-page,#0c1623)':'currentColor'}/>
@@ -86,10 +86,15 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
     {endpoints.map((a,i)=>{
       const isTop=a.price>endpoints[i===0?1:i-1].price;
       const cx=x(trace.findIndex(([t])=>t===a.time)), cy=y(a.price);
+      const divergence=data?.divergence?.history.find(h=>h.pivot===a.time&&(h.state==='candidate'||h.state==='pending'));
       const pending=data?.observations?.some(c=>c.state==='pending'&&data.strokes[c.index][0]===a.time);
       const signals=data?.candidates.filter(c=>data.strokes[c.index][0]===a.time).map(c=>pointLabel(c.kind)).join('/');
       return <g key={a.time} fill={signals?'var(--theme-text)':colors['swing-strokes']}>
-        <title>{date(a.time)} · {price(a.price)} {signals}</title>
+        <title>{[date(a.time),price(a.price),signals,divergence?'背驰候选 · 面积比 '+(divergence.ratio*100).toFixed(1)+'%':''].filter(Boolean).join(' · ')}</title>
+        {divergence&&<g fill="var(--theme-text,#627f9e)">
+          <circle cx={cx} cy={cy} r="5" fill="none" stroke="currentColor" strokeDasharray={divergence.state==='pending'?'2 2':undefined}/>
+          <text x={cx} y={cy+(isTop?-19:26)} fontSize="10" textAnchor="middle">{isTop?'顶背':'底背'}{divergence.state==='pending'?'?':''}</text>
+        </g>}
         <circle cx={cx} cy={cy} r="2.5"/>
         {(signals||pending||i<2||cx-tx(endpoints[i-2].time)>17)&&<text x={cx} y={cy+(isTop?-5:14)} textAnchor="middle" fontSize="12">{pending?'待确认':signals||(isTop?'顶':'底')}</text>}
       </g>;
@@ -227,7 +232,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
       {result.structure&&!!result.structure.candidates.length&&<label><input type="checkbox" checked={showSignals} onChange={e=>setShowSignals(e.target.checked)}/>显示历史 B/S 候选并随画线添加（仅复核，可能修订）</label>}
       {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[]}} us={chart.symbol.startsWith('US.')}/>
         {result.structure&&<>
-          <small>金色实线连接参考顶底，金色虚线跟踪后续走势至最新收盘，末笔可能延伸。蓝框为参考中枢，绿色虚线为同一平台的外围高低点。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
+          <small>金色实线连接参考顶底，金色虚线跟踪后续走势至最新收盘，末笔可能延伸。蓝框为参考中枢，绿色虚线为同一平台的外围高低点。顶背、底背为背驰候选，问号表示尚缺反向笔。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
           <StructurePanel data={result.structure} us={chart.symbol.startsWith('US.')}/>
           {localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="analysis-run"
             disabled={interpreting||!!reading||result.stale||!result.structure.key} onClick={()=>void interpret()}>

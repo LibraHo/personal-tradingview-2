@@ -32,7 +32,14 @@ IndicatorName = Literal['SMA', 'EMA', 'MACD', 'RSI', 'BOLL', 'ATR', 'VOLUME', 'V
 INDICATOR_LABELS = analysis_labels()
 local_bar_reader = None
 COLUMNS = ('time', 'open', 'high', 'low', 'close', 'volume')
+DIVERGENCE = (
+    '按 divergence.history 与 watch 单列背驰。side 为 top 顶或 bottom 底，trend 为真表示两中枢迁移的趋势近似，否则为盘整近似。'
+    'history 中 candidate 有反向笔，pending 待反向笔，invalid 和 stale 不可用。比较 from 至 to 的 base 与 start 至 pivot 的 area（同向 MACD 柱面积）。'
+    'watch 仅为条件推演，写出突破或跌破 threshold、同向面积小于 base、反向笔出现的必要条件。'
+    'forming 仅暂时满足，watch 尚缺条件，strong 面积已不弱，next 等待新一段重新计算。缺数据不补造，不把背驰等同反转或买卖点。'
+)
 PROMPT = (
+    DIVERGENCE +
     '以中文分析给定标的最新盘面，主周期是 primary。仅根据所附各周期 OHLCV 和已计算的指标数据，'
     '先概括主周期走势和成交量变化（成交量缺失时说明原因），再结合较高周期说明趋势一致或分歧、关键价位和后续观察条件。'
     '引用具体周期、价量或时间作为依据。同周期、可比时段内比较成交量，不直接比较不同周期总量。'
@@ -40,7 +47,7 @@ PROMPT = (
     '说明已选择指标的最新读数和变化，缺失的读数不可推断。文字分析讨论量价、指标、结构和观察条件，不计算或讨论斐波那契回撤、扩展。'
     '逐周期解读 patterns 中的 W 底、M 顶、多重顶底、旗形和支撑压力趋势线。引用锚点时间、颈线或边界、确认状态。候选不可写成已突破。未检出时简述，不自行补造形态。'
     '所有点均为回看结构，evaluated_at 为本次评估时点，opposite_time 仅为反向端点时间。禁止按拐点价格假定成交，禁止承诺收益或方向。只有 candidates 是可复核候选。observations 中 pending 尚缺反向笔，invalid 已失效，stale 缓存过期，unverified 缺依据，不可写成有效信号。basis 是当时中枢，拐点时间不代表当时可知。'
-    '逐周期使用 structure，以 as_of 为准。主周期展示最近六笔内最新三笔重叠。三类候选的 boundary 是当时边界，不可用后续重叠替代。platforms 为三笔重叠形成的参考平台，start/end/index 为 strokes 从零开始的下标。'
+    '逐周期使用 structure，以 as_of 为准。主周期展示最近参考平台的初始三笔重叠。三类候选的 boundary 是当时边界，不可用后续重叠替代。platforms 为三笔重叠形成的参考平台，start/end/index 为 strokes 从零开始的下标。'
     '这里以笔近似次级别走势，不能宣称已确认严格递归中枢。先给出周期、证据和不足。按参考中枢上下沿判断离开、回试和重返，外围极值仅用于描述波动，重合时合并解释，不可重复计为共振。'
     '三买三卖必须复核离开方向、首次次级别回试与原中枢边界，普通分型和中枢内震荡不能当作三买三卖。'
     '单列「缠论结构」。列出震荡区间（平台内各笔端点的最低至最高）、参考中枢（平台三笔重叠区间）的上下沿、所处位置和一二三类买卖候选的时间、价位与失效条件。仅按 candidates 解读，不补造。'
@@ -237,6 +244,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         context = ReportContext(host)
         if body.structure_key:
             context.PROMPT = (
+                DIVERGENCE +
                 '只解读主周期 structure 的缠论参考笔，简短中文，按证据、反证、待确认条件分段。'
                 'strokes 是时间戳秒和价格，所有下标从零开始。按给定时区引用最近端点时间、价位和收盘。'
                 'tail 为最后端点至最新收盘的未确认走势，单独描述，不用来推断已确认笔、中枢或买卖点。'

@@ -101,6 +101,85 @@ fn observed_tail(rows: &[Row], start: Anchor) -> PyResult<Vec<(i64, f64)>> {
     Ok(path)
 }
 
+// Compare same-direction legs on closed candles. The overlap is fixed by the
+// first three legs, so later extensions cannot change a historical threshold.
+fn divergence(
+    rows: &[Row], anchors: &[Anchor], prices: &[f64], hist: &[f64],
+    zones: &[(usize,usize,f64,f64)], offset: usize, stale: bool, disconnected: bool,
+) -> Value {
+    let mut hits = Vec::new();
+    let mut scenarios = Vec::new();
+    let last = rows.len()-1;
+    let end = anchors.len();
+    let area = |from:usize, to:usize, dir:f64| -> Option<f64> {
+        if from < 34 || from >= to { return None; }
+        let v = hist[from+1..=to].iter().map(|v| (v*dir).max(0.)).sum::<f64>();
+        (v.is_finite() && v>0.).then_some(v)
+    };
+    let ix = |i:usize| anchors[i].0;
+    let time = |i:usize| rows[ix(i)].0;
+    let wick = |r:&Row,dir:f64| if dir>0. { r.2 } else { r.3 };
+    for (n,&(a,b,lo,hi)) in zones.iter().enumerate() {
+        if a < offset || hi <= lo {continue}
+        for dir in [1.,-1.] {
+            let side = if dir>0. {"top"} else {"bottom"};
+            let edge = if dir>0. {hi} else {lo};
+            let toward = |i:usize| i>0 && (prices[i]-prices[i-1])*dir>0.;
+            let migrated = n>0 && a>offset && toward(a) &&
+                if dir>0. { zones[n-1].3<lo } else { zones[n-1].2>hi };
+            // A migrating pair uses the incoming leg. For a single platform
+            // compare the two latest pushes in the same direction.
+            let basis = |k:usize| if migrated {a} else {k-2};
+            let level = |k:usize| prices[a..k].iter().fold(edge,|v,&p|if (p-v)*dir>0. {p} else {v});
+            for k in a+3..=b {
+                let r=basis(k);
+                if !toward(k) || !toward(r) || (prices[k]-level(k))*dir<=0.
+                    || (prices[k-1]-edge)*dir>0. {continue}
+                let (Some(prev),Some(now)) = (area(ix(r-1),ix(r),dir),area(ix(k-1),ix(k),dir)) else {continue};
+                if now>=prev {continue}
+                let breach=rows[ix(k)+1..].iter().find(|row|(wick(row,dir)-prices[k])*dir>0.);
+                let state=if stale {"stale"} else if breach.is_some() {"invalid"}
+                    else if k+1<end {"candidate"} else {"pending"};
+                hits.push(json!({"side":side,"trend":migrated,"state":state,"index":k-offset,
+                    "from":time(r-1),"to":time(r),"start":time(k-1),"pivot":time(k),
+                    "prior":prices[r],"price":prices[k],"threshold":level(k),"edge":edge,
+                    "area":now,"base":prev,"ratio":now/prev,"invalid_at":breach.map(|v|v.0),
+                    "opposite":(k+1<end).then(||time(k+1))}));
+            }
+            if stale || n+1!=zones.len() {continue}
+            let k=if toward(end-1) {end+1} else {end};
+            let r=basis(k);
+            if !toward(r) {continue}
+            let Some(prev)=area(ix(r-1),ix(r),dir) else {continue};
+            let mut threshold=level(end);
+            // Long disconnected tails cannot be counted as a single stroke.
+            // Raise the next test level to account for any newer observed wick.
+            let detached = disconnected || b+1<end || last-ix(end-1)>0 &&
+                rows[ix(end-1)+1..].iter().any(|row| {
+                    let side=if anchors[end-1].1==2 {1.} else {-1.};
+                    (wick(row,side)-prices[end-1])*side>0.
+                });
+            let tracking = !detached && k==end && (prices[end-1]-edge)*dir<=0. &&
+                last>ix(end-1);
+            let extreme=rows[ix(end-1)+1..].iter().map(|r|wick(r,dir))
+                .reduce(|a,b|if (b-a)*dir>0. {b} else {a});
+            let current=if tracking {area(ix(end-1),last,dir)} else {None};
+            let crossed=extreme.is_some_and(|v|(v-threshold)*dir>0.);
+            let state=if !tracking {"next"} else if current.is_some_and(|v|v>=prev) {"strong"}
+                else if crossed && current.is_some() {"forming"} else {"watch"};
+            if !tracking {
+                if let Some(v)=extreme.filter(|_|crossed){threshold=v;}
+            }
+            scenarios.push(json!({"side":side,"trend":migrated,"state":state,
+                "threshold":threshold,"edge":edge,"base":prev,"area":current,
+                "from":time(r-1),"to":time(r),"start":tracking.then(||time(end-1)),
+                "extreme":tracking.then_some(extreme),"crossed":tracking && crossed}));
+        }
+    }
+    hits.sort_by_key(|v| v["pivot"].as_i64());
+    json!({"history":hits,"watch":scenarios})
+}
+
 fn report(
     rows: &[Row],
     anchors: &[Anchor],
@@ -131,11 +210,12 @@ fn report(
         .map(|&(i, c)| if c == 2 { rows[i].2 } else { rows[i].3 })
         .collect();
     let zones = chan_zones(prices.clone());
+    let hist = chan_momentum(rows.iter().map(|r| r.4).collect());
     let signals = chan_signals(
         prices.clone(),
         zones.clone(),
         ix.clone(),
-        chan_momentum(rows.iter().map(|r| r.4).collect()),
+        hist.clone(),
     );
     let time = |i: usize| rows[ix[i]].0;
     let strokes: Vec<_> = (offset..prices.len())
@@ -231,6 +311,8 @@ fn report(
             out["tail_bars"] = json!(rows.len() - 1 - start.0);
         }
     }
+    let disconnected = out["tail"].as_array().is_some_and(|tail|tail.len()>4);
+    out["divergence"] = divergence(rows, anchors, &prices, &hist, &zones, offset, stale, disconnected);
     if !paths.is_empty() {
         out["paths"] = json!(paths)
     }
