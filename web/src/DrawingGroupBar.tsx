@@ -1,10 +1,11 @@
+import {DrawingTree} from './DrawingTree';
 import {useState} from 'react';
 import {folderId,type GroupProps} from './drawingGroups';
 import {FolderPlus, Pencil, Trash2, FolderOpen} from 'lucide-react';
 import './drawing-groups.css';
 
-export function DrawingGroupBar({groupView:view,onGroup,filter,select,count}:GroupProps&{
-  filter:string;select:(id:string)=>void;count:number;
+export function DrawingGroupBar({groupView:view,onGroup,filter,select,count,organize,organizing,rows}:GroupProps&{
+  filter:string;select:(id:string)=>void;count:number;organizing:boolean;organize:(v:boolean)=>void;rows:Parameters<typeof DrawingTree>[0]["rows"];
 }){
  const [edit,setEdit]=useState<{id:string;name:string}|null>(null);
  const group=view.folders.find(g=>g.id===filter);
@@ -19,10 +20,11 @@ export function DrawingGroupBar({groupView:view,onGroup,filter,select,count}:Gro
  };
  return <div className="drawing-folders">
   <div className="folder-row">
-   <select aria-label="筛选画线分组" value={filter} onChange={e=>{setEdit(null);select(e.target.value)}}>
+   <button type="button" aria-pressed={organizing} onClick={()=>{setEdit(null);organize(!organizing)}}>{organizing?"完成":"分组"}</button>
+   {!organizing&&<select aria-label="筛选画线分组" value={filter} onChange={e=>{setEdit(null);select(e.target.value)}}>
     <option value="*">全部画线</option><option value="">未分组</option>
     {view.folders.map(f=><option key={f.id} value={f.id}>{f.name}（{f.keys.length}）</option>)}
-   </select>
+   </select>}
    <button type="button" onClick={()=>setEdit({id:'',name:''})}><FolderPlus size={15}/>新建组</button>
   </div>
   {edit&&<div className="folder-row">
@@ -31,7 +33,7 @@ export function DrawingGroupBar({groupView:view,onGroup,filter,select,count}:Gro
     <button type="button" disabled={!edit.name.trim()} onClick={save}>保存</button>
     <button type="button" onClick={()=>setEdit(null)}>取消</button>
   </div>}
-  {group&&<>
+  {organizing?!view.folders.length?<small>先新建一个组，再移入画线。</small>:<DrawingTree key={view.symbol} rows={rows} groupView={view} onGroup={onGroup}/>:group&&<>
    <div className="folder-caption"><strong>{group.name}</strong><span>本周期 {count} / 全组 {group.keys.length}</span></div>
    {!!group.keys.length&&<small>{view.symbol.startsWith('US.')?'美东':'北京'}时间 · {scope}{group.start&&group.end?' · 端点 '+date(group.start)+' 至 '+date(group.end):''}</small>}
    <div className="folder-actions">
@@ -46,6 +48,6 @@ export function DrawingGroupBar({groupView:view,onGroup,filter,select,count}:Gro
     }}><Trash2 size={14}/>删除整组</button>
    </div>
   </>}
-  {filter!=='*'&&count===0&&<small>{group?.keys.length?'该组画线在其他周期。':'本周期没有匹配项。切换到「全部画线」可为单条画线分组。'}</small>}
+  {!organizing&&filter!=='*'&&count===0&&<small>{group?.keys.length?'该组画线在其他周期。':'本周期没有匹配项。切换到「全部画线」可为单条画线分组。'}</small>}
  </div>
 }

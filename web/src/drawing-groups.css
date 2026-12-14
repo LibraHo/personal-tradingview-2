@@ -1,22 +1,62 @@
 .drawing-manager .drawing-folders {display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--theme-border);margin-bottom:8px;text-align:left}
-.drawing-manager .folder-row,.drawing-manager .folder-actions,.drawing-manager .folder-caption,.drawing-manager .folder-move {display:flex;align-items:center;gap:6px;min-width:0}
+.drawing-manager .folder-row,.drawing-manager .folder-actions,.drawing-manager .folder-caption {display:flex;align-items:center;gap:6px;min-width:0}
 .drawing-manager .folder-caption {justify-content:space-between;flex-wrap:wrap}
 .drawing-manager .folder-caption strong {overflow-wrap:anywhere}
-.drawing-manager .folder-caption span,.drawing-manager .drawing-folders small,.drawing-manager .folder-move {font-size:12px;color:var(--theme-muted);font-variant-numeric:tabular-nums}
+.drawing-manager .folder-caption span,.drawing-manager .drawing-folders small {font-size:12px;color:var(--theme-muted);font-variant-numeric:tabular-nums}
 .drawing-manager .drawing-folders button {display:inline-flex;gap:4px;align-items:center;white-space:nowrap;min-height:30px}
 .drawing-manager .folder-actions {flex-wrap:wrap}
 .drawing-manager .folder-remove {margin-left:auto;color:var(--theme-danger,#c34646)}
-.drawing-manager .folder-row select,.drawing-manager .folder-row input,.drawing-manager .folder-move select {min-width:0;width:0;flex:1;max-width:100%;height:32px;padding:4px 7px;color:var(--theme-text);background:var(--theme-surface);border:1px solid var(--theme-border);border-radius:5px;font-size:13px;text-overflow:ellipsis}
-.drawing-manager .drawing-object .folder-move {flex-direction:row;margin:6px 0 0 29px;gap:10px}
-.drawing-manager .drawing-object .folder-move select {width:auto;flex:1 1 0;min-width:0}
-@media(max-width:520px){.drawing-manager .drawing-object .folder-move {margin-left:0}.drawing-manager .folder-actions button {padding-inline:6px}}
-.drawing-manager .folder-move select {height:28px;font-size:12px}
+.drawing-manager .folder-row select,.drawing-manager .folder-row input {min-width:0;width:0;flex:1;max-width:100%;height:32px;padding:4px 7px;color:var(--theme-text);background:var(--theme-surface);border:1px solid var(--theme-border);border-radius:5px;font-size:13px;text-overflow:ellipsis}
+@media(max-width:520px){.drawing-manager .folder-actions button {padding-inline:6px}}
 .drawing-manager .drawing-folders small {white-space:normal;overflow-wrap:anywhere}
 
-.drawing-manager .drawing-list {container-type:inline-size}
-@container (max-width:425px) {
- .drawing-manager .drawing-object-head .drawing-object-name {flex-basis:calc(100% - 42px)}
- .drawing-manager .drawing-object-head>.period-picker {margin-right:auto}
- .drawing-manager .drawing-object .drawing-coordinate,.drawing-manager .drawing-object .folder-move {margin-left:0}
- .drawing-manager .drawing-object-head>button:not(.drawing-object-name) {padding-inline:6px}
+.drawing-line-title {display:contents}
+@media(max-width:700px) {
+ .drawing-manager .drawing-list-heading {display:flex;flex-wrap:wrap;gap:6px}
+ .drawing-manager .drawing-list-heading strong {flex:1 0 100%}
+ .drawing-manager .drawing-list-heading button {flex:1;white-space:nowrap}
+ .drawing-manager .drawing-folders small {text-wrap:balance}
+ .drawing-manager .folder-caption strong {min-width:0}
+ .drawing-manager .drawing-list .drawing-object {
+   display:grid!important;grid-template-columns:minmax(88px,1.65fr) repeat(3,minmax(0,1fr));
+   gap:7px 5px!important;padding:10px 2px;align-items:center;
+ }
+ .drawing-manager .drawing-object .drawing-object-head,
+ .drawing-manager .drawing-object-head .period-picker {display:contents!important}
+ .drawing-manager .drawing-line-title {
+   display:flex;align-items:center;gap:6px;grid-row:1;grid-column:1/3;min-width:0;
+ }
+ .drawing-manager .drawing-line-title .drawing-swatch {width:15px;flex:none}
+ .drawing-manager .drawing-object-head .drawing-line-title .drawing-object-name {
+   min-width:0;padding:0;white-space:normal;overflow-wrap:anywhere;line-height:1.4;
+ }
+ .drawing-manager .drawing-list .drawing-coordinate {
+   grid-row:1;grid-column:3/5;text-align:right;margin:0;min-width:0;
+   overflow-wrap:anywhere;font-variant-numeric:tabular-nums;line-height:1.4;
+ }
+ .drawing-manager .drawing-object-head>.period-picker>button,
+ .drawing-manager .drawing-list .drawing-object-head>button {
+   grid-row:2;width:100%;min-width:0;height:36px;min-height:36px;padding:4px 1px;
+   white-space:nowrap;font-size:12px;
+ }
+ .drawing-manager .drawing-object-head>.period-picker>button {grid-column:1}
+ .drawing-manager .drawing-object-head>button:nth-last-child(3) {grid-column:2}
+ .drawing-manager .drawing-object-head>button:nth-last-child(2) {grid-column:3}
+ .drawing-manager .drawing-object-head>.drawing-delete {grid-column:4}
+ .drawing-manager .drawing-object .period-choose,
+ .drawing-manager .drawing-object .drawing-object-editor {grid-column:1/-1;min-width:0;margin:0}
 }
+
+.drawing-manager .line-tree {max-height:34dvh;overflow:auto;overscroll-behavior:contain;min-width:0}
+.drawing-manager .line-tree button {display:flex;align-items:center;gap:7px;border:0;background:transparent;color:inherit;min-height:40px;padding:4px 6px;text-align:left;min-width:0}
+.drawing-manager .line-tree .tree-folder {width:100%;background:color-mix(in srgb,currentColor 6%,transparent);font-weight:600}
+.drawing-manager .tree-line {display:flex;align-items:center}
+.drawing-manager .line-tree .line-grip {touch-action:none;user-select:none;cursor:grab;justify-content:center;width:40px;color:var(--theme-muted)}
+.drawing-manager .tree-name,.drawing-manager .line-tree span {flex:1;min-width:0}
+.drawing-manager .tree-name i {width:13px;height:3px}
+.drawing-manager .line-tree span {overflow:hidden;text-overflow:ellipsis}
+.drawing-manager .line-tree small {max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drawing-manager .line-tree .drop-active,.drawing-manager .line-tree button[aria-pressed=true] {background:rgba(55,136,235,.17);box-shadow:inset 3px 0 #3985dc}
+.drawing-manager .drawing-folders {grid-template-columns:minmax(0,1fr)}
+
+.drawing-manager .drawing-folders small[role=status] {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
