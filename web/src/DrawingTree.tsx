@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
-import {ChevronDown,ChevronRight,GripVertical,Folder,Inbox} from 'lucide-react';
+import {ChevronDown,ChevronRight,GripVertical,Folder,Inbox,List} from 'lucide-react';
 import type {GroupProps} from './drawingGroups';
 
 type Row={key:string;group:string;title:string;detail:string;color:string};
 type Drag={id:number;row:Row;x:number;y:number;frame:number};
-export function DrawingTree({rows,onGroup,groupView}:GroupProps&{rows:Row[]}){
+export function DrawingTree({rows,onGroup,groupView,inspect}:GroupProps&{rows:Row[];inspect:(id:string)=>void}){
  const [picked,pick]=useState<Row|null>(null);
  const [over,hover]=useState<string|null>(null);
  const [closed,collapse]=useState<string[]>([]);
@@ -41,13 +41,13 @@ export function DrawingTree({rows,onGroup,groupView}:GroupProps&{rows:Row[]}){
    {destinations.map(({id,name})=>{
     const items=rows.filter(r=>r.group===id),folded=closed.includes(id);
     return <div key={id} data-folder={id} className={over===id?'drop-active':''}>
-     <button type="button" className="tree-folder" aria-expanded={!folded} onClick={()=>{
+     <div className="tree-heading"><button type="button" className="tree-folder" aria-expanded={!folded} onClick={()=>{
        if(current)move(current,id);
        else collapse(folded?closed.filter(k=>k!==id):[...closed,id]);
      }}>
       {folded?<ChevronRight size={14}/>:<ChevronDown size={14}/>}{id?<Folder size={16}/>:<Inbox size={16}/>}
       <span>{name}</span><small>{current&&current.group!==id?'移入':items.length}</small>
-     </button>
+     </button><button className="tree-inspect" type="button" aria-label={"查看 "+name+" 画线列表"} title="查看画线与分组操作" onClick={()=>inspect(id)}><List size={16}/></button></div>
      {!folded&&items.map(row=><div className="tree-line" key={row.key}>
       <button type="button" className="line-grip" aria-label={'移动 '+row.title}
        onPointerDown={e=>{

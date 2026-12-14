@@ -11,7 +11,7 @@
 .drawing-manager .drawing-folders small {white-space:normal;overflow-wrap:anywhere}
 
 .drawing-line-title {display:contents}
-@media(max-width:700px) {
+@media all {
  .drawing-manager .drawing-list-heading {display:flex;flex-wrap:wrap;gap:6px}
  .drawing-manager .drawing-list-heading strong {flex:1 0 100%}
  .drawing-manager .drawing-list-heading button {flex:1;white-space:nowrap}
@@ -60,3 +60,7 @@
 .drawing-manager .drawing-folders {grid-template-columns:minmax(0,1fr)}
 
 .drawing-manager .drawing-folders small[role=status] {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.drawing-manager .tree-heading{display:flex;align-items:center}
+.drawing-manager .tree-heading .tree-inspect{width:38px;justify-content:center}
+.drawing-manager .tree-heading .tree-folder{flex:1}

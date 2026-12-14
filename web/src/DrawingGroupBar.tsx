@@ -20,7 +20,7 @@ export function DrawingGroupBar({groupView:view,onGroup,filter,select,count,orga
  };
  return <div className="drawing-folders">
   <div className="folder-row">
-   <button type="button" aria-pressed={organizing} onClick={()=>{setEdit(null);organize(!organizing)}}>{organizing?"完成":"分组"}</button>
+   <button type="button" aria-pressed={organizing} onClick={()=>{setEdit(null);organize(!organizing)}}>{organizing?"画线列表":"分组"}</button>
    {!organizing&&<select aria-label="筛选画线分组" value={filter} onChange={e=>{setEdit(null);select(e.target.value)}}>
     <option value="*">全部画线</option><option value="">未分组</option>
     {view.folders.map(f=><option key={f.id} value={f.id}>{f.name}（{f.keys.length}）</option>)}
@@ -33,7 +33,7 @@ export function DrawingGroupBar({groupView:view,onGroup,filter,select,count,orga
     <button type="button" disabled={!edit.name.trim()} onClick={save}>保存</button>
     <button type="button" onClick={()=>setEdit(null)}>取消</button>
   </div>}
-  {organizing?!view.folders.length?<small>先新建一个组，再移入画线。</small>:<DrawingTree key={view.symbol} rows={rows} groupView={view} onGroup={onGroup}/>:group&&<>
+  {organizing?<DrawingTree inspect={id=>{select(id);organize(false)}} key={view.symbol} rows={rows} groupView={view} onGroup={onGroup}/>:group&&<>
    <div className="folder-caption"><strong>{group.name}</strong><span>本周期 {count} / 全组 {group.keys.length}</span></div>
    {!!group.keys.length&&<small>{view.symbol.startsWith('US.')?'美东':'北京'}时间 · {scope}{group.start&&group.end?' · 端点 '+date(group.start)+' 至 '+date(group.end):''}</small>}
    <div className="folder-actions">

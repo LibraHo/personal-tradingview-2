@@ -23,12 +23,12 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
  const visible=(kind:DrawingKind,id:string)=>filter==='*'||(view.member(kind,id)?.[1]??'')===filter;
  const count=horizontal.filter(v=>visible('horizontal',v.id)).length+trends.filter(v=>visible('trend',v.id)).length+
    measures.filter(v=>visible('measure',v.id)).length+fibos.filter((v,i)=>visible('fib',v.id||'fib-'+i)).length;
- const [organizing,organize]=useState(false);
+ const [organizing,organize]=useState(true);
  const row=(kind:DrawingKind,id:string,index:number,item:DrawingStyle,detail:string,label=names[kind])=>{
-   const m=view.member(kind,id);
+   const m=view.folders.length?view.member(kind,id):[kind+id,""];
    return m?[{key:m[0],group:m[1],title:drawingName(id)??label+' '+(index+1),detail,color:drawingStyle(item,kind).color}]:[];
  };
- const rows=organizing?[
+ const rows=open&&organizing?[
   ...horizontal.flatMap((v,i)=>row('horizontal',v.id,i,v,v.price.toFixed(2))),
   ...trends.flatMap((v,i)=>row('trend',v.id,i,v,v.points.slice(0,textNote(v.id)?1:2).map(p=>p.price.toFixed(2)).join(' → '),patternSegmentName(v.id))),
   ...measures.flatMap((v,i)=>row('measure',v.id,i,v,measureLabel(v,barTimes,formatTime),measureNames[v.axis])),
@@ -39,7 +39,7 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
  const positive=(v:string)=>Number.isFinite(Number(v))&&Number(v)>0;
  const heading=(kind:DrawingKind,id:string,index:number,value:DrawingStyle,patch:(style:DrawingStyle)=>void,remove:()=>void,name=names[kind])=><div className="drawing-object-head"><div className="drawing-line-title"><span className="drawing-swatch" style={{borderTopColor:drawingStyle(value,kind).color}}/><button className="drawing-object-name" aria-label={`选择${name} ${index+1}`} onClick={()=>{onSelect({kind,id});setExpanded(id)}}>{drawingName(id)??((/(?:^|@)ai-[a-f0-9]{20}$/.test(id)?'AI · ':'')+name+' '+(index+1))}</button></div>
    <DrawingPeriods name={drawingName(id)??name+' '+(index+1)} value={value} period={period} onChange={patch}/><button aria-label={`${value.visible===false?'显示':'隐藏'}${name} ${index+1}`} onClick={()=>patch({visible:value.visible===false})}>{value.visible===false?'显示':'隐藏'}</button><button aria-expanded={expanded===id} aria-label={`编辑${name} ${index+1} 样式`} onClick={()=>{setExpanded(expanded===id?null:id);if(expanded!==id)onSelect({kind,id})}}>样式</button><button className="drawing-delete" aria-label={`删除${name} ${index+1}`} onClick={()=>{remove();if(selected?.id===id)onSelect(null)}}>删除</button></div>;
- return <details className="drawing-manager" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary>画线管理 · {horizontal.length+trends.length+fibos.length+measures.length}</summary><div className="drawing-list" role="region" aria-label="画线对象列表">
+ return <details className="drawing-manager" open={open} onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)organize(true)}}><summary>画线管理 · {horizontal.length+trends.length+fibos.length+measures.length}</summary><div className="drawing-list" role="region" aria-label="画线对象列表">
   <div className="drawing-list-heading"><strong>当前股票 · 本周期可见画线</strong>{!organizing&&<><button aria-pressed={hidden} onClick={()=>onHidden(!hidden)}>{hidden?'全部显示':'全部隐藏'}</button>{filter==='*'&&<button className="clear-lines" onClick={onClear}>全部删除</button>}</>}{!organizing&&<button onClick={()=>setOpen(false)}>收起</button>}</div>
   {open&&<DrawingGroupBar key={view.symbol} groupView={view} onGroup={onGroup} filter={filter} select={setFolder} count={count} organizing={organizing} organize={organize} rows={rows}/>}
   {!organizing&&<>
