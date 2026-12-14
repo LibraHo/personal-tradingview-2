@@ -1,4 +1,4 @@
-import {Plus, Sparkles} from 'lucide-react';
+import {Check, Plus, Sparkles} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {displayTime, periodNames} from './tradeBookClient';
 import type {AnalysisChart} from './MarketAnalysis';
@@ -12,6 +12,10 @@ import './analysis-drawings.css';
 
 const focusNames = {strokes:'缠论 · 参考笔、背驰与买卖点',ai_trend:'AI 选点拟合趋势线',patterns:'规则识别 · 趋势线、图形与分型',levels:'附近支撑 / 压力',range:'震荡 / 成交密集带',fibonacci:'斐波那契回撤与扩展'};
 type Focus = keyof typeof focusNames;
+const focusButtons:Record<Focus,string> = {
+  strokes:'缠论画线', ai_trend:'AI 趋势线', patterns:'形态识别',
+  levels:'支撑与压力', range:'震荡与密集带', fibonacci:'斐波那契',
+};
 type Line = {id:string;kind:'horizontal'|'trend'|'fib'|'marker';points:DrawingPoint[];levels?:number[]};
 type Proposal = {anchors?:DrawingPoint[];visible?:boolean;group?:string;span?:number;id:string;label:string;evidence:string;lines:Line[];fibonacci?:Retracement};
 type Candle = [number,number,number,number,number];
@@ -244,14 +248,18 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
 
   return <div className="analysis-drawings">
     <div className="drawing-setup">
-      <label><span>画线类型</span>
-        <select aria-label="画线类型" value={focus} disabled={busy||interpreting}
-          onChange={e=>{setFocus(e.target.value as Focus);setResult(null);setError('');setNotice('');setReading('')}}>
-          {(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
-            <option key={k} value={k}>{focusNames[k]}</option>)}
-        </select>
-      </label>
-    <button className={result?'':'analysis-run'} type="button" disabled={busy||interpreting} onClick={()=>void generate()}>{busy?(focus==='ai_trend'?'模型正在选点…':'正在生成候选…'):focus==='ai_trend'?'让 AI 选点':focus==='strokes'?'计算缠论参考笔':'生成画线建议'}</button>
+      <h3 id="drawing-type-title">画线类型</h3>
+      <button className={result?'':'analysis-run'} type="button" disabled={busy||interpreting} onClick={()=>void generate()}>{busy?(focus==='ai_trend'?'模型正在选点…':'正在生成候选…'):focus==='ai_trend'?'让 AI 选点':focus==='strokes'?'计算缠论参考笔':'生成画线建议'}</button>
+    </div>
+    <div className="drawing-types" role="group" aria-labelledby="drawing-type-title">
+      {(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
+        <button key={k} type="button" aria-pressed={focus===k} title={focusNames[k]} disabled={busy||interpreting}
+          onClick={()=>{
+            if(k===focus)return;
+            setFocus(k);setResult(null);setError('');setNotice('');setReading('');setInterpretError('');
+          }}>
+          {focus===k&&<Check size={15} aria-hidden="true"/>}{focusButtons[k]}
+        </button>)}
     </div>
     {focus==='ai_trend'&&<p>将当前周期已收盘的开高低收发给已配置的模型，由它独立选择高低点。圆点标出原始价格，实线为拟合结果。没有清晰趋势时可以不画。</p>}
     {focus==='patterns'&&<p>自动筛选趋势线、W 底、M 顶、多重顶底、旗形、杯形和杯柄形。最近的吞没与顶底分型可单独标注。</p>}
