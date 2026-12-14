@@ -1,0 +1,22 @@
+.drawing-manager .drawing-folders {display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--theme-border);margin-bottom:8px;text-align:left}
+.drawing-manager .folder-row,.drawing-manager .folder-actions,.drawing-manager .folder-caption,.drawing-manager .folder-move {display:flex;align-items:center;gap:6px;min-width:0}
+.drawing-manager .folder-caption {justify-content:space-between;flex-wrap:wrap}
+.drawing-manager .folder-caption strong {overflow-wrap:anywhere}
+.drawing-manager .folder-caption span,.drawing-manager .drawing-folders small,.drawing-manager .folder-move {font-size:12px;color:var(--theme-muted);font-variant-numeric:tabular-nums}
+.drawing-manager .drawing-folders button {display:inline-flex;gap:4px;align-items:center;white-space:nowrap;min-height:30px}
+.drawing-manager .folder-actions {flex-wrap:wrap}
+.drawing-manager .folder-remove {margin-left:auto;color:var(--theme-danger,#c34646)}
+.drawing-manager .folder-row select,.drawing-manager .folder-row input,.drawing-manager .folder-move select {min-width:0;width:0;flex:1;max-width:100%;height:32px;padding:4px 7px;color:var(--theme-text);background:var(--theme-surface);border:1px solid var(--theme-border);border-radius:5px;font-size:13px;text-overflow:ellipsis}
+.drawing-manager .drawing-object .folder-move {flex-direction:row;margin:6px 0 0 29px;gap:10px}
+.drawing-manager .drawing-object .folder-move select {width:auto;flex:1 1 0;min-width:0}
+@media(max-width:520px){.drawing-manager .drawing-object .folder-move {margin-left:0}.drawing-manager .folder-actions button {padding-inline:6px}}
+.drawing-manager .folder-move select {height:28px;font-size:12px}
+.drawing-manager .drawing-folders small {white-space:normal;overflow-wrap:anywhere}
+
+.drawing-manager .drawing-list {container-type:inline-size}
+@container (max-width:425px) {
+ .drawing-manager .drawing-object-head .drawing-object-name {flex-basis:calc(100% - 42px)}
+ .drawing-manager .drawing-object-head>.period-picker {margin-right:auto}
+ .drawing-manager .drawing-object .drawing-coordinate,.drawing-manager .drawing-object .folder-move {margin-left:0}
+ .drawing-manager .drawing-object-head>button:not(.drawing-object-name) {padding-inline:6px}
+}

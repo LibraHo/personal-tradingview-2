@@ -262,6 +262,9 @@ fn market_view(source: &Value) -> Object {
         .map(|(k, v)| (k.clone(), Value::Bool(v.truth())))
         .collect();
     view.insert("drawingsHidden".into(), Value::Object(hidden));
+    if let Some(folders) = source.field("drawingFolders").map() {
+        view.insert("drawingFolders".into(), Value::Object(folders.clone()));
+    }
     view
 }
 pub fn view(raw: &Value) -> Value {
@@ -279,6 +282,7 @@ pub fn merge(raw: &Value, source: &Value) -> Value {
         let Value::Object(target) = m.get_mut(k).unwrap() else {
             unreachable!()
         };
+        target.shift_remove("drawingFolders");
         target.extend(v.field("markets").field(k).map().unwrap().clone());
     }
     root.insert("markets".into(), Value::Object(m));

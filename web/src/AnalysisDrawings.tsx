@@ -29,7 +29,7 @@ const lookbackMessages = {
 };
 export type Result = {expanded?:boolean;ref_periods?:string[];references?:Evidence[];query_kind?:string;structure?:Evidence;proposals:Proposal[];trace:[number,number][];candles?:Candle[];stale:boolean;evaluated:number;
   lookback?:{status:keyof typeof lookbackMessages;counts:number[]}};
-export type AnalysisDrawingBatch = {horizontal:HorizontalDrawing[];trends:TrendDrawing[];fibos:FibDrawing[]};
+export type AnalysisDrawingBatch = {groupTitle?:string;horizontal:HorizontalDrawing[];trends:TrendDrawing[];fibos:FibDrawing[]};
 const colors:Record<string,string> = {
   'AI 压力线':'#4788ed','AI 支撑线':'#149989',
   '下降压力趋势线':'#508deb','上升支撑趋势线':'#159e88','杯形':'#9775de','杯柄形':'#9775de',
@@ -306,7 +306,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
           <span>显示周期</span>
           <DrawingPeriods period={chart.period} value={scope} name="新增画线" onChange={v=>{setScope(v);setNotice('')}}/>
         <button className="analysis-run" type="button" disabled={!checked.length||!!notice} onClick={()=>{
-          try{onApply(batchFor(showSignals,checked,scope,result,chart.period,focus,includeTail));setError('');setNotice('已添加到所选周期，可在「画线管理」中调整。')}
+          try{onApply({...batchFor(showSignals,checked,scope,result,chart.period,focus,includeTail),groupTitle:focusButtons[focus]});setError('');setNotice('已添加并自动分组，可在「画线管理」中调整。')}
           catch(e){setError((e as Error).message)}
         }}><Plus size={16} aria-hidden="true"/>添加所选画线</button>
         </div>

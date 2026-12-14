@@ -244,6 +244,7 @@ pub extern "C" fn workspace_view() -> *const u8 {
             "quote_names"=>crate::workspace_quotes::names(&d),
             "indicator_rules"=>crate::indicator_rules::view(&d),
             "market_v2"=>crate::market_v2::view(&d),
+            "drawing_groups"=>crate::drawing_groups::view(&d),
             "drawing_records"=>crate::drawing_records::view(&d),
             "scanner_editor"=>crate::scanner_editor::view(&d),
             "drawing_edits"=>crate::drawing_edits::view(&d),

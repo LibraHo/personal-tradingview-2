@@ -196,6 +196,7 @@ mod chip_summary;
 mod depth_panel;
 mod drawing_access;
 mod drawing_scope;
+mod drawing_groups;
 mod drawing_values;
 mod limit_board;
 mod notification_panel;

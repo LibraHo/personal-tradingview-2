@@ -1215,7 +1215,7 @@ mod tests {
         .unwrap();
         let (mut client, _stop, _) = fixture(dir.path()).await;
         for (body, conflict) in [
-            (r#"{"value":{"drawings":{"US.SPY:1m":[42]}}}"#, false),
+            (r#"{"value":{"drawings":{"US.SPY:1m":[42]},"drawingFolders":{"US.SPY":[{"id":"a","name":"test","keys":[]}]}}}"#, false),
             (
                 r#"{"drawing_revision":0,"value":{"layout":"updated"}}"#,
                 true,
@@ -1232,6 +1232,7 @@ mod tests {
                 serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
             assert_eq!(body["drawing_revision"], 1);
             assert_eq!(body["drawings_conflict"], conflict);
+            assert_eq!(body["value"]["markets"]["US"]["drawingFolders"]["US.SPY"][0]["id"], "a");
             assert_eq!(
                 body["value"]["markets"]["US"]["drawings"]["US.SPY:1m"][0]["price"],
                 42
@@ -1245,6 +1246,7 @@ mod tests {
         assert_eq!(res.status(), 200);
         let body: serde_json::Value =
             serde_json::from_slice(&res.collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["value"]["markets"]["US"]["drawingFolders"]["US.SPY"][0]["id"], "a");
         assert_eq!(
             body["value"]["markets"]["US"]["drawings"]["US.SPY:1m"][0]["id"],
             "horizontal-US.SPY:1m-0"

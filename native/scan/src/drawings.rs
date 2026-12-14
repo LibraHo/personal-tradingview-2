@@ -370,6 +370,9 @@ pub fn drawing_view<'py>(raw: &Obj<'py>) -> PyResult<Bound<'py, PyDict>> {
             }
         }
         target.set_item("drawingsHidden", hidden)?;
+        if let Ok(folders) = present(&source, "drawingFolders")?.downcast_into::<PyDict>() {
+            target.set_item("drawingFolders", folders)?;
+        }
     }
     Ok(result)
 }
@@ -380,6 +383,7 @@ pub fn merge_drawings<'py>(raw: &Obj<'py>, source: &Obj<'py>) -> PyResult<Bound<
     let markets = out.get_item("markets")?.unwrap();
     let view = drawing_view(source)?.get_item("markets")?.unwrap();
     for market in ["US", "CN"] {
+        markets.get_item(market)?.call_method1("pop", ("drawingFolders", out.py().None()))?;
         markets
             .get_item(market)?
             .call_method1("update", (view.get_item(market)?,))?;
