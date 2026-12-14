@@ -126,6 +126,23 @@ class MarketAnalysisTests(unittest.TestCase):
         self.assertEqual(frame['indicators']['SMA']['lines']['MA5'], [26,27,28])
         self.assertEqual(response.json()['indicators'], ['SMA'])
 
+    def test_stroke_preflight_leaves_short_chains_to_adaptive_lookback(self):
+        body = {**self.chart, 'symbol':'US.QQQ', 'period':'30m', 'mode':'all',
+                'drawing_focus':'strokes', 'expanded':True, 'preflight':True, 'references':[]}
+        bars = [dict(time=1700000000+i*1800, open=100+i, close=100+i,
+                     high=101+i, low=99+i, volume=100, session='regular') for i in range(240)]
+        self.bars.return_value = dict(bars=bars, series_revision='raw')
+        def check():
+            response = self.client.post(self.path,json=body)
+            response.raise_for_status()
+            return response.json()
+        result = check()
+        self.assertEqual(result['counts'], {'30m':240})
+        self.assertEqual(result['issues'], [])
+        self.bars.return_value['stale'] = True
+        self.assertIn('30m · 行情缓存过期',check()['issues'])
+        self.agent.assert_not_called()
+
     def test_stroke_request_prepends_history_to_the_original_snapshot(self):
         def bar(i):
             price = 100 + abs(i % 12 - 6)

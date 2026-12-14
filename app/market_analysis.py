@@ -124,8 +124,8 @@ def data_check(body):
         reasons = sample_issues(wall, period, us, bool(frame.get('stale')), 80 if period == body.period else 40)
         if frame.get('issue'):
             reasons.append(str(frame['issue']))
-        if body.drawing_focus == 'strokes' and period == body.period and len(report_anchors(rows[:-1])) < 7:
-            reasons.append('不足六笔，需要向前回看')
+        # Six strokes are a convergence check in Rust's adaptive lookback.
+        # A shorter initial chain is not evidence of missing market data.
         issues.extend(f'{period} · {reason}' for reason in reasons)
     suggested = next((p for p in higher if p not in refs), None) if len(refs)<3 else None
     if not refs and suggested and not body.expanded and not body.structure_key:
