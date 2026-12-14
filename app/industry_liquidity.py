@@ -165,6 +165,7 @@ async def schedule(service):
         if time.time() >= next_cache:
             try:
                 await asyncio.to_thread(archive_bars, service.db)
+                await asyncio.to_thread(refresh_saved_flows, service)
             except Exception:
                 logging.getLogger(__name__).warning('行业日线归档失败', exc_info=True)
             next_cache = time.time()+1800
@@ -291,14 +292,72 @@ def _save_flows(connect_db):
     with connect_db() as db:
         db.execute(FLOW_DDL)
         db.execute('INSERT OR REPLACE INTO radar_flow_history VALUES(?,?)',
-                   ('eastmoney', json.dumps({k:_flow_state[k] for k in ('days','updated','total','loaded')},
+                   ('eastmoney', json.dumps({k:_flow_state[k] for k in ('days','updated','total','loaded','error','retry')},
                                             ensure_ascii=False, allow_nan=False)))
+
+
+def refresh_saved_flows(service):
+    # Only continue a channel with previously requested records. Recheck the provider gate.
+    with service.db() as db:
+        db.execute(FLOW_DDL)
+        saved = db.execute("SELECT 1 FROM radar_flow_history WHERE source='eastmoney'").fetchone()
+    if saved:
+        try:
+            service.radar.heatmap('CN', 'liquidity', 'flows-status')
+        except ValueError:
+            return
+
+
+def _flow_codes():
+    from nasmarket_scan_native import flow_directory
+    with urllib.request.urlopen('https://data.eastmoney.com/bkzj/hy.html', timeout=8) as response:
+        return flow_directory(response.read(2_000_000).decode('utf8', 'ignore'))
+
+
+def _checkpoint(connect_db, by_day):
+    from nasmarket_scan_native import flow_merge
+    if not by_day:
+        return
+    stamp = int(time.time())
+    incoming = [dict(day=k, rows=v) for k, v in by_day.items()]
+    merged = json.loads(flow_merge(json.dumps(_flow_state['days']), json.dumps(incoming, allow_nan=False), stamp))
+    if merged:
+        _flow_state.update(days=merged, updated=stamp)
+        _save_flows(connect_db)
+        by_day.clear()
+
+
+def _flow_today(connect_db, universe):
+    codes = _flow_codes()
+    with _flow_lock:
+        _flow_state.update(total=len(codes), phase='读取当日净额')
+    for start in range(0, len(codes), 50):
+        batch = codes[start:start+50]
+        entries = _eastmoney('push2.eastmoney.com/api/qt/ulist.np/get?secids=' +
+            ','.join('90.'+c for c in batch)+'&fields=f12,f14,f62,f124&fltt=2')['diff']
+        by_day = {}
+        for item in entries.values() if isinstance(entries, dict) else entries:
+            code, amount, ts = item.get('f12'), item.get('f62'), item.get('f124')
+            if code not in batch or not isinstance(ts, (float, int)) or ts <= 0:
+                continue
+            name = item.get('f14') or code
+            universe[code] = name
+            if isinstance(amount, (float, int)) and math.isfinite(amount):
+                day = datetime.fromtimestamp(ts, ZoneInfo('Asia/Shanghai')).date().isoformat()
+                by_day.setdefault(day, []).append(dict(symbol=code, name=name, flow=amount))
+        with _flow_lock:
+            _flow_state.update(attempted=start+len(batch), loaded=len(universe))
+            _checkpoint(connect_db, by_day)
 
 
 def _load_flows(connect_db):
     universe, by_day = {}, {}
     try:
-        for page in range(1, 6):
+        try:
+            _flow_today(connect_db, universe)
+        except (OSError, KeyError, ValueError, TypeError):
+            logging.getLogger(__name__).warning('当日行业资金采集不完整')
+        for page in (() if universe else range(1, 6)):
             result = _eastmoney('push2.eastmoney.com/api/qt/clist/get?pn=' + str(page) +
                 '&pz=100&fs=m:90+t:2+s:4&fields=f12,f14&fid=f12&po=1')
             entries = result['diff']
@@ -307,10 +366,13 @@ def _load_flows(connect_db):
                     universe[item['f12']] = item['f14']
             if len(universe) == int(result['total']):
                 break
-        if not universe or len(universe) != int(result['total']):
+        if not universe:
             return
         with _flow_lock:
-            _flow_state.update(total=len(universe), loaded=0)
+            if len(_flow_state['days']) >= 20 and _flow_state['loaded'] == len(universe):
+                _flow_state['retry'] = time.time()+1800
+                return
+            _flow_state.update(total=len(universe), loaded=0, attempted=0, phase='补取历史')
         failures = 0
         for step, (code, name) in enumerate(universe.items(), 1):
             with _flow_lock:
@@ -321,37 +383,32 @@ def _load_flows(connect_db):
                     code + '&klt=101&lmt=20&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56')
                 points = _flow_rows(code, data)
                 if not points:
-                    continue
+                    raise ValueError('资金历史为空')
                 for day, value in points.items():
                     by_day.setdefault(day, []).append(dict(symbol=code, name=name, flow=value))
                 with _flow_lock:
                     _flow_state['loaded'] += 1
-                    if (_flow_state['loaded'] == 1 or _flow_state['loaded'] % 10 == 0) and not _flow_state['updated']:
-                        _flow_state['days'] = [
-                            dict(day=day, rows=by_day[day].copy(), source='eastmoney', captured=int(time.time()))
-                            for day in sorted(by_day, reverse=True)[:20]]
-                        _save_flows(connect_db)
+                    if _flow_state['loaded'] % 10 == 0:
+                        _checkpoint(connect_db, by_day)
                 failures = 0
             except Exception:
                 failures += 1
-                if failures >= 5:
+                if failures >= 2:
                     break
         stamp = int(time.time())
-        days = [dict(day=day, rows=by_day[day], source='eastmoney', captured=stamp)
-                for day in sorted(by_day, reverse=True)[:20]]
         with _flow_lock:
-            if days and _flow_state['loaded'] >= max((len(d['rows']) for d in _flow_state['days']), default=0):
-                _flow_state.update(days=days, updated=stamp)
-                _save_flows(connect_db)
+            _checkpoint(connect_db, by_day)
             if _flow_state['loaded'] == len(universe):
                 _flow_state['retry'] = stamp + 1800
     except Exception:
         logging.getLogger(__name__).warning('行业资金历史暂不可用', exc_info=True)
     finally:
         with _flow_lock:
-            if not universe or _flow_state['loaded'] != len(universe):
-                _flow_state['error'] = '外部源未返回完整数据，已保留上次可用结果。'
+            if not universe or _flow_state['loaded'] != len(universe) or not _flow_state['days']:
+                _flow_state['error'] = ('历史接口暂未返回完整数据，已保留实际采集的交易日。' if _flow_state['days'] else '行业资金读取失败，暂无缓存。')
             _flow_state.update(busy=False, retry=max(_flow_state['retry'], time.time()+300))
+            if _flow_state['days']:
+                _save_flows(connect_db)
 
 
 def flow_report(connect_db, refresh=False):
@@ -368,7 +425,7 @@ def flow_report(connect_db, refresh=False):
         stamp = _flow_state['updated']
         due = stamp and now-stamp >= 1800 and not radar_rest(now, stamp, False, None)
         if (refresh or due) and not _flow_state['busy'] and now >= _flow_state['retry']:
-            _flow_state.update(busy=True, attempted=0, loaded=0, error='')
+            _flow_state.update(busy=True, attempted=0, loaded=0, total=0, phase='读取行业目录', error='')
             threading.Thread(target=_load_flows, args=(connect_db,), daemon=True, name='industry-flows').start()
         return dict({key: value for key, value in _flow_state.items() if key not in ('retry','restored')},
                     retry_after=max(0, int(_flow_state['retry']-now)))

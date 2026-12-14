@@ -9,7 +9,7 @@ function format(n:number|null|undefined,key:Metric){
   if(key==='relative')return n.toFixed(2)+'×';
   return (key==='flow'&&n>0?'+':'')+(n/1e8).toFixed(2);
 }
-type Report={attempted?:number;retry_after?:number;error?:string;days:Snapshot[];busy?:boolean;loaded?:number;total?:number;time?:string;updated?:number};
+type Report={phase?:string;attempted?:number;retry_after?:number;error?:string;days:Snapshot[];busy?:boolean;loaded?:number;total?:number;time?:string;updated?:number};
 type Props={market:'CN'|'US';refresh:number;flow:boolean};
 export default function IndustryLiquidity({market,refresh,flow}:Props){
  const [report,setReport]=useState<Report>();
@@ -88,8 +88,8 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
    {error&&<p role="alert">{error}</p>}
    {!report&&!error&&<p role="status">正在读取行业数据…</p>}
    {flow&&report&&<div className="flow-status" role="status">
-     <div><strong>{report.busy?'采集中':report.error?'更新未完成':days.length?'已缓存 '+days.length+' 个交易日':'尚未采集'}</strong>
-       <span>东方财富 · 大单与超大单净额 · {report.busy?'已尝试 '+(report.attempted??0)+' / '+(report.total||'…')+' 个行业，成功 '+(report.loaded??0):days.length?'当前覆盖 '+coverage+' / '+report.total+' 个行业':'首次读取需要几分钟，切换栏目后仍会继续'}</span></div>
+     <div><strong>{report.busy?report.phase||'采集中':days.length?'已缓存 '+days.length+' / 20 个交易日':report.error?'未取得数据':'尚未采集'}</strong>
+       <span>东方财富 · 大单与超大单净额 · {report.busy?'已尝试 '+(report.attempted??0)+' / '+(report.total||'…')+' 个行业，成功 '+(report.loaded??0):days.length?'当前覆盖 '+coverage+' 个行业':report.error?'暂无缓存':'先读取当日，再补历史，切换栏目后仍会继续'}</span></div>
      {report.busy?<progress aria-label="资金采集进度" max={report.total||1} value={report.total?report.attempted??0:undefined}/>:
        <button disabled={!!report.retry_after} onClick={()=>setRequest(n=>n+1)}>{report.retry_after?'稍后可更新':days.length?'更新资金':'读取近 20 日资金'}</button>}
      {report.error&&<span>{report.error}</span>}
@@ -100,7 +100,7 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
      {coverage>b.up+b.flat+b.down&&<span>缺涨跌数据 {coverage-b.up-b.flat-b.down}</span>}
      {b.share!=null&&<strong>成交额前五占比 {b.share.toFixed(1)}%</strong>}
      </div>)}</div>}
-   {current&&<p className="radar-meta">{current.source} · {coverage} 个行业 · 已归档 {archive.length} 日 · 采集于 {new Date(current.captured*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}（北京）{flow?' · 按来源返回的交易日显示，更新可能滞后，完整采集后至少间隔 30 分钟刷新。':''}</p>}
+   {current&&<p className="radar-meta">{current.source} · {coverage} 个行业 · 已归档 {archive.length} 日 · 采集于 {new Date(current.captured*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}（北京）{flow?' · 按来源交易日显示，仅统计有数据的行业。':''}</p>}
    {!flow&&report&&!days.length&&<p className="radar-meta">暂无收盘记录。首次归档后可按日期回看。</p>}
    {trend&&current&&<div className="rank-history">
      <div className="rank-controls">

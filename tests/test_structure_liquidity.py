@@ -177,17 +177,31 @@ class Liquidity(unittest.TestCase):
         self.assertEqual(series[0]['rows'][0]['rise'], 0)
         self.assertEqual(self.db.execute('SELECT count(*) FROM industry_daily').fetchone()[0],1)
 
+    def test_flow_directory_excludes_concepts_and_partial_merge_is_lossless(self):
+        import json
+        from nasmarket_scan_native import flow_directory, flow_merge
+        html = '<div class="pop-cont"><a href="/bkzj/BK1234.html">A</a></div><a href="/bkzj/BK9999.html">B</a>'
+        self.assertEqual(flow_directory(html), ['BK1234'])
+        old = [dict(day='2026-12-11', captured=1, rows=[dict(symbol='BK1234',flow=1),dict(symbol='BK1111',flow=2)])]
+        patch = [dict(day='2026-12-11', rows=[dict(symbol='BK1234',flow=-4)])]
+        result = json.loads(flow_merge(json.dumps(old),json.dumps(patch),2))
+        self.assertEqual({r['symbol']:r['flow'] for r in result[0]['rows']},{'BK1234':-4,'BK1111':2})
+
     def test_background_flow_persists_and_restores(self):
         from unittest.mock import patch
         from app import industry_liquidity as m
         def empty():
             return dict(days=[], total=0, loaded=0, busy=False, updated=0, retry=0)
         def feed(path):
-            if 'clist' in path:
-                return dict(total=1,diff=[dict(f12='BK1234', f14='行业')])
+            if 'ulist' in path:
+                return dict(total=1,diff=[dict(f12='BK1234', f14='行业',f62=123,f124=1797233997)])
             return dict(code='BK1234', klines=['2026-12-14,123'])
-        with patch.object(m,'_flow_state',empty()), patch.object(m,'_eastmoney',feed), patch.object(m.time,'sleep'):
-            m._load_flows(self.service.db)
+        with patch.object(m,'_flow_state',empty()), patch.object(m,'_flow_codes',return_value=['BK1234']),patch.object(m,'_eastmoney',feed), patch.object(m.time,'sleep'):
+            with patch.object(m.threading,'Thread') as thread:
+                self.assertTrue(m.flow_report(self.service.db, True)['busy'])
+                thread.return_value.start.assert_called_once()
+                job = thread.call_args.kwargs
+            job['target'](*job['args'])
             self.assertEqual(m._flow_state['loaded'],1)
         with patch.object(m,'_flow_state',empty()),patch.object(m.threading,'Thread') as worker:
             cached = m.flow_report(self.service.db)

@@ -111,6 +111,48 @@ pub fn volume_signal(volume: f64, base: f64, body: f64, edge: f64, change: f64) 
     }
 }
 
+/// Read only the industry tab. Never include concept or geographical categories.
+#[pyfunction]
+pub fn flow_directory(html:&str)->Vec<String>{
+    let Some((_,body))=html.split_once(r#"<div class="pop-cont">"#)else{return vec![]};
+    let Some((list,_))=body.split_once("</div>")else{return vec![]};
+    let mut out=std::collections::BTreeSet::new();
+    for link in list.split("/bkzj/").skip(1){
+        if let Some((code,_))=link.split_once(".html"){
+            if code.len()==6 && code.starts_with("BK") && code[2..].bytes().all(|b|b.is_ascii_digit()){out.insert(code.to_owned());}
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// One observation per source day and sector. Keep previously cached rows on partial failures.
+#[pyfunction]
+pub fn flow_merge(previous:&str,incoming:&str,stamp:i64)->PyResult<String>{
+    use serde_json::{json,Value};
+    use std::collections::BTreeMap;
+    let parse=|s:&str| serde_json::from_str::<Value>(s).map_err(|_|pyo3::exceptions::PyValueError::new_err("资金记录格式无效"));
+    let mut days:BTreeMap<String,(i64,BTreeMap<String,Value>)>=BTreeMap::new();
+    let old=parse(previous)?;
+    let new=parse(incoming)?;
+    for (records,update) in [(&old,false),(&new,true)] {
+        for day in records.as_array().into_iter().flatten(){
+            let Some(date)=day["day"].as_str()else{continue};
+            if chrono::NaiveDate::parse_from_str(date,"%Y-%m-%d").is_err(){continue}
+            for row in day["rows"].as_array().into_iter().flatten(){
+                let Some(symbol)=row["symbol"].as_str()else{continue};
+                if !symbol.starts_with("BK") || !row["flow"].is_number(){continue}
+                let entry=days.entry(date.to_owned()).or_default();
+                entry.0=if update{stamp}else{day["captured"].as_i64().unwrap_or(0)};
+                entry.1.insert(symbol.to_owned(),row.clone());
+            }
+        }
+    }
+    let output:Vec<_>=days.into_iter().rev().take(20).map(|(day,(time,rows))|
+       json!({"day":day,"captured":time,"source":"eastmoney","rows":rows.into_values().collect::<Vec<_>>()})
+    ).collect();
+    Ok(json!(output).to_string())
+}
+
 #[pyfunction]
 pub fn daily_returns(descending: Vec<Option<f64>>) -> Vec<Option<f64>> {
     descending.iter().enumerate().map(|(i,v)|{
