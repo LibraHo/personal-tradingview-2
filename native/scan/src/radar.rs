@@ -266,6 +266,34 @@ fn mapping_extend<'py>(out: &Bound<'py, PyDict>, payload: &Bound<'py, PyAny>) ->
     Ok(())
 }
 
+/// Keep a post-close snapshot until the next session. Never promote an intraday
+/// quote to the closing snapshot. A calendar miss uses the weekday schedule.
+#[pyfunction]
+pub fn radar_rest(now:f64,updated:f64,us:bool,calendar:Option<Vec<String>>)->bool{
+    use chrono::{Datelike, Timelike, Days};
+    use nas_market_storage::monitor_clock::{local,market_zone};
+    let zone=market_zone(us);
+    let (Some(n),Some(u))=(local(now,zone),local(updated,zone)) else{return false};
+    if updated>now{return false}
+    let trading=|day:chrono::NaiveDate| calendar.as_ref().map_or(day.weekday().number_from_monday()<=5,|days|days.contains(&day.to_string()));
+    let minute=n.hour()*60+n.minute();
+    let close=if us{960}else{900};
+    let mut day=n.date_naive();
+    let mut threshold=close;
+    if trading(day)&&minute>=570{
+        if !us&&(690..780).contains(&minute){threshold=690}
+        else if minute<close{return false}
+    }else{
+        for _ in 0..20{
+            let Some(prev)=day.checked_sub_days(Days::new(1)) else{return false};
+            day=prev;
+            if trading(day){break}
+        }
+        if !trading(day){return false}
+    }
+    u.date_naive()>day || (u.date_naive()==day && u.hour()*60+u.minute()>=threshold)
+}
+
 #[pyfunction]
 pub fn radar_snapshot<'py>(
     db: &Obj<'py>,
@@ -282,9 +310,39 @@ pub fn radar_snapshot<'py>(
         conn.call_method1("execute", (READ, (key,)))?
             .call_method0("fetchone")
     })?;
+    let mut rest=false;
+    if let Ok(k)=key.extract::<String>(){
+        let mut parts=k.split(':');
+        if matches!(parts.next(),Some("heatmap"|"emotion")) && row.is_truthy()? {
+            let us=parts.next()==Some("US");
+            let now=clock.call0()?.extract::<f64>()?;
+            let updated=row.get_item(0)?.extract::<f64>()?;
+            let mut calendar=None;
+            if let Some(dt)=nas_market_storage::monitor_clock::local(now,nas_market_storage::monitor_clock::market_zone(us)){
+                let prefix=if us{"calendar:US:%"}else{"calendar:CN:%"};
+                let today=dt.date_naive().to_string();
+                let records=with_connection(db,|conn|conn.call_method1("execute",(
+                    "SELECT key,payload FROM radar_cache WHERE key LIKE ? ORDER BY updated DESC LIMIT 12",(prefix,)))?.call_method0("fetchall"))?;
+                for raw in records.try_iter()?{
+                    let r=raw?;
+                    let name=r.get_item(0)?.extract::<String>()?;
+                    let bounds:Vec<_>=name.split(':').collect();
+                    if bounds.len()!=4 || bounds[2]>today.as_str() || bounds[3]<today.as_str(){continue}
+                    if let Ok(v)=serde_json::from_str::<serde_json::Value>(&r.get_item(1)?.extract::<String>()?){
+                        if let Some(days)=v["days"].as_object().filter(|d|!d.is_empty()){
+                            calendar=Some(days.keys().cloned().collect());
+                            break
+                        }
+                    }
+                }
+            }
+            rest=radar_rest(now,updated,us,calendar);
+        }
+    }
+    let keep=PyFloat::new(py,f64::INFINITY);
     cached(
         py,
-        ttl,
+        if rest{keep.as_any()}else{ttl},
         row,
         fetch,
         |at, payload| {

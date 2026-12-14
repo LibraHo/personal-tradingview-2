@@ -72,8 +72,29 @@ fn ranks(d: &Value) -> Value {
 }
 pub(super) fn view(d: &Value) -> Value {
     match string(&d["op"]) {
+        "scenarios" => crate::chart_interaction::scenarios(d).unwrap_or(Value::Null),
         "gaps" => gaps(d),
         "ranks" => ranks(d),
+        "breadth" => Value::Array(items(&d["columns"]).iter().map(|column|{
+            let mut up=0;let mut down=0;let mut flat=0;
+            let mut turnover=Vec::new();
+            let mut colors=Vec::new();
+            for r in items(column){
+                let rise=r[0].as_f64();
+                if let Some(value)=rise{
+                    if value>0.{up+=1}else if value<0.{down+=1}else{flat+=1}
+                }
+                if let Some(amount)=r[1].as_f64().filter(|v|*v>=0.){turnover.push(amount)}
+                let value=rise.unwrap_or(0.);
+                let rgb=if value>0.{"216,57,55"}else if value<0.{"0,148,102"}else{"128,139,153"};
+                let opacity=if rise.is_none(){0.}else{0.07+0.5*(value.abs()/5.).min(1.).sqrt()};
+                colors.push(format!("rgba({rgb},{opacity:.3})"));
+            }
+            turnover.sort_by(|a,b|b.total_cmp(a));
+            let total=turnover.iter().sum::<f64>();
+            let share=(total>0. && turnover.len()==items(column).len()).then(||100.*turnover.iter().take(5).sum::<f64>()/total);
+            json!({"up":up,"down":down,"flat":flat,"share":share,"colors":colors})
+        }).collect()),
         "structures" => structures(d),
         "adhesion" => {
             let values = items(&d["values"]);

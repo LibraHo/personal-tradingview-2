@@ -164,7 +164,9 @@ fn anchor_time(d: &Value) -> Option<f64> {
 }
 
 fn click(d: &Value) -> Option<Value> {
-    let tool = string(&d["tool"]);
+    let original = string(&d["tool"]);
+    let zone=matches!(original,"center"|"band"|"channel");
+    let tool=if zone || original=="text" {"trend"} else {original};
     let raw = d["price"].as_f64()?;
     if raw <= 0. {
         return None;
@@ -202,6 +204,9 @@ fn click(d: &Value) -> Option<Value> {
     }
     let t = start["time"].as_f64()?;
     let p = start["price"].as_f64()?;
+    if zone && price==p {
+        return Some(json!({"action":"issue","message":"请选择不同价格的对角点"}))
+    }
     if measure {
         let (axis, end_time, end_price) = if tool == "measureTime" {
             ("horizontal", time, p)
@@ -228,6 +233,12 @@ pub(super) fn view(d: &Value) -> Value {
             .filter_map(|(i, m)| (m != true).then_some(i))
             .collect::<Vec<_>>()),
         "click" => click(d).unwrap_or(Value::Null),
+        "zoneStyle" => match string(&d["tool"]){
+           "center"=> json!({"prefix":"zone-center-","color":"#479deb"}),
+           "band"=> json!({"prefix":"zone-band-","color":"#32b89a"}),
+           "channel"=> json!({"prefix":"zone-channel-","color":"#aa83ec"}),
+           _=>json!({"prefix":""}),
+        },
         "patterns" => json!({
             "names": PATTERNS,
             "multiple": PATTERNS.iter().filter_map(|(tool,_)| multi(tool).then_some(*tool)).collect::<Vec<_>>(),

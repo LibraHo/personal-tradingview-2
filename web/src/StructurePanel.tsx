@@ -1,3 +1,4 @@
+import {workspaceView} from './workspaceModel';
 type PointFact={
   index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
   state?:'candidate'|'pending'|'invalid'|'stale'|'unverified';invalidation?:number;invalid_at?:number;opposite_time?:number;
@@ -6,7 +7,7 @@ type PointFact={
 export type Evidence={
   key?:string;as_of:number;close:number;stale:boolean;period:string;
   strokes:[number,number][];
-  platforms:{start:number;end:number;low:number;high:number;range_low?:number;range_high?:number}[];
+  platforms:{start:number;end:number;low:number;high:number;origin_time?:number;clipped?:boolean;range_low?:number;range_high?:number}[];
   candidates:PointFact[];observations?:PointFact[];
   volume:{state:string;multiple?:number;time:number}[];
   paths?:{name:string;trigger:string;invalid:string}[];
@@ -19,25 +20,18 @@ const price=(n:number)=>Number(n.toPrecision(6));
 function Scenarios({data:d}:{data:Evidence}){
   const z=d.platforms.at(-1);
   if(!z||d.stale||d.paths?.length!==3||z.high<=z.low)return null;
-  const past=d.strokes.slice(z.start).map(p=>p[1]).concat(d.close);
-  const w=z.high-z.low,mid=(z.high+z.low)/2;
-  const routes=[
-    [Math.max(d.close,z.high)+w*.38,z.high+w*.08,z.high+w*.75],
-    [mid-w*.25,mid+w*.28,mid],
-    [Math.min(d.close,z.low)-w*.38,z.low-w*.08,z.low-w*.75],
-  ];
-  const values=past.concat(routes.flat());
-  const min=Math.min(...values),max=Math.max(...values);
-  const y=(v:number)=>18+134*(max-v)/(max-min);
+  const scene=workspaceView<{top:number;height:number;history:string;close:number;routes:{path:string;label:number;dash:string}[]}|null>('market_v2',
+    {op:'scenarios',low:z.low,high:z.high,close:d.close,stale:d.stale,prices:d.strokes.slice(z.start).map(p=>p[1])});
+  if(!scene)return null;
   return <figure style={{margin:'12px 0'}}>
     <svg role="img" aria-label="历史参考笔与三条条件走势" viewBox="0 0 520 178" width="100%">
-      <rect x="12" y={y(z.high)} width="425" height={y(z.low)-y(z.high)} fill="#479deb" opacity=".16"/>
-      <path d={past.map((v,i)=>(i?'L':'M')+(12+212*i/(past.length-1))+' '+y(v)).join(' ')} fill="none" stroke="currentColor" strokeWidth="2"/>
+      <rect x="12" y={scene.top} width="425" height={scene.height} fill="#479deb" opacity=".16"/>
+      <path d={scene.history} fill="none" stroke="currentColor" strokeWidth="2"/>
       <path d="M224 6V155" stroke="currentColor" opacity=".45" strokeDasharray="2 3"/>
-      <circle cx="224" cy={y(d.close)} r="3" fill="currentColor"/>
-      {routes.map((points,i)=><g key={i}>
-        <path d={'M224 '+y(d.close)+points.map((v,j)=>' L'+(292+70*j)+' '+y(v)).join('')} stroke={colors[i]} fill="none" strokeWidth="2.5" strokeDasharray={['10 4','2 4','8 3 2 3'][i]}/>
-        <text x="445" y={Math.max(18+i*22,Math.min(110+i*22,y(points[2])+4))} fontSize="13" fill="currentColor">{d.paths?.[i].name}</text>
+      <circle cx="224" cy={scene.close} r="3" fill="currentColor"/>
+      {scene.routes.map((route,i)=><g key={i}>
+        <path d={route.path} stroke={colors[i]} fill="none" strokeWidth="2.5" strokeDasharray={route.dash}/>
+        <text x="445" y={route.label} fontSize="13" fill="currentColor">{d.paths?.[i].name}</text>
       </g>)}
       <g fontSize="12" fill="currentColor"><text x="12" y="173">历史参考笔</text><text x="224" y="173" textAnchor="middle">收盘 {price(d.close)}</text><text x="510" y="173" textAnchor="end">条件路径</text></g>
     </svg>
@@ -69,14 +63,16 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
     </div>}
     {zone?<>
       <details><summary>平台明细 · 共 {d.platforms.length} 个</summary>
-      {d.platforms.map((z,i)=><p key={i}>平台 {i+1}　{date(d.strokes[z.start][0])} – {date(d.strokes[z.end][0])}<br/>
+      {d.platforms.map((z,i)=><p key={i}>平台 {i+1}　{date(z.origin_time??d.strokes[z.start][0])} – {date(d.strokes[z.end][0])}<br/>
         震荡区间 {range(z).map(price).join(' – ')}　中枢 {price(z.low)} – {price(z.high)}</p>)}</details></>:
       <p>已识别 {Math.max(0,d.strokes.length-1)} 笔，尚未形成三笔重叠的参考中枢，暂无平台推演。</p>}
     <h3>买卖点候选 · {d.candidates.length} 个</h3>
+    <p>以下为历史结构复核，反向笔形成后才能观察到，仍可能修订。不可按拐点价格假设成交。</p>
     <small>一买 B1、二买 B2、三买 B3　·　一卖 S1、二卖 S2、三卖 S3</small>
     {d.candidates.map(({index:i,kind,area_ratio,boundary,source_start,source_end,departure},k)=><div key={k}>
       {basis(d.candidates[k])}
-      <b>{pointLabel(kind)}</b>　{kind}候选　{date(d.strokes[i][0])}　{price(d.strokes[i][1])}
+      <b>{pointLabel(kind)}</b>　{kind}候选 · 拐点　{date(d.strokes[i][0])}　{price(d.strokes[i][1])}
+      <div>评估截至 {date(d.as_of)}　失效参考 {d.candidates[k].invalidation??'—'}</div>
       {area_ratio!==undefined?'　同向 MACD 面积比 '+area_ratio:boundary!=null?'　当时边界 '+price(boundary):''}
       {departure!=null&&source_start!=null&&source_end!=null&&<div>
         {date(d.strokes[source_start][0])} 至 {date(d.strokes[source_end][0])} 三笔重叠后，

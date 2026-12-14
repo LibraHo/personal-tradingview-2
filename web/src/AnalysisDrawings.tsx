@@ -105,10 +105,10 @@ function StrokeDetails({lines,symbol}:{lines:Line[];symbol:string}) {
   </details>;
 }
 
-function batchFor(proposals:Proposal[],scope:Scope,result:Result,period:string,focus:Focus):AnalysisDrawingBatch {
+function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Result,period:string,focus:Focus):AnalysisDrawingBatch {
   const batch:AnalysisDrawingBatch={horizontal:[],trends:[],fibos:[]};
   const ids=new Set<string>(),data=result.structure,zone=data?.platforms.at(-1);
-  const signals=(i:number)=>data?.candidates.filter(c=>c.index===i).map(c=>pointLabel(c.kind)).join('')||'n';
+  const signals=(i:number)=>!showSignals?'n':data?.candidates.filter(c=>c.index===i).map(c=>pointLabel(c.kind)).join('')||'n';
   for(const proposal of proposals){
     const color=colors[proposal.id];
     const center=proposal.id==='chan-center';
@@ -154,6 +154,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
   const [scope,setScope]=useState<Scope>({timeframeScope:'current'});
   const [reading,setReading]=useState(''),[interpreting,setInterpreting]=useState(false);
   const [result,setResult]=useState<Result|null>(null);
+  const [showSignals,setShowSignals]=useState(false);
   const [selected,setSelected]=useState<string[]>([]);
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const pending=useRef<AbortController|null>(null);
@@ -181,7 +182,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
       const sample=await checkSample(body,controller.signal);
       if(!sample)return;
       const data=await marketAnalysisRequest<Result>({...body,...sample},controller.signal,true);
-      if(!controller.signal.aborted){setResult(data);setSelected(data.proposals.filter(p=>p.id!=='chan-range').map(p=>p.id))}
+      if(!controller.signal.aborted){setResult(data);setShowSignals(false);setSelected(data.proposals.filter(p=>p.id!=='chan-range').map(p=>p.id))}
     } catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
     finally{pending.current=null;if(!controller.signal.aborted)setBusy(false)}
   }
@@ -208,9 +209,10 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
         <StructurePanel data={d} us={chart.symbol.startsWith('US.')}/></details>)}
       {result.lookback&&<p>参与计算的已收盘 K 线：{result.lookback.counts.join(' → ')} 根。{lookbackMessages[result.lookback.status]}</p>}
 
-      {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={result.structure} us={chart.symbol.startsWith('US.')}/>
+      {result.structure&&!!result.structure.candidates.length&&<label><input type="checkbox" checked={showSignals} onChange={e=>setShowSignals(e.target.checked)}/>显示历史 B/S 候选并随画线添加（仅复核，可能修订）</label>}
+      {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[]}} us={chart.symbol.startsWith('US.')}/>
         {result.structure&&<>
-          <small>金线连接实际顶底，蓝色区域标出最近的三笔重叠。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
+          <small>金线连接实际顶底，蓝色区域标出完整历史确定的参考中枢。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
           <StructurePanel data={result.structure} us={chart.symbol.startsWith('US.')}/>
           {localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="analysis-run"
             disabled={interpreting||!!reading||result.stale||!result.structure.key} onClick={()=>void interpret()}>
@@ -229,7 +231,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
         {error&&!result.structure&&<p role="alert">{error}</p>}
         <DrawingPeriods period={chart.period} value={scope} name="新增画线" onChange={setScope}/>
         <button className="analysis-run" type="button" disabled={!checked.length||!!notice} onClick={()=>{
-          try{onApply(batchFor(checked,scope,result,chart.period,focus));setError('');setNotice('已添加到所选周期，可在「画线管理」中调整。')}
+          try{onApply(batchFor(showSignals,checked,scope,result,chart.period,focus));setError('');setNotice('已添加到所选周期，可在「画线管理」中调整。')}
           catch(e){setError((e as Error).message)}
         }}>添加所选画线</button> {notice&&<p role="status">{notice}</p>}</>}
       {!result.proposals.length&&<p>{focus==='strokes'?'这段行情还没有能连成一笔的顶底分型。合并包含 K 线后，两个分型之间至少要留一根独立 K 线。':result.evaluated?'AI 判断本次候选依据不足。':'这段行情没有形成所选结构。'}</p>}

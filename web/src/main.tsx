@@ -2,7 +2,7 @@ import {ArrowUp,ArrowDown,GripVertical} from 'lucide-react';
 import {movePane} from './movePane';
 import {recoverWorkspace,mergeDrawingMarkets,mergeImportedGroups,transition,radarScope,panelView,type Page} from './workspaceNavigation';
 import {readTemplates,templateUpdate,putTemplates,type Templates} from './workspaceTemplates';
-import {drawingEdits,drawingAction,canFinishPattern,copyDrawingRow,pasteDrawingRow,type DrawingClipboard,type DrawingSnapshot} from './drawingEdits';
+import {pointerKernel,zoneStyle,drawingEdits,drawingAction,canFinishPattern,copyDrawingRow,pasteDrawingRow,type DrawingClipboard,type DrawingSnapshot} from './drawingEdits';
 import {chartFocus,gridLayout,patchChart,symbolMarket,chartTarget,tradingEntry,type Tile} from './workspaceTiles';
 import {catalog,periodLabel,isLongPeriod,pinnedPeriods,toggleChartSlot,togglePeriodScope,routeIndicators,
  languageExample,newPythonInput,prepareCustom,type Period} from './indicatorControls';
@@ -252,7 +252,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
 
  const updateViewport=useRef<(range:any)=>void>(()=>{});
  const box=useRef<HTMLDivElement>(null),chartRef=useRef<IChartApi|null>(null),candleRef=useRef<ReturnType<typeof addMainCandles>|null>(null),fittedKey=useRef('');
- type DragState={id:string;index:number;pointerId:number;original:TrendDrawing;draft:TrendDrawing;samples:TimeSample[];step:number;spacing:number;scroll:any;scale:any;autoScale:boolean;start:{x:number;y:number};moved:boolean};
+ type DragState={id:string;index:number;pointerId:number;original:TrendDrawing;draft:TrendDrawing;samples:TimeSample[];step:number;spacing:number;scroll:any;scale:any;autoScale:boolean;handle:number};
  const trendVisuals=useRef(new Map<string,ReturnType<typeof trendExtension>>()),dragState=useRef<DragState|null>(null),cancelDrag=useRef<()=>void>(()=>{}),suppressDrawingClick=useRef(0);
  const [draggingTrend,setDraggingTrend]=useState(false),[hoveredHandle,setHoveredHandle]=useState(false);
  const [drawingUndo,setDrawingUndo]=useState<DrawingSnapshot|null>(null);
@@ -823,7 +823,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const scale=chart.timeScale(),price=candle.coordinateToPrice(point.y);
   if(draw==='text'){
    const t=typeof eventTime==='number'?eventTime:timeAtX(geometry,scale,point.x);
-   return typeof t==='number'?drawingAction('trend',price,t,null):null;
+   return typeof t==='number'?drawingAction('text',price,t,null):null;
   }
   if(isPattern(draw)||measureAxis){
    if(!barTimes.length||loadedKey!==key)return null;
@@ -832,12 +832,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     logical:indexAtX(geometry,scale,point.x),first:gridTimes[0],last:gridTimes[gridTimes.length-1],
     lastIndex:gridTimes.length-1,step:drawingStep
    }:undefined;
-   return drawingAction(draw==='center'||draw==='band'||draw==='channel'?'trend':draw,price,typeof time==='number'?time:null,trendStart,anchors,grid,preview);
+   return drawingAction(draw,price,typeof time==='number'?time:null,trendStart,anchors,grid,preview);
   }
   if(draw==='horizontal')return drawingAction(draw,price,null,null);
-  if(typeof eventTime==='number')return drawingAction(draw==='center'||draw==='band'||draw==='channel'?'trend':draw,price,eventTime,trendStart);
+  if(typeof eventTime==='number')return drawingAction(draw,price,eventTime,trendStart);
   const samples=gridTimes.flatMap(time=>{const x=scale.timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});
-  return drawingAction(draw==='center'||draw==='band'||draw==='channel'?'trend':draw,price,drawingTimeAtX(geometry,point.x,samples,drawingStep,scale.options().barSpacing),trendStart);
+  return drawingAction(draw,price,drawingTimeAtX(geometry,point.x,samples,drawingStep,scale.options().barSpacing),trendStart);
  };
  drawingHover.current=(p:any)=>{
   if(measurePreview.current&&measureAxis&&trendStart&&p.point&&(p.paneIndex??0)===0){
@@ -865,7 +865,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  drawingClick.current=(p:any)=>{
   const candle=candleRef.current,chart=chartRef.current;if(performance.now()<suppressDrawingClick.current||dragState.current||!candle||!chart||!p.point||(p.paneIndex!==undefined&&p.paneIndex!==0))return;
   if(draw==='off'){setSelectedDrawing(findDrawing(p));return}
-  if(p.point.x<0||p.point.x>chart.paneSize().width||p.point.y<0||p.point.y>chart.panes()[0].getHeight())return;
+  if(!pointerKernel.inside_chart(p.point.x,p.point.y,chart.paneSize().width,chart.panes()[0].getHeight()))return;
   const action=actionAt(p.point,p.time);
   if(!action)return;
   if(action.action==='issue'){setDrawingIssue(action.message);return}
@@ -884,15 +884,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    setSelectedDrawing({kind:'trend',id});setDrawingIssue('');setDraw('off');return;
   }
   if(action.action==='start'){setTrendStart(action.point);return}
-  if(zoneTool&&action.action==='trend'&&action.points[0].price===action.points[1].price){
-   setDrawingIssue('请选择不同价格的对角点');return;
-  }
-  const id=(zoneTool?'zone-'+zoneTool+'-':'')+newDrawingId();
+  const style=zoneStyle(draw),id=style.prefix+newDrawingId();
   switch(action.action){
    case 'measure':saveMeasures([...measures,{id,axis:action.axis,points:action.points,...drawingStyle({},'measure')}]);break;
    case 'horizontal':saveHorizontal([...drawings,{id,price:action.price,...drawingStyle({},'horizontal')}]);break;
    case 'fib':saveFibos([...fibos,{id,points:action.points,...drawingStyle({},'fib')}]);break;
-   case 'trend':saveTrends([...trends,{id,points:action.points,extend:'none',...drawingStyle({color:zoneTool?{center:'#479deb',band:'#32b89a',channel:'#aa83ec'}[zoneTool]:undefined},'trend')}]);break;
+   case 'trend':saveTrends([...trends,{id,points:action.points,extend:'none',...drawingStyle({color:style.color},'trend')}]);break;
   }
   setSelectedDrawing({kind:action.action,id});setTrendStart(null);setDraw('off');
  };
@@ -903,7 +900,8 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const chart=chartRef.current;if(chart){chart.applyOptions({handleScroll:state.scroll,handleScale:state.scale});chart.priceScale('right').applyOptions({autoScale:state.autoScale});}
   if(box.current?.hasPointerCapture(state.pointerId))box.current.releasePointerCapture(state.pointerId);
   setDraggingTrend(false);setHoveredHandle(false);
-  if(commit&&state.moved&&JSON.stringify(state.draft.points)!==JSON.stringify(state.original.points)){saveTrends(trends.map(line=>line.id===state.id?{...line,points:state.draft.points}:line))}
+  const a=state.original.points[state.index],b=state.draft.points[state.index];
+  if(pointerKernel.drag_end(state.handle,commit,a.time,a.price,b.time,b.price)){saveTrends(trends.map(line=>line.id===state.id?{...line,points:state.draft.points}:line))}
   else trendVisuals.current.get(state.id)?.updateDrawing(state.original);
  };
  cancelDrag.current=()=>stopTrendDrag(false);
@@ -916,23 +914,24 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(event.button===0)drawingPointerStart.current={x:event.clientX,y:event.clientY};
   if(event.button!==0||draw!=='off'||drawingsHidden||!selectedTrend||dragState.current)return;
   const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle)return;
-  const point=pointerPoint(event),height=chart.panes()[0]?.getHeight()||0,width=chart.paneSize().width;if(point.x<0||point.x>width||point.y<0||point.y>height)return;
+  const point=pointerPoint(event),height=chart.panes()[0]?.getHeight()||0,width=chart.paneSize().width;if(!pointerKernel.inside_chart(point.x,point.y,width,height))return;
   const index=hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX);if(index===null||textNote(selectedTrend.id))return;
   const samples=gridTimes.flatMap(time=>{const x=chart.timeScale().timeToCoordinate(toTime(time));return x===null?[]:[{time,x}]});if(!samples.length)return;
   event.preventDefault();event.stopPropagation();onActivate();historyInteraction.current=false;
-  const options=chart.options();dragState.current={id:selectedTrend.id,index,pointerId:event.pointerId,original:selectedTrend,draft:selectedTrend,samples,step:drawingStep,spacing:chart.timeScale().options().barSpacing,scroll:JSON.parse(JSON.stringify(options.handleScroll)),scale:JSON.parse(JSON.stringify(options.handleScale)),autoScale:chart.priceScale('right').options().autoScale,start:point,moved:false};
+  const options=chart.options();dragState.current={id:selectedTrend.id,index,pointerId:event.pointerId,original:selectedTrend,draft:selectedTrend,samples,step:drawingStep,spacing:chart.timeScale().options().barSpacing,scroll:JSON.parse(JSON.stringify(options.handleScroll)),scale:JSON.parse(JSON.stringify(options.handleScale)),autoScale:chart.priceScale('right').options().autoScale,handle:pointerKernel.drag_begin(event.pointerId,point.x,point.y)};
   chart.applyOptions({handleScroll:false,handleScale:false});chart.priceScale('right').applyOptions({autoScale:false});event.currentTarget.setPointerCapture(event.pointerId);setDraggingTrend(true);
  };
  const moveTrendDrag=(event:ReactPointerEvent<HTMLDivElement>)=>{
   const state=dragState.current,chart=chartRef.current,candle=candleRef.current,point=pointerPoint(event);
-  if(!state){setHoveredHandle(Boolean(selectedTrend&&draw==='off'&&!drawingsHidden&&candle&&chart&&point.x>=0&&point.x<=chart.paneSize().width&&point.y>=0&&point.y<(chart.panes()[0]?.getHeight()||0)&&hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX)!==null));return}
-  if(event.pointerId!==state.pointerId||!chart||!candle)return;event.preventDefault();event.stopPropagation();
-  const x=Math.max(0,Math.min(chart.paneSize().width-1,point.x)),y=Math.max(0,Math.min((chart.panes()[0]?.getHeight()||1)-1,point.y));
+  if(!state){setHoveredHandle(Boolean(selectedTrend&&draw==='off'&&!drawingsHidden&&candle&&chart&&pointerKernel.inside_chart(point.x,point.y,chart.paneSize().width,chart.panes()[0]?.getHeight()||0)&&hitTestTrendEndpoint(geometry,point,selectedTrend,v=>candle.priceToCoordinate(v),timeToDrawingX)!==null));return}
+  if(!chart||!candle||!pointerKernel.drag_move(state.handle,event.pointerId,point.x,point.y,chart.paneSize().width,chart.panes()[0]?.getHeight()||0))return;
+  event.preventDefault();event.stopPropagation();
+  const x=pointerKernel.drag_coord(state.handle,false),y=pointerKernel.drag_coord(state.handle,true);
   const time=drawingTimeAtX(geometry,x,state.samples,state.step,state.spacing),raw=candle.coordinateToPrice(y);if(time===null||raw===null)return;
-  const price=Number(Number(raw).toFixed(Number(raw)>=1?2:4));state.draft=moveTrendEndpoint(geometry,state.original,state.index,{time,price});state.moved=state.moved||Math.hypot(point.x-state.start.x,point.y-state.start.y)>2;trendVisuals.current.get(state.id)?.updateDrawing(state.draft);
+  const price=Number(Number(raw).toFixed(Number(raw)>=1?2:4));state.draft=moveTrendEndpoint(geometry,state.original,state.index,{time,price});trendVisuals.current.get(state.id)?.updateDrawing(state.draft);
  };
  const endTrendDrag=(event:ReactPointerEvent<HTMLDivElement>,commit:boolean)=>{if(dragState.current?.pointerId!==event.pointerId)return;event.preventDefault();event.stopPropagation();stopTrendDrag(commit)};
- const createDrawingFromClick=(event:React.MouseEvent<HTMLDivElement>)=>{if(draw==='off')return;event.preventDefault();event.stopPropagation();const start=drawingPointerStart.current;if(start&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>5)return;const rect=event.currentTarget.getBoundingClientRect();drawingClick.current({point:{x:event.clientX-rect.left,y:event.clientY-rect.top},paneIndex:0})};
+ const createDrawingFromClick=(event:React.MouseEvent<HTMLDivElement>)=>{if(draw==='off')return;event.preventDefault();event.stopPropagation();const start=drawingPointerStart.current;if(start&&!pointerKernel.drawing_tap(event.clientX-start.x,event.clientY-start.y))return;const rect=event.currentTarget.getBoundingClientRect();drawingClick.current({point:{x:event.clientX-rect.left,y:event.clientY-rect.top},paneIndex:0})};
  const change=snapshot?.change_percent??null;
  const {hoverIndex,projected,quoteIndex,quoteChange}=feedModel.readout(filtered,hoverTime,loadedKey===key);
  const quoteBar=filtered[quoteIndex];

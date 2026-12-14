@@ -18,6 +18,7 @@ mod analysis_sample;
 mod analysis_strokes;
 mod analysis_windows;
 mod market_v2;
+mod chan_report;
 mod analytics_task;
 mod archive_sync;
 mod basic_indicators;
@@ -476,6 +477,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(analysis_strokes::history_anchors, module)?)?;
+    module.add_function(wrap_pyfunction!(radar::radar_rest, module)?)?;
+    module.add_function(wrap_pyfunction!(market_v2::daily_returns, module)?)?;
+    module.add_function(wrap_pyfunction!(chan_report::chan_report, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::volume_signal, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::relative_flow, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::chan_zones, module)?)?;

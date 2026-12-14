@@ -44,8 +44,15 @@ class MarketAnalysisTests(unittest.TestCase):
         self.assertEqual(facts,preview.json()['proposals'])
         self.assertTrue(any(p['label']=='W 底' and p['status']=='收盘突破颈线' for p in facts))
 
-    def test_archived_job_survives_server_restart_and_is_scoped(self):
+    def test_no_report_from_unclosed_candle(self):
         self.bars.return_value={'bars':[dict(time=1,open=5,high=6,low=4,close=5,volume=100,session='regular')]}
+        response=self.client.post(self.path,json=self.chart)
+        self.assertEqual(response.status_code,503)
+        self.agent.assert_not_called()
+
+    def test_archived_job_survives_server_restart_and_is_scoped(self):
+        # Last candle is still open. Supply one closed candle for the archive path.
+        self.bars.return_value={'bars':[dict(time=t,open=5,high=6,low=4,close=5,volume=100,session='regular') for t in (1,61)]}
         headers={'X-Analysis-Archive':'a'*64}
         job=self.client.post(self.path+'/jobs',json=self.chart,headers=headers).json()['id']
         for _ in range(150):

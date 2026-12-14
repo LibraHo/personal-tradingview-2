@@ -51,3 +51,13 @@
  .rank-scroll tr>:first-child{min-width:68px;max-width:88px;white-space:normal}
  .market-radar .emotion-bin{grid-template-columns:74px 1fr 42px;gap:5px}
 }
+
+.flow-status,.radar-breadth>div{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 0;font-variant-numeric:tabular-nums}
+.flow-status div{display:grid;gap:5px;flex:1 1 260px}
+.flow-status progress{accent-color:#277fc2;width:min(260px,100%)}
+.breadth-strip{display:flex;height:6px;border-radius:3px;overflow:hidden;margin:6px auto;width:70px}
+.breadth-strip i{background:#8994a1}
+.breadth-strip i:first-child{background:#d83937}
+.breadth-strip i:last-child{background:#009466}
+.radar-breadth strong:last-child{margin-left:auto}
+.rank-history .rank-scroll td small:last-child{font-variant-numeric:tabular-nums;opacity:1}

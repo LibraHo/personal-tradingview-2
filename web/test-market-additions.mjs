@@ -58,6 +58,22 @@ const days=[snapshot('04',[4,3,2]),snapshot('03',[null,9,9]),snapshot('02',[5,3,
 const result=rankWindow(days,days[1],5,'turnover');
 assert.deepEqual(result.dates.map(d=>d.day),['01','03']);
 assert.deepEqual(result.rows.map(r=>r.delta),[1,0,null]);
+const {workspaceView}=await loadTS('workspaceModel');
+const {pointerKernel:k,drawingAction}=await loadTS('drawingEdits');
+const handle=k.drag_begin(2,5,6);
+assert.ok(!k.drag_move(handle,3,7,12,30,30));
+assert.ok(k.drag_move(handle,2,-2,53,30,30));
+assert.equal(k.drag_coord(handle,false),0);
+assert.equal(k.drag_coord(handle,true),29);
+assert.ok(k.drag_end(handle,true,1,10,2,13));
+assert.ok(!k.drag_end(handle,true,1,10,2,13));
+assert.equal(drawingAction('center',10,20,{time:10,price:10}).action,'issue');
+assert.equal(drawingAction('band',12,20,{time:10,price:10}).action,'trend');
+const heat=workspaceView('market_v2',{op:'breadth',columns:[[[2,1],[-2,3],[0,1],[null,3]]]})[0];
+assert.deepEqual([heat.up,heat.flat,heat.down],[1,1,1]);
+assert.notEqual(heat.colors[0],heat.colors[1]);
+const scene=workspaceView('market_v2',{op:'scenarios',low:11,high:13,prices:[15,9,13,11,18],close:10});
+assert.equal(scene.routes.length,3);
 const output=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
 import {renderToStaticMarkup as render} from 'react-dom/server';
 import Panel from './src/StructurePanel';
@@ -72,6 +88,8 @@ export const api=render(<Settings tab="api" secure onTab={()=>{}} onClose={()=>{
 export const settings=render(<Settings tab="indicators" onTab={()=>{}} onClose={()=>{}}>测试</Settings>);
 `},bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',
  plugins:[{name:'static-settings-environment',setup(builder){
+  builder.onLoad({filter:/[\\/]workspaceModel\.ts$/},()=>({contents:
+   'export const workspaceView=()=>('+JSON.stringify(scene)+');'}));
   // The static markup test has no browser origin or native dialog. Keep the
   // actual panel and all routing assertions, substituting only DOM bindings.
   builder.onLoad({filter:/[\\/]secureChart\.ts$/},()=>({contents:

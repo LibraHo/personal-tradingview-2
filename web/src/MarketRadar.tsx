@@ -19,7 +19,7 @@ type Props={
   onScan:(name:string,items:RadarItem[])=>void;
 };
 const columns=[
-  ['emotion','市场情绪'],['rank','板块行情'],['liquidity','成交额与排名'],['flow','主力净流入'],['board','打板行情'],['market','大盘行情']
+  ['emotion','市场情绪'],['rank','板块行情'],['liquidity','成交额与排名'],['flow','主力净流入'],['board','打板行情'],['market','全球指数']
 ] as const;
 type Tab=typeof columns[number][0];
 
@@ -46,24 +46,39 @@ function BoardSection({onOpen}:Pick<Props,'onOpen'>){
   </>;
 }
 
-type Benchmark=RadarItem&{price?:number;change_percent?:number;update_time?:string;provider?:string};
+type Benchmark=RadarItem&{price?:number;change_percent?:number;update_time?:string;timestamp?:number;provider?:string};
+type Quotes={quotes:Benchmark[];stale?:boolean};
+const labels:Record<string,string>={HSI:'恒生指数',HSCEI:'恒生国企指数',N225:'日经 225',KS11:'韩国 KOSPI',SENSEX:'印度 SENSEX',FTSE:'英国富时 100',GDAXI:'德国 DAX',FCHI:'法国 CAC 40',DJIA:'道琼斯工业指数',SPX:'标普 500',NDX:'纳斯达克 100'};
+let recentWorld:Quotes|undefined;
 function Benchmarks({market,onOpen}:Pick<Props,'market'|'onOpen'>){
-  const [data,setData]=useState<{quotes:Benchmark[];stale?:boolean}>();
-  const [error,setError]=useState(false);
+  const [world,setWorld]=useState(recentWorld);
+  const [local,setLocal]=useState<Quotes>();
+  const [error,setError]=useState('');
   useEffect(()=>{
     const controller=new AbortController();
-    const symbols=market==='CN'?'SH.000001,SZ.399001,SZ.399006,SH.000300':'US.SPY,US.QQQ,US.DIA,US.IWM';
-    fetch('/api/quotes?symbols='+encodeURIComponent(symbols),{signal:controller.signal,cache:'no-store'})
-      .then(r=>r.json()).then(v=>{if(!v.quotes?.length)throw Error();setData(v)})
-      .catch(()=>{if(!controller.signal.aborted)setError(true)});
+    async function load(global:boolean){
+      try{
+        const path=global?'/api/radar/heatmap?market=CN&kind=liquidity&page=world':'/api/quotes?symbols=SH.000001%2CSZ.399001%2CSZ.399006%2CSH.000300';
+        const r=await fetch(path,{signal:controller.signal,cache:'no-store'});
+        const v=await r.json();
+        if(!r.ok||!v.quotes?.length)throw Error();
+        if(global){recentWorld=v;setWorld(v)}else setLocal(v);
+      }catch{if(!controller.signal.aborted)setError(prev=>prev+(global?'海外指数未更新，请检查东方财富数据源。':'A 股指数未更新。'))}
+    }
+    void load(false);void load(true);
     return ()=>controller.abort();
-  },[market]);
-  return <section><h3>{market==='CN'?'主要指数':'主要指数 ETF'}</h3>
-    {!data&&<p role="status">{error?'无法读取大盘报价，请刷新重试。':'正在读取大盘报价…'}</p>}
-    {data?.stale&&<p role="status">当前为缓存报价，请核对时间。</p>}
-    <div className="radar-benchmarks">{data?.quotes.map(q=><button key={q.symbol} onClick={()=>onOpen(q)}>
-      <strong>{q.name||q.symbol}</strong><span>{q.price?.toFixed(2)??'—'}　<b className={q.change_percent?(q.change_percent>0?'radar-up':'radar-down'):''}>{q.change_percent==null?'—':q.change_percent+'%'}</b></span>
-      <small>{q.provider} · {q.update_time||'时间未知'}</small></button>)}</div>
+  },[]);
+  function quote(q:Benchmark){
+    return <><strong>{labels[q.symbol]||q.name||q.symbol}</strong><span>{q.price?.toFixed(2)??'—'}　<b className={q.change_percent?(q.change_percent>0?'radar-up':'radar-down'):''}>{q.change_percent==null?'—':q.change_percent+'%'}</b></span>
+      <small>{q.provider} · {q.timestamp?new Date(q.timestamp*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):q.update_time||'时间未知'}</small></>;
+  }
+  return <section><h3>全球市场 · 指数行情</h3>
+    <p className="radar-meta">A 股使用当前报价源，海外指数使用东方财富。均显示北京时间，各市场收盘时间和行情延迟不同。</p>
+    {error&&<p role="status">{error}</p>}
+    {(!world||!local)&&!error&&<p role="status">正在读取指数行情…</p>}
+    {(world?.stale||local?.stale)&&<p role="status">当前为缓存报价，请核对时间。</p>}
+    <div className="radar-benchmarks">{local?.quotes.map(q=><button key={q.symbol} onClick={()=>onOpen(q)}>{quote(q)}</button>)}
+      {world?.quotes.map(q=><article key={q.symbol}>{quote(q)}</article>)}</div>
     {market==='US'&&<MarketAnalytics market={market} onOpen={onOpen}/>}
   </section>;
 }

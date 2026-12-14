@@ -112,6 +112,16 @@ pub fn volume_signal(volume: f64, base: f64, body: f64, edge: f64, change: f64) 
 }
 
 #[pyfunction]
+pub fn daily_returns(descending: Vec<Option<f64>>) -> Vec<Option<f64>> {
+    descending.iter().enumerate().map(|(i,v)|{
+        let current=(*v)?;
+        let prior=(*descending.get(i+1)?)?;
+        (prior>0. && current>0. && current.is_finite() && prior.is_finite())
+            .then(||(current/prior-1.)*100.)
+    }).collect()
+}
+
+#[pyfunction]
 pub fn relative_flow(values: Vec<Option<f64>>, amount: Option<f64>) -> (Option<f64>, Option<f64>) {
     let Some(v) = amount else { return (None, None) };
     let prev = values

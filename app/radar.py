@@ -122,7 +122,7 @@ def install(app, bridge, connect_db, external=None, opend_radar=None):
     from .industry_liquidity import liquidity_report
 
     def liquidity_data(market, page=''):
-        if page == 'flows':
+        if page in ('flows', 'flows-status', 'world'):
             from .industry_liquidity import flow_report
             if market != 'CN' or external is None:
                 raise ValueError('该市场未提供行业净流入')
@@ -130,7 +130,10 @@ def install(app, bridge, connect_db, external=None, opend_radar=None):
             provider = getattr(getattr(feed, 'provider', None), 'source_id', '')
             if provider != 'eastmoney' and (feed is not external or provider == 'disabled'):
                 raise ValueError('当前行情源未启用东方财富行业资金')
-            return flow_report()
+            if page == 'world':
+                from .industry_liquidity import world_report
+                return world_report(radar)
+            return flow_report(connect_db, page == 'flows')
         return liquidity_report(radar, connect_db, market, page)
 
     radar.liquidity = liquidity_data

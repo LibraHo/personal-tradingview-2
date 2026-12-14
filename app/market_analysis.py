@@ -39,7 +39,7 @@ PROMPT = (
     '每组最后一根可能尚未收盘，其成交量可能不完整。时间戳为 UTC 秒，按给定时区解释。'
     '说明已选择指标的最新读数和变化，缺失的读数不可推断。文字分析讨论量价、指标、结构和观察条件，不计算或讨论斐波那契回撤、扩展。'
     '逐周期解读 patterns 中的 W 底、M 顶、多重顶底、旗形和支撑压力趋势线。引用锚点时间、颈线或边界、确认状态。候选不可写成已突破。未检出时简述，不自行补造形态。'
-    '只有 candidates 是可复核候选。observations 中 pending 尚缺反向笔，invalid 已失效，stale 缓存过期，unverified 缺依据，不可写成有效信号。basis 是当时中枢，拐点时间不代表当时可知。'
+    '所有点均为回看结构，evaluated_at 为本次评估时点，opposite_time 仅为反向端点时间。禁止按拐点价格假定成交，禁止承诺收益或方向。只有 candidates 是可复核候选。observations 中 pending 尚缺反向笔，invalid 已失效，stale 缓存过期，unverified 缺依据，不可写成有效信号。basis 是当时中枢，拐点时间不代表当时可知。'
     '逐周期使用 structure，以 as_of 为准。主周期展示最近六笔内最新三笔重叠。三类候选的 boundary 是当时边界，不可用后续重叠替代。platforms 为三笔重叠形成的参考平台，start/end/index 为 strokes 从零开始的下标。'
     '这里以笔近似次级别走势，不能宣称已确认严格递归中枢。先给出周期、证据和不足。按参考中枢上下沿判断离开、回试和重返，外围极值仅用于描述波动，重合时合并解释，不可重复计为共振。'
     '三买三卖必须复核离开方向、首次次级别回试与原中枢边界，普通分型和中枢内震荡不能当作三买三卖。'
@@ -169,8 +169,9 @@ def stroke_analysis(chart, frame=None):
     # Keep earlier evidence only when its entire visible suffix matches the drawn strokes.
     if anchors:
         chain = report_anchors(bars)
-        if chain[-len(anchors):] == anchors:
-            anchors = chain
+        if chain[-len(anchors):] != anchors:
+            raise HTTPException(409, '完整历史与画线端点不一致，暂停标注，请刷新行情。')
+        anchors = chain
     frame['stale'] = result['stale']
     zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
     evidence = structure_evidence(bars, anchors, frame, zone, len(ends))

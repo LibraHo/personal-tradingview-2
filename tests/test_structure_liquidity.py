@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from app.industry_liquidity import collect, history, snapshot, liquidity_report
-from app.structure import ReportContext, report_anchors, candidates, centers, structure_evidence, volume_state
+from app.structure import ReportContext, report_anchors, structure_evidence
+from chan_reference import candidates, centers, volume_state
 
 
 class FlowHistory(unittest.TestCase):
@@ -30,8 +31,21 @@ class Structure(unittest.TestCase):
                              [(9, '一'+label), (11, '二'+label), (13, '三'+label)])
             self.assertFalse(any(s['kind']=='一'+label for s in candidates(p,zones,list(range(14)),hist)))
 
+    def test_rust_crop_preserves_original_basis_and_rejects_touch(self):
+        for sign,label in ((1,'三买'),(-1,'三卖')):
+            prices = [200+sign*v for v in [110,90,105,95,120,112,129]]
+            rows = [[10+i,v,v,v,v,100] for i,v in enumerate(prices)]
+            anchors = [(i,2 if (i%2==0)==(sign==1) else 3) for i in range(7)]
+            def view(count):
+                return structure_evidence(rows, anchors, dict(period='30m'), 'Asia/Shanghai', count)
+            self.assertEqual(view(7)['candidates'][0]['kind'],label)
+            self.assertEqual(view(3)['candidates'][0]['basis'],view(7)['candidates'][0]['basis'])
+            rows.append([17,prices[-1],305,95,prices[-1],1])
+            self.assertFalse(view(7)['candidates'])
+            self.assertEqual(view(7)['observations'][0]['state'],'invalid')
+
     def test_visible_retest_uses_pre_breakout_zone(self):
-        from app.structure import visible_structure
+        from chan_reference import visible_structure
         for sign, kind in [(1,'三买'), (-1,'三卖')]:
             prices = [sign*v for v in [3710,3477,3585,3455,3686,3578,3679,3604]]
             zones, signals = visible_structure(prices, [dict(index=0,kind='一买')], 7)
@@ -43,7 +57,7 @@ class Structure(unittest.TestCase):
         self.assertEqual(visible_structure([], [], 0), ([], []))
 
     def test_retest_status_with_prior_and_current_centers(self):
-        from app.structure import _assess
+        from chan_reference import _assess
         prices = [3641.13,3627.4,3644.41,3613.72,3644.24,3628.2,3679.27,3650.61,3661.16,3604.43,3634.02]
         rows = [[i+1,v,v,v,v,1] for i,v in enumerate(prices)]
         zones = [dict(start=0,end=6,low=3627.4,high=3641.13)]
@@ -85,7 +99,8 @@ class Structure(unittest.TestCase):
         rows = [[i+1, 10, 11, 9, 10, 100] for i in range(20)]
         rows += [[21, 10, 11, 9, 10, 210], [22, 9, 11, 9, 11, 180],
                  [23, 11, 11, 9, 9, 170], [24, 10, 11, 9, 10, None]]
-        states = volume_state(rows, '1d', ZoneInfo('Asia/Shanghai'))
+        states = structure_evidence(rows, [], dict(period='1d'), 'Asia/Shanghai')['volume']
+        self.assertEqual(states,volume_state(rows, '1d', ZoneInfo('Asia/Shanghai')))
         self.assertEqual([s['state'] for s in states], ['放量分歧','看多一致','看空一致','样本不足'])
         for stale in [True,False]:
             facts = structure_evidence(rows, [(0,2),(5,3),(10,2),(15,3)],
@@ -107,6 +122,18 @@ class Liquidity(unittest.TestCase):
                           *([dict(symbol='missing')] if page else [])],
                     total=4 if self.mode=='partial' else 3, stale=self.mode=='stale',
                     next_page='b' if not page or self.mode=='loop' else '')
+
+    def test_rest_cache_expires_at_next_session(self):
+        from nasmarket_scan_native import radar_rest
+        def stamp(day,h,m):
+            return datetime(2026,12,day,h,m,tzinfo=ZoneInfo('Asia/Shanghai')).timestamp()
+        self.assertTrue(radar_rest(stamp(14,20,0),stamp(14,15,5),False,None))
+        self.assertFalse(radar_rest(stamp(14,20,0),stamp(14,14,59),False,None))
+        self.assertTrue(radar_rest(stamp(14,9,20),stamp(11,15,1),False,None))
+        self.assertFalse(radar_rest(stamp(14,9,30),stamp(11,15,1),False,None))
+        self.assertTrue(radar_rest(stamp(14,10,0),stamp(11,15,1),False,['2026-12-11','2026-12-15']))
+        self.assertTrue(radar_rest(stamp(14,12,0),stamp(14,11,33),False,None))
+        self.assertFalse(radar_rest(stamp(14,13,0),stamp(14,11,33),False,None))
 
     def test_calendar_idempotence_and_ratios(self):
         self.assertFalse(collect(self.service,'CN',datetime(2026,12,1,15,14)))
@@ -137,17 +164,35 @@ class Liquidity(unittest.TestCase):
         self.db.execute(DDL)
         self.db.execute('INSERT INTO industry_daily VALUES(?,?,?,?,?)',
                         ('CN','2026-12-14','opend',1,'{"a":{"name":"a"},"b":{"name":"b"}}'))
-        self.db.execute('CREATE TABLE bars(scope,symbol,period,mode,origin,time,turnover)')
+        self.db.execute('CREATE TABLE bars(scope,symbol,period,mode,origin,time,turnover,close)')
         for n in range(21):
             for code in ('a','b') if n else ('a',):
-                self.db.execute("INSERT INTO bars VALUES('opend/qfq/2026-12-14',?,'1d','regular','opend',?,?)",
+                self.db.execute("INSERT INTO bars VALUES('opend/qfq/2026-12-14',?,'1d','regular','opend',?,?,100)",
                                 (code,1797177600-n*86400,10 if code=='a' else 30))
         for _ in range(2):
             archive_bars(self.service.db)
         series = liquidity_report(self, self.service.db, 'CN', 'bars')['days']
         self.assertEqual(len(series), 20)
         self.assertEqual(series[0]['rows'][0]['share'], .25)
+        self.assertEqual(series[0]['rows'][0]['rise'], 0)
         self.assertEqual(self.db.execute('SELECT count(*) FROM industry_daily').fetchone()[0],1)
+
+    def test_background_flow_persists_and_restores(self):
+        from unittest.mock import patch
+        from app import industry_liquidity as m
+        def empty():
+            return dict(days=[], total=0, loaded=0, busy=False, updated=0, retry=0)
+        def feed(path):
+            if 'clist' in path:
+                return dict(total=1,diff=[dict(f12='BK1234', f14='行业')])
+            return dict(code='BK1234', klines=['2026-12-14,123'])
+        with patch.object(m,'_flow_state',empty()), patch.object(m,'_eastmoney',feed), patch.object(m.time,'sleep'):
+            m._load_flows(self.service.db)
+            self.assertEqual(m._flow_state['loaded'],1)
+        with patch.object(m,'_flow_state',empty()),patch.object(m.threading,'Thread') as worker:
+            cached = m.flow_report(self.service.db)
+            self.assertEqual(cached['days'][0]['rows'][0]['flow'],123)
+            worker.assert_not_called()
 
     def test_bad_snapshot(self):
         for mode in ['loop','partial','stale']:

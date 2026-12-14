@@ -85,7 +85,18 @@ export function pasteDrawingRow(current:DrawingSnapshot,clip:DrawingClipboard,sy
 }
 
 type Point=import('./drawingTools').DrawingPoint;
-type Tool='horizontal'|'trend'|'fib'|'measureTime'|'measurePrice'|import('./patternTools').Pattern;
+import {browserInstance} from './browserModel';
+type PointerKernel={
+ drag_begin(pointer:number,x:number,y:number):number;
+ drag_move(id:number,pointer:number,x:number,y:number,width:number,height:number):boolean;
+ drag_coord(id:number,y:boolean):number;
+ drag_end(id:number,commit:boolean,t:number,p:number,nt:number,np:number):boolean;
+ inside_chart(x:number,y:number,w:number,h:number):boolean;
+ drawing_tap(dx:number,dy:number):boolean;
+};
+export const pointerKernel=browserInstance() as unknown as PointerKernel;
+export const zoneStyle=(tool:string)=>edit<{prefix:string;color?:string}>('zoneStyle',{tool});
+type Tool='text'|'center'|'band'|'channel'|'horizontal'|'trend'|'fib'|'measureTime'|'measurePrice'|import('./patternTools').Pattern;
 type Grid={logical:number|null;first:number;last:number;lastIndex:number;step:number};
 type Click=
  | {action:'issue';message:string}

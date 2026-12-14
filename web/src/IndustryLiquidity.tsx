@@ -9,7 +9,7 @@ function format(n:number|null|undefined,key:Metric){
   if(key==='relative')return n.toFixed(2)+'×';
   return (key==='flow'&&n>0?'+':'')+(n/1e8).toFixed(2);
 }
-type Report={days:Snapshot[];busy?:boolean;loaded?:number;total?:number;time?:string;updated?:number};
+type Report={attempted?:number;retry_after?:number;error?:string;days:Snapshot[];busy?:boolean;loaded?:number;total?:number;time?:string;updated?:number};
 type Props={market:'CN'|'US';refresh:number;flow:boolean};
 export default function IndustryLiquidity({market,refresh,flow}:Props){
  const [report,setReport]=useState<Report>();
@@ -17,14 +17,14 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
  const [upcoming,setUpcoming]=useState<string[]>([]);
  const [count,setCount]=useState(20);
  const [daily,setDaily]=useState(market==='CN'&&!flow);
- const [external,setExternal]=useState(false);
+ const [request,setRequest]=useState(0);
  const [query,setQuery]=useState('');
  const [metric,setMetric]=useState<Metric>(flow?'flow':'turnover');
  const [date,setDate]=useState('');
  const [order,setOrder]=useState<'rank'|'last'|'rise'|'sum'|'streak'>('rank');
  const [error,setError]=useState('');
  useEffect(()=>{
-   if(flow&&!external)return;
+   let start=flow&&request>0;
    const controller=new AbortController();
    const signal=controller.signal;
    let timer:number|undefined;
@@ -33,14 +33,16 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
      if(!response.ok)throw Error((await response.json()).detail);
      return response.json();
    }
-   setError('');setReport(undefined);setPreview(undefined);
+   setError('');if(!flow)setReport(undefined);setPreview(undefined);
    async function load(){
      try{
-       const data:Report=await read(flow?'flows':daily?'bars':'');
+       const data:Report=await read(flow?(start?'flows':'flows-status'):daily?'bars':'');
+       start=false;
        if(signal.aborted)return;
        setReport(data);
        setDate(d=>data.days.some(row=>row.day===d)?d:'');
-       if(data.busy||flow&&!data.days.length)timer=window.setTimeout(load,data.busy?8000:300000);
+       if(data.busy)timer=window.setTimeout(load,3500);
+       else if(flow&&data.retry_after)timer=window.setTimeout(load,1000*(data.retry_after+1));
      }catch(e){if(!signal.aborted)setError(flow?'外部行业资金源不可用，请检查数据源设置。':'暂时无法读取行业历史，请稍后刷新。')}
    }
    void load();
@@ -50,10 +52,7 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
        .catch(()=>{if(!signal.aborted)setError('最新快照暂不可用，可查看已归档的交易日。')});
    }
    return ()=>{controller.abort();window.clearTimeout(timer)};
- },[market,refresh,flow,external,daily]);
- if(flow&&!external)return <div className="capture-calendar"><strong>行业主力净流入</strong>
-   <span>OpenD 板块行情未提供此字段。外部数据按东方财富行业分类，不能与 OpenD 行业排名直接对比。</span>
-   <button onClick={()=>setExternal(true)}>读取东方财富近 20 日资金</button></div>;
+ },[market,refresh,flow,request,daily]);
  const archive=report?.days??[];
  const days=preview&&(!archive.length||preview.day>archive[0].day)?[preview,...archive]:archive;
  const current=days.find(d=>d.day===date)??days[0];
@@ -88,7 +87,19 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
      {upcoming.map(d=><time key={d} dateTime={d}>{d.slice(5).replace('-','/')}</time>)}</div>}
    {error&&<p role="alert">{error}</p>}
    {!report&&!error&&<p role="status">正在读取行业数据…</p>}
-   {flow&&report&&<p role="status" className="radar-meta">东方财富行业分类 · 主力为大单与超大单 · {report.busy?'正在采集 '+report.loaded+' / '+(report.total||'…'):days.length?'截至 '+days[0].day+' · '+coverage+' / '+report.total+' 个行业有数据':'资金源暂不可用，5 分钟后自动重试。可先查看成交额与历史排名。'}</p>}
+   {flow&&report&&<div className="flow-status" role="status">
+     <div><strong>{report.busy?'采集中':report.error?'更新未完成':days.length?'已缓存 '+days.length+' 个交易日':'尚未采集'}</strong>
+       <span>东方财富 · 大单与超大单净额 · {report.busy?'已尝试 '+(report.attempted??0)+' / '+(report.total||'…')+' 个行业，成功 '+(report.loaded??0):days.length?'当前覆盖 '+coverage+' / '+report.total+' 个行业':'首次读取需要几分钟，切换栏目后仍会继续'}</span></div>
+     {report.busy?<progress aria-label="资金采集进度" max={report.total||1} value={report.total?report.attempted??0:undefined}/>:
+       <button disabled={!!report.retry_after} onClick={()=>setRequest(n=>n+1)}>{report.retry_after?'稍后可更新':days.length?'更新资金':'读取近 20 日资金'}</button>}
+     {report.error&&<span>{report.error}</span>}
+   </div>}
+   {!flow&&trend&&<div className="radar-breadth">{trend.breadth.slice(-1).map(b=><div key="breadth">
+     <strong>{current.day} · 行业涨跌</strong>
+     <span className="radar-up">上涨 {b.up}</span><span>平盘 {b.flat}</span><span className="radar-down">下跌 {b.down}</span>
+     {coverage>b.up+b.flat+b.down&&<span>缺涨跌数据 {coverage-b.up-b.flat-b.down}</span>}
+     {b.share!=null&&<strong>成交额前五占比 {b.share.toFixed(1)}%</strong>}
+     </div>)}</div>}
    {current&&<p className="radar-meta">{current.source} · {coverage} 个行业 · 已归档 {archive.length} 日 · 采集于 {new Date(current.captured*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}（北京）{flow?' · 按来源返回的交易日显示，更新可能滞后，完整采集后至少间隔 30 分钟刷新。':''}</p>}
    {!flow&&report&&!days.length&&<p className="radar-meta">暂无收盘记录。首次归档后可按日期回看。</p>}
    {trend&&current&&<div className="rank-history">
@@ -100,16 +111,18 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
          {flow&&<><option value="sum">累计净流入最多</option><option value="streak">连续流入最长</option></>}
        </select>
      </div>
-     <p className="radar-meta">{flow?'红色为净流入，绿色为净流出。颜色越深，净额绝对值越大。':current.source+' · 颜色越深，排名越靠前。'}点击日期回看当日排行。升降对比首末列，共 {trend.dates.length} 列。缺失值用 — 表示。{latest?'最新快照尚未归档。':''}</p>
+     <p className="radar-meta">{flow?'红色为净流入，绿色为净流出。颜色越深，净额绝对值越大。':'红涨绿跌，颜色越深涨跌幅越大，灰色平盘。每格显示指标值、排名和行业涨跌幅。'}点击日期回看当日排行。升降对比首末列，共 {trend.dates.length} 列。缺失值用 — 表示。{latest?'最新快照尚未归档。':''}</p>
      <div className="rank-scroll" key={current.day+count} tabIndex={0} ref={el=>{if(el&&!el.dataset.ready){el.scrollLeft=el.scrollWidth;el.dataset.ready='1'}}}>
-       <table aria-label="行业排名走势"><thead><tr><th>行业</th>{trend.dates.map((d,i)=><th key={d.day} title={d.day}><button onClick={()=>{setDate(d.day);setOrder('rank')}}>{d.day.slice(5).replace('-','/')}</button><small>{trend.columns[i].size} 个</small></th>)}{flow&&<th>区间净额<small>连续方向</small></th>}<th>升降</th></tr></thead>
+       <table aria-label="行业排名走势"><thead><tr><th>行业</th>{trend.dates.map((d,i)=><th key={d.day} title={d.day}><button onClick={()=>{setDate(d.day);setOrder('rank')}}>{d.day.slice(5).replace('-','/')}</button><small>{trend.columns[i].size} 个</small>{!flow&&<><div className="breadth-strip" title="上涨 / 平盘 / 下跌">
+          <i style={{flex:trend.breadth[i].up}}/><i style={{flex:trend.breadth[i].flat}}/><i style={{flex:trend.breadth[i].down}}/></div>
+          <small>↑{trend.breadth[i].up} ↓{trend.breadth[i].down}</small></>}</th>)}{flow&&<th>区间净额<small>连续方向</small></th>}<th>升降</th></tr></thead>
        <tbody>{rows.map(r=><tr key={r.symbol}><th scope="row">{r.name}</th>
          {r.cells.map((c,i)=>{
            if(!c)return <td key={i}>—</td>;
-           const strength=flow?Math.sqrt(Math.abs(c.value)/max[i]):1-(c.rank-1)/trend.columns[i].size;
-           const color=flow?(c.value>0?'220,76,70':'23,157,121'):'32,151,184';
-           return <td key={i} style={{backgroundColor:'rgba('+color+','+(.035+.48*strength)+')'}} title={r.name+' · '+trend.dates[i].day+' · 第 '+c.rank+' 名 · '+format(c.value,metric)+unit}>
-             <b>{format(c.value,metric)}</b><small>#{c.rank}</small></td>
+           const strength=Math.sqrt(Math.abs(c.value)/max[i]);
+           const color=c.value>0?'220,76,70':'23,157,121';
+           return <td key={i} style={{backgroundColor:flow?'rgba('+color+','+(.035+.48*strength)+')':c.backgroundColor}} title={r.name+' · '+trend.dates[i].day+' · 第 '+c.rank+' 名 · '+format(c.value,metric)+unit}>
+             <b>{format(c.value,metric)}</b><small>#{c.rank}</small>{!flow&&<small>{c.rise==null?'—':(c.rise>0?'+':'')+c.rise.toFixed(2)+'%'}</small>}</td>
          })}
          {flow&&<td><b>{format(r.sum,'flow')}</b><small>{r.streak?(r.streak>0?'流入 ':'流出 ')+Math.abs(r.streak)+' 日':'—'}</small></td>}
          <td className={r.delta==null||!r.delta?'':r.delta>0?'radar-up':'radar-down'}>{r.delta==null?'—':r.delta>0?'↑ '+r.delta:r.delta<0?'↓ '+(-r.delta):'持平'}</td>

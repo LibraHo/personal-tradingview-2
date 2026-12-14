@@ -26,8 +26,11 @@ def snapshot(radar, market, now):
             raise ValueError('行业分页异常')
         seen.add(page)
         data = radar.heatmap(market, 'industry', page)
-        if data.get('stale') or (data.get('updated') is not None and
-                                 abs(now.timestamp()-data['updated']) > 600):
+        outdated = data.get('updated') is not None and abs(now.timestamp()-data['updated']) > 600
+        if outdated and data.get('provider') == 'opend':
+            from nasmarket_scan_native import radar_rest
+            outdated = not radar_rest(now.timestamp(), data['updated'], market == 'US', None)
+        if data.get('stale') or outdated:
             raise ValueError('行业数据过期')
         provider = data.get('provider') or data.get('source') or 'unknown'
         if source and source != provider:
@@ -43,7 +46,7 @@ def snapshot(radar, market, now):
                 raise ValueError('行业代码缺失或重复')
             valid = isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
             rows[symbol] = dict(symbol=symbol, name=r.get('name') or symbol,
-                                turnover=value if valid else None)
+                                turnover=value if valid else None, rise=r.get('change'))
         page = data.get('next_page')
         if not page:
             break
@@ -111,13 +114,14 @@ def archive_bars(connect_db):
         universe = json.loads(raw)
         grouped = {}
         for symbol, member in universe.items():
-            records = db.execute("SELECT date(time,'unixepoch','+8 hours'), turnover FROM bars "
+            from nasmarket_scan_native import daily_returns
+            records = db.execute("SELECT date(time,'unixepoch','+8 hours'), turnover,close FROM bars "
                                  "WHERE scope=? AND symbol=? AND period='1d' AND mode='regular' "
                                  "AND origin='opend' ORDER BY time DESC LIMIT 35",
-                                 ('opend/qfq/'+day, symbol))
-            for key, amount in records:
+                                 ('opend/qfq/'+day, symbol)).fetchall()
+            for (key, amount, _), rise in zip(records, daily_returns([row[2] for row in records])):
                 if key and key <= day and amount is not None and math.isfinite(amount) and amount >= 0:
-                    grouped.setdefault(key, {})[symbol] = dict(symbol=symbol, name=member['name'], turnover=amount)
+                    grouped.setdefault(key, {})[symbol] = dict(symbol=symbol, name=member['name'], turnover=amount, rise=rise)
         for key, rows in grouped.items():
             if len(rows) != len(universe):
                 continue
@@ -127,6 +131,19 @@ def archive_bars(connect_db):
                 continue
             for row in rows.values():
                 row['share'] = row['turnover']/total
+            # Upgrade only missing price metadata, leaving archived turnover unchanged.
+            existing = db.execute("SELECT payload FROM industry_bars_daily WHERE market='CN' AND day=?", (key,)).fetchone()
+            if existing:
+                old = json.loads(existing[0])
+                changed = False
+                for code, record in old.items():
+                    if record.get('rise') is None and rows.get(code, {}).get('rise') is not None:
+                        record['rise'] = rows[code]['rise']
+                        changed = True
+                if changed:
+                    db.execute("UPDATE industry_bars_daily SET payload=? WHERE market='CN' AND day=?",
+                               (json.dumps(old, ensure_ascii=False), key))
+                continue
             db.execute('INSERT OR IGNORE INTO industry_bars_daily VALUES(?,?,?,?,?)',
                        ('CN', key, 'OpenD 行业日线', int(time.time()), json.dumps(rows, ensure_ascii=False)))
 
@@ -227,6 +244,32 @@ def _eastmoney(path):
                 raise
 
 
+_world_lock = threading.Lock()
+
+
+def world_report(radar):
+    def fetch():
+        codes = 'HSI HSCEI N225 KS11 SENSEX FTSE GDAXI FCHI DJIA SPX NDX'.split()
+        response = _eastmoney('push2.eastmoney.com/api/qt/ulist.np/get?secids=' +
+                              ','.join('100.'+code for code in codes) +
+                              '&fields=f12,f14,f2,f3,f124&fltt=2')
+        items = response['diff']
+        rows = []
+        for row in items.values() if isinstance(items, dict) else items:
+            if row.get('f12') not in codes or not isinstance(row.get('f2'), (int,float)):
+                continue
+            rows.append(dict(symbol=row['f12'], name=row['f14'], price=row['f2'],
+                             change_percent=row['f3'] if isinstance(row.get('f3'), (int,float)) else None,
+                             timestamp=row.get('f124'), provider='东方财富'))
+        if not rows:
+            raise ValueError('全球指数暂无报价')
+        return dict(quotes=rows, source='eastmoney')
+    now = datetime.now(ZoneInfo('America/New_York'))
+    age = (now.weekday()-4)*86400 + (now.hour-16)*3600 + now.minute*60
+    return radar.cached('eastmoney:world:indices', max(120, age) if now.weekday()>=5 else 120,
+                        fetch, lock=_world_lock)
+
+
 def _flow_rows(code, data):
     if data['code'] != code:
         raise ValueError('板块代码不一致')
@@ -241,7 +284,18 @@ def _flow_rows(code, data):
     return result
 
 
-def _load_flows():
+FLOW_DDL = 'CREATE TABLE IF NOT EXISTS radar_flow_history(source TEXT PRIMARY KEY, payload TEXT NOT NULL)'
+
+
+def _save_flows(connect_db):
+    with connect_db() as db:
+        db.execute(FLOW_DDL)
+        db.execute('INSERT OR REPLACE INTO radar_flow_history VALUES(?,?)',
+                   ('eastmoney', json.dumps({k:_flow_state[k] for k in ('days','updated','total','loaded')},
+                                            ensure_ascii=False, allow_nan=False)))
+
+
+def _load_flows(connect_db):
     universe, by_day = {}, {}
     try:
         for page in range(1, 6):
@@ -258,7 +312,9 @@ def _load_flows():
         with _flow_lock:
             _flow_state.update(total=len(universe), loaded=0)
         failures = 0
-        for code, name in universe.items():
+        for step, (code, name) in enumerate(universe.items(), 1):
+            with _flow_lock:
+                _flow_state['attempted'] = step
             time.sleep(2)
             try:
                 data = _eastmoney('push2his.eastmoney.com/api/qt/stock/fflow/daykline/get?secid=90.' +
@@ -270,10 +326,11 @@ def _load_flows():
                     by_day.setdefault(day, []).append(dict(symbol=code, name=name, flow=value))
                 with _flow_lock:
                     _flow_state['loaded'] += 1
-                    if _flow_state['loaded'] % 10 == 0 and not _flow_state['updated']:
+                    if (_flow_state['loaded'] == 1 or _flow_state['loaded'] % 10 == 0) and not _flow_state['updated']:
                         _flow_state['days'] = [
                             dict(day=day, rows=by_day[day].copy(), source='eastmoney', captured=int(time.time()))
                             for day in sorted(by_day, reverse=True)[:20]]
+                        _save_flows(connect_db)
                 failures = 0
             except Exception:
                 failures += 1
@@ -285,18 +342,33 @@ def _load_flows():
         with _flow_lock:
             if days and _flow_state['loaded'] >= max((len(d['rows']) for d in _flow_state['days']), default=0):
                 _flow_state.update(days=days, updated=stamp)
+                _save_flows(connect_db)
             if _flow_state['loaded'] == len(universe):
                 _flow_state['retry'] = stamp + 1800
     except Exception:
         logging.getLogger(__name__).warning('行业资金历史暂不可用', exc_info=True)
     finally:
         with _flow_lock:
+            if not universe or _flow_state['loaded'] != len(universe):
+                _flow_state['error'] = '外部源未返回完整数据，已保留上次可用结果。'
             _flow_state.update(busy=False, retry=max(_flow_state['retry'], time.time()+300))
 
 
-def flow_report():
+def flow_report(connect_db, refresh=False):
+    from nasmarket_scan_native import radar_rest
     with _flow_lock:
-        if not _flow_state['busy'] and time.time() >= _flow_state['retry']:
-            _flow_state['busy'] = True
-            threading.Thread(target=_load_flows, daemon=True, name='industry-flows').start()
-        return {key: value for key, value in _flow_state.items() if key != 'retry'}
+        if not _flow_state.get('restored'):
+            with connect_db() as db:
+                db.execute(FLOW_DDL)
+                saved = db.execute("SELECT payload FROM radar_flow_history WHERE source='eastmoney'").fetchone()
+                if saved:
+                    _flow_state.update(json.loads(saved[0]))
+            _flow_state['restored'] = True
+        now = time.time()
+        stamp = _flow_state['updated']
+        due = stamp and now-stamp >= 1800 and not radar_rest(now, stamp, False, None)
+        if (refresh or due) and not _flow_state['busy'] and now >= _flow_state['retry']:
+            _flow_state.update(busy=True, attempted=0, loaded=0, error='')
+            threading.Thread(target=_load_flows, args=(connect_db,), daemon=True, name='industry-flows').start()
+        return dict({key: value for key, value in _flow_state.items() if key not in ('retry','restored')},
+                    retry_after=max(0, int(_flow_state['retry']-now)))
