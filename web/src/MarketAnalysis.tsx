@@ -111,10 +111,10 @@ export default function MarketAnalysis({chart,onMode,onClose,onSettings,onApply,
   },[chart.symbol,chart.period,attempt]);
   return createPortal(<dialog className="market-analysis" ref={dialog} aria-labelledby="analysis-title"
     onCancel={e=>{e.preventDefault();onClose()}} onKeyDown={e=>e.stopPropagation()}>
-    <header><span className="analysis-mark"><Sparkles size={19} aria-hidden="true"/></span><div><h2 id="analysis-title">AI分析</h2><p>{chart.symbol} · {periodNames[chart.period]} · {chart.symbol.startsWith('US.')&&chart.period.endsWith('m')&&view!=='history'?
+    <header><span className="analysis-mark"><Sparkles size={19} aria-hidden="true"/></span><div><h2 id="analysis-title">AI 分析</h2><p className="chart-context"><span>{chart.symbol} · {periodNames[chart.period]}</span>{chart.symbol.startsWith('US.')&&chart.period.endsWith('m')&&view!=='history'?
       <select aria-label="分析时段" disabled={busy||checking} value={chart.mode} onChange={e=>{setError('');onMode(e.target.value as Mode)}}>
         <option value="regular">常规时段</option><option value="extended">扩展时段（含盘前盘后）</option><option value="all">全时段（含夜盘）</option>
-      </select>:sessions[chart.mode]}</p></div>
+      </select>:<span>{sessions[chart.mode]}</span>}</p></div>
       <button type="button" aria-label="关闭AI分析" onClick={onClose}><X size={18}/></button></header>
 
       <div className="analysis-mode" role="group" aria-label="AI 功能">

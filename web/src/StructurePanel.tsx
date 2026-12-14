@@ -85,7 +85,7 @@ function Scenarios({data:d}:{data:Evidence}){
   </figure>
 }
 
-export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
+export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;us:boolean;compact?:boolean}){
   const date=(time:number)=>new Date(time*1000).toLocaleString('zh-CN',{
     timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',
     hour:'2-digit',minute:'2-digit',hour12:false});
@@ -98,7 +98,7 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
     return p.basis&&<div>依据　{date(p.basis.start)} 至 {date(p.basis.end)} 重叠区 {price(p.basis.low)} – {price(p.basis.high)}
       {p.exit_price!=null?'，离开至 '+price(p.exit_price):''}</div>
   }
-  return <section className="structure-panel">
+  const overview=<>
     <strong>缠论结构 · {d.period}　{date(d.as_of)}　收盘 {price(d.close)}</strong>
     {!!d.tail_bars&&<p>最后参考端点 {date(d.strokes[d.strokes.length-1][0])}，之后 {d.tail_bars} 根已收盘 K 线以虚线跟踪至 {date(d.as_of)}。后续走势尚未与前笔衔接，不计入中枢或买卖点。</p>}
     {d.stale&&<p>缓存过期，暂停情景推演。</p>}
@@ -113,8 +113,10 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
       {d.platforms.map((z,i)=><p key={i}>平台 {i+1}　{date(z.origin_time??d.strokes[z.start][0])} – {date(d.strokes[z.end][0])}<br/>
         震荡区间 {range(z).map(price).join(' – ')}　中枢 {price(z.low)} – {price(z.high)}</p>)}</details></>:
       <p>已识别 {Math.max(0,d.strokes.length-1)} 笔，尚未形成三笔重叠的参考中枢，暂无平台推演。</p>}
-    {d.divergence&&<DivergenceReview facts={d.divergence} date={date} stale={d.stale}/>}
-    <h3>买卖点候选 · {d.candidates.length} 个</h3>
+  </>;
+  const divergence=d.divergence&&<DivergenceReview facts={d.divergence} date={date} stale={d.stale}/>;
+  const points=<>
+    {!compact&&<h3>买卖点候选 · {d.candidates.length} 个</h3>}
     <p>以下为历史结构复核，反向笔形成后才能观察到，仍可能修订。不可按拐点价格假设成交。</p>
     <small>一买 B1、二买 B2、三买 B3　·　一卖 S1、二卖 S2、三卖 S3</small>
     {d.candidates.map(({index:i,kind,area_ratio,boundary,source_start,source_end,departure},k)=><div key={k}>
@@ -135,9 +137,18 @@ export default function StructurePanel({data:d,us}:{data:Evidence;us:boolean}){
       {p.state==='invalid'&&p.invalid_at&&p.invalidation!=null&&<div>{date(p.invalid_at)} 已触及或越过 {price(p.invalidation)}，不再标注。</div>}
     </div>)}
     {!d.candidates.length&&!d.observations?.length&&<div>最近各笔未检出候选。一类需平台迁移后创新极值且 MACD 面积缩小，二类需首次回试守住一类极值，三类需离开后首次回试不进入原中枢。</div>}
+  </>;
+  const scenarios=<>
     {!d.stale&&!!d.paths?.length&&<><h3>可能走势 · 条件推演</h3><Scenarios data={d}/></>}
     {!d.stale&&d.paths?.map((p,i)=><div key={p.name}><b style={{color:colors[i]}}>{p.name}</b>　{p.trigger}，{p.invalid}时失效</div>)}
     <div>量价变化　{d.volume.map(v=>v.state+(v.multiple===undefined?'':' '+v.multiple+'×')).join(' → ')}</div>
     <small>时间标在历史拐点，须等后续反向笔才列为候选。笔级近似，不代表确认交易信号。倍数按同类交易时段前 5–20 根成交量中位数计算。</small>
-  </section>
+  </>;
+  if(compact)return <>
+    <details><summary>中枢与震荡区间</summary>{overview}</details>
+    {divergence&&<details><summary>背驰与潜在背驰</summary>{divergence}</details>}
+    <details><summary>买卖点候选 · {d.candidates.length} 个</summary>{points}</details>
+    <details><summary>走势推演与量价变化</summary>{scenarios}</details>
+  </>;
+  return <section className="structure-panel">{overview}{divergence}{points}{scenarios}</section>
 }

@@ -1,3 +1,4 @@
+import {Plus, Sparkles} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {displayTime, periodNames} from './tradeBookClient';
 import type {AnalysisChart} from './MarketAnalysis';
@@ -34,7 +35,7 @@ const colors:Record<string,string> = {
 };
 const price = (value:number)=>value.toLocaleString('zh-CN',{maximumFractionDigits:6});
 
-function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;trace:Result['trace'];candles?:Candle[];proposals:Proposal[]}) {
+function Preview({trace,candles,proposals,data,us,includeTail=true}:{includeTail?:boolean;data?:Evidence;us:boolean;trace:Result['trace'];candles?:Candle[];proposals:Proposal[]}) {
   if (!trace.length) return null;
   const width=480, height=candles?226:128, pad=candles?32:10;
   const prices=trace.map(([,close])=>close).concat(proposals.flatMap(p=>p.lines.flatMap(l=>l.kind==='fib'?fibPrices(l).map(level=>level.price):l.points.map(a=>a.price))));
@@ -94,7 +95,7 @@ function Preview({trace,candles,proposals,data,us}:{data?:Evidence;us:boolean;tr
     {proposals.flatMap(p=>p.anchors?.map((a,i)=><circle key={p.id+a.time} cx={tx(a.time)} cy={y(a.price)}
       r="3.6" fill="var(--theme-page,#fff)" stroke={colors[p.id]} strokeWidth="1.8">
       <title>{p.label+' · '+(i+1)+' · '+price(a.price)}</title></circle>)??[])}
-    {strokeLines?.length&&data?.tail?.length ? <g fill="#b27a02">
+    {includeTail&&strokeLines?.length&&data?.tail?.length ? <g fill="#b27a02">
       <polyline points={data.tail.map(([t,v])=>tx(t)+','+y(v)).join(' ')} fill="none" stroke="currentColor" style={{color:'#c48a13'}} strokeWidth="2" strokeDasharray="4 3"/>
       <circle cx={tx(data.as_of)} cy={y(data.close)} r="3"><title>{'最新收盘 '+price(data.close)}</title></circle>
     </g>:null}
@@ -198,6 +199,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
   const [extensions,setExtensions]=useState('auto');
   const [focus,setFocus]=useState<Focus>('strokes')
   const [scope,setScope]=useState<Scope>({timeframeScope:'current'});
+  const [interpretError,setInterpretError]=useState('');
   const [reading,setReading]=useState(''),[interpreting,setInterpreting]=useState(false);
   const [result,setResult]=useState<Result|null>(null);
   const [includeTail,setIncludeTail]=useState(true);
@@ -210,17 +212,17 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     const key=result?.structure?.key;
     if(!key||pending.current)return;
     const controller=new AbortController();
-    pending.current=controller;setInterpreting(true);setError('');
+    pending.current=controller;setInterpreting(true);setInterpretError('');
     try{
       const reply=await marketAnalysisRequest<{analysis:string;structure:Evidence}>(
         {...chart,indicators:['MACD'],references:result?.ref_periods??[],expanded:result?.expanded,structure_key:key},controller.signal,true);
       if(reply.structure?.key!==key)throw Error('行情已变化，请重新计算参考笔。');
       if(!controller.signal.aborted)setReading(reply.analysis);
-    }catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
+    }catch(e){if(!controller.signal.aborted)setInterpretError((e as Error).message)}
     finally{pending.current=null;if(!controller.signal.aborted)setInterpreting(false)}
   }
   async function generate(){
-    setReading('');
+    setReading('');setInterpretError('');
     if(pending.current) return;
     const controller=new AbortController();
     pending.current=controller;setBusy(true);setResult(null);setError('');setNotice('');
@@ -233,50 +235,54 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     } catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
     finally{pending.current=null;if(!controller.signal.aborted)setBusy(false)}
   }
+  const swing=result?.proposals.find(p=>p.id==='swing-strokes');
+  const withStrokes=selected.includes('swing-strokes');
   const checked=result?.proposals.filter(p=>selected.includes(p.id))||[];
   const firstStrokeTime=result?.proposals.find(p=>p.id==='swing-strokes')?.lines[0]?.points[0].time;
   const previewStart=result?.candles&&firstStrokeTime!==undefined
     ? Math.max(0,Math.min(result.trace.length-80,result.trace.findIndex(([t])=>t===firstStrokeTime)-2)) : 0;
+
   return <div className="analysis-drawings">
-    <div className="analysis-card">
-    <fieldset className="analysis-choices" disabled={busy||interpreting}><legend>画线类型</legend>{(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
-      <label key={k}><input type="radio" name="analysis-focus" checked={focus===k} onChange={()=>{setFocus(k);setResult(null);setError('');setNotice('')}}/>{focusNames[k]}</label>)}</fieldset>
-    {focus==='strokes'&&<p>优先展示最近能连续成三笔的路径，再按参考笔计算重叠区和买卖候选。默认只画参考中枢，勾选震荡区间可对照外围高低点。</p>}
+    <div className="drawing-setup">
+      <label><span>画线类型</span>
+        <select aria-label="画线类型" value={focus} disabled={busy||interpreting}
+          onChange={e=>{setFocus(e.target.value as Focus);setResult(null);setError('');setNotice('');setReading('')}}>
+          {(Object.keys(focusNames) as Focus[]).filter(k=>!localOnly||k==='strokes').map(k=>
+            <option key={k} value={k}>{focusNames[k]}</option>)}
+        </select>
+      </label>
+    <button className={result?'':'analysis-run'} type="button" disabled={busy||interpreting} onClick={()=>void generate()}>{busy?(focus==='ai_trend'?'模型正在选点…':'正在生成候选…'):focus==='ai_trend'?'让 AI 选点':focus==='strokes'?'计算缠论参考笔':'生成画线建议'}</button>
+    </div>
     {focus==='ai_trend'&&<p>将当前周期已收盘的开高低收发给已配置的模型，由它独立选择高低点。圆点标出原始价格，实线为拟合结果。没有清晰趋势时可以不画。</p>}
     {focus==='patterns'&&<p>自动筛选趋势线、W 底、M 顶、多重顶底、旗形、杯形和杯柄形。最近的吞没与顶底分型可单独标注。</p>}
     {focus==='fibonacci'&&<label className="analysis-select">顺势扩展
       <select aria-label="顺势扩展" disabled={busy} value={extensions} onChange={e=>{setExtensions(e.target.value);setResult(null);setNotice('')}}>
         <option value="auto">自动 · 收盘突破波段终点时显示</option><option value="always">包含扩展线</option><option value="off">仅回撤线</option>
       </select></label>}
-    <p>使用{periodNames[chart.period]}已完成的 K 线生成候选，勾选后可指定显示周期。</p>
-    <button className="analysis-run" type="button" disabled={busy||interpreting} onClick={()=>void generate()}>{busy?(focus==='ai_trend'?'模型正在选点…':'正在生成候选…'):focus==='ai_trend'?'让 AI 选点':focus==='strokes'?'计算缠论参考笔':'生成画线建议'}</button>
-    </div>
-    {error&&!result&&<p role="alert">{error}</p>}
-    {result&&<section className="analysis-card" aria-label="画线预览"><h3>候选预览 <small>{result.trace.length} 根已完成 K 线{result.stale?' · 缓存未同步':''}</small></h3>
-      <small>已存入归档 · {result.ref_periods?.length?'参考 '+result.ref_periods.join('、'):'当前周期'}</small>
-      {result.references?.filter(d=>d.strokes).map(d=><details key={d.period}><summary>{d.period} 参考结构</summary>
-        <StructurePanel data={d} us={chart.symbol.startsWith('US.')}/></details>)}
-      {result.lookback&&<p>参与计算的已收盘 K 线：{result.lookback.counts.join(' → ')} 根。{lookbackMessages[result.lookback.status]}</p>}
 
-      {result.structure?.tail&&selected.includes('swing-strokes')&&<label><input type="checkbox" checked={includeTail} onChange={e=>setIncludeTail(e.target.checked)}/>主图显示末笔至最新收盘的虚线（未确认，按本次快照绘制）</label>}
-      {result.structure&&!!result.structure.candidates.length&&<label><input type="checkbox" checked={showSignals} onChange={e=>setShowSignals(e.target.checked)}/>显示历史 B/S 候选并随画线添加（仅复核，可能修订）</label>}
+    {error&&!result&&<p role="alert">{error}</p>}
+    {result&&<section className="analysis-card drawing-result" aria-label="画线预览">
+      <h3>画线预览 <small>{result.trace.length} 根已收盘 · {result.stale?'缓存未同步':'已归档'}</small></h3>
       {focus==='patterns'&&!!result.proposals.length&&<div className="pattern-tools">
         <span>已选 {checked.length} / {result.proposals.length} · 少于 13 根的局部形态和单点标注默认隐藏</span>
         <button type="button" onClick={()=>{setSelected(result.proposals.filter(p=>p.visible).map(p=>p.id));setNotice('')}}>恢复默认</button>
         <button type="button" onClick={()=>{setSelected([]);setNotice('')}}>清空选择</button>
       </div>}
-      {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[]}} us={chart.symbol.startsWith('US.')}/>
-        {result.structure&&<>
-          <small>金色实线连接参考顶底，金色虚线跟踪后续走势至最新收盘，末笔可能延伸。蓝框为参考中枢，绿色虚线为同一平台的外围高低点。顶背、底背为背驰候选，问号表示尚缺反向笔。细虚线为回试判断边界。待确认和已失效的点不标 B / S。</small>
-          <StructurePanel data={result.structure} us={chart.symbol.startsWith('US.')}/>
-          {localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="analysis-run"
-            disabled={interpreting||!!reading||result.stale||!result.structure.key} onClick={()=>void interpret()}>
-            {interpreting?'AI 正在解读…':'AI 解读这组笔'}</button>}
-          {error&&<p role="alert">{error}</p>}
-          {reading&&<section aria-label="AI 解读"><h3>AI 解读 · {chart.symbol} {periodNames[chart.period]}</h3>
-            <div style={{whiteSpace:'pre-wrap',lineHeight:1.8}}>{reading}</div></section>}
-          <h3>添加到主图</h3>
-        </>}
+      {!!result.proposals.length&&<><Preview trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} includeTail={includeTail} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[]}} us={chart.symbol.startsWith('US.')}/>
+
+        {result.structure?<div className="chan-choices" role="group" aria-label="选择画线">
+          {result.proposals.map(p=><label key={p.id}>
+            <input type="checkbox" checked={selected.includes(p.id)} onChange={e=>{
+              setSelected(e.target.checked?[...selected,p.id]:selected.filter(id=>id!==p.id));setNotice('');
+            }}/>
+            <span>{p.id==='swing-strokes'?'参考笔':p.id==='chan-center'?'参考中枢':p.id==='chan-range'?'震荡区间':p.label}</span>
+            <small>{p.id==='swing-strokes'?p.lines.length+' 笔':p.lines.map(l=>l.points[0].price).sort((a,b)=>a-b).map(price).join(' – ')}</small>
+          </label>)}
+          {withStrokes&&<div className="chan-extras">
+            {!!result.structure.tail?.length&&<label><input type="checkbox" checked={includeTail} onChange={e=>{setIncludeTail(e.target.checked);setNotice('')}}/>末笔虚线（未确认）</label>}
+            {!!result.structure.candidates.length&&<label><input type="checkbox" checked={showSignals} onChange={e=>{setShowSignals(e.target.checked);setNotice('')}}/>历史买卖点（可修订）</label>}
+          </div>}
+        </div>:<>
         <ul className="analysis-proposals">{[...result.proposals].sort((a,b)=>Number(!!b.visible)-Number(!!a.visible)).map(p=><li key={p.id}>
           <label><input type="checkbox" checked={selected.includes(p.id)} onChange={e=>{setSelected(e.target.checked?[...selected,p.id]:selected.filter(id=>id!==p.id));setNotice('')}}/>
             <strong style={{borderLeft:p.group?'4px solid '+(colors[p.id]||'#72a8ed'):undefined,paddingLeft:p.group?6:0}}>{p.label}</strong><span>{p.group?p.group+' · '+(p.lines[0].kind==='marker'?price(p.lines[0].points[0].price):p.span+' 根'):p.lines.length===1&&p.lines[0].kind==='horizontal'?price(p.lines[0].points[0].price):p.lines[0].kind==='horizontal'?p.lines.map(l=>l.points[0].price).sort((a,b)=>a-b).map(price).join(' – '):p.fibonacci?p.fibonacci.levels.length+' 档':p.lines.length+(p.id==='swing-strokes'?' 笔':' 段')}</span></label>
@@ -285,13 +291,40 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
           {p.group&&<button type="button" className="pattern-only" onClick={()=>{setSelected([p.id]);setNotice('')}}>只看此项</button>}
           {p.id==='swing-strokes'&&<StrokeDetails lines={p.lines} symbol={chart.symbol}/>}
           {p.fibonacci&&<FibonacciLevels value={p.fibonacci} symbol={chart.symbol} period={chart.period}/>}</li>)}</ul>
-        {error&&!result.structure&&<p role="alert">{error}</p>}
-        <DrawingPeriods period={chart.period} value={scope} name="新增画线" onChange={setScope}/>
+        </>}
+        {result.lookback&&['changed','unavailable','page_limit'].includes(result.lookback.status)&&
+          <p role="alert">{lookbackMessages[result.lookback.status]}</p>}
+        <div className="drawing-apply">
+          <span>显示周期</span>
+          <DrawingPeriods period={chart.period} value={scope} name="新增画线" onChange={v=>{setScope(v);setNotice('')}}/>
         <button className="analysis-run" type="button" disabled={!checked.length||!!notice} onClick={()=>{
           try{onApply(batchFor(showSignals,checked,scope,result,chart.period,focus,includeTail));setError('');setNotice('已添加到所选周期，可在「画线管理」中调整。')}
           catch(e){setError((e as Error).message)}
-        }}>添加所选画线</button> {notice&&<p role="status">{notice}</p>}</>}
+        }}><Plus size={16} aria-hidden="true"/>添加所选画线</button>
+        </div>
+        {notice&&<p role="status">{notice}</p>}
+      </>}
+      {error&&<p role="alert">{error}</p>}
       {!result.proposals.length&&<p>{focus==='ai_trend'?'模型未找到有足够依据的趋势线，本次没有添加规则线。':focus==='strokes'?'这段行情还没有能连成一笔的顶底分型。合并包含 K 线后，两个分型之间至少要留一根独立 K 线。':result.evaluated?'AI 判断本次候选依据不足。':'这段行情没有形成所选结构。'}</p>}
+    </section>}
+    {result?.structure&&<section className="chan-review structure-panel" aria-label="缠论分析">
+      <div className="review-title"><h3>缠论分析</h3>
+          {localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="interpret-button"
+            disabled={interpreting||!!reading||result.stale||!result.structure.key} onClick={()=>void interpret()}>
+            <Sparkles size={15} aria-hidden="true"/>{interpreting?'AI 正在解读…':'AI 解读这组笔'}</button>}
+      </div>
+      {interpretError&&<p role="alert">{interpretError}</p>}
+      {reading&&<section className="analysis-text" aria-label="AI 解读">{reading}</section>}
+      <StructurePanel compact data={result.structure} us={chart.symbol.startsWith('US.')}/>
+      {swing&&<StrokeDetails lines={swing.lines} symbol={chart.symbol}/>}
+      <details><summary>图例与计算依据</summary>
+        <p>金色实线为参考笔，虚线跟踪到本次收盘。蓝色为中枢，绿色虚线为震荡范围。顶背、底背为背驰候选，问号表示尚缺反向笔。细虚线为回试边界。</p>
+        {result.proposals.map(p=><p key={p.id}>{p.label} · {p.evidence}</p>)}
+      {result.references?.filter(d=>d.strokes).map(d=><details key={d.period}><summary>{d.period} 参考结构</summary>
+        <StructurePanel data={d} us={chart.symbol.startsWith('US.')}/></details>)}
+      {result.lookback&&<p>参与计算的已收盘 K 线：{result.lookback.counts.join(' → ')} 根。{lookbackMessages[result.lookback.status]}</p>}
+
+      </details>
     </section>}
   </div>;
 }

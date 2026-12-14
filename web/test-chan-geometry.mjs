@@ -45,6 +45,8 @@ assert.equal(apply(false).length,1);
 assert.deepEqual(apply(true).slice(1).map(t=>[t.lineStyle,t.points[1].time]),[[2,3],[2,4]]);
 const image=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[]},proposals:[swing],us:true});
 assert.ok([...elements(image)].some(n=>n.type==='polyline'&&n.props.strokeDasharray&&n.props.points.endsWith('470,64')));
+const hiddenTail=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[]},proposals:[swing],us:true,includeTail:false});
+assert.ok(![...elements(hiddenTail)].some(n=>n.type==='polyline'&&n.props.strokeDasharray));
 for(const [state,expected] of [['pending','顶背?'],['candidate','顶背'],['invalid',''],['stale','']]){
   const divergence={history:[{pivot:2,ratio:0.5,state}],watch:[]};
   const chart=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[],divergence},proposals:[swing],us:true});
