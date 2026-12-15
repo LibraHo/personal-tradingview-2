@@ -103,3 +103,10 @@
 @media(max-width:550px){.market-analysis .analysis-mode button{padding-inline:2px;font-size:12px}.market-analysis .analysis-mode svg{display:none}.market-analysis .analysis-mode{padding:0 4px}}
 
 .chan-observation{margin:10px 0;padding:10px 12px;border-left:3px solid var(--theme-muted);background:var(--theme-surface-raised);font-variant-numeric:tabular-nums}
+
+.market-analysis .report-archive { padding: 0; list-style: none }
+.market-analysis .report-archive button { grid-template-columns: minmax(0,1fr) auto auto; align-items: center }
+.market-analysis .report-archive button small { grid-column: 2; grid-row: 1 / span 2; color: var(--control-selected-foreground) }
+.market-analysis .report-archive button svg { grid-column: 3 }
+.market-analysis .archive-tools { display: flex; gap: 8px; justify-content: space-between; flex-wrap: wrap }
+.market-analysis .analysis-card[hidden] { display: none }

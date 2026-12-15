@@ -1,6 +1,6 @@
 import {Check, Plus, Sparkles} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
-import {displayTime, periodNames} from './tradeBookClient';
+import {displayTime} from './tradeBookClient';
 import type {AnalysisChart} from './MarketAnalysis';
 import {fibPrices, type DrawingPoint, type FibDrawing, type HorizontalDrawing, type TrendDrawing} from './drawingTools';
 import {FibonacciLevels, type Retracement} from './FibonacciLevels';
@@ -202,29 +202,16 @@ function ModelPoints({points,symbol}:{points:DrawingPoint[];symbol:string}){
    </span>)}</small>
 }
 
-export function ArchivedDrawing({data,chart}:{data:Result;chart:AnalysisChart}){
- const start=data.structure?.platforms.at(-1)?.clipped?undefined:data.structure?.strokes?.[0]?.[0];
- const index=start?Math.max(0,data.trace.findIndex(([time])=>time===start)-3):0;
- return <section className="analysis-card"><h3>{chart.symbol} · {periodNames[chart.period]} · {focusNames[data.query_kind as Focus]}</h3>
-   <p>查询时的快照 · {data.trace.length} 根 K 线{data.stale?' · 当时缓存过期':''}</p>
-   <Preview trace={data.trace.slice(index)} candles={data.candles?.slice(index)} proposals={data.proposals.filter(p=>p.visible!==false)} data={data.structure} us={chart.symbol.startsWith('US.')}/>
-   {data.structure&&<StructurePanel data={data.structure} us={chart.symbol.startsWith('US.')}/>}
-   {!data.proposals.length&&<p>本次未检出候选。</p>}
-   {data.proposals.map(p=><details key={p.id}><summary>{p.label}</summary><p>{p.evidence}</p>{p.anchors&&<ModelPoints points={p.anchors} symbol={chart.symbol}/>}
-     {p.lines.map(l=><p key={l.id}>{l.points.map(a=>price(a.price)).join(' → ')}</p>)}</details>)}
- </section>
-}
-
-export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localOnly?:boolean;chart:AnalysisChart;onApply:(batch:AnalysisDrawingBatch)=>void}){
+export default function AnalysisDrawings({chart,onApply,localOnly=false,archived}:{archived?:Result;localOnly?:boolean;chart:AnalysisChart;onApply:(batch:AnalysisDrawingBatch)=>void}){
   const [extensions,setExtensions]=useState('auto');
-  const [focus,setFocus]=useState<Focus>('strokes')
+  const [focus,setFocus]=useState<Focus>(()=>archived?.query_kind&&Object.hasOwn(focusNames,archived.query_kind)?archived.query_kind as Focus:'strokes')
   const [scope,setScope]=useState<Scope>({timeframeScope:'current'});
   const [interpretError,setInterpretError]=useState('');
   const [reading,setReading]=useState(''),[interpreting,setInterpreting]=useState(false);
-  const [result,setResult]=useState<Result|null>(null);
+  const [result,setResult]=useState<Result|null>(archived??null);
   const [includeTail,setIncludeTail]=useState(true);
   const [showSignals,setShowSignals]=useState(false);
-  const [selected,setSelected]=useState<string[]>([]);
+  const [selected,setSelected]=useState<string[]>(()=>archived?.proposals.filter(p=>p.id!=='chan-range'&&p.visible!==false).map(p=>p.id)??[]);
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const pending=useRef<AbortController|null>(null);
   useEffect(()=>()=>pending.current?.abort(),[]);
@@ -257,14 +244,14 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
   }
   const swing=result?.proposals.find(p=>p.id==='swing-strokes');
   const withStrokes=selected.includes('swing-strokes');
-  const [depth,setDepth]=useState(6);
+  const [depth,setDepth]=useState(archived?0:6);
   const checked=result?.proposals.filter(p=>selected.includes(p.id)).map(p=>p.id==='swing-strokes'&&depth?{...p,lines:p.lines.slice(-depth)}:p)||[];
   const firstStrokeTime=result?.proposals.find(p=>p.id==='swing-strokes')?.lines[0]?.points[0].time;
   const previewStart=result?.candles&&firstStrokeTime!==undefined
     ? Math.max(0,Math.min(result.trace.length-80,result.trace.findIndex(([t])=>t===firstStrokeTime)-2)) : 0;
 
   return <div className="analysis-drawings">
-    <div className="drawing-setup">
+    {!archived&&<><div className="drawing-setup">
       <h3 id="drawing-type-title">画线类型</h3>
       <button className={result?'':'analysis-run'} type="button" disabled={busy||interpreting} onClick={()=>void generate()}>{busy?(focus==='ai_trend'?'模型正在选点…':'正在生成候选…'):focus==='ai_trend'?'让 AI 选点':focus==='strokes'?'计算缠论参考笔':'生成画线建议'}</button>
     </div>
@@ -285,9 +272,10 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
         <option value="auto">自动 · 收盘突破波段终点时显示</option><option value="always">包含扩展线</option><option value="off">仅回撤线</option>
       </select></label>}
 
+    </>}
     {error&&!result&&<p role="alert">{error}</p>}
     {result&&<section className="analysis-card drawing-result" aria-label="画线预览">
-      <h3>画线预览 <small>{result.trace.length} 根已收盘 · {result.stale?'缓存未同步':'已归档'}</small></h3>
+      <h3>{archived?'归档快照 · '+(focusButtons[focus]||'画线'):'画线预览'} <small>{result.trace.length} 根已收盘 · {result.stale?'缓存未同步':'已归档'}</small></h3>
       {focus==='patterns'&&!!result.proposals.length&&<div className="pattern-tools">
         <span>已选 {checked.length} / {result.proposals.length} · 少于 13 根的局部形态和单点标注默认隐藏</span>
         <button type="button" onClick={()=>{setSelected(result.proposals.filter(p=>p.visible).map(p=>p.id));setNotice('')}}>恢复默认</button>
@@ -323,9 +311,9 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
           <span>显示周期</span>
           <DrawingPeriods period={chart.period} value={scope} name="新增画线" onChange={v=>{setScope(v);setNotice('')}}/>
         <button className="analysis-run" type="button" disabled={!checked.length||!!notice} onClick={()=>{
-          try{onApply({...batchFor(showSignals,checked,scope,result,chart.period,focus,includeTail),groupTitle:focusButtons[focus]});setError('');setNotice('已添加并自动分组，可在「画线管理」中调整。')}
+          try{onApply({...batchFor(showSignals,checked,scope,result,chart.period,focus,includeTail),groupTitle:(archived?'归档 · ':'')+focusButtons[focus]});setError('');setNotice('已添加并自动分组，可在「画线管理」中调整。')}
           catch(e){setError((e as Error).message)}
-        }}><Plus size={16} aria-hidden="true"/>添加所选画线</button>
+        }}><Plus size={16} aria-hidden="true"/>{archived?'将所选画线添加到 '+chart.symbol:'添加所选画线'}</button>
         </div>
         {notice&&<p role="status">{notice}</p>}
       </>}
@@ -334,7 +322,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
     </section>}
     {result?.structure&&<section className="chan-review structure-panel" aria-label="缠论分析">
       <div className="review-title"><h3>缠论分析</h3>
-          {localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="interpret-button"
+          {archived?null:localOnly?<p>启用 AI 助手后可解读这组笔。</p>:<button type="button" className="interpret-button"
             disabled={interpreting||!!reading||result.stale||!result.structure.key} onClick={()=>void interpret()}>
             <Sparkles size={15} aria-hidden="true"/>{interpreting?'AI 正在解读…':'AI 解读这组笔'}</button>}
       </div>

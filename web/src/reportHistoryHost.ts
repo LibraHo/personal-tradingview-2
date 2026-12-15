@@ -4,7 +4,7 @@ import {periodNames,type PlanPeriod} from './tradeBookClient';
 import type {AnalysisChart} from './MarketAnalysis';
 import type {OpenReport,Report} from './useBackgroundReport';
 
-const kinds:Record<string,string>={strokes:'缠论画线',chan:'缠论解读',patterns:'形态画线',levels:'支撑压力',range:'震荡带',fibonacci:'斐波那契'};
+const kinds:Record<string,string>={ai_trend:'AI 趋势线',strokes:'缠论画线',chan:'缠论解读',patterns:'形态画线',levels:'支撑压力',range:'震荡带',fibonacci:'斐波那契'};
 type Row=AnalysisChart & {id:string;completed:string};
 type Kernel={
  memory:WebAssembly.Memory;archive_input(n:number):number;archive_begin(older:boolean):boolean;archive_cursor():number;
@@ -12,12 +12,12 @@ type Kernel={
  archive_footer():number;archive_output_len():number;
 };
 
-export function mountReportHistory(root:HTMLElement,onOpen:(item:OpenReport)=>void){
+export function mountReportHistory(root:HTMLElement,onOpen:(item:OpenReport)=>void,symbol?:string){
  const wasm=browserInstance() as unknown as Kernel,encoder=new TextEncoder(),decoder=new TextDecoder();
  const lifetime=new AbortController();
  let page:AbortController|undefined,selection:AbortController|undefined,list:HTMLUListElement|undefined;
  let footerText:string|undefined;
- const heading=document.createElement('h3');heading.textContent='分析记录';root.replaceChildren(heading);
+ const heading=document.createElement('h3');heading.textContent=symbol?symbol+' · 全部周期':'全部股票 · 所有周期';root.replaceChildren(heading);
  function input(s:string){
   const bytes=encoder.encode(s),p=wasm.archive_input(bytes.length);
   new Uint8Array(wasm.memory.buffer,p,bytes.length).set(bytes);
@@ -41,12 +41,17 @@ export function mountReportHistory(root:HTMLElement,onOpen:(item:OpenReport)=>vo
   try{
    const result=await readArchive<{reports:Row[];next:number|null}>(cursor?'?before='+cursor:'',controller.signal);
    if(controller.signal.aborted)return;
-   input(JSON.stringify({next:result.next,reports:result.reports.map(row=>({...row,
+   input(JSON.stringify({symbol,next:result.next,reports:result.reports.map(row=>({...row,
     period_label:(periodNames[row.period as PlanPeriod]??'')+' · '+(row.id.startsWith('draw-')?kinds[row.id.split('-')[1]]??'画线':'盘面解读'),display_time:new Date(row.completed).toLocaleString('zh-CN',{hour12:false})}))}));
    const start=wasm.archive_page();
    if(start<0)throw Error('未收到分析服务的有效响应，请重试。');
    const html=text(wasm.archive_rows(start));
    if(!cursor&&list){list.remove();list=undefined}
+   // The server pages across all symbols. Skip empty pages until the first match.
+   if(!html&&symbol&&result.next&&(!cursor||result.next<cursor)){
+    void load(true);
+    return;
+   }
    if(html){
     if(!list){list=document.createElement('ul');list.className='report-archive';heading.after(list)}
     list.insertAdjacentHTML('beforeend',html);
@@ -62,7 +67,9 @@ export function mountReportHistory(root:HTMLElement,onOpen:(item:OpenReport)=>vo
   const {id,chart}=JSON.parse(data) as {id:string;chart:AnalysisChart};
   try{
    const result=await readArchive<Report>('/'+encodeURIComponent(id),controller.signal);
-   if(!controller.signal.aborted)onOpen({chart,result});
+   if(!controller.signal.aborted&&(!symbol||symbol===chart.symbol)){
+    onOpen({chart:{...chart,adjustment:result.adjustment==='none'?'none':undefined},result});
+   }
   }catch(error){if(!controller.signal.aborted)fail(error,false)}
  }
  root.addEventListener('click',event=>{

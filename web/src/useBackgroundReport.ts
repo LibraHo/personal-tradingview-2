@@ -5,7 +5,7 @@ import type {AnalysisChart} from './MarketAnalysis';
 import type {PlanPeriod} from './tradeBookClient';
 
 export type Report = {
-  query_kind?:string;
+  query_kind?:string; adjustment?:string;
   structure?:import('./StructurePanel').Evidence;
   analysis:string; indicators?:string[]; started:string; completed:string;
   coverage:{period:PlanPeriod;mode:AnalysisChart['mode'];count:number;last:number|null;stale:boolean;issue:string|null}[];

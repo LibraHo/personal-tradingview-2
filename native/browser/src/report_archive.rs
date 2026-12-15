@@ -16,12 +16,14 @@ struct Row {
 }
 #[derive(Deserialize)]
 struct Page {
+    symbol: Option<String>,
     reports: Vec<Row>,
     next: Option<f64>,
 }
 #[derive(Default)]
 struct Archive {
     background: Background,
+    scoped: bool,
     rows: Vec<Row>,
     next: Option<f64>,
     cursor: Option<f64>,
@@ -67,7 +69,10 @@ pub extern "C" fn archive_page() -> i32 {
             s.rows.clear();
         }
         let offset = s.rows.len();
-        s.rows.extend(page.reports);
+        s.scoped = page.symbol.is_some();
+        s.rows.extend(page.reports.into_iter().filter(|row| {
+            page.symbol.as_ref().is_none_or(|symbol| symbol == &row.symbol)
+        }));
         s.next = page.next;
         s.busy = false;
         offset as i32
@@ -120,7 +125,12 @@ pub extern "C" fn archive_rows(start: usize) -> *const u8 {
         s.output.clear();
         for (i,row) in s.rows.iter().enumerate().skip(start) {
             let mode=match row.mode.as_str() {"regular"=>"常规时段","extended"=>"盘前、常规及盘后","all"=>"全时段",_=>""};
-            let _=write!(s.output,r#"<li><button type="button" data-row="{i}"><strong>{} · {}</strong><span>{mode} · <time datetime="{}">{}</time></span><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></li>"#,escape(&row.symbol),escape(&row.period_label),escape(&row.completed),escape(&row.display_time));
+            let action = if row.id.starts_with("draw-") && !row.id.starts_with("draw-chan-") {
+                "查看画线"
+            } else {
+                "查看报告"
+            };
+            let _=write!(s.output,r#"<li><button type="button" data-row="{i}"><strong>{} · {}</strong><span>{mode} · <time datetime="{}">{}</time></span><small>{action}</small><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></li>"#,escape(&row.symbol),escape(&row.period_label),escape(&row.completed),escape(&row.display_time));
         }
         s.output.as_ptr()
     })
@@ -133,7 +143,12 @@ pub extern "C" fn archive_footer() -> *const u8 {
             s.output.push_str("<p role=\"status\">正在读取归档…</p>");
         }
         if !s.busy && s.error.is_empty() && s.rows.is_empty() {
-            s.output.push_str("<p>本浏览器还没有已完成的分析。</p>");
+            let message = if s.scoped {
+                "<p>当前股票暂无分析归档。</p>"
+            } else {
+                "<p>本浏览器还没有已完成的分析。</p>"
+            };
+            s.output.push_str(message);
         }
         if !s.error.is_empty() {
             let _ = write!(
