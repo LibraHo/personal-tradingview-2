@@ -22,7 +22,9 @@ const periods=['1d','60m','120m'],datasets=periods.flatMap(period=>{
  return [rows,rows.slice(0,1),[],rows.map(b=>({...b,open:100.1,high:100.1,low:100.1,close:100.1,volume:0,turnover:0}))];
 });
 const rows=datasets[0];
-const cases=Object.keys(advancedCatalog).flatMap(name=>{
+// Browser-only intraday chart studies are exercised by test-intraday-six.mjs.
+const {intradaySix}=await import(moduleUrl('intradaySix'));
+const cases=Object.keys(advancedCatalog).filter(name=>!Object.hasOwn(intradaySix,name)).flatMap(name=>{
  const period=tdxCatalog[name]?.period||'1d',base=periods.indexOf(period)*4;
  assert.ok(base>=0,'fixture for '+period);
  const params='period'in advancedDefaults[name]?[{},{period:1},{period:5},{period:2000}]:[{}];

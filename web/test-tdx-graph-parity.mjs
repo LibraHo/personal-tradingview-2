@@ -7,7 +7,7 @@ const ref=process.env.NAS_MARKET_V1_REFERENCE;
 const old=ref && await loadFrozenTS(ref,'tdxIndicators');
 const checksum=createHash('sha256');
 let count=0;
-for(const [name,spec] of Object.entries(current.tdxCatalog)){
+for(const [name,spec] of Object.entries(current.graphCatalog)){
  if(name==='SUPER_CHIEF')continue; // V2 only, covered by test-super-chief.mjs
  const period=spec.period||'1d',symbol=spec.market==='US'?'US.AAPL':'SH.600000';
  const slots=period==='60m'?[37800,41400,50400,54000]:period==='120m'?[41400,54000]:[54000];

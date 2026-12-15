@@ -1,5 +1,5 @@
 import {workspaceView} from './workspaceModel';
-import {tdxCatalog} from './tdxIndicators';
+import {graphCatalog} from './tdxIndicators';
 export type Operand = {name:string; line:string; params:Record<string,number>; value:number; scale?:number; offset?:number};
 export type Rule = {name?:string; left:Operand; op:string; right:Operand; period?:string; offset?:number; temporal?:string; window?:number; min_count?:number; max_count?:number|null};
 
@@ -17,7 +17,7 @@ type Editor={
 };
 
 export const editor=workspaceView<Editor>('scanner_editor',{
-  formulas:Object.entries(tdxCatalog).map(([name,{market,period,label,outputs}])=>({
+  formulas:Object.entries(graphCatalog).map(([name,{market,period,label,outputs}])=>({
     name,market,period,label,outputs:Object.entries(outputs),
   })),
 });

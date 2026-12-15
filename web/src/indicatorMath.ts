@@ -307,7 +307,7 @@ export function bollinger(values: Series, period: number, scale: number) {
   return unpackLines(wasm, wasm.calculate_bollinger(period, scale), values.length, ['mid', 'upper', 'lower']);
 }
 
-export function unpackLines(wasm: Engine, result: number, length: number, names: string[]) {
+export function unpackLines(wasm: Pick<Engine,'memory'>, result: number, length: number, names: string[]) {
   const view = new Float64Array(wasm.memory.buffer, result, length * names.length * 2);
   return Object.fromEntries(names.map((name, line) => [name, Array.from({length}, (_, i) => {
     const offset = (line * length + i) * 2;

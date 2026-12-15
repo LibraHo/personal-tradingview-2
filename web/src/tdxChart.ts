@@ -44,6 +44,15 @@ export function drawTdx(chart:IChartApi,engine:WebAssembly.Module,bars:Bar[],ind
   s.setData(values[key].map((v,i)=>{
    const time=bars[i].time as UTCTimestamp;if(v===null||!Number.isFinite(v))return {time};
    let color=ind.colors?.[key]||style.color,value=v;
+   if(ind.name==='FS_STRENGTH' && key==='现价'){
+    const net=values.涨跌额差万[i]??0;
+    if(net)color=net>0?'#ef5350':'#26a69a';
+   }
+   if(ind.name==='FS_MACD' && key==='柱值' && v<0)color='#26a69a';
+   if(ind.name==='FS_AMOUNT' && key==='成交额万'){
+    const change=i && bars[i-1].trade_date===bars[i].trade_date?bars[i].close-bars[i-1].close:0;
+    color=change>0?'#ef5350':change<0?'#26a69a':'#8495a7';
+   }
    if(style.kind==='institution-bar'&&v===0)return {time};
    if(style.kind==='institution-retail'){if(v!==1)return {time};value=0.3}
    if(style.kind==='band'){value=95;color=({'-1':'#26a69a','0':'#546e7a','1':'#fdd835','2':'#ef5350','3':'#f48fb1','4':'#e040fb'} as Record<string,string>)[String(v)]}
@@ -67,7 +76,7 @@ export function drawTdx(chart:IChartApi,engine:WebAssembly.Module,bars:Bar[],ind
   // Signals belong to this indicator pane, never to the main price candle.
   const anchor=addIndicatorPlot(chart,engine,false,{visible:true,lineVisible:false,pointMarkersVisible:false,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false},pane);
   const reference=values['趋势']||values[Object.keys(item.plots)[0]];
-  const fallback=ind.name==='CHIEF_RESONANCE_PANE'?0:24;
+  const fallback=ind.name==='CHIEF_RESONANCE_PANE'||ind.name.startsWith('FS_')?0:24;
   anchor.setData(bars.map((b,i)=>({time:b.time as UTCTimestamp,value:reference?.[i]??fallback})));
   series.push(anchor);
   const plugin=chartSignalMarkers(chart,engine,anchor,localMarkers.sort((a,b)=>Number(a.time)-Number(b.time)));
