@@ -6,6 +6,41 @@ use pyo3::{
 };
 type Obj<'py> = Bound<'py, PyAny>;
 
+// Use completed OHLC ranges only. Preserve the untraded remainder after partial fills.
+fn price_gaps<'py>(bars: &Obj<'py>) -> PyResult<Bound<'py, PyList>> {
+    let py = bars.py();
+    let out = PyList::empty(py);
+    let mut ranges = Vec::new();
+    for row in bars.try_iter()? {
+        let row = row?;
+        let range = (|| -> PyResult<_> {
+            Ok((row.get_item(0)?, row.get_item(2)?.extract::<f64>()?,
+                row.get_item(3)?.extract::<f64>()?))
+        })();
+        ranges.push(range.ok().filter(|(_, h, l)| h.is_finite() && l.is_finite() && h >= l));
+    }
+    for i in (1..ranges.len()).rev() {
+        let (Some((_, ph, pl)), Some((time, h, l))) = (&ranges[i-1], &ranges[i]) else {continue};
+        let up = l > ph;
+        if !up && h >= pl { continue; }
+        let (lo, hi) = if up {(*ph,*l)} else {(*h,*pl)};
+        let (mut low, mut high) = (lo, hi);
+        for (_, top, bottom) in ranges[i+1..].iter().flatten() {
+            if up { high = high.min(*bottom); } else { low = low.max(*top); }
+            if low >= high { break; }
+        }
+        if low >= high && i + 5 < ranges.len() {continue;}
+        let gap = PyDict::new(py);
+        gap.set_item("time", time)?;
+        gap.set_item("direction", if up {"up"} else {"down"})?;
+        gap.set_item("original", (lo, hi))?;
+        gap.set_item("remaining", (low < high).then_some((low, high)))?;
+        out.append(gap)?;
+        if out.len() >= 12 {break;}
+    }
+    Ok(out)
+}
+
 fn configured(config: &Obj<'_>) -> PyResult<bool> {
     Ok(
         !nas_market_trading::destination::protocol(&config.get_item(0)?.extract::<String>()?)
@@ -253,9 +288,11 @@ pub fn analysis_report<'py>(
     }
     for frame in frames.iter() {
         let bars = app.call_method1("confirmed_bars", (&frame,))?;
+        frame.set_item("price_gaps", price_gaps(&bars)?)?;
         frame.set_item("patterns", app.call_method1("pattern_proposals", (bars,))?)?;
     }
-    let report = ask()?.call1((app.getattr("PROMPT")?, context))?;
+    let prompt = app.getattr("PROMPT")?.extract::<String>()? + " 结合各周期 price_gaps 与量价、MACD、缠论结构，说明最近相关缺口的周期、方向、原区间及尚未回补区间 remaining（空表示已补），区分回补与突破确认，无证据不推断。";
+    let report = ask()?.call1((prompt, context))?;
     let out = PyDict::new(py);
     out.set_item("analysis", report)?;
     out.set_item("coverage", crate::plan_fill::frame_coverage(&frames)?)?;

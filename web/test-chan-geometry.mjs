@@ -7,7 +7,7 @@ import React from 'react';
 const file = new URL('./src/AnalysisDrawings.tsx', import.meta.url);
 const source = ts.createSourceFile('AnalysisDrawings.tsx', readFileSync(file,'utf8'), ts.ScriptTarget.Latest, true);
 const parts = source.statements.filter(s =>
-  ts.isFunctionDeclaration(s) && ['Preview','batchFor'].includes(s.name?.text) ||
+  ts.isFunctionDeclaration(s) && ['strokeEvent','Preview','batchFor'].includes(s.name?.text) ||
   ts.isVariableStatement(s) && ['colors','price'].includes(s.declarationList.declarations[0].name.getText())
 );
 const code = ts.transpileModule(parts.map(s=>s.getText()).join('\n'), {

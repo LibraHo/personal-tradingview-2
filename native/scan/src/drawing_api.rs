@@ -101,7 +101,7 @@ fn encode<'py>(workspace: &Obj<'py>, revision: &Obj<'py>) -> PyResult<Obj<'py>> 
         .import("json")?
         .getattr("dumps")?
         .call((workspace,), Some(&kwargs))?;
-    if content.call_method0("encode")?.len()? > 100000 {
+    if content.call_method0("encode")?.len()? > 1024 * 1024 {
         return Err(http_error(py, 413, Some("工作区设置过大")));
     }
     (content, revision.str()?).into_bound_py_any(py)

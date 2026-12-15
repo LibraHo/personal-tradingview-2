@@ -12,7 +12,7 @@ type Props={market:ReviewMarket;currentSymbol:string;names:Record<string,string>
 const newDraftId=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
 const draftOwner=newDraftId();
 
-function useDraft<T extends {revision:number}>(storageKey:string,initial:T){
+export function useDraft<T extends {revision:number}>(storageKey:string,initial:T){
  const [loaded]=useState(()=>{try{return readReviewDraft<T>(localStorage.getItem(storageKey))}catch{return null}});
  const [initialState]=useState(()=>draftDecision(loaded,initial.revision,draftOwner));
  const [lineage]=useState(()=>initialState.reuse?loaded!.lineage!:newDraftId());
@@ -103,7 +103,7 @@ function DailyEditor({data,market,currentSymbol,names,onOpen,onSaved,onReload}:{
     {!displayed.length&&<p className="review-empty">还没有启用的纪律，可以在“纪律管理”中添加。</p>}
    </section>
    <label className="review-label">违规原因 / 触发场景<textarea rows={3} maxLength={5000} placeholder="当时为什么偏离计划？什么信号可以提前提醒自己？" value={value.reason} onChange={e=>patch({reason:e.target.value})}/></label>
-   <div className="review-two-fields"><label className="review-label">做得好的事与复盘心得<textarea maxLength={5000} rows={4} placeholder="哪些决定值得重复？今天学到了什么？" value={value.lesson} onChange={e=>patch({lesson:e.target.value})}/></label><label className="review-label">下次的具体改进<textarea maxLength={5000} rows={4} placeholder="写一个可执行动作，例如：下单前检查止损和仓位。" value={value.plan} onChange={e=>patch({plan:e.target.value})}/></label></div>
+   <div className="review-two-fields"><label className="review-label">做得好的事与复盘心得<textarea maxLength={5000} rows={4} placeholder="哪些决定值得重复？今天学到了什么？" value={value.lesson} onChange={e=>patch({lesson:e.target.value})}/></label><label className="review-label">次日策略与改进<textarea maxLength={5000} rows={4} placeholder="写一个可执行动作，例如：下单前检查止损和仓位。" value={value.plan} onChange={e=>patch({plan:e.target.value})}/></label></div>
   </fieldset>
   {error&&<p className="review-error" role="alert">{error}</p>}
   <div className="review-save-row"><span>{data.entry?`上次保存 ${new Date(data.entry.updated*1000).toLocaleString('zh-CN')}`:'记录会保存到 NAS，可随时回来修改。'}</span><button disabled={saving} onClick={()=>{if(draft.reset())onReload()}}>载入已保存版本</button><button className="review-primary" disabled={saving||draft.stale} onClick={save}><Save size={15}/>{saving?'保存中…':'保存当日复盘'}</button></div>

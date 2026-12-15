@@ -304,7 +304,7 @@ impl Edit {
             }
         };
         let payload = workspace::encoded(&merged, Encoding::Workspace)?;
-        if payload.len() > 100000 {
+        if payload.len() > 1024 * 1024 {
             return Some((Reply::detail(413, "工作区设置过大"), None));
         }
         Some((Reply { code, json }, Some((payload, next))))

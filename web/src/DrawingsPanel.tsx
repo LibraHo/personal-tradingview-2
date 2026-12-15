@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {measureNames,measureLabel,type MeasureDrawing,drawingStyle,fibPrices,DEFAULT_FIB_LEVELS,type FibDrawing,type HorizontalDrawing,type TrendDrawing,type DrawingStyle,type DrawingKind,type DrawingSelection} from './drawingTools';
 import {patternSegmentName} from './patternTools';
 import {DrawingPeriods} from './DrawingPeriods';
-import {drawingName,zoneKind,noteId,textNote} from './drawingNames';
+import {channelOffset,drawingName,zoneKind,noteId,textNote} from './drawingNames';
 const names={horizontal:'水平线',trend:'趋势线',fib:'斐波那契',measure:'测量线'};
 function StyleControls({value,kind,index,onChange}:{value:DrawingStyle;kind:DrawingKind;index:number;onChange:(style:DrawingStyle)=>void}){
  const style=drawingStyle(value,kind),name=names[kind];
@@ -60,7 +60,7 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
      if(!id){window.alert('标注过长，请缩短后重试');return}
      patch({id});setExpanded(id);onSelect({kind:'trend',id});
    }}>编辑文字</button>}
-   {!textNote(line.id)&&!zoneKind(line.id)&&<label>延长<select aria-label={`趋势线 ${i+1} 延长`} value={line.extend||'none'} onChange={e=>patch({extend:e.target.value as TrendDrawing['extend']})}><option value="none">仅线段</option><option value="right">向右延长</option><option value="left">向左延长</option><option value="both">双向延长</option></select></label>}{line.points.slice(0,textNote(line.id)?1:2).map((p,k)=><label key={k}>{k?'终点价':'起点价'}<input type="number" step="0.01" aria-label={`趋势线 ${i+1} ${k?'终点价':'起点价'}`} value={p.price} onChange={e=>positive(e.target.value)&&patch({points:line.points.map((q,n)=>n===k?{...q,price:Number(e.target.value)}:q)})}/></label>)}</div>}
+   {!textNote(line.id)&&!channelOffset(line.id)&&!zoneKind(line.id)&&<label>延长<select aria-label={`趋势线 ${i+1} 延长`} value={line.extend||'none'} onChange={e=>patch({extend:e.target.value as TrendDrawing['extend']})}><option value="none">仅线段</option><option value="right">向右延长</option><option value="left">向左延长</option><option value="both">双向延长</option></select></label>}{line.points.slice(0,textNote(line.id)?1:2).map((p,k)=><label key={k}>{k?'终点价':'起点价'}<input type="number" step="0.01" aria-label={`趋势线 ${i+1} ${k?'终点价':'起点价'}`} value={p.price} onChange={e=>positive(e.target.value)&&patch({points:line.points.map((q,n)=>n===k?{...q,price:Number(e.target.value)}:q)})}/></label>)}</div>}
   </section>})}
   {measures.map((line,i)=>{if(!visible('measure',line.id))return null;
    const patch=(style:DrawingStyle)=>onMeasures(measures.map(v=>v.id===line.id?{...v,...style}:v));

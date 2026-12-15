@@ -1,3 +1,5 @@
+import {macd} from './indicatorMath';
+import {macdLayers} from './mainMarks';
 import {workspaceView} from './workspaceModel';
 import {browserInstance} from './browserModel';
 import {plotRows} from './histogramColors';
@@ -40,8 +42,8 @@ export function macdPanes(indicators:Indicator[],period:string):Entry[]{
       const pair=p.secondEnabled===true&&secondPeriod(period,p.secondPeriod);
       if(pair){
         const [fast,slow,signal]=chartMacd(p);
-        const independent=pair.large!==DAILY&&pair.large%pair.small!==0;
-        const options={...defaults,...pair,small:independent?pair.large:pair.small,fast,slow,signal,bFast:fast,bSlow:slow,bSignal:signal};
+        const independent=pair.large!==DAILY&&(pair.large%pair.small!==0||p.secondSync!==false);
+        const options={...defaults,...pair,small:pair.large%pair.small!==0?pair.large:pair.small,fast,slow,signal,bFast:fast,bSlow:slow,bSignal:signal};
         for(const key of ['bFast','bSlow','bSignal','near','pivot','window','zero','cross','strength','er','adx','votes'] as const){
           const value=p['second_'+key];
           if(typeof value==='number'&&value>=0&&value<=500){
@@ -54,7 +56,7 @@ export function macdPanes(indicators:Indicator[],period:string):Entry[]{
         }
         const closed=p.secondMode==='close';
         entries.push({ind:{...ind,id:ind.id+'::second',pane:'separate',
-          colors:upperColors(ind,p),title:'MACD · '+periodName(pair.large)+' · '+(closed?'收线':'试算')},extra:{independent,owner:ind,options,params:p,closed}});
+          colors:upperColors(ind,p),title:'MACD · '+periodName(pair.large)+' · '+(independent&&p.secondSync!==false?'同周期确认':closed?'收线':'试算')},extra:{independent,owner:ind,options,params:p,closed}});
       }
     }
     entries.push({ind});
@@ -192,7 +194,7 @@ export function secondLayer(bars:Bar[],extra:Extra,us:boolean,light:boolean,now:
 // Keep the shared time scale on the chart candles. A slot can hold several
 // independent MACD samples, each calculated before aligning it to that slot.
 export function independentLayer(chart:Bar[],source:Bar[],extra:Extra,us:boolean,light:boolean,now:number,minutes:number){
-  const options=extra.options;
+  const options={...extra.options,small:extra.options.large};
   const ends=chart.map(bar=>bar.bar_label==='end'?bar.time:
     timing(bar,{...options,small:minutes,large:minutes},us).end);
   const slots:number[][]=chart.map(()=>[]);
@@ -206,11 +208,22 @@ export function independentLayer(chart:Bar[],source:Bar[],extra:Extra,us:boolean
     slots[slot].push(i);
     targets.set(i,slot);
   }
-  const layer=secondLayer(source,extra,us,light,now);
+  const layer=(()=>{
+    if(extra.params.secondSync===false)return secondLayer(source,{...extra,options},us,light,now);
+    // Run the ordinary pane with the same indicator settings before mapping to chart slots.
+    const closed=source.filter(bar=>(bar.bar_label==='end'?bar.time:timing(bar,options,us).end)<=now);
+    const values=macd(closed.map(b=>b.close),...chartMacd(extra.params));
+    const direct=macdLayers(extra.owner,closed,values,extra.params,light);
+    const plotted:Record<string,(number|null)[]>={...direct.plotted};
+    if(extra.params.secondHistogram===false)delete plotted.hist;
+    const opacity=typeof extra.params.secondOpacity==='number'?Math.max(.1,Math.min(1,extra.params.secondOpacity/100)):.8;
+    return {signals:direct.signals??[],plotted,opacity,structure:false,detail:(_index:number)=>''};
+  })();
   const plotted:Record<string,(number|null)[]>={};
   const originals=new Map<(number|null)[],(number|null)[]>();
   for(const [name,values] of Object.entries(layer.plotted)){
-    const aligned=slots.map(group=>values[group.at(-1)??-1]??null);
+    let last:number|null=null;
+    const aligned=slots.map(group=>group.length?(last=values[group.at(-1)!]??null):last);
     plotted[name]=aligned;
     originals.set(aligned,values);
   }

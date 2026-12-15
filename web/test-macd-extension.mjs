@@ -169,3 +169,9 @@ assert.equal(panes[1].getStretchFactor(),.52);
 sizeStrips(panes,next,old);
 assert.deepEqual(panes.slice(0,3).map(p=>p.getStretchFactor()),[2,1.2,1]);
 console.log('PASS: original plots and main marks unchanged, pane order, mode switching, hint switches and no look-ahead');
+
+const synced=make({secondPeriod:30,secondCross:true,secondAdhesion:true,structureHints:true,nearCross:true,divergences:true});
+const syncLayer=independentLayer(bars,halfHours,macdPanes([synced],'5m')[0].extra,true,false,Infinity,5);
+const directPane=macdLayers(synced,halfHours,reference,JSON.parse(synced.params),false);
+assert.deepEqual(syncLayer.signals,(directPane.signals??[]).map(s=>({...s,index:s.index*6+5})));
+console.log('Matched direct 30m signals:',syncLayer.signals.length);

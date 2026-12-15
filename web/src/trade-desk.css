@@ -1,0 +1,17 @@
+
+.trade-desk{box-sizing:border-box;width:min(1180px,96vw);max-height:90dvh;margin:auto;border-radius:12px;padding:18px;color:var(--theme-text);background:var(--theme-surface);border:1px solid var(--theme-border);font-size:14px}
+.trade-desk::backdrop{background:#08152688}
+.trade-desk header{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.trade-desk header>:first-child{margin-right:auto}
+.trade-desk>header strong{font-size:19px}
+.trade-desk small{color:var(--theme-muted)}
+.desk-grid{display:grid;grid-template-columns:1fr 1.55fr 1fr;gap:18px}
+.desk-grid>*{min-width:0;max-height:69dvh;overflow:auto;border-top:1px solid var(--theme-border);padding-top:14px}
+.trade-desk textarea{box-sizing:border-box;width:100%;height:40dvh;margin:12px 0;padding:12px;font:inherit;line-height:1.7;color:inherit;background:var(--theme-page);border:1px solid var(--theme-border);border-radius:6px}
+.trade-desk button,.trade-desk input{color:inherit;background:var(--theme-surface-raised);border:1px solid var(--theme-border);border-radius:6px;padding:7px 10px}
+.trade-desk button{cursor:pointer}
+.trade-desk button:disabled{opacity:.6}
+.trade-desk label{display:block;margin-bottom:14px}
+.trade-desk .desk-row{display:grid;gap:6px;text-align:left;width:100%;padding:12px 4px;white-space:normal;overflow-wrap:anywhere;border:0;border-radius:0;border-bottom:1px solid var(--theme-border);background:transparent}
+.trade-desk button:hover{background:#3985dc20}
+@media(max-width:820px){.desk-grid{display:flex;flex-direction:column}.desk-grid>section{max-height:36dvh}.trade-desk{padding:12px}.trade-desk>header{position:sticky;top:-12px;background:var(--theme-surface);padding-block:8px;z-index:1}}

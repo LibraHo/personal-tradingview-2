@@ -30,6 +30,17 @@ class MarketAnalysisTests(unittest.TestCase):
         self.bars = self.enterContext(patch.object(market_analysis, 'recent_bars'))
         self.agent = self.enterContext(patch.object(market_analysis, 'complete', return_value='测试解读'))
 
+    def test_report_gap_partial_fill_and_unfinished_bar(self):
+        prices = [(10, 9), (14, 12), (14, 11), (15, 8)]
+        bars = [dict(time=1700000000+i*60, open=h, high=h, low=l, close=l, volume=100, session='regular')
+                for i, (h, l) in enumerate(prices)]
+        self.bars.return_value = {'bars': bars, 'stale': False}
+        response = self.client.post(self.path, json={**self.chart, 'references': []})
+        self.assertEqual(response.status_code, 200, response.text)
+        gap = self.agent.call_args.args[-1]['frames'][0]['price_gaps'][0]
+        self.assertEqual(tuple(gap['remaining']), (10, 11))
+        self.assertEqual(tuple(gap['original']), (10, 12))
+
     def test_report_receives_same_pattern_as_drawing(self):
         from test_chart_patterns import sample
         rows=sample([(0,110),(4,98),(9,108),(14,98.3),(18,104),(22,110)])

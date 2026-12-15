@@ -39,6 +39,16 @@ const colors:Record<string,string> = {
 };
 const price = (value:number)=>value.toLocaleString('zh-CN',{maximumFractionDigits:6});
 
+function strokeEvent(data:Evidence|undefined,time:number,trace:[number,number][]){
+ if(!data||data.stale)return '';
+ const index=data.strokes.findIndex(([t])=>t===time);
+ if(index<1)return '';
+ const zone=data.platforms.filter(z=>z.end<index&&!z.clipped).at(-1);
+ if(!zone)return '';
+ const close=trace.find(([t])=>t===time)?.[1],prior=data.strokes[index-1][1];
+ if(close===undefined)return '';
+ return close>zone.high&&prior<=zone.high?'突破':close<zone.low&&prior>=zone.low?'跌破':'';
+}
 function Preview({trace,candles,proposals,data,us,includeTail=true}:{includeTail?:boolean;data?:Evidence;us:boolean;trace:Result['trace'];candles?:Candle[];proposals:Proposal[]}) {
   if (!trace.length) return null;
   const width=480, height=candles?226:128, pad=candles?32:10;
@@ -107,8 +117,10 @@ function Preview({trace,candles,proposals,data,us,includeTail=true}:{includeTail
       const isTop=a.price>endpoints[i===0?1:i-1].price;
       const cx=x(trace.findIndex(([t])=>t===a.time)), cy=y(a.price);
       const divergence=data?.divergence?.history.find(h=>h.pivot===a.time&&(h.state==='candidate'||h.state==='pending'));
+      const event=strokeEvent(data,a.time,trace);
       const pending=data?.observations?.some(c=>c.state==='pending'&&data.strokes[c.index][0]===a.time);
       const signals=data?.candidates.filter(c=>data.strokes[c.index][0]===a.time).map(c=>pointLabel(c.kind)).join('/');
+      if(!signals&&!divergence&&!event&&!pending)return null;
       return <g key={a.time} fill={signals?'var(--theme-text)':colors['swing-strokes']}>
         <title>{[date(a.time),price(a.price),signals,divergence?'背驰候选 · 面积比 '+(divergence.ratio*100).toFixed(1)+'%':''].filter(Boolean).join(' · ')}</title>
         {divergence&&<g fill="var(--theme-text,#627f9e)">
@@ -116,7 +128,7 @@ function Preview({trace,candles,proposals,data,us,includeTail=true}:{includeTail
           <text x={cx} y={cy+(isTop?-19:26)} fontSize="10" textAnchor="middle">{isTop?'顶背':'底背'}{divergence.state==='pending'?'?':''}</text>
         </g>}
         <circle cx={cx} cy={cy} r="2.5"/>
-        {(signals||pending||i<2||cx-tx(endpoints[i-2].time)>17)&&<text x={cx} y={cy+(isTop?-5:14)} textAnchor="middle" fontSize="12">{pending?'待确认':signals||(isTop?'顶':'底')}</text>}
+        {(signals||pending||event)&&<text x={cx} y={cy+(isTop?-5:14)} textAnchor="middle" fontSize="12">{pending?'待确认':signals||event}</text>}
       </g>;
     })}
   </svg>;
@@ -159,9 +171,13 @@ function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Re
       }
       if(ids.has(line.id))continue;
       ids.add(line.id);
-      const i=proposal.lines.indexOf(line);
+      const index=data?.strokes.findIndex(([t])=>t===line.points[0].time)??-1;
+      const i=index<0?proposal.lines.indexOf(line):index;
+      const end=line.points[1]?.time;
+      const divergence=data?.divergence?.history.find(h=>h.pivot===end&&['candidate','pending'].includes(h.state));
+      const tag=focus!=='strokes'?'':divergence&&!data?.stale?(divergence.side==='top'?'td':'bd')+(divergence.state==='pending'?'p':''):({'突破':'br','跌破':'dn','':''}[strokeEvent(data,end,result.trace??[])]||'');
       const side=focus==='strokes'?(line.points[1].price>line.points[0].price?'up':'down')+'-'+signals(i)+'-'+signals(i+1):'line';
-      const id='ai-'+focus+'-'+period+'-'+ids.size+'-'+side+'-'+line.id;
+      const id='ai-'+focus+'-'+period+'-'+ids.size+'-'+side+'-'+(tag?'evt'+tag+'-':'')+line.id;
       if(line.kind==='horizontal')batch.horizontal.push({id,color,price:line.points[0].price,lineStyle:2,...scope});
       else if(line.kind==='fib')batch.fibos.push({id,points:line.points,levels:line.levels,...scope});
       else batch.trends.push({id,color,points:line.points,lineWidth:2,extend:'none',...scope});
@@ -241,7 +257,8 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
   }
   const swing=result?.proposals.find(p=>p.id==='swing-strokes');
   const withStrokes=selected.includes('swing-strokes');
-  const checked=result?.proposals.filter(p=>selected.includes(p.id))||[];
+  const [depth,setDepth]=useState(6);
+  const checked=result?.proposals.filter(p=>selected.includes(p.id)).map(p=>p.id==='swing-strokes'&&depth?{...p,lines:p.lines.slice(-depth)}:p)||[];
   const firstStrokeTime=result?.proposals.find(p=>p.id==='swing-strokes')?.lines[0]?.points[0].time;
   const previewStart=result?.candles&&firstStrokeTime!==undefined
     ? Math.max(0,Math.min(result.trace.length-80,result.trace.findIndex(([t])=>t===firstStrokeTime)-2)) : 0;
@@ -284,9 +301,9 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false}:{localO
               setSelected(e.target.checked?[...selected,p.id]:selected.filter(id=>id!==p.id));setNotice('');
             }}/>
             <span>{p.id==='swing-strokes'?'参考笔':p.id==='chan-center'?'参考中枢':p.id==='chan-range'?'震荡区间':p.label}</span>
-            <small>{p.id==='swing-strokes'?p.lines.length+' 笔':p.lines.map(l=>l.points[0].price).sort((a,b)=>a-b).map(price).join(' – ')}</small>
+            <small>{p.id==='swing-strokes'?(depth?Math.min(depth,p.lines.length):p.lines.length)+' / '+p.lines.length+' 笔':p.lines.map(l=>l.points[0].price).sort((a,b)=>a-b).map(price).join(' – ')}</small>
           </label>)}
-          {withStrokes&&<div className="chan-extras">
+          {withStrokes&&<div className="chan-extras"><label>显示范围<select value={depth} onChange={e=>{setDepth(Number(e.target.value));setNotice("")}}><option value="3">最近 3 笔</option><option value="6">最近 6 笔</option><option value="0">全部参考笔</option></select></label>
             {!!result.structure.tail?.length&&<label><input type="checkbox" checked={includeTail} onChange={e=>{setIncludeTail(e.target.checked);setNotice('')}}/>末笔虚线（未确认）</label>}
             {!!result.structure.candidates.length&&<label><input type="checkbox" checked={showSignals} onChange={e=>{setShowSignals(e.target.checked);setNotice('')}}/>历史买卖点（可修订）</label>}
           </div>}

@@ -33,6 +33,11 @@ export function PaneGrip({id,slots,move}:Props){
   onPointerMove={e=>{
    const d=drag.current;
    if(!d||d.pointer!==e.pointerId)return;
+   const menu=e.currentTarget.closest<HTMLElement>('.quick-indicator-panel');
+   if(menu){
+    const rect=menu.getBoundingClientRect();
+    menu.scrollTop+=e.clientY<rect.top+36?-16:e.clientY>rect.bottom-36?16:0;
+   }
    d.target?.element?.removeAttribute('data-pane-drop');
    d.target=slots().find(s=>{
     if(!s.element||s.id===id)return false;

@@ -1,4 +1,4 @@
-import {zoneKind,textNote} from './drawingNames';
+import {channelOffset,zoneKind,textNote} from './drawingNames';
 import {selectedDrawings} from './drawingRecords';
 import {drawingRatio,drawingStyle,fibPrice} from './drawingValues';
 import type {DrawingGeometry} from './trendGeometry';
@@ -72,6 +72,12 @@ export function hitTestDrawing(geometry:DrawingGeometry,point:{x:number;y:number
    const dx=Math.max(0,Math.abs(point.x-x1)-textNote(line.id).length*6-6);
    const dy=Math.max(0,Math.abs(point.y-y1-(y1>32?-16:16))-10);
    consider('trend',line.id,Math.min(Math.hypot(point.x-x1,point.y-y1),Math.hypot(dx,dy)));continue;
+  }
+  const offset=channelOffset(line.id);
+  if(offset){
+   const u=priceToY(a.price+offset),v=priceToY(b.price+offset);
+   if(u!==null&&v!==null)for(const k of [0,.5,1])consider('trend',line.id,geometry.ray_distance(point.x,point.y,x1,y1+k*(u-y1),x2,y2+k*(v-y2),false,false));
+   continue;
   }
   if(zoneKind(line.id)){
    const top=Math.min(y1,y2),bottom=Math.max(y1,y2);

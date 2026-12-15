@@ -71,7 +71,7 @@ export function pasteDrawingRow(current:DrawingSnapshot,clip:DrawingClipboard,sy
  if(!plan)return null;
  const rawId=newId(),source=copy.item.id??'';
  const zone=zoneKind(source),note=textNote(source);
- const id=note?noteId(rawId,note)??rawId:zone?'zone-'+zone+'-'+rawId:rawId;
+ const id=note?noteId(rawId,note)??rawId:zone?'zone-'+zone+'-'+rawId:(source.match(/parallel\.[-0-9_e+]+\./)?.[0]??'')+rawId;
  if('error' in plan){issue(plan.error);return null}
  issue('');
  const prices=copy.kind==='horizontal'?[copy.item.price]:copy.item.points.map(p=>p.price);

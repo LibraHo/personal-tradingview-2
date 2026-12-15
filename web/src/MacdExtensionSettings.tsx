@@ -9,6 +9,7 @@ type Props={indicator:Indicator;p:Record<string,unknown>;patch:(key:string,value
 export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
   const pair=period?secondPeriod(period,p.secondPeriod):null;
   const independent=pair&&pair.large!==DAILY&&pair.large%pair.small!==0;
+  const synced=Number(p.secondPeriod||30)!==DAILY&&p.secondSync!==false;
   const [fast,slow,signal]=chartMacd(p);
   const toggle=(key:string,label:string,initial=false)=><label className="macd-switch">
     <input type="checkbox" checked={initial?p[key]!==false:p[key]===true} onChange={e=>patch(key,e.target.checked)}/><span>{label}</span>
@@ -28,6 +29,7 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
     <legend>第二周期</legend>
     {toggle('secondEnabled','上方增加独立 MACD 副图')}
     {p.secondEnabled===true&&<>
+      {Number(p.secondPeriod||30)!==DAILY&&toggle("secondSync","与直接打开该周期的 MACD 同步（仅已收线）",true)}
       <div className="parameter-grid">
         <label>第二周期<select value={Number(p.secondPeriod||30)} onChange={e=>patch('secondPeriod',Number(e.target.value))}>
           {secondPeriods.map(n=><option key={n} value={n}>{periodName(n)}</option>)}
@@ -36,12 +38,12 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
           <option value="solid">实线</option>
           <option value="dashed">虚线</option>
         </select></label>
-        <label>更新方式<select value={p.secondMode==='close'?'close':'trial'} onChange={e=>patch('secondMode',e.target.value)}>
+        {!synced&&<label>更新方式<select value={p.secondMode==='close'?'close':'trial'} onChange={e=>patch('secondMode',e.target.value)}>
           <option value="trial">{independent?'按所选周期更新':pair?'每 '+pair.small+' 分钟试算':'随本周期试算'}</option>
           <option value="close">{pair?periodName(pair.large)+'收线确认':'第二周期收线确认'}</option>
-        </select></label>
+        </select></label>}
       </div>
-      {independent?<small>上图独立读取{periodName(pair.large)} K 线，下图为{periodName(pair.small)}。光标显示当前区间最后一个有效读数。</small>:pair?<small>上方 {periodName(pair.large)}，下方 {pair.small} 分钟。{p.secondMode==='close'?'每次收线画一个点和一根柱，光标读数沿用最近的确认值。':'每根小周期都用上一根已收线的大周期 EMA 试算。'}</small>:
+      {synced?<small>读取所选周期行情，使用本指标的标准参数和提示开关。关闭同步后可独立设置试算与信号。</small>:independent?<small>上图独立读取{periodName(pair.large)} K 线，下图为{periodName(pair.small)}。光标显示当前区间最后一个有效读数。</small>:pair?<small>上方 {periodName(pair.large)}，下方 {pair.small} 分钟。{p.secondMode==='close'?'每次收线画一个点和一根柱，光标读数沿用最近的确认值。':'每根小周期都用上一根已收线的大周期 EMA 试算。'}</small>:
         <small>当前只显示本周期 MACD。切换到小于{periodName(Number(p.secondPeriod||30))}的 K 线时，自动显示第二周期。</small>}
       {pair?.large===DAILY&&<small>按常规交易时段计算，每个交易日收盘确认一次。</small>}
       <details><summary>上图配色与柱状图</summary>
@@ -53,7 +55,7 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
           onChange={e=>patch('secondOpacity',Number(e.target.value))}/>
       </label>}
       </details>
-      <details><summary>交叉、结构与背离提示</summary>
+      {!synced&&<><details><summary>交叉、结构与背离提示</summary>
       <div className="scope-chips">
         {toggle('secondStructure','顶部 / 底部结构与钝化')}
         {toggle('secondRegularDivergences','常规顶底背离')}
@@ -84,7 +86,7 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
           {numeric('strength','|DIF|/ATR ≤',.15,0,5,.01)}{numeric('er','ER ≤',.25,0,1,.01)}
           {numeric('adx','ADX ≤')}{numeric('votes','至少命中',3,1,5)}
         </div>}
-      </details>
+      </details></>}
     </>}
   </fieldset>;
 }

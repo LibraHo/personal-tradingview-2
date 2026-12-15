@@ -43,6 +43,17 @@ class WorkspaceTests(unittest.TestCase):
             db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
         return path, connect
 
+    def test_large_workspace_roundtrip(self):
+        path, connect = self.connection('large.db')
+        store = drawing_api.WorkspaceStore(connect, lambda: path)
+        value = {'symbols': ['US.QQQ'], 'extra': 'x' * 180000}
+        store.save_browser(value, None)
+        with connect() as db:
+            self.assertGreater(len(db.execute("SELECT value FROM settings WHERE key='workspace'").fetchone()[0]), 180000)
+        with self.assertRaises(Exception) as caught:
+            store.save_browser({'extra': 'x' * 1100000}, None)
+        self.assertEqual(caught.exception.status_code, 413)
+
     def test_http_objects_and_browser_conflict_match_frozen_workspace(self):
         if not (root := os.getenv('NAS_MARKET_V1_REFERENCE')):
             self.skipTest('requires frozen V1')

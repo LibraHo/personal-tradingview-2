@@ -360,7 +360,7 @@ pub fn save(
             next_revision(&rev).ok_or(())?
         };
         let payload = encoded(&merged, Encoding::Workspace).ok_or(())?;
-        if payload.len() > 100_000 {
+        if payload.len() > 1024 * 1024 {
             return Ok((Reply::detail(413, "工作区设置过大"), None));
         }
         let response = encoded(&merged, Encoding::SettingResponse).ok_or(())?;

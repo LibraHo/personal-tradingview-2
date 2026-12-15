@@ -2,7 +2,7 @@ import type {IChartApi,ISeriesPrimitive,Time,SeriesAttachedParameter,UTCTimestam
 import {drawingStyle,type TrendDrawing} from './drawingTools';
 import {drawingBracket,projectDrawingTime,type DrawingGeometry} from './trendGeometry';
 
-import {zoneKind,zoneNames,textNote,strokeLabels} from './drawingNames';
+import {channelOffset,zoneKind,zoneNames,textNote,strokeLabels} from './drawingNames';
 
 function badge(ctx:CanvasRenderingContext2D,x:number,y:number,text:string,color:string,top:boolean,width:number){
  if(!text||x<0||x>width)return;
@@ -67,6 +67,18 @@ export function trendExtension(geometry:DrawingGeometry,initial:TrendDrawing,sel
     ctx.save();ctx.fillStyle=style.color;ctx.beginPath();ctx.arc(x1,y1,selected?5:3,0,Math.PI*2);ctx.fill();ctx.restore();return;
    }
    if(x2===null||y2===null||x1===x2)return;
+   const offset=channelOffset(line.id);
+   if(offset){
+    const u=series.priceToCoordinate(a.price+offset),v=series.priceToCoordinate(b.price+offset);
+    if(u===null||v===null)return;
+    ctx.save();ctx.fillStyle=ctx.strokeStyle=style.color;ctx.lineWidth=style.lineWidth+(selected?1:0);
+    ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.lineTo(x2,v);ctx.lineTo(x1,u);ctx.closePath();ctx.globalAlpha=.09;ctx.fill();ctx.globalAlpha=1;
+    for(const k of [0,1,.5]){
+     ctx.setLineDash(k===.5?[5,4]:style.lineStyle===1?[2,3]:style.lineStyle===2?[6,4]:[]);
+     ctx.beginPath();ctx.moveTo(x1,y1+k*(u-y1));ctx.lineTo(x2,y2+k*(v-y2));ctx.stroke();
+    }
+    ctx.restore();return;
+   }
    if(zone){
     const top=Math.min(y1,y2),height=Math.abs(y2-y1);
     ctx.save();ctx.fillStyle=style.color;ctx.strokeStyle=style.color;

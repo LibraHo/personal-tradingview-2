@@ -4,3 +4,5 @@ button.chart-pane-grip{position:absolute;top:0;left:0;pointer-events:auto;touch-
 button.chart-pane-grip:active{cursor:grabbing;color:#428bea}
 [data-pane-drop=true]::after{content:'';position:absolute;inset:0;z-index:6;pointer-events:none;background:#3586e91a;box-shadow:inset 0 0 0 2px #3586e9}
 @media(pointer:coarse){button.chart-pane-grip{height:32px;width:32px}.indicator-pane-readout:has(.chart-pane-grip),.capital-pane-readout:has(.chart-pane-grip){padding-left:35px;min-height:32px}}
+
+.quick-slot{display:flex;align-items:center;position:relative;gap:6px}.quick-slot label{flex:1;min-width:0}.quick-slot button.chart-pane-grip{position:static;flex:none;width:32px;height:36px}.quick-slot[data-pane-drop=true]{border-radius:6px}
