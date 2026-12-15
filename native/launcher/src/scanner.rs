@@ -363,7 +363,13 @@ fn events(db: &Connection, raw: &str, origin: &str) -> rusqlite::Result<Option<R
     }
     use nas_market_storage::jobs::{event_page, EVENT_KEYS};
     let filters = EVENT_KEYS.map(|key| param(key, ""));
-    let sql = match event_page(filters.each_ref().map(String::as_str)) {
+    let before = if fields.contains_key("before") {
+        match parse("before", "0") {
+            Some(n) => Some(n),
+            None => return Ok(Some(Reply::detail(422, "分页无效"))),
+        }
+    } else { None };
+    let sql = match event_page(filters.each_ref().map(String::as_str),before) {
         Ok(sql) => sql,
         Err(message) => return Ok(Some(Reply::detail(422, message))),
     };
@@ -374,6 +380,9 @@ fn events(db: &Connection, raw: &str, origin: &str) -> rusqlite::Result<Option<R
             .filter(|s| !s.is_empty())
             .map(Value::Text),
     );
+    if let Some(n) = before {
+        params.push(Value::Integer(if n == 0 { i64::MAX } else { n }));
+    }
     params.push(Value::Integer(limit + 1));
     let mut stmt = db.prepare(&sql)?;
     let mut rows = stmt.query(params_from_iter(params))?;

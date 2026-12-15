@@ -31,7 +31,7 @@ fn navigate(d: &Value) -> Value {
         "scan" => "scanner",
         "board" => "emotion",
         "tab" => match next {
-            "chart" | "radar" | "emotion" | "scanner" | "api" | "review" => next,
+            "chart" | "radar" | "emotion" | "scanner" | "api" | "review" | "desk" => next,
             "flow" if d["market"] == "US" => "flow",
             _ => current,
         },
@@ -130,7 +130,47 @@ pub(super) fn view(d: &Value) -> Value {
         "import" => imported(d),
         "navigate" => navigate(d),
         "panel" => panel(d),
+        "strategy" => strategy(d),
         "scan" => json!(format!("radar-selection-{}", d["now"])),
         _ => Value::Null,
     }
+}
+
+// Keep the form and the journal preview on the same field definitions.
+fn strategy(d: &Value) -> Value {
+    let groups = [
+        ("hold", "仓位与精力", &["底仓（股）", "做 T（股）", "可看盘时段", "无法看盘时的安排"][..]),
+        ("open", "低开与破位", &["复查时间", "确认周期", "防守价", "守住时", "跌破时", "收回后再跌破时"][..]),
+        ("buy", "接回与放弃", &["接回条件", "最高接回价", "防守价", "第一压力", "股数上限", "扣费后最低 R", "放弃条件"][..]),
+        ("break", "突破与回踩", &["关键位置", "确认条件", "回踩要求", "计划仓位", "失效条件"][..]),
+    ];
+    let mut form = Vec::new();
+    let mut lines = Vec::new();
+    let symbol = string(&d["symbol"]).trim();
+    let selected = string(&d["kind"]);
+    for (key, title, labels) in groups {
+        if key != selected && !(selected == "day" && key != "break") {
+            continue;
+        }
+        let mut fields = Vec::new();
+        let mut entries = Vec::new();
+        for (i, label) in labels.iter().enumerate() {
+            let id = format!("{key}{i}");
+            let value = string(&d["values"][&id]).trim();
+            if !value.is_empty() {
+                entries.push(format!("{label} {value}"));
+            }
+            fields.push(json!({"id":id,"label":label}));
+        }
+        if !entries.is_empty() {
+            lines.push(format!("【{title}】{}", entries.join("，")));
+        }
+        form.push(json!({"title":title,"fields":fields}));
+    }
+    let text = if lines.is_empty() || symbol.is_empty() {
+        String::new()
+    } else {
+        format!("{symbol}\n{}", lines.join("\n"))
+    };
+    json!({"groups":form,"text":text})
 }

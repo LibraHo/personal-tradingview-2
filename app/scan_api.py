@@ -281,9 +281,9 @@ def install(app, service):
         return monitor_detail(await scanner_dispatch('enabled', (ident, scan_monitor_action(action))))
 
     @both('/events',['GET'])
-    def events(after:int=0,limit:int=100,monitor_id:str='',symbol:str='',confirmation:str='',market:str='',period:str='',plan_id:str=''):
+    def events(after:int=0,limit:int=100,monitor_id:str='',symbol:str='',confirmation:str='',market:str='',period:str='',plan_id:str='',before:int|None=None):
         return scan_event_page(service, after, limit, (monitor_id, symbol, market, period, plan_id, confirmation),
-                               event_chart_url)
+                               event_chart_url, before)
 
     @both('/health',['GET'])
     def health():

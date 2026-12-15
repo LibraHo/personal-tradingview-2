@@ -1,0 +1,18 @@
+
+.header-right .inbox-button{position:relative;flex:none;display:inline-grid;place-items:center}
+.inbox-button b{position:absolute;right:-6px;top:-5px;background:#c63845;color:white;font:600 10px/15px system-ui;border-radius:10px;min-width:15px;padding:0 3px}
+.monitor-inbox{position:fixed;top:54px;right:12px;width:min(402px,calc(100vw - 24px));box-sizing:border-box;max-height:calc(100dvh - 74px);display:flex;flex-direction:column;z-index:1500;background:var(--theme-surface);border:1px solid var(--theme-border);box-shadow:0 12px 36px #0003;color:var(--theme-text);border-radius:12px;padding:14px;font-size:14px}
+.monitor-inbox .desk-title,.inbox-actions{display:flex;align-items:center;gap:6px}
+.monitor-inbox .desk-title strong,.inbox-actions small{margin-right:auto}
+.monitor-inbox button,.trade-desk button{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:7px 9px;font:inherit;font-size:13px;border:1px solid var(--theme-border);border-radius:6px;color:inherit;background:var(--theme-surface-raised);cursor:pointer}
+.inbox-actions{padding:9px 0}
+.monitor-inbox .inbox-actions button{background:none;border:0;padding-inline:5px}
+.inbox-scroll{overflow:auto;overscroll-behavior:contain}
+.monitor-inbox .unread{box-shadow:inset 3px 0 #408dea;background:#3985dc0a}
+.monitor-inbox button.event-row,.trade-desk button.event-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;width:100%;border:0;border-radius:0;background:none;border-top:1px solid var(--theme-border);text-align:left;padding:13px 9px;overflow-wrap:anywhere;white-space:normal}
+.event-row small,.event-row time{font-size:11px;color:var(--theme-muted);text-align:right}
+.monitor-inbox button:hover,.trade-desk button:hover{background:#3985dc15}
+.monitor-inbox button:disabled,.trade-desk button:disabled{opacity:.55;cursor:default}
+@media(max-width:700px){.monitor-inbox{top:46px}.shell.chart-workspace>header .header-right{gap:3px}.shell.chart-workspace>header .inbox-button{width:28px;padding:3px}}
+
+.inbox-toast{position:fixed;top:55px;right:12px;z-index:1200;padding:12px 16px;color:#fff;background:#215fae;border:0;border-radius:8px;cursor:pointer}

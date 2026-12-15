@@ -29,24 +29,29 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyfunction]
+#[pyo3(signature=(service,after,limit,filters,chart,before=None))]
 fn scan_event_page<'py>(
     service: &Obj<'py>,
     after: &Obj<'py>,
     limit: &Obj<'py>,
     filters: [String; 6],
     chart: &Obj<'py>,
+    before: Option<i64>,
 ) -> PyResult<Dict<'py>> {
     let py = service.py();
     if after.lt(0)? || limit.lt(1)? || limit.gt(500)? {
         return Err(http_error(py, 422, Some("分页无效")));
     }
     let limit = limit.extract::<usize>()?;
-    let query = jobs::event_page(filters.each_ref().map(String::as_str))
+    let query = jobs::event_page(filters.each_ref().map(String::as_str),before)
         .map_err(|msg| http_error(py, 422, Some(msg)))?;
     let args = PyList::empty(py);
     args.append(after)?;
     for value in filters.into_iter().filter(|s| !s.is_empty()) {
         args.append(value)?;
+    }
+    if let Some(n) = before {
+        args.append(if n == 0 { i64::MAX } else { n })?;
     }
     args.append(limit + 1)?;
     let rows = with_connection(&service.getattr("db")?, |db| {

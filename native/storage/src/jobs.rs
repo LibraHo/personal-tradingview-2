@@ -19,7 +19,7 @@ pub const EVENT_KEYS: [&str; 6] = [
 
 /// Only catalogued field names enter the SQL text. The caller binds the
 /// non-empty values in catalog order between the cursor and lookahead limit.
-pub fn event_page(filters: [&str; 6]) -> std::result::Result<String, &'static str> {
+pub fn event_page(filters: [&str; 6], before: Option<i64>) -> std::result::Result<String, &'static str> {
     let mut sql = String::from("SELECT cursor,payload FROM scan_events WHERE cursor>?");
     for (field, value) in EVENT_KEYS.into_iter().zip(filters) {
         if value.is_empty() {
@@ -34,7 +34,11 @@ pub fn event_page(filters: [&str; 6]) -> std::result::Result<String, &'static st
             sql.push_str(&format!(" AND json_extract(payload,'$.{field}')=?"));
         }
     }
-    sql.push_str(" ORDER BY cursor LIMIT ?");
+    match before {
+        Some(n) if n < 0 => return Err("分页无效"),
+        Some(_) => sql.push_str(" AND cursor<? ORDER BY cursor DESC LIMIT ?"),
+        None => sql.push_str(" ORDER BY cursor LIMIT ?"),
+    }
     Ok(sql)
 }
 

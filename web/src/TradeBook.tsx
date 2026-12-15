@@ -101,7 +101,7 @@ function Candidate({market,fill,id,onSaved}:{market:ReviewMarket;fill:Fill;id:st
 function HoldingRow({holding,market,onChart}:{holding:Holding;market:ReviewMarket;onChart:Props['onChart']}){
  return <tr><td><strong>{description(holding)}</strong>{holding.kind==='option'&&<small>{holding.code}</small>}</td><td>{holding.account}</td><td>{holding.qty} {unit(holding)}</td><td>{holding.cost??'—'}</td><td>{sourceName(holding.source)}<small>{displayTime(market,holding.as_of)}</small></td><td><ChartButton symbol={holding.symbol} onChart={onChart}/></td></tr>;
 }
-function PlanFillManager({market,plan,onChange,openRecord}:{market:ReviewMarket;plan:Plan;onChange:()=>void;openRecord:(target:RecordTarget)=>void}){
+export function PlanFillManager({market,plan,onChange,openRecord}:{market:ReviewMarket;plan:Plan;onChange:()=>void;openRecord:(target:RecordTarget)=>void}){
  const [fills,setFills]=useState<Fill[]>([]),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [loading,setLoading]=useState(true);
  useEffect(()=>{

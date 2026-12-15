@@ -167,7 +167,7 @@ fn entry(d: &Value) -> Value {
         Value::Null
     };
     let view = match string(&d["view"]) {
-        v @ ("review" | "api" | "scanner") => v,
+        v @ ("review" | "api" | "scanner" | "desk") => v,
         _ => "chart",
     };
     let settings = match string(&d["settings"]) {

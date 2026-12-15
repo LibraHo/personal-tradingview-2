@@ -2376,9 +2376,10 @@
     "path": "/api/v1/events",
     "category": "OpenClaw / 数据与扫描",
     "auth": "Bearer · read",
-    "summary": "Events",
+    "summary": "监控触发记录，默认按游标升序，before=0 从最新开始，before=游标 向前翻页",
     "parameters": [
       "after",
+      "before",
       "limit",
       "monitor_id",
       "symbol",
@@ -2835,9 +2836,10 @@
     "path": "/api/scanner/events",
     "category": "行情与浏览器工作区",
     "auth": "可信内网浏览器接口；HTTPS 入口需登录",
-    "summary": "Events",
+    "summary": "监控触发记录，默认按游标升序，before=0 从最新开始，before=游标 向前翻页",
     "parameters": [
       "after",
+      "before",
       "limit",
       "monitor_id",
       "symbol",

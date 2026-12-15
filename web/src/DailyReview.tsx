@@ -8,7 +8,7 @@ import TradeBook from './TradeBook';
 import type {RecordTarget} from './tradeBookClient';
 import {CitationPicker,CitationLinks,openCitation} from './LedgerReferences';
 
-type Props={market:ReviewMarket;currentSymbol:string;names:Record<string,string>;onMarketChange:(market:ReviewMarket)=>void;onOpen:(symbol:string,name:string,target?:FillChartTarget)=>void};
+type Props={archive?:{target?:RecordTarget};market:ReviewMarket;currentSymbol:string;names:Record<string,string>;onMarketChange:(market:ReviewMarket)=>void;onOpen:(symbol:string,name:string,target?:FillChartTarget)=>void};
 const newDraftId=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
 const draftOwner=newDraftId();
 
@@ -162,15 +162,15 @@ function RulesManager({data,market,onSaved}:{data:ReviewDashboard;market:ReviewM
  return <section className="review-rules"><span className="review-eyebrow">YOUR TRADING RULES</span><h2>{market==='CN'?'A 股':'美股'}交易纪律</h2><p className="review-muted">可以从预设纪律开始，也可以换成自己的表达。改名或停用不会修改过去已保存的复盘。</p><div className="review-new-rule"><input aria-label="新增交易纪律" value={title} maxLength={120} placeholder="写一条可执行、可以检查的交易纪律……" disabled={busy} onChange={e=>setTitle(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&title.trim())void add()}}/><button className="review-primary" disabled={busy||!title.trim()} onClick={add}><Plus size={15}/>{busy?'添加中…':'添加纪律'}</button></div>{error&&<p className="review-error" role="alert">{error}</p>}<div className="review-rules-list">{data.rules.map(rule=><RuleRow key={`${rule.id}:${rule.revision}`} rule={rule} market={market} onSaved={onSaved}/>)}</div></section>;
 }
 
-export default function DailyReview({market,currentSymbol,names,onMarketChange,onOpen}:Props){
+export default function DailyReview({archive,market,currentSymbol,names,onMarketChange,onOpen}:Props){
  const section=useRef<HTMLElement>(null);
- const [day,setDay]=useState(()=>marketToday(market)),[tab,setTab]=useState<'daily'|'weekly'|'history'|'rules'|'ledger'>(()=>new URLSearchParams(location.search).get('section')==='ledger'?'ledger':'daily');
+ const [day,setDay]=useState(()=>marketToday(market)),[tab,setTab]=useState<'daily'|'weekly'|'history'|'rules'|'ledger'>(()=>archive||new URLSearchParams(location.search).get('section')==='ledger'?'ledger':'daily');
  useEffect(()=>{
   const url=new URL(location.href);
   if(tab==='ledger')url.searchParams.set('section','ledger');else url.searchParams.delete('section');
   if(url.href!==location.href)window.history.replaceState(window.history.state,'',url);
  },[tab]);
- const [bookTarget,setBookTarget]=useState<RecordTarget|null>(null);
+ const [bookTarget,setBookTarget]=useState<RecordTarget|null>(archive?.target??null);
  useEffect(()=>{
   function openRecord(event:Event){
    const ref=(event as CustomEvent<RecordTarget & {market:ReviewMarket}>).detail;

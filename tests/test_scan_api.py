@@ -38,6 +38,12 @@ class APITests(unittest.TestCase):
                 db.execute('INSERT INTO scan_events(event_id,monitor_id,symbol,payload) VALUES(?,?,?,?)',
                            (str(i), 'm', 'US.AAPL', json.dumps(event)))
         for url, headers in [('/api/scanner/events',{}), ('/api/v1/events',self.headers(self.read))]:
+            recent = self.client.get(url, headers=headers, params=dict(filters, before=0, limit=1)).json()
+            self.assertEqual((recent['next_cursor'], recent['has_more']), (4, True))
+            older = self.client.get(url, headers=headers, params=dict(filters, before=4)).json()
+            self.assertEqual([row['cursor'] for row in older['items']], [1])
+            cleared = self.client.get(url, headers=headers, params=dict(filters, before=0, after=4)).json()
+            self.assertEqual(cleared['items'], [])
             first = self.client.get(url, headers=headers, params=dict(filters, limit=1)).json()
             self.assertEqual((first['next_cursor'], first['has_more']), (1, True))
             self.assertIn('mode=extended', first['items'][0]['chart_url'])

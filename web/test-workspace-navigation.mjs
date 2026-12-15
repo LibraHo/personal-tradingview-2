@@ -57,3 +57,11 @@ assert.deepEqual(local[1].symbols,['US.B','US.NEW']);
 assert.deepEqual(mergeImportedGroups([],[],incoming,['sim']),[foreign]);
 assert.deepEqual(mergeImportedGroups([imported],[imported],[{...imported,symbols:[]}],['opend'])[0].symbols,[]);
 console.log('Market-scoped temporary scans and in-flight watchlist import edits passed');
+
+const {workspaceView,workspaceEntry}=await loadTS('workspaceModel');
+assert.equal(transition('chart','CN','tab','desk').page,'desk');
+assert.equal(workspaceEntry('?view=desk',false,[]).view,'desk');
+const strategy=(kind,values)=>workspaceView('navigation',{op:'strategy',symbol:'US.QQQ',kind,values});
+assert.equal(strategy('day',{}).text,'');
+assert.equal(strategy('open',{open0:'09:45',hold0:'100'}).text,'US.QQQ\n【低开与破位】复查时间 09:45');
+assert.equal(strategy('day',{buy0:'回踩'}).groups.length,3);
