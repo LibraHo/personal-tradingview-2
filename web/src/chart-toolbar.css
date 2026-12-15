@@ -195,3 +195,21 @@
   padding: 0;
   margin-left: auto;
 }
+
+/* A single mobile command row. Menus retain full text and accessible names. */
+@media(max-width:700px) {
+  .chart-head .compact-chart-tools {
+    display: grid;
+    grid-template-columns: repeat(7,minmax(0,1fr));
+    --control-height: 36px;
+  }
+  .chart-head .compact-chart-tools > :is(button,details,details.drawing-manager,button.quick-indicator-trigger) {
+    grid-column: auto;
+    min-width: 0;
+  }
+  .compact-chart-tools > button > :is(span,small),
+  .compact-chart-tools > details > summary > :is(span,small),
+  .compact-chart-tools > details > summary::after { display: none }
+  .compact-chart-tools > button > svg,
+  .compact-chart-tools > details > summary > svg { width: 17px; height: 17px }
+}

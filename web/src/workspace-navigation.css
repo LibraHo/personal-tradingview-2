@@ -42,7 +42,7 @@
   border: 1px solid var(--tool-edge);
   border-radius: var(--control-radius);
 }
-.shell.chart-workspace > header .header-right > button:is(.icon-button, .theme-toggle) {
+.shell.chart-workspace > header :is(.header-right, .workspace-actions) > button:not(.connection) {
   width: var(--tool-size);
   padding: 0;
 }
@@ -56,14 +56,14 @@
   padding: 2px;
   gap: 2px;
 }
-.shell.chart-workspace > header .workspace-actions > .layout-picker > svg { margin: 0 5px }
 .shell.chart-workspace > header .layout-picker > button {
   width: calc(var(--tool-size) - 6px);
   height: 100%;
   min-height: 0;
   padding: 0;
   font: inherit;
-  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
   border-radius: 4px;
   color: var(--control-foreground);
 }
@@ -101,7 +101,6 @@
     --tool-space: 4px;
     --tool-pad: 5px;
   }
-  .shell.chart-workspace > header .workspace-actions > .layout-picker > svg { display: none }
   .shell.chart-workspace > header .workspace-actions > button.secondary {
     width: var(--tool-size);
     font-size: 0;
@@ -125,13 +124,36 @@
   .shell.chart-workspace > header .workspace-actions .layout-picker > button { width: 20px }
   .shell.chart-workspace > header .workspace-view-select { width: 68px }
   .shell.chart-workspace > header .header-right > button.connection { padding-inline: 3px }
-  .shell.chart-workspace > header .header-right > button:is(.icon-button,.theme-toggle) { width: 28px }
+  .shell.chart-workspace > header :is(.header-right, .workspace-actions) > button:not(.connection) { width: 28px }
 }
 
 @media(max-width:359px) {
   .shell.chart-workspace > header:has(.header-right) { height: auto; flex-wrap: wrap; padding-block: 5px }
   .shell.chart-workspace > header .header-right { width: 100%; justify-content: space-between }
+  .shell.chart-workspace .app-body aside.mobile-open { top: 75px; height: calc(100dvh - 75px) }
+  body .monitor-inbox { top: 79px; max-height: calc(100dvh - 88px) }
   .shell.chart-workspace > header .header-right > button.connection { font-size: 11px; gap: 4px; padding-inline: 6px }
   .shell.chart-workspace > header .workspace-actions { margin-left: auto }
   .shell.chart-workspace > header .workspace-view-select { width: 112px }
+}
+.shell.chart-workspace > header .opend-symbol {
+  position: relative;
+  display: inline-flex;
+}
+.shell.chart-workspace > header .opend-symbol .dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  box-shadow: 0 0 0 1px var(--control-background);
+}
+.shell.chart-workspace > header .connection .header-stream-host:not(:empty) {
+  padding-left: 6px;
+  margin-left: 0;
+}
+@media(max-width:1050px) {
+  .shell.chart-workspace > header .header-right > button.connection { gap: 6px }
+}
+@media(max-width:394px) {
+  .shell.chart-workspace > header .header-right > button.connection { gap: 4px }
+  .shell.chart-workspace > header .connection .header-stream-host:not(:empty) { padding-left: 4px }
 }

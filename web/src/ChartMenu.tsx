@@ -15,7 +15,7 @@ export default function ChartMenu({label,children,icon,active=false}:{label:stri
   return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape)};
  },[open]);
  return <details ref={root} className={'chart-command-menu'+(active?' engaged':'')} onToggle={e=>setOpen(e.currentTarget.open)}>
-  <summary>{icon}{icon?<span title={label}>{label}</span>:label}</summary>
+  <summary title={icon?label:undefined} aria-label={icon?label:undefined}>{icon}{icon?<span title={label}>{label}</span>:label}</summary>
   <div className="chart-command-list" onClick={e=>{
    if((e.target as HTMLElement).closest('button')&&root.current){root.current.open=false;root.current.querySelector('summary')?.focus()}
   }}>{children}</div>

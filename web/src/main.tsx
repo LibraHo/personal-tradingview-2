@@ -51,7 +51,7 @@ import{type SeriesMarker,type TickMarkType,type IChartApi,type ISeriesApi,type M
 import './analysis-tool.css';
 const CrosshairMode={Normal:0} as const;
 const dayTick:TickMarkType=2;
-import{Activity,BookOpen,Sparkles,Plus,Settings2,Trash2,Save,LayoutGrid,Wifi,WifiOff,RotateCw}from'lucide-react';
+import{Activity,BookOpen,Sparkles,Plus,Settings2,Trash2,Save,Square,Columns2,LayoutGrid,Star,Server,Wifi,WifiOff,RotateCw}from'lucide-react';
 import {inputIssue} from './indicatorInputs';
 import{type Bar,type Indicator,compute,indicatorPane,indicatorPolicy}from'./indicators';
 import{formula}from'./formula';
@@ -1045,9 +1045,9 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    <button disabled={loadedKey!==key||!filtered.length} onClick={resetView}>重置视图</button>
    <button aria-pressed={showExtremes} onClick={()=>{const value=!showExtremes;setShowExtremes(value);try{localStorage.setItem('chart-visible-extremes',value?'on':'off')}catch{}}}>区间高低</button>
   </ChartMenu>
-  <button type="button" disabled={fillHistory?.contract} onClick={()=>setShowPlan(true)}><ClipboardList/>交易计划</button>
-  <button type="button" disabled={fillHistory?.contract} onClick={()=>onWatch(tile)}><Radio/>盯盘</button>
-  <button type="button" disabled={fillHistory?.contract} className="chart-analysis-tool" aria-haspopup="dialog" onClick={()=>onAnalysis({...tile,adjustment:raw?'none':undefined},mode)}><Sparkles/>AI分析</button>
+  <button type="button" disabled={fillHistory?.contract} onClick={()=>setShowPlan(true)} title="交易计划" aria-label="交易计划"><ClipboardList/><span>交易计划</span></button>
+  <button type="button" disabled={fillHistory?.contract} onClick={()=>onWatch(tile)} title="盯盘" aria-label="盯盘"><Radio/><span>盯盘</span></button>
+  <button type="button" disabled={fillHistory?.contract} className="chart-analysis-tool" aria-haspopup="dialog" onClick={()=>onAnalysis({...tile,adjustment:raw?'none':undefined},mode)} title="AI分析" aria-label="AI分析"><Sparkles/><span>AI分析</span></button>
  </div>;
  return <div className={`chart-card ${capitalIndicators.length?'has-capital':''} ${active?'selected':''}`} tabIndex={0} onFocus={onActivate} onKeyDown={onDrawingKey} onMouseDown={e=>{onActivate();if(box.current?.contains(e.target as Node))e.currentTarget.focus({preventScroll:true})}}><div className="chart-head">
   <div className="instrument-quote"><div className="instrument-summary">
@@ -1129,7 +1129,15 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     try{localStorage.setItem('chart-snap-crosshair-time-v2',enabled?'on':'off')}catch{}
   };
  const [watchCollapsed,setWatchCollapsed]=useState(()=>{try{return localStorage.getItem('chart-watch-collapsed')==='yes'}catch{return false}});
- const toggleWatch=()=>{if(matchMedia('(max-width:700px)').matches){setMobileWatchOpen(v=>!v);return}setWatchCollapsed(v=>{try{localStorage.setItem('chart-watch-collapsed',v?'no':'yes')}catch{}return !v})};
+ const [compactHeader,setCompactHeader]=useState(()=>matchMedia('(max-width:700px)').matches);
+ useEffect(()=>{
+   const media=matchMedia('(max-width:700px)');
+   const update=()=>setCompactHeader(media.matches);
+   update();
+   media.addEventListener('change',update);
+   return ()=>media.removeEventListener('change',update);
+ },[]);
+ const toggleWatch=()=>{if(compactHeader){setMobileWatchOpen(v=>!v);return}setWatchCollapsed(v=>{try{localStorage.setItem('chart-watch-collapsed',v?'no':'yes')}catch{}return !v})};
   const [mobileWatchOpen,setMobileWatchOpen]=useState(false);
   const [stockNames,setStockNames]=useState<Record<string,string>>({});
   const tradingUrl=new URL('/trade',tradingOrigin).href;
@@ -1533,7 +1541,9 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
         <button aria-pressed={desk} onClick={()=>openTab("desk")}>交易台</button>
         <button aria-pressed={showReview} onClick={()=>openTab('review')}>每日复盘</button>
       </nav>
-      <div className="workspace-actions"><button className="secondary" aria-label="设置" disabled={!ready} onClick={()=>setSettingsTab('indicators')}><Settings2 size={16}/> 设置</button><div className="layout-picker" role="group" aria-label="图表布局"><LayoutGrid size={17}/>{[1,2,4].map(n=><button key={n} aria-pressed={ws.layout===n} title={n+' 图布局'} className={ws.layout===n?'chosen':''} onClick={()=>changeLayout(n)}>{n}</button>)}</div></div><div className="header-right"><button className="watch-toggle" aria-label="切换自选侧栏" aria-expanded={!watchCollapsed} onClick={toggleWatch}>自选</button>{ready&&<MonitorInbox monitors={()=>openTab("scanner")} chart={h=>openRadar({symbol:h.symbol,name:h.name||h.symbol},h.period as Period)}/>}<button className="connection" aria-label="OpenD 连接与登录" aria-describedby="active-chart-stream" title="OpenD 连接与当前图行情订阅" onClick={()=>openSettings('connection')}>{status.opend_connected?<><span className="dot green"/> OpenD 已连接</>:status.last_error?<><span className="dot red"/> OpenD 连接异常</>:<><span className="dot idle"/> OpenD 按需连接</>}<span className="header-stream-host" ref={setStreamHost}/></button><ThemeToggle/><button className="icon-button" aria-label="刷新行情" title="刷新行情" onClick={()=>setRefresh(x=>x+1)}><RotateCw size={17}/></button></div>
+      <div className="workspace-actions"><button className="secondary" title="设置" aria-label="设置" disabled={!ready} onClick={()=>setSettingsTab('indicators')}><Settings2 size={17}/></button><div className="layout-picker" role="group" aria-label="图表布局">{([[1,Square],[2,Columns2],[4,LayoutGrid]] as const).map(([n,Icon])=>{
+        return <button key={n} aria-label={n+' 图布局'} aria-pressed={ws.layout===n} title={n+' 图布局'} className={ws.layout===n?'chosen':''} onClick={()=>changeLayout(n)}><Icon size={15}/></button>})}</div></div><div className="header-right"><button className="watch-toggle" title="切换自选侧栏" aria-label="切换自选侧栏" aria-expanded={compactHeader?mobileWatchOpen:!watchCollapsed} onClick={toggleWatch}><Star/></button>{ready&&<MonitorInbox monitors={()=>openTab("scanner")} chart={h=>openRadar({symbol:h.symbol,name:h.name||h.symbol},h.period as Period)}/>}<button className="connection" aria-label="OpenD 连接与登录" aria-describedby="active-chart-stream" title={status.opend_connected?'OpenD 已连接':status.last_error?'OpenD 连接异常':'OpenD 按需连接'} onClick={()=>openSettings('connection')}>
+        <span className="opend-symbol"><Server size={16}/><span className={'dot '+(status.opend_connected?'green':status.last_error?'red':'idle')}/></span><span className="header-stream-host" ref={setStreamHost}/></button><ThemeToggle/><button className="icon-button" aria-label="刷新行情" title="刷新行情" onClick={()=>setRefresh(x=>x+1)}><RotateCw size={17}/></button></div>
     </header>
     <div className="app-body"><aside className={mobileWatchOpen?'mobile-open':''}>
       <div className="side-title"><span>自选行情</span><span className="side-title-caption">WATCHLIST</span></div>
