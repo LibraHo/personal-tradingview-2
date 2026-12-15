@@ -1,12 +1,12 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {ChevronDown,ChevronRight,GripVertical,Folder,Inbox} from 'lucide-react';
+import {ChevronDown,ChevronRight,GripVertical,Folder,Inbox,Trash2} from 'lucide-react';
 import type {GroupProps} from './drawingGroups';
 import type {DrawingSelection} from './drawingTools';
 
 type Row=DrawingSelection & {key:string;group:string;title:string;detail:string;color:string;hidden:boolean};
 type Drag={id:number;row:Row;x:number;y:number;frame:number};
-export function DrawingTree({rows,onGroup,groupView,actions,active,inspect,editor}:GroupProps&{
- rows:Row[];actions:(id:string)=>ReactNode;active:string|null;inspect:(row:Row)=>void;editor:ReactNode;
+export function DrawingTree({rows,onGroup,groupView,actions,active,inspect,editor,remove}:GroupProps&{
+ rows:Row[];actions:(id:string)=>ReactNode;active:string|null;inspect:(row:Row)=>void;editor:ReactNode;remove:(row:Row)=>void;
 }){
  const [picked,pick]=useState<string|null>(null);
  const [over,hover]=useState<string|null>(null);
@@ -89,6 +89,8 @@ export function DrawingTree({rows,onGroup,groupView,actions,active,inspect,edito
        <i style={{background:row.color}}/><span>{row.title}{row.hidden?' · 已隐藏':''}</span><small>{row.detail}</small>
        {active===row.key?<ChevronDown size={14}/>:<ChevronRight size={14}/>}
       </button>
+      <button type="button" title="删除这条画线" aria-label={'删除画线 '+row.title} className="line-remove"
+        onClick={()=>{cancel();remove(row)}}><Trash2 size={15}/></button>
       </div>
       {active===row.key&&editor}
      </div>)}

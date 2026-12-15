@@ -152,3 +152,60 @@ dialog.settings-login::backdrop {background:rgb(6 14 27 / 54%)}
 .settings-login .trade-login-card h1 {margin-top:16px}
 .settings-login .trade-login-card h1+p {margin:0 0 16px;color:var(--theme-muted)}
 dialog.settings-login:not([open]) {display:none}
+
+/* Shared form geometry for embedded settings panels */
+.settings-panel .settings-content {
+ --form-card:var(--theme-surface,#111c2a);
+ --form-edge:var(--theme-border,#314156);
+ --field-edge:var(--theme-border-strong,#485c76);
+ --field-fill:var(--theme-surface-floating,#182536);
+ background:var(--theme-surface-raised,#0d1622);
+}
+.settings-panel .settings-content :is(.ai-settings,.notification-settings) {
+ width:100%;max-width:800px;margin-inline:auto;padding:0;
+}
+.settings-panel .settings-content :is(.ai-settings-title,.notify-heading) {
+ display:flex;align-items:center;justify-content:flex-start;gap:12px;
+ border:0;background:transparent;padding:0;margin:0 0 16px;
+}
+.settings-content :is(.ai-settings-title,.notify-heading) :is(.notify-icon,.ai-symbol) {
+ display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;
+ border:0;border-radius:8px;background:var(--theme-accent-wash,#203650);color:var(--theme-link,#8abaff);
+}
+.settings-panel .settings-content :is(.ai-settings-title,.notify-heading) h3 {font-size:18px;line-height:1.4;margin:0}
+.settings-panel .settings-content :is(.ai-settings-title,.notify-heading) p {font-size:12px;line-height:1.6;margin:4px 0 0}
+.settings-panel .settings-content :is(.ai-card,.notify-library,.notify-form) {
+ border:1px solid var(--form-edge);background:var(--form-card);border-radius:8px;margin:0;
+}
+.settings-panel .settings-content .notify-library {padding:16px;border-bottom:0;border-radius:8px 8px 0 0;align-items:end}
+.settings-panel .settings-content .notify-form {padding:16px;border-radius:0 0 8px 8px}
+.settings-panel .settings-content .notify-form fieldset {margin:0;padding:0;border:0;min-width:0}
+.settings-panel .settings-content :is(.ai-card-head,.ai-card-body,.ai-card-foot) {padding-inline:16px}
+.settings-content :is(.ai-card-head,.notify-form-title) h4 {margin:0;font-size:15px}
+.settings-panel .settings-content :is(.ai-fields label,.ai-provider,.notify-library label,.notify-field,.notify-fields label,.sixpulse-fields label):not([hidden]) {
+ display:grid;align-content:start;gap:6px;font-size:13px;min-width:0;
+}
+.settings-panel .settings-content :is(.ai-settings,.notification-settings,.indicator-parameters,.indicator-pane-control,.api-management)
+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select,textarea) {
+ min-width:0;min-height:36px;height:36px;box-sizing:border-box;
+ border:1px solid var(--field-edge);border-radius:6px;
+ background-color:var(--field-fill);color:var(--theme-text,#e3ebf6);margin:0;padding:6px 10px;line-height:1.4;
+ font-size:13px;font-weight:400;
+}
+.settings-panel .settings-content :is(.ai-settings,.notification-settings,.api-management) textarea {height:auto;min-height:84px}
+.settings-panel .settings-content :is(.notify-library,.notify-actions,.ai-card-foot) button {min-height:36px;height:36px;font-size:13px;border-radius:6px;padding:0 12px}
+.settings-panel .settings-content :is(.notify-actions,.ai-card-foot) .notify-delete {color:var(--theme-danger,#ff9292)}
+.settings-panel .settings-content .indicator-scope-details :is(.indicator-pane-control,.scope-line) {
+ display:grid;grid-template-columns:60px minmax(0,1fr);gap:8px;align-items:center;
+}
+.settings-panel .indicator-scope-details :is(.indicator-pane-control,.scope-line)>span {padding:0;font-size:12px}
+.settings-panel .indicator-scope-details .indicator-pane-control select {justify-self:start;width:auto}
+.settings-panel .indicator-scope-details[open] {padding-bottom:12px}
+.settings-panel .indicator-card .indicator-scope .scope-chips button.chosen {background:#215fa9;color:white;border-color:#215fa9}
+.settings-panel .indicator-parameters .sixpulse-parameter-groups {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:14px;gap:14px}
+.settings-panel .sixpulse-parameter-groups fieldset {margin:0;min-width:0;padding:12px;border:1px solid var(--form-edge);border-radius:8px;background:var(--form-card)}
+.settings-panel .sixpulse-fields input {width:100%}
+@media(max-width:600px){
+ .settings-panel .indicator-parameters .sixpulse-parameter-groups {grid-template-columns:minmax(0,1fr);padding:8px;gap:8px}
+ .settings-panel .settings-content :is(.notify-library,.notify-form) {padding:12px}
+}

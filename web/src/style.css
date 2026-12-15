@@ -50,7 +50,7 @@ aside .side-title{padding-bottom:16px}aside .side-group{min-height:0;overflow-y:
 .scope-line>span{font-size:10px;color:var(--theme-muted, #8fa6c1);min-width:43px;padding-top:5px}
 .scope-chips{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
 .scope-chips button{border:1px solid var(--control-border);background:var(--control-background);color:var(--theme-muted, #889db8);border-radius:var(--control-radius);padding:var(--control-padding);font-size:10px;line-height:1.2}
-.scope-chips button.chosen{border-color:var(--control-selected-border);background:var(--control-selected-background);color:#fff}
+.scope-chips button.chosen{border-color:var(--control-selected-border);background:var(--control-selected-background);color:var(--control-selected-foreground)}
 .scope-chips button:hover{border-color:var(--control-selected-border)}
 @media(max-width:600px){.indicator-panel{width:100vw}}
 .custom-language{display:flex;gap:5px;margin:0 0 10px}

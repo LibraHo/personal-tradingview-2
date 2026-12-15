@@ -45,7 +45,7 @@
 }
 .drawing-manager .drawing-list .drawing-object {padding:6px; min-width:0}
 .drawing-manager .drawing-object .drawing-object-head {
-  display:grid!important;grid-template-columns:minmax(0,1.6fr) 1fr 1fr;gap:6px;
+  display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;
 }
 .drawing-manager .drawing-object-head .period-picker {display:contents}
 .drawing-manager .drawing-object-head .period-choose {grid-column:1/-1;grid-row:2;min-width:0}
@@ -66,3 +66,27 @@
 .drawing-manager .drawing-object-head .period-choose {padding:7px}
 .drawing-manager .drawing-object-head .period-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
 .drawing-manager .drawing-object-head .period-grid button {min-width:0;padding:2px}
+
+.drawing-manager .tree-line button.line-remove {color:var(--theme-danger,#ff9096);flex:0 0 34px;justify-content:center}
+.drawing-manager .drawing-list .drawing-object-editor,
+.drawing-manager .drawing-object-editor .drawing-style-fields {
+ display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px!important;align-items:end;
+}
+.drawing-manager .drawing-object-editor>.line-options,
+.drawing-manager .drawing-object-editor>.fib-level-colors,
+.drawing-manager .drawing-object-editor .drawing-style-fields {grid-column:1/-1}
+.drawing-manager .drawing-object-editor .drawing-style-fields {grid-template-columns:64px minmax(0,4fr) minmax(0,3fr)}
+.drawing-manager .drawing-object-editor :is(label,.line-options) {min-width:0;width:100%;margin:0;gap:5px;align-items:end}
+.drawing-manager .drawing-object-editor label {display:grid;grid-template-columns:minmax(0,1fr)}
+.drawing-manager .drawing-object-editor .line-options {display:flex;flex-wrap:wrap}
+.drawing-manager .drawing-object-editor :is(label,.line-options>span) {flex-basis:100%;font-size:12px;line-height:18px;color:var(--theme-text-secondary,#c4d5e7)}
+.drawing-manager .drawing-object-editor :is(.line-options button,input[type=number],input[type=color]) {
+ min-width:0;width:100%;height:34px;min-height:34px;box-sizing:border-box;margin:0;border-radius:6px;
+}
+.drawing-manager .drawing-object-editor .line-options button {flex:1 1 0;padding:0 2px;white-space:nowrap}
+.drawing-manager .drawing-style-fields input[type=color] {padding:3px}
+@media(max-width:540px) {
+ .drawing-manager .drawing-object-editor .drawing-style-fields {grid-template-columns:60px minmax(0,1fr)}
+ .drawing-manager .drawing-style-fields .line-options:last-child {grid-column:1/-1}
+ .drawing-manager .drawing-object-editor .line-options button {font-size:11px}
+}

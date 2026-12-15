@@ -9,6 +9,7 @@ import {channelOffset,drawingName,zoneKind,noteId,textNote} from './drawingNames
 const names={horizontal:'水平线',trend:'趋势线',fib:'斐波那契',measure:'测量线'};
 function Choices({label,options,value,change}:{label:string;options:string[][];value:string;change:(value:string)=>void}){
  return <div role="group" aria-label={label} className="line-options">
+  <span>{label.includes('线宽')?'线宽':label.includes('线型')?'线型':'延长'}</span>
   {options.map(([key,text])=><button type="button" key={key} aria-pressed={key===value} onClick={()=>change(key)}>{text}</button>)}
  </div>;
 }
@@ -40,15 +41,22 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
  const positive=(v:string)=>Number.isFinite(Number(v))&&Number(v)>0;
  const active=rows.find(r=>r.id===expanded&&r.kind===selected?.kind&&r.id===selected.id);
  const visible=(kind:DrawingKind,id:string)=>active?.id===id&&active.kind===kind;
- const heading=(kind:DrawingKind,id:string,index:number,value:DrawingStyle,patch:(style:DrawingStyle)=>void,remove:()=>void,name=names[kind])=><div className="drawing-object-head"><DrawingPeriods name={drawingName(id)??name+' '+(index+1)} value={value} period={period} onChange={patch}/><button aria-label={`${value.visible===false?'显示':'隐藏'}${name} ${index+1}`} onClick={()=>patch({visible:value.visible===false})}>{value.visible===false?'显示':'隐藏'}</button><button className="drawing-delete" aria-label={`删除${name} ${index+1}`} onClick={()=>{remove();if(selected?.id===id)onSelect(null)}}>删除</button></div>;
+ const heading=(kind:DrawingKind,id:string,index:number,value:DrawingStyle,patch:(style:DrawingStyle)=>void,name=names[kind])=><div className="drawing-object-head"><DrawingPeriods name={drawingName(id)??name+' '+(index+1)} value={value} period={period} onChange={patch}/><button aria-label={`${value.visible===false?'显示':'隐藏'}${name} ${index+1}`} onClick={()=>patch({visible:value.visible===false})}>{value.visible===false?'显示':'隐藏'}</button></div>;
+ function remove({kind,id}:DrawingSelection){
+   if(kind==='horizontal')onHorizontal(horizontal.filter(v=>v.id!==id));
+   if(kind==='trend')onTrends(trends.filter(v=>v.id!==id));
+   if(kind==='measure')onMeasures(measures.filter(v=>v.id!==id));
+   if(kind==='fib')onFibos(fibos.filter((v,i)=>(v.id||'fib-'+i)!==id));
+   if(selected?.kind===kind&&selected.id===id){setExpanded(null);onSelect(null)}
+ }
  const editor=active?<>
   {horizontal.map((line,i)=>{if(!visible('horizontal',line.id))return null;const patch=(style:Partial<HorizontalDrawing>)=>onHorizontal(horizontal.map(v=>v.id===line.id?{...v,...style}:v));return <section className={`drawing-object ${selected?.id===line.id?'is-selected':''} ${line.visible===false?'is-hidden':''}`} data-drawing-id={line.id} key={line.id}>
-   {heading('horizontal',line.id,i,line,patch,()=>onHorizontal(horizontal.filter(v=>v.id!==line.id)))}
+   {heading('horizontal',line.id,i,line,patch)}
 
    {expanded===line.id&&<div className="drawing-object-editor"><StyleControls value={line} kind="horizontal" index={i} onChange={patch}/><label>价格<input aria-label={'水平线价格 '+(i+1)} type="number" step="0.01" value={line.price} onChange={e=>positive(e.target.value)&&patch({price:Number(e.target.value)})}/></label></div>}
   </section>})}
   {trends.map((line,i)=>{if(!visible('trend',line.id))return null;const patch=(style:Partial<TrendDrawing>)=>onTrends(trends.map(v=>v.id===line.id?{...v,...style}:v));return <section className={`drawing-object ${selected?.id===line.id?'is-selected':''} ${line.visible===false?'is-hidden':''}`} data-drawing-id={line.id} key={line.id}>
-   {heading('trend',line.id,i,line,patch,()=>onTrends(trends.filter(v=>v.id!==line.id)),patternSegmentName(line.id))}
+   {heading('trend',line.id,i,line,patch,patternSegmentName(line.id))}
 
    {expanded===line.id&&<div className="drawing-object-editor"><StyleControls value={line} kind="trend" index={i} onChange={patch}/>{textNote(line.id)&&<button type="button" onClick={()=>{
      const text=window.prompt('修改文字标注（最多 60 字节）',textNote(line.id));
@@ -62,21 +70,21 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
   {measures.map((line,i)=>{if(!visible('measure',line.id))return null;
    const patch=(style:DrawingStyle)=>onMeasures(measures.map(v=>v.id===line.id?{...v,...style}:v));
    return <section className={`drawing-object ${selected?.id===line.id?'is-selected':''} ${line.visible===false?'is-hidden':''}`} data-drawing-id={line.id} key={line.id}>
-    {heading('measure',line.id,i,line,patch,()=>onMeasures(measures.filter(v=>v.id!==line.id)),measureNames[line.axis])}
+    {heading('measure',line.id,i,line,patch,measureNames[line.axis])}
 
 
    {expanded===line.id&&<div className="drawing-object-editor"><StyleControls value={line} kind="measure" index={i} onChange={patch}/></div>}
    </section>;
   })}
   {fibos.map((fib,i)=>{const id=fib.id||'fib-'+i;if(!visible('fib',id))return null;const patch=(style:Partial<FibDrawing>)=>onFibos(fibos.map(v=>v.id===fib.id?{...v,...style}:v));return <section className={`drawing-object fib-object ${selected?.id===id?'is-selected':''} ${fib.visible===false?'is-hidden':''}`} data-drawing-id={id} key={id}>
-   {heading('fib',id,i,fib,patch,()=>onFibos(fibos.filter(v=>v.id!==fib.id)))}
+   {heading('fib',id,i,fib,patch)}
 
    {expanded===id&&<div className="drawing-object-editor"><StyleControls value={fib} kind="fib" index={i} onChange={patch}/>{fib.points.map((p,k)=><label key={k}>{k?'终点价':'起点价'}<input aria-label={`斐波那契 ${i+1} ${k?'终点价':'起点价'}`} type="number" step="0.01" value={p.price} onChange={e=>positive(e.target.value)&&patch({points:fib.points.map((q,n)=>n===k?{...q,price:Number(e.target.value)}:q)})}/></label>)}<button onClick={()=>patch({points:[...fib.points].reverse()})}>反转锚点</button><FibLevelColors fib={fib} index={i} onChange={patch}/></div>}
   </section>})}
  </>:null;
  return <details className="drawing-manager" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary title="画线管理" aria-label="画线管理"><Layers/><span>画线管理</span> <small>{horizontal.length+trends.length+fibos.length+measures.length}</small></summary><div className="drawing-list" role="region" aria-label="画线对象列表">
   {open&&<DrawingGroupBar key={view.symbol+':'+period} groupView={view} onGroup={onGroup}
-    rows={rows} active={active?.key??null} editor={editor} hidden={hidden}
+    rows={rows} remove={remove} active={active?.key??null} editor={editor} hidden={hidden}
     onHidden={onHidden} onClear={onClear} close={()=>setOpen(false)}
     inspect={({kind,id})=>{
       if(visible(kind,id)){setExpanded(null);onSelect(null)}
