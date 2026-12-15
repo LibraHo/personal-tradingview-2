@@ -8,3 +8,130 @@
 .shell.chart-workspace .app-body>main.workspace-panel-view{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}.shell.chart-workspace .app-body>main.workspace-panel-view>section{flex-shrink:0}
 
 .shell.chart-workspace>header .market-navigation button{background:var(--control-background);border:1px solid var(--control-border);color:var(--control-foreground);border-radius:var(--control-radius);cursor:pointer;transition:background .15s,border-color .15s}.shell.chart-workspace>header .market-navigation button:hover{background:var(--control-background);border-color:var(--control-border)}.shell.chart-workspace>header .market-navigation button[aria-pressed=true]{background:var(--control-selected-background);border-color:var(--control-selected-border);color:var(--control-foreground)}.shell.chart-workspace>header .market-navigation button:focus-visible{outline:2px solid var(--control-selected-border);outline-offset:2px}
+
+/* One toolbar scale for the chart and all workspace views. */
+.shell.chart-workspace > header {
+  --tool-size: 34px;
+  --tool-space: 6px;
+  --tool-pad: 9px;
+  --tool-edge: var(--theme-border, #324158);
+  --tool-font: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+.shell.chart-workspace > header :is(.workspace-actions, .header-right) {
+  align-items: center;
+  gap: var(--tool-space);
+  flex: none;
+}
+.shell.chart-workspace > header .workspace-actions {
+  margin-right: calc(var(--tool-space) - 12px);
+}
+.shell.chart-workspace > header :is(.workspace-actions, .header-right) > :is(button, .layout-picker) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: var(--tool-size);
+  min-height: var(--tool-size);
+  padding: 0 var(--tool-pad);
+  gap: var(--tool-space);
+  font: 500 12px/1 var(--tool-font);
+  white-space: nowrap;
+  color: var(--control-foreground);
+  background: var(--control-background);
+  border: 1px solid var(--tool-edge);
+  border-radius: var(--control-radius);
+}
+.shell.chart-workspace > header .header-right > button:is(.icon-button, .theme-toggle) {
+  width: var(--tool-size);
+  padding: 0;
+}
+.shell.chart-workspace > header :is(.workspace-actions, .header-right) > :is(button, .layout-picker) > svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.85;
+  margin: 0;
+}
+.shell.chart-workspace > header .workspace-actions > .layout-picker {
+  padding: 2px;
+  gap: 2px;
+}
+.shell.chart-workspace > header .workspace-actions > .layout-picker > svg { margin: 0 5px }
+.shell.chart-workspace > header .layout-picker > button {
+  width: calc(var(--tool-size) - 6px);
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  border-radius: 4px;
+  color: var(--control-foreground);
+}
+.shell.chart-workspace > header :is(.workspace-actions, .header-right) button:enabled:hover {
+  background: var(--control-hover-background);
+  border-color: var(--control-selected-border);
+}
+.shell.chart-workspace > header .header-right > button[aria-expanded=true] {
+  color: var(--control-selected-foreground);
+  border-color: var(--control-selected-border);
+  background: var(--control-selected-background);
+}
+.shell.chart-workspace > header .workspace-actions .layout-picker > button.chosen {
+  background: var(--theme-primary, #3477d2);
+  color: white;
+}
+.shell.chart-workspace > header .header-right .inbox-button b {
+  font-family: var(--tool-font);
+  top: -5px;
+  right: -4px;
+  line-height: 13px;
+  font-size: 9px;
+  padding: 0 2px;
+  pointer-events: none;
+}
+.shell.chart-workspace > header .connection .dot { width: 7px; height: 7px; margin: 0 }
+@media(max-width:1050px) {
+  .shell.chart-workspace > header .workspace-actions { margin-right: 0 }
+  .shell.chart-workspace > header .header-right > button.connection { font-size: 0; gap: 0 }
+  .shell.chart-workspace > header .connection .header-stream-host:not(:empty) { margin-left: 6px }
+}
+@media(max-width:830px) {
+  .shell.chart-workspace > header {
+    --tool-size: 30px;
+    --tool-space: 4px;
+    --tool-pad: 5px;
+  }
+  .shell.chart-workspace > header .workspace-actions > .layout-picker > svg { display: none }
+  .shell.chart-workspace > header .workspace-actions > button.secondary {
+    width: var(--tool-size);
+    font-size: 0;
+    gap: 0;
+  }
+}
+@media(max-width:700px) {
+  .shell.chart-workspace > header:has(.header-right) { gap: 4px; padding-inline: 5px }
+  .shell.chart-workspace > header .workspace-actions { order: 0 }
+  .shell.chart-workspace > header .header-right > button.connection { padding-inline: 5px }
+  .shell.chart-workspace > header .connection .header-stream-host:not(:empty) { padding-left: 4px; margin-left: 4px }
+  .shell.chart-workspace > header .workspace-view-select {
+    width: 74px;
+    height: var(--tool-size);
+    border-color: var(--tool-edge);
+    font-family: var(--tool-font);
+  }
+}
+@media(max-width:394px) {
+  .shell.chart-workspace > header { --tool-space: 3px; --tool-pad: 3px }
+  .shell.chart-workspace > header .workspace-actions .layout-picker > button { width: 20px }
+  .shell.chart-workspace > header .workspace-view-select { width: 68px }
+  .shell.chart-workspace > header .header-right > button.connection { padding-inline: 3px }
+  .shell.chart-workspace > header .header-right > button:is(.icon-button,.theme-toggle) { width: 28px }
+}
+
+@media(max-width:359px) {
+  .shell.chart-workspace > header:has(.header-right) { height: auto; flex-wrap: wrap; padding-block: 5px }
+  .shell.chart-workspace > header .header-right { width: 100%; justify-content: space-between }
+  .shell.chart-workspace > header .header-right > button.connection { font-size: 11px; gap: 4px; padding-inline: 6px }
+  .shell.chart-workspace > header .workspace-actions { margin-left: auto }
+  .shell.chart-workspace > header .workspace-view-select { width: 112px }
+}

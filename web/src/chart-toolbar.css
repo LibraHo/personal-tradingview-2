@@ -55,21 +55,8 @@
  .chart-command-list {left:0;right:auto;}
  .chart-command-menu:nth-last-child(-n+3) .chart-command-list {left:auto;right:0;}
  .compact-chart-tools .drawing-list {position:fixed;inset:20vh 8px auto;width:auto;max-height:65vh;}
- .shell.chart-workspace>header .header-right button.connection {display:inline-flex;align-items:center;gap:2px;font-size:0;}
- .shell.chart-workspace>header .header-right button.connection .dot {display:inline-block;}
 }
-@media(max-width:700px){
- .shell.chart-workspace>header .workspace-view-select {width:72px;}
- .shell.chart-workspace>header .layout-picker {padding:0 2px;gap:0;}
- .shell.chart-workspace>header .layout-picker button {min-width:19px;padding:0 3px;}
- .shell.chart-workspace>header .header-right button.connection {padding-inline:3px;}
- .shell.chart-workspace>header .header-right {gap:2px;}
- .shell.chart-workspace>header .header-right .watch-toggle {padding-inline:5px;}
-}
-@media(max-width:380px){
- .shell.chart-workspace>header:has(.header-right) {height:auto;min-height:42px;padding-block:4px;flex-wrap:wrap;}
- .shell.chart-workspace>header .workspace-actions {order:2;}
-}
+
 
 /* A single row in the period menu offers separate actions for switching and pinning. */
 .chart-command-bar .period-switch {position:relative;flex-wrap:wrap;max-width:100%;}
