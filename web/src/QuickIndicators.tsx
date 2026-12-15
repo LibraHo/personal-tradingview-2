@@ -1,8 +1,8 @@
 import {PaneGrip} from './PaneGrip';
 import {advancedCatalog,advancedDefaults} from './advancedCatalog';
-import {useEffect,useId,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {X} from 'lucide-react';
+import {X,ChartNoAxesCombined} from 'lucide-react';
 import {useDepthSettings} from './depthSettings';
 import {indicatorPane,type Indicator} from './indicators';
 import {indicatorLabels} from './IndicatorParameters';
@@ -25,7 +25,7 @@ export default function QuickIndicators({indicators,index,period,symbol,onToggle
  const [open,setOpen]=useState(false),[pos,setPos]=useState({left:8,top:80,maxHeight:500});
  const button=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null),id=useId();
  useEffect(()=>{setOpen(false)},[index,period,symbol]);
- useEffect(()=>{
+ useLayoutEffect(()=>{
   if(!open)return;
   const place=()=>{const r=button.current?.getBoundingClientRect();if(r){const top=Math.min(r.bottom+8,window.innerHeight-160);setPos({left:Math.max(8,Math.min(r.left,window.innerWidth-352)),top,maxHeight:Math.max(140,window.innerHeight-top-12)})}};
   const outside=(e:PointerEvent)=>{if(!panel.current?.contains(e.target as Node)&&!button.current?.contains(e.target as Node))setOpen(false)};
@@ -35,7 +35,7 @@ export default function QuickIndicators({indicators,index,period,symbol,onToggle
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',key);window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true)};
  },[open]);
  const count=indicators.filter(i=>i.visible&&!scopeReason(i,index,period,symbol)).length+Number(isUS&&depth.settings.enabled);
- return <><button ref={button} className="quick-indicator-trigger" aria-label="指标快捷开关" aria-expanded={open} aria-controls={open?id:undefined} onClick={()=>setOpen(v=>!v)}>指标 <small>{count}</small></button>{open&&createPortal(<div ref={panel} id={id} className="quick-indicator-panel" role="dialog" aria-label="指标快捷开关" style={pos}>
+ return <><button ref={button} className="quick-indicator-trigger" aria-label="指标快捷开关" aria-expanded={open} aria-controls={open?id:undefined} onClick={()=>setOpen(v=>!v)}><ChartNoAxesCombined/>指标 <small>{count}</small></button>{open&&createPortal(<div ref={panel} id={id} className="quick-indicator-panel" role="dialog" aria-label="指标快捷开关" style={pos}>
   <header><strong>指标快捷开关</strong><button aria-label="关闭指标快捷开关" onClick={()=>{setOpen(false);button.current?.focus()}}><X size={16}/></button></header>
   <p>拖动副图左侧手柄排序，顺序和开关自动保存。</p>
   {(['main','separate'] as const).map(pane=>{const items=indicators.filter(i=>indicatorPane(i)===pane);const showDepth=pane==='main'&&isUS;return (items.length>0||showDepth)&&<section key={pane}><h4>{pane==='main'?'主图叠加':'独立副图'}</h4>{showDepth&&<label><span><strong>盘口密集线</strong><small>{symbol} · 按股票保存</small></span><input type="checkbox" aria-label="盘口密集线 显示" checked={depth.settings.enabled} disabled={!depth.ready} onChange={e=>depth.patch({enabled:e.target.checked})}/></label>}{items.map((i,n)=>{const reason=scopeReason(i,index,period,symbol);return <div className="quick-slot" key={i.id} data-subplot={pane==='separate'?i.id:undefined}>{pane==='separate'&&items.length>1&&<PaneGrip id={i.id} move={move} slots={()=>Array.from(panel.current!.querySelectorAll<HTMLElement>('[data-subplot]'),element=>({id:element.dataset.subplot!,element}))}/>}<label className={reason?'unavailable':''}><span><strong>{i.title||indicatorLabels[i.name]||i.name}{items.some((x,j)=>j!==n&&x.name===i.name)&&` · ${n+1}`}</strong><small>{reason||description(i)||'按已保存参数显示'}</small></span><input type="checkbox" aria-label={`${i.title||i.name} ${i.id} 显示`} checked={i.visible&&!reason} disabled={!!reason} onChange={e=>onToggle(i.id,e.target.checked)}/></label></div>})}</section>})}

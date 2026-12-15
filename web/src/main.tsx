@@ -1,6 +1,6 @@
 import MonitorInbox from './MonitorInbox';
 import {PaneGrip} from './PaneGrip';
-import {ArrowUp,ArrowDown,GripVertical} from 'lucide-react';
+import {ArrowUp,ArrowDown,GripVertical,PenLine,PanelsTopLeft,ClipboardList,Radio} from 'lucide-react';
 import {movePane} from './movePane';
 import {recoverWorkspace,mergeDrawingMarkets,mergeImportedGroups,transition,radarScope,panelView,type Page} from './workspaceNavigation';
 import {readTemplates,templateUpdate,putTemplates,type Templates} from './workspaceTemplates';
@@ -1027,7 +1027,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   <button type="submit" disabled={!dateTarget||loadingOlder||loadedKey!==key}>{loadingOlder?'定位中':'定位'}</button>
  </form>;
  const tools=<div className="compact-chart-tools" role="toolbar" aria-label="图表工具">
-  <ChartMenu label={draw==='off'?'画线':toolsList[draw]} active={draw!=='off'}>
+  <ChartMenu icon={<PenLine/>} label={draw==='off'?'画线':toolsList[draw]} active={draw!=='off'}>
    {(Object.keys(toolsList) as (keyof typeof toolsList)[]).map(tool=><button key={tool} aria-pressed={draw===tool} onClick={()=>startTool(tool)}>{toolsList[tool]}</button>)}
    <hr/>
    <button disabled={!selectedDrawing} onClick={()=>setEditorRequest(n=>n+1)}>编辑选中画线</button>
@@ -1038,16 +1038,16 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   </ChartMenu>
   <DrawingsPanel groupView={folders} onGroup={action=>{onGroup(action);if(action.op==='delete'){setDrawingUndo(null);setSelectedDrawing(null)}}} onClear={()=>{onClearLines();setDrawingUndo(null)}} period={tile.period} hidden={drawingsHidden} onHidden={toggleAllDrawings} selected={selectedDrawing} onSelect={setSelectedDrawing} editorRequest={editorRequest} measures={measures} onMeasures={saveMeasures} barTimes={gridTimes} formatTime={formatGridTime} horizontal={drawings} trends={trends} fibos={fibos} onHorizontal={saveHorizontal} onTrends={saveTrends} onFibos={saveFibos}/>
   <QuickIndicators move={onPaneMove} indicators={indicators} index={index} period={tile.period} symbol={tile.symbol} onToggle={onIndicatorToggle}/>
-  <ChartMenu label="视图">
+  <ChartMenu icon={<PanelsTopLeft/>} label="视图">
    <button disabled={!!fillHistory} aria-pressed={!fillHistory&&!tile.adjustment} onClick={()=>onBasis(undefined)}>价格口径 · 自动{needsRaw?'（主力共振使用不复权）':''}</button>
    <button disabled={!!fillHistory} aria-pressed={!!fillHistory||tile.adjustment==='none'} onClick={()=>onBasis('none')}>价格口径 · 固定不复权</button>
    <button disabled={fillHistory?.contract} onClick={()=>{if(fillHistory){onFillHistory(undefined);return}setHistoryNotice('');setDateTarget('');window.dispatchEvent(new CustomEvent('market-return-live',{detail:index}))}}>返回实时</button>
    <button disabled={loadedKey!==key||!filtered.length} onClick={resetView}>重置视图</button>
    <button aria-pressed={showExtremes} onClick={()=>{const value=!showExtremes;setShowExtremes(value);try{localStorage.setItem('chart-visible-extremes',value?'on':'off')}catch{}}}>区间高低</button>
   </ChartMenu>
-  <button type="button" disabled={fillHistory?.contract} onClick={()=>setShowPlan(true)}>交易计划</button>
-  <button type="button" disabled={fillHistory?.contract} onClick={()=>onWatch(tile)}>盯盘</button>
-  <button type="button" disabled={fillHistory?.contract} className="chart-analysis-tool" aria-haspopup="dialog" onClick={()=>onAnalysis({...tile,adjustment:raw?'none':undefined},mode)}><Sparkles size={14}/>AI分析</button>
+  <button type="button" disabled={fillHistory?.contract} onClick={()=>setShowPlan(true)}><ClipboardList/>交易计划</button>
+  <button type="button" disabled={fillHistory?.contract} onClick={()=>onWatch(tile)}><Radio/>盯盘</button>
+  <button type="button" disabled={fillHistory?.contract} className="chart-analysis-tool" aria-haspopup="dialog" onClick={()=>onAnalysis({...tile,adjustment:raw?'none':undefined},mode)}><Sparkles/>AI分析</button>
  </div>;
  return <div className={`chart-card ${capitalIndicators.length?'has-capital':''} ${active?'selected':''}`} tabIndex={0} onFocus={onActivate} onKeyDown={onDrawingKey} onMouseDown={e=>{onActivate();if(box.current?.contains(e.target as Node))e.currentTarget.focus({preventScroll:true})}}><div className="chart-head">
   <div className="instrument-quote"><div className="instrument-summary">

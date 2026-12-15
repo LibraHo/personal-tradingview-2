@@ -1,3 +1,4 @@
+import {Layers,X} from 'lucide-react';
 import {DrawingGroupBar} from './DrawingGroupBar';
 import type {GroupProps} from './drawingGroups';
 import {useEffect,useRef,useState} from 'react';
@@ -39,8 +40,8 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
  const positive=(v:string)=>Number.isFinite(Number(v))&&Number(v)>0;
  const heading=(kind:DrawingKind,id:string,index:number,value:DrawingStyle,patch:(style:DrawingStyle)=>void,remove:()=>void,name=names[kind])=><div className="drawing-object-head"><div className="drawing-line-title"><span className="drawing-swatch" style={{borderTopColor:drawingStyle(value,kind).color}}/><button className="drawing-object-name" aria-label={`选择${name} ${index+1}`} onClick={()=>{onSelect({kind,id});setExpanded(id)}}>{drawingName(id)??((/(?:^|@)ai-[a-f0-9]{20}$/.test(id)?'AI · ':'')+name+' '+(index+1))}</button></div>
    <DrawingPeriods name={drawingName(id)??name+' '+(index+1)} value={value} period={period} onChange={patch}/><button aria-label={`${value.visible===false?'显示':'隐藏'}${name} ${index+1}`} onClick={()=>patch({visible:value.visible===false})}>{value.visible===false?'显示':'隐藏'}</button><button aria-expanded={expanded===id} aria-label={`编辑${name} ${index+1} 样式`} onClick={()=>{setExpanded(expanded===id?null:id);if(expanded!==id)onSelect({kind,id})}}>样式</button><button className="drawing-delete" aria-label={`删除${name} ${index+1}`} onClick={()=>{remove();if(selected?.id===id)onSelect(null)}}>删除</button></div>;
- return <details className="drawing-manager" open={open} onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)organize(true)}}><summary>画线管理 · {horizontal.length+trends.length+fibos.length+measures.length}</summary><div className="drawing-list" role="region" aria-label="画线对象列表">
-  <div className="drawing-list-heading"><strong>当前股票 · 本周期可见画线</strong>{!organizing&&<><button aria-pressed={hidden} onClick={()=>onHidden(!hidden)}>{hidden?'全部显示':'全部隐藏'}</button>{filter==='*'&&<button className="clear-lines" onClick={onClear}>全部删除</button>}</>}{!organizing&&<button onClick={()=>setOpen(false)}>收起</button>}</div>
+ return <details className="drawing-manager" open={open} onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)organize(true)}}><summary><Layers/>画线管理 <small>{horizontal.length+trends.length+fibos.length+measures.length}</small></summary><div className="drawing-list" role="region" aria-label="画线对象列表">
+  <div className="drawing-list-heading"><strong>当前股票 · 本周期可见画线</strong>{!organizing&&<><button aria-pressed={hidden} onClick={()=>onHidden(!hidden)}>{hidden?'全部显示':'全部隐藏'}</button>{filter==='*'&&<button className="clear-lines" onClick={onClear}>全部删除</button>}</>}<button type="button" aria-label="关闭画线管理" title="收起" className="drawing-dismiss" onClick={()=>setOpen(false)}><X size={15}/></button></div>
   {open&&<DrawingGroupBar key={view.symbol} groupView={view} onGroup={onGroup} filter={filter} select={setFolder} count={count} organizing={organizing} organize={organize} rows={rows}/>}
   {!organizing&&<>
   {hidden&&<p className="drawing-hidden-note">所有画线已暂时隐藏，位置、样式及单个显隐设置均保留。</p>}

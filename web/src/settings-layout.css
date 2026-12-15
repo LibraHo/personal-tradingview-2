@@ -47,3 +47,49 @@
 .indicator-card[data-target=true]{outline:2px solid var(--theme-link,#80bfff);outline-offset:-2px}
 .indicator-card[data-moving=true] .grip{cursor:grabbing;color:var(--theme-link)}
 @media(max-width:600px){.settings-panel .indicator-row:has(.pane-order) .indicator-language{display:none}.settings-panel .indicator-card .indicator-row:has(.pane-order){gap:3px}.settings-panel .indicator-row .pane-order button{width:22px}}
+
+/* Keep the same drag target and checkbox columns across indicator menus. */
+.quick-indicator-panel .quick-slot button.chart-pane-grip,
+.quick-indicator-panel header button,
+.settings-panel .indicator-card .indicator-row :is(.grip, .icon-button, .pane-order button) {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border-radius: var(--control-radius);
+  background: var(--control-background);
+  border: 1px solid var(--theme-border, #324158);
+  color: var(--control-foreground);
+}
+.quick-indicator-panel button > svg,
+.settings-panel .indicator-card .indicator-row svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.85;
+}
+.quick-indicator-panel button:enabled:hover,
+.settings-panel .indicator-card .indicator-row :is(.grip,button:enabled):hover {
+  background: var(--control-hover-background);
+  border-color: var(--control-selected-border);
+}
+.settings-panel .indicator-card .indicator-row .icon-button:hover {
+  color: var(--theme-danger, #f08080);
+}
+.settings-panel .indicator-card .indicator-row .indicator-configure {
+  height: 30px;
+  min-height: 0;
+  padding: 0 9px;
+}
+.settings-panel .indicator-card .indicator-row .pane-order { gap: 4px }
+.settings-panel .indicator-card .indicator-row label input[type=checkbox],
+.quick-indicator-panel section label input[type=checkbox] { width: 16px; height: 16px; flex: none; margin: 0 }
+.quick-indicator-panel section .quick-slot { gap: 0; padding-left: 7px }
+.quick-indicator-panel section .quick-slot:not(:has(.chart-pane-grip)) { padding-left: 0 }
+.quick-indicator-panel > header { padding: 9px 14px; min-height: 0 }
+@media(max-width:550px) {
+  .settings-panel .indicator-card .indicator-row .pane-order { gap: 2px }
+  .settings-panel .indicator-card .indicator-row .pane-order :is(.grip,button) { width: 25px }
+}

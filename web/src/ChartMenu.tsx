@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 
 /** Native disclosure with local focus and dismissal for chart commands. */
-export default function ChartMenu({label,children,active=false}:{label:string;children:ReactNode;active?:boolean}) {
+export default function ChartMenu({label,children,icon,active=false}:{label:string;icon?:ReactNode;children:ReactNode;active?:boolean}) {
  const root=useRef<HTMLDetailsElement>(null);
  const [open,setOpen]=useState(false);
  useEffect(()=>{
@@ -15,7 +15,7 @@ export default function ChartMenu({label,children,active=false}:{label:string;ch
   return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape)};
  },[open]);
  return <details ref={root} className={'chart-command-menu'+(active?' engaged':'')} onToggle={e=>setOpen(e.currentTarget.open)}>
-  <summary>{label}</summary>
+  <summary>{icon}{icon?<span title={label}>{label}</span>:label}</summary>
   <div className="chart-command-list" onClick={e=>{
    if((e.target as HTMLElement).closest('button')&&root.current){root.current.open=false;root.current.querySelector('summary')?.focus()}
   }}>{children}</div>

@@ -101,3 +101,97 @@
  max-height:min(52vh,360px);overflow-y:auto;
 }
 .compact-chart-tools > .chart-command-menu:first-child .chart-command-list hr {grid-column:1 / -1;}
+
+/* Chart commands share a leading icon, optional count and trailing disclosure. */
+.chart-head .compact-chart-tools {
+  --control-height: 30px;
+  --control-padding: 0 8px;
+  gap: 5px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+.compact-chart-tools > button,
+.compact-chart-tools > details > summary {
+  justify-content: center;
+  height: var(--control-height);
+  border-color: var(--theme-border, #324158);
+  gap: 5px;
+}
+.compact-chart-tools > button > svg,
+.compact-chart-tools > details > summary > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.85;
+  color: currentColor;
+}
+.compact-chart-tools > button > small,
+.compact-chart-tools > details > summary > small {
+  min-width: 17px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--control-selected-background);
+  color: var(--control-selected-foreground);
+  font: 500 11px/17px "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.compact-chart-tools > details > summary::after { margin-left: 1px }
+.compact-chart-tools > details[open] > summary::after { transform: rotate(225deg); margin-block: 3px 0 }
+.compact-chart-tools > details > summary:hover,
+.compact-chart-tools > button:enabled:hover,
+.compact-chart-tools > button[aria-expanded=true] {
+  border-color: var(--control-selected-border);
+  background: var(--control-hover-background);
+}
+.compact-chart-tools > details > summary:focus-visible {
+  outline: 2px solid var(--control-focus);
+  outline-offset: 1px;
+}
+@media(max-width:700px) {
+  .chart-head .compact-chart-tools {
+    width: 100%;
+    gap: 4px;
+    --control-height: 32px;
+    --control-padding: 0 3px;
+  }
+  .compact-chart-tools > button,
+  .compact-chart-tools > details { flex: 1 0 auto }
+  .compact-chart-tools > button,
+  .compact-chart-tools > details > summary { gap: 3px }
+}
+.compact-chart-tools > details > summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chart-card .chart-head { container: instrument / inline-size }
+@container instrument (max-width: 620px) {
+  .chart-head .compact-chart-tools {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(24, minmax(0, 1fr));
+    gap: 4px;
+    --control-padding: 0 2px;
+  }
+  .compact-chart-tools > details { grid-column: span 5; min-width: 0 }
+  .compact-chart-tools > details.drawing-manager { grid-column: span 8 }
+  .compact-chart-tools > button { grid-column: span 8; min-width: 0 }
+  .compact-chart-tools > button.quick-indicator-trigger { grid-column: span 6 }
+  .compact-chart-tools > details > summary { width: 100%; min-width: 0 }
+  .compact-chart-tools > details > summary::after { flex: none }
+}
+@container instrument (max-width: 344px) {
+  .compact-chart-tools > details > summary::after { display: none }
+  .compact-chart-tools > button,
+  .compact-chart-tools > details > summary { font-size: 11px }
+}
+
+.compact-chart-tools .drawing-list-heading .drawing-dismiss {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  margin-left: auto;
+}
