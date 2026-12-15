@@ -198,6 +198,12 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
   ()=>projectBook(book,market,currentSymbol,symbol,asset),[book,market,currentSymbol,symbol,asset]);
  const plan=detail?.kind==='plan'?detail.record:undefined, fill=detail?.kind==='fill'?detail.record:undefined;
  const isDetail=Boolean(selection);
+ const planHeading=useRef<HTMLHeadingElement>(null);
+ useEffect(()=>{
+  if(!plan?.id||!planHeading.current)return;
+  planHeading.current.focus({preventScroll:true});
+  planHeading.current.scrollIntoView({block:'start'});
+ },[plan?.id]);
  return <section className="book-panel" aria-label="交易档案" data-review-editing={form?'true':undefined}>
   <header className="book-header"><div><h2>交易档案</h2><span className="review-muted">{market==='CN'?'A 股 · 北京时间 · 人民币':'美股 · 美东时间 · 美元'}</span></div>
    <button type="button" onClick={refresh} disabled={loading}><RefreshCw size={14}/>刷新档案</button></header>
@@ -234,7 +240,7 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
   {detailError&&isDetail&&<p className="review-error" role="alert">{detailError}</p>}
   {isDetail&&!detail&&!detailError&&<p className="review-loading" role="status">读取记录…</p>}
   {plan&&!form&&<article className="book-detail">
-   <header><div><h3>{plan.symbol} · {sideNames[plan.side]}计划</h3><small>{periodNames[plan.period]} · {statusNames[plan.status]} · 制定于 {displayTime(market,plan.created_at)}</small></div><div className="book-plan-actions"><ChartButton symbol={plan.symbol} onChart={onChart}/><button onClick={()=>setForm('plan')}>修订计划</button><button disabled={planBusy} onClick={()=>void removePlan(plan)}>删除计划</button></div></header>
+   <header><div><h3 ref={planHeading} tabIndex={-1} style={{scrollMarginTop:72}}>{plan.symbol} · {sideNames[plan.side]}计划</h3><small>{periodNames[plan.period]} · {statusNames[plan.status]} · 制定于 {displayTime(market,plan.created_at)}</small></div><div className="book-plan-actions"><ChartButton symbol={plan.symbol} onChart={onChart}/><button onClick={()=>setForm('plan')}>修订计划</button><button disabled={planBusy} onClick={()=>void removePlan(plan)}>删除计划</button></div></header>
    <PlanSummary plan={plan}/>
    <PlanDailyHistory key={market+plan.id+reload} market={market} id={plan.id} period={plan.details?.tracking_period}/>
    {plan.history?.length>0&&<details><summary>计划版本（{plan.history.length}）</summary>{plan.history.map(v=><section className="book-version" key={v.revision}><strong>版本 {v.revision} · {displayTime(market,v.updated_at)}</strong><PlanSummary plan={v}/></section>)}</details>}

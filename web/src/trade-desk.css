@@ -12,7 +12,9 @@
 .trade-desk .desk-scroll{max-height:calc(100dvh - 265px);overflow-y:auto;overscroll-behavior:contain}
 .trade-desk .desk-track .desk-scroll{max-height:calc(100dvh - 315px)}
 .trade-desk article{border-top:1px solid var(--theme-border);padding:13px 2px}
-.trade-desk article p{margin:7px 0;line-height:1.6;white-space:pre-line}
+.trade-desk .desk-track button.plan-summary{display:block;width:100%;padding:6px 2px;border:none;background:transparent;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:14px}
+.trade-desk .desk-track button.plan-summary:hover,.trade-desk .desk-track button.plan-summary:focus-visible{background:#3985dc15}
+.trade-desk .plan-trigger{display:block;margin:7px 0;line-height:1.6;white-space:pre-line}
 .trade-desk .plan-heading{width:100%;display:flex;justify-content:space-between;background:none;padding:0;border:none}
 .trade-desk .plan-actions{margin-top:10px}
 .trade-desk .plan-actions button:first-child,.trade-desk button[aria-pressed=true],.trade-desk button[aria-expanded=true]{background:var(--control-selected-background);border-color:var(--control-selected-border)}

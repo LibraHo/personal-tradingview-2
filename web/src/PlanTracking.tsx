@@ -37,10 +37,12 @@ export default function PlanTracking({market,refresh,ledger,chart}:{market:Revie
   <input type="search" placeholder="搜索代码或计划条件" aria-label="搜索交易计划" value={filter} onChange={e=>search(e.target.value)}/>
   {error||(!list.length&&(busy?'读取计划中…':filter?'没有匹配的计划':'暂无计划'))}
   <div className="desk-scroll">{list.map(p=><article key={p.id}>
-   <button className="plan-heading" onClick={()=>chart(p.symbol,p.period)}><strong>{p.symbol} · {p.side==='BUY'?'买入':'卖出'}</strong><small>{({active:'执行中',draft:'草稿',closed:'已结束',skipped:'已跳过'})[p.status]}</small></button>
-   <p>{p.trigger}</p><small>{p.period} · {p.size} · 止损 {p.stop??'未设'}</small>
+   <button type="button" className="plan-summary" title="查看计划详情" onClick={()=>ledger({kind:"plan",id:p.id,symbol:p.symbol})}>
+    <span className="plan-heading"><strong>{p.symbol} · {p.side==='BUY'?'买入':'卖出'}</strong><small>{({active:'执行中',draft:'草稿',closed:'已结束',skipped:'已跳过'})[p.status]} ›</small></span>
+    <span className="plan-trigger">{p.trigger}</span><small>{p.period} · {p.size} · 止损 {p.stop??'未设'}</small>
+   </button>
    <div className="plan-actions"><button aria-expanded={selected===p.id} onClick={()=>select(selected===p.id?'':p.id)}>{selected===p.id?'收起关联':'关联成交'}</button>
-   <button onClick={()=>ledger({kind:'plan',id:p.id})}>计划详情</button></div>
+   <button onClick={()=>chart(p.symbol,p.period)}>查看行情</button></div>
    {selected===p.id&&(issue||(!plan||plan.id!==p.id?'读取成交中…':<PlanFillManager key={p.id} market={market} plan={plan} openRecord={ledger} onChange={()=>reload(n=>n+1)}/>))}
   </article>)}</div>
  </section>

@@ -25,9 +25,9 @@ function Strategy({data,symbol}:{data:ReviewDashboard;symbol:string}){
   <div className="desk-title"><strong>次日策略</strong>{!editing&&<button disabled={busy} onClick={()=>edit(true)}>＋ 选择模板</button>}</div>
   {editing?<StrategyForm symbol={symbol} remaining={5000-text.length-separator.length} cancel={()=>edit(false)} append={s=>{change(text+separator+s);edit(false)}}/>:<>
    <textarea aria-label="次日策略" value={text} disabled={busy} placeholder="从模板开始，或直接写下明天的观察条件、行动和放弃条件。" onChange={e=>change(e.target.value)} maxLength={5000}/>
-   <div className="desk-title"><small role="status">{draft.storageIssue||message||(draft.dirty?'本机草稿 · 未同步':'与每日复盘同步')}</small>
-   <button className="primary" disabled={busy||!draft.dirty} onClick={save}>{busy?'保存中…':'保存到复盘'}</button></div>
-   <small>保存时同步当天整份复盘草稿 · {text.length} / 5000</small>
+   <div className="desk-title"><small role="status">{draft.storageIssue||message||(draft.dirty?'本机草稿 · 未同步':'对应每日复盘中的「次日策略与改进」')}</small>
+   <button className="primary" disabled={busy||!draft.dirty} onClick={save}>{busy?'保存中…':'保存整份复盘'}</button></div>
+   <small>保存会提交所选市场和日期的整份复盘草稿 · {text.length} / 5000</small>
   </>}
  </section>
 }
