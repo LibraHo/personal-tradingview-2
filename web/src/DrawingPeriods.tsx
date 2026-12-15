@@ -13,7 +13,7 @@ export function DrawingPeriods({period,value,onChange,name}:{period:string;value
  const label=active.length===choices.length?'所有周期':active.length===1?'仅 '+periodNames[active[0] as PlanPeriod]:active.length+' 个周期';
  return <div className="period-picker">
   <button type="button" aria-label={name+' 周期显示'} aria-expanded={!!draft} title={active.join(' / ')}
-   onClick={()=>setDraft(draft?null:[...active])}>{label} ▾</button>
+   onClick={()=>setDraft(draft?null:[...active])}>{label}</button>
   {draft&&<div className="period-choose" role="group" aria-label="选择显示周期">
    <div><button type="button" onClick={()=>setDraft([current])}>仅当前周期</button>
    <button type="button" onClick={()=>setDraft([...choices])}>全选</button>

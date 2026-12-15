@@ -1,66 +1,68 @@
-.drawing-manager .drawing-folders {display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--theme-border);margin-bottom:8px;text-align:left}
-.drawing-manager .folder-row,.drawing-manager .folder-actions,.drawing-manager .folder-caption {display:flex;align-items:center;gap:6px;min-width:0}
-.drawing-manager .folder-caption {justify-content:space-between;flex-wrap:wrap}
-.drawing-manager .folder-caption strong {overflow-wrap:anywhere}
-.drawing-manager .folder-caption span,.drawing-manager .drawing-folders small {font-size:12px;color:var(--theme-muted);font-variant-numeric:tabular-nums}
-.drawing-manager .drawing-folders button {display:inline-flex;gap:4px;align-items:center;white-space:nowrap;min-height:30px}
-.drawing-manager .folder-actions {flex-wrap:wrap}
-.drawing-manager .folder-remove {margin-left:auto;color:var(--theme-danger,#c34646)}
-.drawing-manager .folder-row select,.drawing-manager .folder-row input {min-width:0;width:0;flex:1;max-width:100%;height:32px;padding:4px 7px;color:var(--theme-text);background:var(--theme-surface);border:1px solid var(--theme-border);border-radius:5px;font-size:13px;text-overflow:ellipsis}
-@media(max-width:520px){.drawing-manager .folder-actions button {padding-inline:6px}}
-.drawing-manager .drawing-folders small {white-space:normal;overflow-wrap:anywhere}
-
-.drawing-line-title {display:contents}
-@media all {
- .drawing-manager .drawing-list-heading {display:flex;flex-wrap:wrap;gap:6px}
- .drawing-manager .drawing-list-heading strong {flex:1 0 100%}
- .drawing-manager .drawing-list-heading button {flex:1;white-space:nowrap}
- .drawing-manager .drawing-folders small {text-wrap:balance}
- .drawing-manager .folder-caption strong {min-width:0}
- .drawing-manager .drawing-list .drawing-object {
-   display:grid!important;grid-template-columns:minmax(88px,1.65fr) repeat(3,minmax(0,1fr));
-   gap:7px 5px!important;padding:10px 2px;align-items:center;
- }
- .drawing-manager .drawing-object .drawing-object-head,
- .drawing-manager .drawing-object-head .period-picker {display:contents!important}
- .drawing-manager .drawing-line-title {
-   display:flex;align-items:center;gap:6px;grid-row:1;grid-column:1/3;min-width:0;
- }
- .drawing-manager .drawing-line-title .drawing-swatch {width:15px;flex:none}
- .drawing-manager .drawing-object-head .drawing-line-title .drawing-object-name {
-   min-width:0;padding:0;white-space:normal;overflow-wrap:anywhere;line-height:1.4;
- }
- .drawing-manager .drawing-list .drawing-coordinate {
-   grid-row:1;grid-column:3/5;text-align:right;margin:0;min-width:0;
-   overflow-wrap:anywhere;font-variant-numeric:tabular-nums;line-height:1.4;
- }
- .drawing-manager .drawing-object-head>.period-picker>button,
- .drawing-manager .drawing-list .drawing-object-head>button {
-   grid-row:2;width:100%;min-width:0;height:36px;min-height:36px;padding:4px 1px;
-   white-space:nowrap;font-size:12px;
- }
- .drawing-manager .drawing-object-head>.period-picker>button {grid-column:1}
- .drawing-manager .drawing-object-head>button:nth-last-child(3) {grid-column:2}
- .drawing-manager .drawing-object-head>button:nth-last-child(2) {grid-column:3}
- .drawing-manager .drawing-object-head>.drawing-delete {grid-column:4}
- .drawing-manager .drawing-object .period-choose,
- .drawing-manager .drawing-object .drawing-object-editor {grid-column:1/-1;min-width:0;margin:0}
+.drawing-manager[open] .drawing-list {
+  display:flex; flex-direction:column; gap:8px; overflow:hidden;
+  text-align:left; white-space:normal; color:var(--control-foreground);
+}
+.drawing-manager .drawing-list .drawing-list-heading {
+  flex:none; flex-wrap:nowrap; gap:5px; padding:0 0 8px;
+}
+.drawing-manager .drawing-list .drawing-list-heading button {
+  display:inline-flex; align-items:center; justify-content:center; flex:1; gap:4px;
+  min-width:0; min-height:32px; padding:0 5px; white-space:nowrap;
+}
+.drawing-manager .drawing-list .drawing-list-heading .drawing-dismiss {flex:0 0 32px}
+.drawing-manager .drawing-list .clear-lines,.drawing-manager .line-tree .folder-remove,
+.drawing-manager .drawing-object-head .drawing-delete {color:var(--theme-danger,#e57777)}
+.drawing-manager .folder-row,.drawing-manager .move-hint {
+  display:flex; align-items:center; gap:6px; min-width:0; flex:none;
+}
+.drawing-manager .folder-row input {
+  min-width:0; flex:1; height:32px; padding:4px 7px; border-radius:5px;
+  color:var(--control-foreground); background:var(--control-background); border:1px solid var(--control-border);
+}
+.drawing-manager .move-hint span {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drawing-manager .line-tree {min-height:0; overflow:auto; overscroll-behavior:contain}
+.drawing-manager .tree-heading,.drawing-manager .tree-line {display:flex; align-items:center; gap:2px}
+.drawing-manager .tree-heading {
+  background:color-mix(in srgb,currentColor 6%,transparent); border-radius:6px; margin-top:3px;
+}
+.drawing-manager .tree-heading button,.drawing-manager .tree-line button {
+  display:flex; align-items:center; justify-content:center; gap:6px; border:0; padding:4px;
+  color:inherit; background:transparent; min-height:36px; min-width:32px; text-align:left;
+}
+.drawing-manager .tree-line button {min-height:40px}
+.drawing-manager .tree-heading .tree-folder,.drawing-manager .tree-line .tree-name {flex:1; min-width:0; justify-content:flex-start}
+.drawing-manager .tree-heading .tree-folder {font-weight:600}
+.drawing-manager .tree-line .line-grip {touch-action:none; user-select:none; cursor:grab; color:var(--theme-muted,#9cabbf)}
+.drawing-manager .line-tree svg,.drawing-manager .tree-name i {flex:none}
+.drawing-manager .tree-name i {width:13px; height:3px}
+.drawing-manager :is(.tree-heading,.tree-line) span {flex:1; overflow-wrap:anywhere; white-space:normal; min-width:0}
+.drawing-manager .line-tree small {color:var(--theme-muted,#96abc4); font-size:11px; font-variant-numeric:tabular-nums}
+.drawing-manager .tree-name small {max-width:44%; white-space:normal; text-align:right; overflow-wrap:anywhere}
+.drawing-manager .empty-group {display:block; padding:8px 12px 8px 32px}
+.drawing-manager .tree-heading button:hover,.drawing-manager .tree-line button:hover {background:var(--control-hover-background)}
+.drawing-manager .drop-active,.drawing-manager .tree-line :is([aria-pressed=true],[aria-expanded=true]) {
+  background:var(--control-selected-background); box-shadow:inset 3px 0 var(--control-selected-border);
+}
+.drawing-manager .drawing-list .drawing-object {padding:6px; min-width:0}
+.drawing-manager .drawing-object .drawing-object-head {
+  display:grid!important;grid-template-columns:minmax(0,1.6fr) 1fr 1fr;gap:6px;
+}
+.drawing-manager .drawing-object-head .period-picker {display:contents}
+.drawing-manager .drawing-object-head .period-choose {grid-column:1/-1;grid-row:2;min-width:0}
+.drawing-manager .drawing-object-head button,.drawing-manager .line-options button {padding:4px;min-height:32px;white-space:nowrap}
+.drawing-manager .line-options {display:flex;gap:3px;align-items:center;flex-wrap:wrap}
+.drawing-manager .line-options button[aria-pressed=true] {background:var(--theme-primary,#2563ac);color:white}
+@media(max-width:520px){
+  .drawing-manager[open] .drawing-list {padding:8px;top:12dvh;max-height:78dvh}
+  .drawing-manager .drawing-list .drawing-list-heading button {padding:0 2px;font-size:12px}
+  .drawing-manager .drawing-object-editor>label {flex:1;min-width:90px}
+  .drawing-manager .drawing-object-editor input[type=number] {max-width:100%;width:100%}
 }
 
-.drawing-manager .line-tree {max-height:34dvh;overflow:auto;overscroll-behavior:contain;min-width:0}
-.drawing-manager .line-tree button {display:flex;align-items:center;gap:7px;border:0;background:transparent;color:inherit;min-height:40px;padding:4px 6px;text-align:left;min-width:0}
-.drawing-manager .line-tree .tree-folder {width:100%;background:color-mix(in srgb,currentColor 6%,transparent);font-weight:600}
-.drawing-manager .tree-line {display:flex;align-items:center}
-.drawing-manager .line-tree .line-grip {touch-action:none;user-select:none;cursor:grab;justify-content:center;width:40px;color:var(--theme-muted)}
-.drawing-manager .tree-name,.drawing-manager .line-tree span {flex:1;min-width:0}
-.drawing-manager .tree-name i {width:13px;height:3px}
-.drawing-manager .line-tree span {overflow:hidden;text-overflow:ellipsis}
-.drawing-manager .line-tree small {max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.drawing-manager .line-tree .drop-active,.drawing-manager .line-tree button[aria-pressed=true] {background:rgba(55,136,235,.17);box-shadow:inset 3px 0 #3985dc}
-.drawing-manager .drawing-folders {grid-template-columns:minmax(0,1fr)}
-
-.drawing-manager .drawing-folders small[role=status] {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-.drawing-manager .tree-heading{display:flex;align-items:center}
-.drawing-manager .tree-heading .tree-inspect{width:38px;justify-content:center}
-.drawing-manager .tree-heading .tree-folder{flex:1}
+.chart-workspace .chart-card .chart-head:has(.drawing-manager[open]) { z-index: 10 }
+.drawing-manager .line-tree .tree-folder[aria-expanded=true] {background:transparent}
+.drawing-manager .line-tree .tree-folder:hover {background:var(--control-hover-background)}
+.drawing-manager .tree-hint {color:var(--theme-muted,#96abc4);font-size:11px;line-height:1.5}
+.drawing-manager .drawing-object-head .period-choose {padding:7px}
+.drawing-manager .drawing-object-head .period-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+.drawing-manager .drawing-object-head .period-grid button {min-width:0;padding:2px}
