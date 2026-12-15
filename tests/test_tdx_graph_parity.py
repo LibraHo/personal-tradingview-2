@@ -15,6 +15,8 @@ class TdxGraphParity(unittest.TestCase):
         if graph is None:
             self.skipTest('requires the native TongdaXin graph')
         for name,spec in current.SPEC['indicators'].items():
+            if name == 'SUPER_CHIEF':  # Added in V2
+                continue
             period=spec.get('period','1d')
             slots={'60m':[37800,41400,50400,54000], '120m':[41400,54000]}.get(period,[54000])
             for size in (0,1,2,47,257):

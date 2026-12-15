@@ -8,6 +8,7 @@ const old=ref && await loadFrozenTS(ref,'tdxIndicators');
 const checksum=createHash('sha256');
 let count=0;
 for(const [name,spec] of Object.entries(current.tdxCatalog)){
+ if(name==='SUPER_CHIEF')continue; // V2 only, covered by test-super-chief.mjs
  const period=spec.period||'1d',symbol=spec.market==='US'?'US.AAPL':'SH.600000';
  const slots=period==='60m'?[37800,41400,50400,54000]:period==='120m'?[41400,54000]:[54000];
  for(const size of [0,1,2,47,257])for(const style of ['flat','mixed','gaps']){

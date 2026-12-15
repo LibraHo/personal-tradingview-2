@@ -12,6 +12,24 @@ export const resonanceColors={below:'#269d87',neutral:'#8795a8',strong:'#d5a746'
 /** Render only declared visual lines; boolean scan outputs must not distort price axes. */
 export function drawTdx(chart:IChartApi,engine:WebAssembly.Module,bars:Bar[],ind:Indicator,values:Record<string,(number|null)[]>,pane:number,series:ISeriesApi<any>[],markers:SeriesMarker<Time>[],cleanup:(()=>void)[]=[]){
  const item=tdxCatalog[ind.name];if(!item)return false;
+ if(ind.name==='SUPER_CHIEF'){
+  // Floating bands use the chart's candle renderer. All conditions come from the shared graph.
+  for(const [key,base,top,color] of [
+   ['快线',0,0,''],['低位回升',0,50,'#ef5350'],['大资金进场',1,60,'#ffd34d'],
+   ['高位走强',95,100,'#26a69a'],['高位箭头',86,94,'#ffd34d']
+  ] as const){
+   const band=addMainCandles(chart,engine,{title:key,wickVisible:false,borderVisible:false,lastValueVisible:false,priceLineVisible:false},pane);
+   band.setData(bars.map((bar,i)=>{
+    const time=bar.time as UTCTimestamp;
+    const trend=key==='快线';
+    const open=trend?values.机构趋势[i]:base,close=trend?values.快线[i]:top;
+    if(open===null||close===null||open===close||(!trend&&values[key][i]!==1))return {time};
+    return {time,open,close,high:Math.max(open,close),low:Math.min(open,close),
+     color:ind.colors?.[key]||color||(close>open?'#ef5350':'#26a69a')};
+   }));
+   series.push(band);
+  }
+ }
  if(ind.name==='FULAI'){
   const s=addMainCandles(chart,engine,{lastValueVisible:false,priceLineVisible:false,wickVisible:false,borderVisible:false,title:'福来K线提示'},pane);
   const colors:Record<string,string>={'1':'#ef5350','-1':'#26a69a','-2':'#2685bb','3':'#ff7777','4':'#e040fb','5':'#eeee33'};
