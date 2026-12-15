@@ -96,7 +96,7 @@ impl Chart {
         })
     }
 
-    fn entry(&self, relay: bool) -> Option<Response<Body>> {
+    fn entry(&self, relay: bool, lan_tls: bool) -> Option<Response<Body>> {
         let html = fs::read_to_string(&self.config.index)
             .ok()?
             .replace("\r\n", "\n")
@@ -104,8 +104,12 @@ impl Chart {
         let page = market_gateway::public_html(
             &html, &self.config.lan_origin, &self.config.public_origin,
         );
-        let page = if relay {
-            page.replacen("<html ", "<html data-relay=\"1\" ", 1)
+        let page = if lan_tls {
+            page.replacen("<html ", "<html data-lan-tls=\"1\" ", 1)
+        } else if relay {
+            page.replacen("<html ", "<html data-relay=\"1\" data-lan-upgrade=\"1\" ", 1)
+        } else if self.relay.is_some() {
+            page.replacen("<html ", "<html data-lan-upgrade=\"1\" ", 1)
         } else {
             page
         };
@@ -255,19 +259,32 @@ impl Chart {
         req: Request<Incoming>,
         peer: SocketAddr,
         local: SocketAddr,
+        lan_tls: bool,
     ) -> Result<Response<Body>, Infallible> {
-        let relay = self.relay.as_ref().filter(|r| r.peer == peer.ip());
+        let relay = self.relay.as_ref().filter(|r| lan_tls || r.peer == peer.ip());
+        let lan_origin = if lan_tls {
+            let Some(origin) = lan_chart_origin(&self.config.lan_origin, &req) else {
+                return Ok(crate::trade_http::secure_error(403, "局域网入口不匹配"));
+            };
+            Some(origin)
+        } else {
+            None
+        };
         let path = req.uri().path();
         if let Some(r) =
             relay.filter(|_| path.starts_with("/api/trade/") || path.starts_with("/api/market/"))
         {
-            if !relay_allowed(&req, &self.config.public_origin) {
+            if !relay_allowed(&req, lan_origin.as_deref().unwrap_or(&self.config.public_origin)) {
                 return Ok(crate::trade_http::secure_error(403, "远程入口校验失败"));
             }
             return Ok(r.trade.serve(req, peer, local).await);
         }
         let relay = relay.is_some();
         let mut req = req.map(BodyExt::boxed_unsync);
+        if lan_tls {
+            // Keep operator sessions out of the public chart worker.
+            req.headers_mut().remove(hyper::header::COOKIE);
+        }
         let path = req.uri().path();
         if std::env::var_os("NAS_MARKET_SNAPSHOT_DATE").is_some()
             && !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
@@ -518,7 +535,7 @@ impl Chart {
                     let chart = self.clone();
                     if let Ok(Some(res)) = tokio::task::spawn_blocking(move || match setting {
                         Some((key, kind)) => chart.setting(&key, kind, query?),
-                        None => chart.entry(relay),
+                        None => chart.entry(relay, lan_tls),
                     })
                     .await
                     {
@@ -591,6 +608,17 @@ pub(crate) async fn proxy(
     Ok(res.map(BodyExt::boxed_unsync))
 }
 
+// Accept only the configured authority on a directly negotiated TLS socket.
+fn lan_chart_origin<B>(lan: &str, req: &Request<B>) -> Option<String> {
+    let host = lan.strip_prefix("https://")?.strip_suffix(":8443")?;
+    let authority = format!("{host}:8088");
+    let mut hosts = req.headers().get_all("host").iter();
+    if hosts.next()?.as_bytes() != authority.as_bytes() || hosts.next().is_some() {
+        return None;
+    }
+    Some(format!("https://{authority}"))
+}
+
 struct Relay {
     peer: std::net::IpAddr,
     trade: Arc<crate::trade_http::Trade>,
@@ -630,6 +658,7 @@ enum ListenerApp {
 async fn connection(
     client: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     state: Arc<ListenerApp>,
+    lan_tls: bool,
     peer: SocketAddr,
     local: SocketAddr,
     mut shutdown: watch::Receiver<bool>,
@@ -643,7 +672,7 @@ async fn connection(
         let state = Arc::clone(&state);
         async move {
             match state.as_ref() {
-                ListenerApp::Market(chart) => chart.clone().serve(req, peer, local).await,
+                ListenerApp::Market(chart) => chart.clone().serve(req, peer, local, lan_tls).await,
                 ListenerApp::Trade(trade) => Ok(trade.serve(req, peer, local).await),
             }
         }
@@ -716,8 +745,8 @@ async fn listen(trading: bool, local_port: Option<u16>) -> io::Result<u8> {
             trade: Arc::clone(trade),
         });
         let (code, _) = tokio::try_join!(
-            bind(app, tls, port, None),
-            bind(ListenerApp::Market(Arc::new(chart)), None, 8000, None)
+            bind(app, tls.clone(), port, None),
+            bind(ListenerApp::Market(Arc::new(chart)), tls, 8000, None)
         )?;
         return Ok(code);
     }
@@ -748,14 +777,28 @@ async fn bind(
                 let mut shutdown=stop.subscribe();
                 let tls=tls.clone();
                 connections.spawn(async move {
+                    // Only the combined chart listener accepts both protocols.
+                    // The trading listener always requires a TLS handshake.
+                    let chart = matches!(app.as_ref(), ListenerApp::Market(_));
+                    if chart && tls.is_some() {
+                        let mut first = [0u8; 1];
+                        tokio::select! {
+                            result = tokio::time::timeout(std::time::Duration::from_secs(10), client.peek(&mut first)) => { if !matches!(result, Ok(Ok(1))) {return;} },
+                            _ = shutdown.changed() => return,
+                        }
+                        if first[0] != 0x16 {
+                            connection(client,app,false,peer,local,shutdown).await;
+                            return;
+                        }
+                    }
                     if let Some(tls)=tls {
                         let stream=tokio::select! {
                             stream=tls.accept(client) => stream,
                             _=shutdown.changed() => return,
                         };
-                        if let Ok(stream)=stream { connection(stream,app,peer,local,shutdown).await; }
+                        if let Ok(stream)=stream { connection(stream,app,chart,peer,local,shutdown).await; }
                     } else {
-                        connection(client,app,peer,local,shutdown).await;
+                        connection(client,app,false,peer,local,shutdown).await;
                     }
                 });
             }
@@ -783,6 +826,14 @@ mod tests {
     use hyper::client::conn::http1::SendRequest;
     use hyper::header::{COOKIE, SET_COOKIE};
     use tokio::net::{TcpStream, UnixListener};
+
+    #[test]
+    fn tls_chart_requires_the_configured_host() {
+        let req = Request::get("/chart").header("host", "nas:8088").body(()).unwrap();
+        assert_eq!(lan_chart_origin("https://nas:8443", &req).as_deref(), Some("https://nas:8088"));
+        assert!(lan_chart_origin("https://other:8443", &req).is_none());
+        assert!(lan_chart_origin("", &req).is_none());
+    }
 
     #[test]
     fn relay_checks_request_origin() {
@@ -875,6 +926,7 @@ mod tests {
         tokio::spawn(connection(
             server,
             Arc::new(ListenerApp::Market(Arc::new(state))),
+            false,
             peer,
             local,
             shutdown,

@@ -17,21 +17,17 @@ export default function SettingsPanel({tab,onTab,onClose,children,secure=false,l
  }
  function requestLogin(){
   if(!loginUrl)return;
-  const url=new URL(loginUrl);
   if(inlineLogin){setLogin(true);return}
-  if(url.protocol!=='https:'){setError('登录需要 HTTPS 安全连接');return}
-  // Credentials stay in the NAS HTTPS origin. The HTTP chart cannot host the form.
-  const width=Math.min(720,window.screen.availWidth);
-  const height=Math.min(820,window.screen.availHeight);
-  const left=Math.round(window.screenX+(window.outerWidth-width)/2);
-  const top=Math.round(window.screenY+(window.outerHeight-height)/2);
-  window.open(url.href,'_blank',`popup=yes,noopener,noreferrer,width=${width},height=${height},left=${left},top=${top}`);
+  setError('当前连接未启用 HTTPS，无法安全登录。请检查设备是否信任 NAS 证书。');
  }
  const box=useRef<HTMLDivElement>(null);
  const content=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(content.current)content.current.scrollTop=0},[tab]);
  useEffect(()=>{const before=document.activeElement as HTMLElement|null;box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();return()=>before?.focus()},[]);
  return <div className="settings-backdrop">
+ {error&&!secure&&<dialog className="settings-login" ref={el=>{if(el&&!el.open)el.showModal()}} onClose={()=>setError('')}>
+  <p role="alert">{error}</p><button type="button" onClick={()=>setError('')}>关闭</button>
+ </dialog>}
  {login&&<SettingsLogin tab={tab} finish={ok=>{setLogin(false);if(ok)onSession(true)}}/>}
  <section onClickCapture={e=>{
   const link=(e.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');

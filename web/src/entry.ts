@@ -3,7 +3,19 @@ import {marketEntry} from './secureEntry';
 // Verify the browser origin independently of the server's direct peer check.
 const data=document.documentElement.dataset;
 const query=new URLSearchParams(location.search);
-if(data.relay==='1' && location.protocol==='https:' && data.publicOrigin===location.origin){
+async function start(){
+ // Probe before mounting so an untrusted NAS certificate cannot strand the chart.
+ if(data.lanUpgrade==='1' && location.protocol==='http:' && location.port==='8088' &&
+    data.lanOrigin==='https://'+location.hostname+':8443' && ['/', '/chart'].includes(location.pathname)){
+  const target=new URL(location.href);
+  target.protocol='https:';
+  try{
+   await fetch(new URL('/chart',target),{mode:'no-cors',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(2500)});
+   location.replace(target.href);
+   return;
+  }catch{/* Public charts remain available without a trusted TLS connection. */}
+ }
+ if(location.protocol==='https:' && (data.lanTls==='1'||(data.relay==='1' && data.publicOrigin===location.origin))){
  const path=location.pathname.replace(/\/$/,'');
  if(path==='/trade'||(path==='/chart'&&(query.has('intent')||query.has('login')))){
   data.marketEntry='secure';
@@ -33,3 +45,6 @@ if(view===4){
 }else{
  void import('./main').then(({mountMain})=>mountMain());
 }
+
+}
+void start();
