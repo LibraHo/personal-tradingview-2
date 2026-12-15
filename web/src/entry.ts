@@ -10,7 +10,7 @@ async function start(){
   const target=new URL(location.href);
   target.protocol='https:';
   try{
-   await fetch(new URL('/chart',target),{mode:'no-cors',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(2500)});
+   await fetch(new URL('/chart',target),{method:'HEAD',mode:'no-cors',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(2500)});
    location.replace(target.href);
    return;
   }catch{/* Public charts remain available without a trusted TLS connection. */}
