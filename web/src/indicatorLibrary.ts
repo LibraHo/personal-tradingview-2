@@ -2,6 +2,7 @@ import './secureChart';
 import {indicatorLabels} from './indicatorLabels';
 import {tdxAvailable} from './tdxIndicators';
 import {guideBlocks} from './guideContent';
+import {templateGuides} from './templateGuides';
 import {guideIndex} from './indicatorSearch';
 import {createThemeModel} from './themeModel';
 import {applyTheme,initialTheme,observeTheme} from './themeSync';
@@ -14,7 +15,14 @@ import './indicator-library.css';
 
 export function mountGuide(root:HTMLElement){
  const names=Object.keys(indicatorLabels).filter(n=>tdxAvailable(n,'CN')||tdxAvailable(n,'US'));
- const index=guideIndex(names,indicatorLabels);
+ const labels={...indicatorLabels};
+ const searchLabels={...indicatorLabels};
+ for(const [id,entry] of Object.entries(templateGuides)){
+  names.push(id);
+  labels[id]=entry.title;
+  searchLabels[id]=entry.title+' '+entry.keywords;
+ }
+ const index=guideIndex(names,searchLabels);
  const theme=createThemeModel(initialTheme);
  applyTheme(initialTheme);
  const stopTheme=observeTheme(theme,()=>applyTheme(theme.state().theme));
@@ -29,11 +37,11 @@ export function mountGuide(root:HTMLElement){
  const buttons=names.map((name,i)=>{
   const button=document.createElement('button');
   button.type='button';
-  button.textContent=indicatorLabels[name];
+  button.textContent=labels[name];
   button.onclick=()=>choose(i);
   return button;
  });
- const options=names.map(name=>new Option(indicatorLabels[name],name));
+ const options=names.map(name=>new Option(labels[name],name));
  let previous:number[]=[];
  let active=-2;
 
@@ -53,10 +61,10 @@ export function mountGuide(root:HTMLElement){
    if(!mobile.isConnected)nav.after(mobile);
   }else{mobile.remove()}
   const title=document.createElement('h2');
-  title.textContent=current>=0?indicatorLabels[names[current]]:'没有找到匹配的指标';
+  title.textContent=current>=0?labels[names[current]]:'没有找到匹配的指标';
   article.replaceChildren(title);
   if(current>=0){
-   for(const block of guideBlocks(names[current])){
+   for(const block of templateGuides[names[current]]?.blocks??guideBlocks(names[current])){
     const node=document.createElement(block.tag);
     node.textContent=block.text;
     if(node instanceof HTMLAnchorElement){
