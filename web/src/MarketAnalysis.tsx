@@ -90,20 +90,10 @@ function ReportHistory({symbol,onApply,onChart}:ArchiveActions & {symbol?:string
   </>;
 }
 
-export function AllReports({onApply,onChart,onClose}:ArchiveActions & {onClose:()=>void}){
-  const dialog=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{
-    const el=dialog.current!;
-    el.showModal();
-    return ()=>el.close();
-  },[]);
-  return createPortal(<dialog className="market-analysis" ref={dialog} aria-label="全部股票分析归档"
-    onCancel={onClose} onKeyDown={e=>e.stopPropagation()}>
-    <header><span className="analysis-mark"><History size={19}/></span><h2>AI 分析归档</h2>
-      <button type="button" aria-label="关闭分析归档" onClick={onClose}><X size={18}/></button>
-    </header>
+export function AllReports({onApply,onChart}:ArchiveActions){
+  return <section className="market-analysis review-reports" aria-label="全部股票分析归档">
     <div className="analysis-body"><ReportHistory onApply={onApply} onChart={onChart}/></div>
-  </dialog>,document.body);
+  </section>;
 }
 
 const sessions = {regular:'常规时段', extended:'盘前、常规及盘后', all:'全时段'};

@@ -36,7 +36,7 @@
 @media(max-width:1130px){.trade-desk .desk-grid{display:block}.desk-tabs{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:12px;gap:6px}
 .desk-grid[data-tab="0"]>:not(:first-child),.desk-grid[data-tab="1"]>:not(:nth-child(2)),.desk-grid[data-tab="2"]>:not(:last-child){display:none}
 .trade-desk .desk-scroll,.trade-desk .desk-track .desk-scroll{max-height:none}
-.trade-desk .desk-top{margin-bottom:12px}.trade-desk .desk-top label{order:3;width:100%}.trade-desk .desk-section{padding:12px}}
+.trade-desk .desk-top{margin-bottom:12px}.trade-desk .desk-section{padding:12px}}
 
 .trade-desk .desk-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .trade-desk .desk-choices button:first-child{grid-column:1/-1}
@@ -44,7 +44,6 @@
 .trade-desk .desk-title .primary:not(:disabled){background:#2264b4!important;color:white!important}
 .trade-desk .desk-section>.desk-title:first-child{padding-bottom:10px;border-bottom:1px solid var(--theme-border)}
 .trade-desk .desk-scroll>.event-row:first-child{border-top:none}
-.trade-desk .desk-top label{display:flex;align-items:center;gap:10px}
-.trade-desk .desk-top label input{max-width:170px}
+.trade-desk .desk-title input[type=date]{width:144px;max-width:100%;min-width:0;height:34px;font-size:13px;box-sizing:border-box}
 .trade-desk .desk-scroll{scrollbar-width:thin}
 @media(max-width:1130px){.trade-desk .desk-scroll,.trade-desk .desk-track .desk-scroll{max-height:calc(100dvh - 285px);min-height:240px;overscroll-behavior:auto}}

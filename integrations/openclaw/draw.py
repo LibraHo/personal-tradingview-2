@@ -58,7 +58,7 @@ def main():
     parser.add_argument('command', choices=['diagnose', 'capabilities', 'list', 'create', 'update', 'delete', 'visibility'])
     parser.add_argument('--symbol')
     parser.add_argument('--period', choices=['1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo'])
-    parser.add_argument('--kind', choices=['horizontal','trend','fib'])
+    parser.add_argument('--kind', choices=['horizontal','trend','fib','measure'])
     parser.add_argument('--id')
     parser.add_argument('--json', help='JSON object, or @path/to/file.json; create fields exclude symbol/period/kind')
     parser.add_argument('--revision', type=int, help='Optional revision for If-Match conflict protection')
@@ -68,7 +68,7 @@ def main():
         config = json.loads(config_path.read_text()) if config_path.exists() else {}
         if not isinstance(config, dict) or set(config) - {'url', 'ca_file'}:
             raise ValueError('connection.json accepts only non-secret URL and certificate path')
-        base = os.getenv('NAS_MARKET_URL', config.get('url', 'https://192.168.101.103:8443')).rstrip('/')
+        base = os.getenv('NAS_MARKET_URL', config.get('url', '')).rstrip('/')
         if urllib.parse.urlsplit(base).scheme not in ('http', 'https'):
             raise ValueError('NAS_MARKET_URL must be http:// or https://')
         context = create_tls_context(os.getenv('NAS_MARKET_CA_FILE') or config.get('ca_file'))

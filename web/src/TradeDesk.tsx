@@ -7,7 +7,7 @@ import PlanTracking from './PlanTracking';
 import StrategyForm from './StrategyForm';
 import './trade-desk.css';
 
-function Strategy({data,symbol}:{data:ReviewDashboard;symbol:string}){
+function Strategy({data,symbol,selectDay}:{data:ReviewDashboard;symbol:string;selectDay:(day:string)=>void}){
  const initial=reviewModel<DailyDraft>('initial',{kind:'daily',entry:data.entry});
  const draft=useDraft('nas-review:daily:'+data.market+':'+data.day,initial);
  const [busy,setBusy]=useState(false),[message,report]=useState('');
@@ -22,10 +22,10 @@ function Strategy({data,symbol}:{data:ReviewDashboard;symbol:string}){
  const [editing,edit]=useState(false);
  const text=draft.value.plan,separator=text.trim()?'\n\n':'';
  return <section className="desk-section desk-strategy">
-  <div className="desk-title"><strong>次日策略</strong>{!editing&&<button disabled={busy} onClick={()=>edit(true)}>＋ 选择模板</button>}</div>
+  <div className="desk-title"><strong>策略</strong><input aria-label="策略日期" type="date" value={data.day} disabled={busy||editing} onChange={e=>{if(e.target.value)selectDay(e.target.value)}}/>{!editing&&<button disabled={busy} onClick={()=>edit(true)}>＋ 选择模板</button>}</div>
   {editing?<StrategyForm symbol={symbol} remaining={5000-text.length-separator.length} cancel={()=>edit(false)} append={s=>{change(text+separator+s);edit(false)}}/>:<>
-   <textarea aria-label="次日策略" value={text} disabled={busy} placeholder="从模板开始，或直接写下明天的观察条件、行动和放弃条件。" onChange={e=>change(e.target.value)} maxLength={5000}/>
-   <div className="desk-title"><small role="status">{draft.storageIssue||message||(draft.dirty?'本机草稿 · 未同步':'对应每日复盘中的「次日策略与改进」')}</small>
+   <textarea aria-label="策略" value={text} disabled={busy} placeholder="从模板开始，或直接写下观察条件、行动和放弃条件。" onChange={e=>change(e.target.value)} maxLength={5000}/>
+   <div className="desk-title"><small role="status">{draft.storageIssue||message||(draft.dirty?'本机草稿 · 未同步':'对应每日复盘中的「策略与改进」')}</small>
    <button className="primary" disabled={busy||!draft.dirty} onClick={save}>{busy?'保存中…':'保存整份复盘'}</button></div>
    <small>保存会提交所选市场和日期的整份复盘草稿 · {text.length} / 5000</small>
   </>}
@@ -66,15 +66,14 @@ export default function TradeDesk({market,symbol,monitors,chart,ledger}:{market:
  },[market,refresh]);
  return <section className="trade-desk" aria-label="交易台">
   <div className="desk-title desk-top"><h2>交易台 <small>{market==='US'?'美股':'A 股'}</small></h2>
-   <label>复盘日期 <input type="date" value={day} onChange={e=>{if(e.target.value)date(e.target.value)}}/></label>
    <button onClick={()=>reload(n=>n+1)}>刷新动态</button>
   </div>
-  <div className="desk-tabs">{['最近触发','次日策略','计划跟踪'].map((t,i)=><button key={t} aria-pressed={tab===i} onClick={()=>select(i)}>{t}</button>)}</div>
+  <div className="desk-tabs">{['最近触发','策略','计划跟踪'].map((t,i)=><button key={t} aria-pressed={tab===i} onClick={()=>select(i)}>{t}</button>)}</div>
   <div className="desk-grid" data-tab={tab}>
    <section className="desk-section"><div className="desk-title"><strong>最近触发</strong><button onClick={monitors}>行情监控 ↗</button></div>
    {errors.events||(!rows?'读取中…':!rows.length?'暂无触发':'')}
    <div className="desk-scroll">{rows?.map(h=><EventRow key={h.cursor} hit={h} name={names[h.monitor_id]} open={()=>chart(h.symbol,h.period)}/>)}</div></section>
-   {data&&data.day===day?<Strategy key={day} data={data} symbol={symbol}/>:<section className="desk-section">{errors.day||'读取中…'}</section>}
+   {data&&data.day===day&&data.market===market?<Strategy key={market+day} data={data} symbol={symbol} selectDay={date}/>:<section className="desk-section"><div className="desk-title"><strong>策略</strong><input aria-label="策略日期" type="date" value={day} onChange={e=>{if(e.target.value)date(e.target.value)}}/></div>{errors.day||'读取中…'}</section>}
    <PlanTracking market={market} refresh={refresh} ledger={ledger} chart={chart}/>
   </div>
  </section>

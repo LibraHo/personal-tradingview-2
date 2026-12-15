@@ -1,7 +1,7 @@
 import {workspaceView} from './workspaceModel';
 import {useState} from 'react';
 
-const choices=[['day','次日全计划'],['hold','仓位安排'],['open','低开防守'],['buy','做 T 接回'],['break','突破回踩']];
+const choices=[['day','完整策略'],['hold','仓位安排'],['open','低开防守'],['buy','做 T 接回'],['break','突破回踩']];
 type Projection={groups:{title:string;fields:{id:string;label:string}[]}[];text:string};
 export default function StrategyForm({symbol,remaining,append,cancel}:{symbol:string;remaining:number;append:(text:string)=>void;cancel:()=>void}){
  const [kind,choose]=useState('day'),[ticker,setTicker]=useState(symbol),[values,fill]=useState<Record<string,string>>({});

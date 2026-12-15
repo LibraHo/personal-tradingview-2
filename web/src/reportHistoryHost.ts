@@ -18,6 +18,28 @@ export function mountReportHistory(root:HTMLElement,onOpen:(item:OpenReport)=>vo
  let page:AbortController|undefined,selection:AbortController|undefined,list:HTMLUListElement|undefined;
  let footerText:string|undefined;
  const heading=document.createElement('h3');heading.textContent=symbol?symbol+' · 全部周期':'全部股票 · 所有周期';root.replaceChildren(heading);
+ let filter=()=>{};
+ if(!symbol){
+  const bar=document.createElement('div');
+  bar.className='archive-filters';
+  const search=document.createElement('input');
+  search.type='search';search.placeholder='搜索已加载的股票代码、周期或类型';
+  search.setAttribute('aria-label',search.placeholder);
+  const count=document.createElement('small');count.setAttribute('role','status');
+  bar.append(heading,search,count);root.replaceChildren(bar);
+  filter=()=>{
+   const query=search.value.trim().toLowerCase();
+   const rows=list?.querySelectorAll('li')??[];
+   let matches=0;
+   for(const row of rows){
+    row.hidden=!(row.textContent||'').toLowerCase().includes(query);
+    if(!row.hidden)matches++;
+   }
+   count.textContent=query?'匹配 '+matches+' / '+rows.length+' 条':'已加载 '+rows.length+' 条';
+  };
+  search.addEventListener('input',filter,{signal:lifetime.signal});
+ }
+ const anchorTitle=heading.parentElement===root?heading:heading.parentElement!;
  function input(s:string){
   const bytes=encoder.encode(s),p=wasm.archive_input(bytes.length);
   new Uint8Array(wasm.memory.buffer,p,bytes.length).set(bytes);
@@ -27,7 +49,7 @@ export function mountReportHistory(root:HTMLElement,onOpen:(item:OpenReport)=>vo
   const html=text(wasm.archive_footer());
   if(html===footerText)return;
   footerText=html;
-  const anchor=list??heading;
+  const anchor=list??anchorTitle;
   while(anchor.nextSibling)anchor.nextSibling.remove();
   anchor.insertAdjacentHTML('afterend',html);
  }
@@ -53,10 +75,10 @@ export function mountReportHistory(root:HTMLElement,onOpen:(item:OpenReport)=>vo
     return;
    }
    if(html){
-    if(!list){list=document.createElement('ul');list.className='report-archive';heading.after(list)}
+    if(!list){list=document.createElement('ul');list.className='report-archive';anchorTitle.after(list)}
     list.insertAdjacentHTML('beforeend',html);
    }
-   footer();
+   filter();footer();
   }catch(error){if(!controller.signal.aborted)fail(error,true)}
  }
  async function open(index:number){

@@ -1174,9 +1174,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       last.chart.mode===chart.mode&&last.chart.adjustment===chart.adjustment?last:null);
     setAnalysisChart(chart);
   }
-  const [allReports,setAllReports]=useState(false);
   function viewArchiveChart(chart:AnalysisChart){
-    setAllReports(false);
     setAnalysisChart(null);
     openRadar({symbol:chart.symbol,name:stockNames[chart.symbol]||chart.symbol},chart.period,chart.mode);
   }
@@ -1583,7 +1581,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
 
       {panel.showFlow&&<MarketFlowPanel symbol={current.symbol} onBack={()=>openTab('chart')}/>}
       {desk&&ready&&<Suspense fallback={<p role="status">正在打开交易台…</p>}><TradeDesk key={market} market={market} symbol={current.symbol} monitors={()=>openTab('scanner')} chart={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)} ledger={target=>{openTab('review');setArchive({target})}}/></Suspense>}
-      {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview onReports={()=>setAllReports(true)} archive={archive} key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,undefined,target,true)}/></Suspense>}
+      {showReview&&ready&&<Suspense fallback={<p role="status">正在打开每日复盘…</p>}><DailyReview reports={<Suspense fallback={<p role="status">正在打开归档…</p>}><AllReports onApply={applyAnalysisDrawings} onChart={viewArchiveChart}/></Suspense>} archive={archive} key={market} market={market} currentSymbol={current.symbol} names={stockNames} onMarketChange={switchMarket} onOpen={(symbol,name,target)=>openRadar({symbol,name},target?.period,undefined,target,true)}/></Suspense>}
       {showRadar&&<MarketRadar key={market} market={market} favorites={panel.favorites} onFavorite={favoriteRadar} onOpen={openRadar} onScan={scanRadar}/>}
       {showScanner&&<ScannerPanel key={panel.scannerKey} market={market} groups={panel.scanGroups} savedGroups={savedScanGroups[market]} initialScope={panel.initialScope??undefined} onNotifications={()=>setSettingsTab('notifications')} names={stockNames} onClose={()=>openTab('chart')} onOpen={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)}/>}
       <div className="chart-view" hidden={workspaceView!=='chart'}>
@@ -1615,7 +1613,6 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     </main></div>
 
     {backgroundReport.busy&&!analysisChart&&<div className="background-report-status" role="status">AI分析进行中，完成后自动打开报告</div>}
-    {allReports&&<Suspense fallback={<p role="status">正在打开归档…</p>}><AllReports onApply={applyAnalysisDrawings} onChart={viewArchiveChart} onClose={()=>setAllReports(false)}/></Suspense>}
     {analysisChart&&<Suspense fallback={<p role="status">正在打开AI分析…</p>}><MarketAnalysis key={[analysisChart.symbol,analysisChart.period].join(':')} chart={analysisChart}
       onMode={mode=>{setOpenedReport(null);setAnalysisChart({...analysisChart,mode})}}
       busy={backgroundReport.busy} opened={openedReport} onChart={viewArchiveChart}

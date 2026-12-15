@@ -86,8 +86,33 @@
 .settings-panel .indicator-card .indicator-row .pane-order { gap: 4px }
 .settings-panel .indicator-card .indicator-row label input[type=checkbox],
 .quick-indicator-panel section label input[type=checkbox] { width: 16px; height: 16px; flex: none; margin: 0 }
-.quick-indicator-panel section .quick-slot { gap: 0; padding-left: 7px }
-.quick-indicator-panel section .quick-slot:not(:has(.chart-pane-grip)) { padding-left: 0 }
+.quick-indicator-panel section h4 {
+ display:flex;align-items:center;gap:7px;margin:0;padding:9px 7px;
+ border-top:1px solid var(--theme-border,#314156);
+ font-size:12px;font-weight:600;letter-spacing:0;color:var(--theme-text-secondary,#c7d4e3);
+}
+.quick-indicator-panel h4 small {margin-left:auto;font-size:11px;font-weight:400;color:var(--theme-muted,#a3b3c7)}
+.quick-indicator-panel section .quick-slot {
+ display:grid;grid-template-columns:32px minmax(0,1fr);gap:0;
+ padding:0;border-radius:6px;
+}
+.quick-indicator-panel .quick-slot label {grid-column:2}
+.quick-indicator-panel .quick-slot button.chart-pane-grip {
+ width:32px;height:40px;background:transparent;border:0;color:var(--theme-muted,#a3b3c7);
+}
+.quick-indicator-panel .quick-slot button.chart-pane-grip svg {width:18px;height:18px}
+.quick-indicator-panel section>label {margin-left:32px}
+.quick-indicator-panel section label {
+ gap:8px;min-height:44px;padding:6px 8px 6px 2px;
+}
+.quick-indicator-panel section label span {gap:2px}
+.quick-indicator-panel section label strong {font-size:13px;line-height:18px;color:var(--theme-text,#e4ebf4)}
+.quick-indicator-panel section label small {font-size:11px;line-height:15px;overflow-wrap:anywhere}
+.quick-indicator-panel section .quick-slot:hover,
+.quick-indicator-panel section .quick-slot:focus-within {background:var(--theme-surface-raised,#1e2c3e)}
+.quick-indicator-panel .quick-slot .grip-placeholder {
+ display:grid;place-items:center;width:32px;height:40px;color:var(--theme-muted,#a3b3c7);opacity:.32;
+}
 .quick-indicator-panel > header { padding: 9px 14px; min-height: 0 }
 @media(max-width:550px) {
   .settings-panel .indicator-card .indicator-row .pane-order { gap: 2px }

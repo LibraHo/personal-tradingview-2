@@ -33,3 +33,7 @@ python3 <skill目录>/draw.py visibility --symbol US.SNDK --period 5m --json '{"
 周期显示范围：创建或修改 JSON 可用 `timeframeScope:"all"` 在同一股票的所有周期显示；默认 `current` 仅存储周期。list 按所查看周期返回本地及共享对象，后续 update/delete 使用返回对象的 `period` 和 `id`。
 
 本 NAS 于 2026-10-29 已通过真实 gateway_exec capabilities 受保护链路测试，现有 Token 不需重新录入。详细运行状态见项目 docs/DRAWING-API.md；不要把此前的待审核报告当作当前状态。
+
+## 扩展画线工具
+
+先查询 capabilities。仅当 trend_tools 包含目标工具时使用。create 传 --kind trend，JSON 中 tool 可选 center（中枢）、band（震荡区间）、channel（水平通道），使用两个异时异价对角锚点。parallel（平行通道）用两个异时锚点和非零价格差 offset。text（文字）用单个 points 锚点和 text，最多 60 字节。measure 用 --kind measure 和 axis，horizontal 要求同价异时，vertical 要求同时异价。timeframeScope 可选 current 或 all。查询 list 读取 tool、text、offset、groupId、groupName。分组信息只读。修改或删除使用响应的完整 id、kind 和原始 period，不能截去工具前缀。工具、文字和偏移量仅在创建时指定。不得为验收在用户图表写入测试对象。

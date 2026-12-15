@@ -110,3 +110,22 @@
 .market-analysis .report-archive button svg { grid-column: 3 }
 .market-analysis .archive-tools { display: flex; gap: 8px; justify-content: space-between; flex-wrap: wrap }
 .market-analysis .analysis-card[hidden] { display: none }
+
+.daily-review .market-analysis.review-reports {
+ width:100%;height:auto;min-width:0;max-height:none;margin:0;border:0;background:transparent;overflow:visible;
+}
+.daily-review .review-reports .analysis-body {padding:0;overflow:visible}
+.review-reports .archive-filters {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.review-reports .archive-filters h3 {margin:0 auto 0 0;font-size:16px}
+.review-reports .archive-filters input {width:min(100%,300px);min-width:0;height:36px;padding:6px 10px}
+.review-reports .archive-filters small {color:var(--theme-muted,#9dadc3)}
+.review-reports .report-archive li[hidden],.review-reports .analysis-card[hidden] {display:none}
+.daily-review .review-reports .report-archive button {padding:14px 4px;text-align:left;width:100%;height:auto;white-space:normal}
+.daily-review .review-reports .report-archive button small {color:var(--theme-link,#91baff);background:transparent}
+.daily-review .review-reports .archive-tools {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+@media(max-width:600px){
+ .daily-review .review-reports .analysis-card {padding:12px}
+ .review-reports .archive-filters input {order:3;width:100%}
+ .daily-review .review-reports .report-archive button small {display:none}
+ .daily-review .review-reports .report-archive button svg {grid-column:2}
+}

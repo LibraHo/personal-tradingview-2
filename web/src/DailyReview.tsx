@@ -8,7 +8,7 @@ import TradeBook from './TradeBook';
 import type {RecordTarget} from './tradeBookClient';
 import {CitationPicker,CitationLinks,openCitation} from './LedgerReferences';
 
-type Props={onReports:()=>void;archive?:{target?:RecordTarget};market:ReviewMarket;currentSymbol:string;names:Record<string,string>;onMarketChange:(market:ReviewMarket)=>void;onOpen:(symbol:string,name:string,target?:FillChartTarget)=>void};
+type Props={reports:ReactNode;archive?:{target?:RecordTarget};market:ReviewMarket;currentSymbol:string;names:Record<string,string>;onMarketChange:(market:ReviewMarket)=>void;onOpen:(symbol:string,name:string,target?:FillChartTarget)=>void};
 const newDraftId=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
 const draftOwner=newDraftId();
 
@@ -103,7 +103,7 @@ function DailyEditor({data,market,currentSymbol,names,onOpen,onSaved,onReload}:{
     {!displayed.length&&<p className="review-empty">还没有启用的纪律，可以在“纪律管理”中添加。</p>}
    </section>
    <label className="review-label">违规原因 / 触发场景<textarea rows={3} maxLength={5000} placeholder="当时为什么偏离计划？什么信号可以提前提醒自己？" value={value.reason} onChange={e=>patch({reason:e.target.value})}/></label>
-   <div className="review-two-fields"><label className="review-label">做得好的事与复盘心得<textarea maxLength={5000} rows={4} placeholder="哪些决定值得重复？今天学到了什么？" value={value.lesson} onChange={e=>patch({lesson:e.target.value})}/></label><label className="review-label">次日策略与改进<textarea maxLength={5000} rows={4} placeholder="写一个可执行动作，例如：下单前检查止损和仓位。" value={value.plan} onChange={e=>patch({plan:e.target.value})}/></label></div>
+   <div className="review-two-fields"><label className="review-label">做得好的事与复盘心得<textarea maxLength={5000} rows={4} placeholder="哪些决定值得重复？今天学到了什么？" value={value.lesson} onChange={e=>patch({lesson:e.target.value})}/></label><label className="review-label">策略与改进<textarea maxLength={5000} rows={4} placeholder="写一个可执行动作，例如：下单前检查止损和仓位。" value={value.plan} onChange={e=>patch({plan:e.target.value})}/></label></div>
   </fieldset>
   {error&&<p className="review-error" role="alert">{error}</p>}
   <div className="review-save-row"><span>{data.entry?`上次保存 ${new Date(data.entry.updated*1000).toLocaleString('zh-CN')}`:'记录会保存到 NAS，可随时回来修改。'}</span><button disabled={saving} onClick={()=>{if(draft.reset())onReload()}}>载入已保存版本</button><button className="review-primary" disabled={saving||draft.stale} onClick={save}><Save size={15}/>{saving?'保存中…':'保存当日复盘'}</button></div>
@@ -162,12 +162,12 @@ function RulesManager({data,market,onSaved}:{data:ReviewDashboard;market:ReviewM
  return <section className="review-rules"><span className="review-eyebrow">YOUR TRADING RULES</span><h2>{market==='CN'?'A 股':'美股'}交易纪律</h2><p className="review-muted">可以从预设纪律开始，也可以换成自己的表达。改名或停用不会修改过去已保存的复盘。</p><div className="review-new-rule"><input aria-label="新增交易纪律" value={title} maxLength={120} placeholder="写一条可执行、可以检查的交易纪律……" disabled={busy} onChange={e=>setTitle(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&title.trim())void add()}}/><button className="review-primary" disabled={busy||!title.trim()} onClick={add}><Plus size={15}/>{busy?'添加中…':'添加纪律'}</button></div>{error&&<p className="review-error" role="alert">{error}</p>}<div className="review-rules-list">{data.rules.map(rule=><RuleRow key={`${rule.id}:${rule.revision}`} rule={rule} market={market} onSaved={onSaved}/>)}</div></section>;
 }
 
-export default function DailyReview({onReports,archive,market,currentSymbol,names,onMarketChange,onOpen}:Props){
+export default function DailyReview({reports,archive,market,currentSymbol,names,onMarketChange,onOpen}:Props){
  const section=useRef<HTMLElement>(null);
- const [day,setDay]=useState(()=>marketToday(market)),[tab,setTab]=useState<'daily'|'weekly'|'history'|'rules'|'ledger'>(()=>archive||new URLSearchParams(location.search).get('section')==='ledger'?'ledger':'daily');
+ const [day,setDay]=useState(()=>marketToday(market)),[tab,setTab]=useState<'daily'|'weekly'|'history'|'rules'|'ledger'|'reports'>(()=>archive||new URLSearchParams(location.search).get('section')==='ledger'?'ledger':new URLSearchParams(location.search).get('section')==='reports'?'reports':'daily');
  useEffect(()=>{
   const url=new URL(location.href);
-  if(tab==='ledger')url.searchParams.set('section','ledger');else url.searchParams.delete('section');
+  if(tab==='ledger'||tab==='reports')url.searchParams.set('section',tab);else url.searchParams.delete('section');
   if(url.href!==location.href)window.history.replaceState(window.history.state,'',url);
  },[tab]);
  const [bookTarget,setBookTarget]=useState<RecordTarget|null>(archive?.target??null);
@@ -212,12 +212,13 @@ export default function DailyReview({onReports,archive,market,currentSymbol,name
  async function exportRecords(){setExporting(true);try{const result=await journalRequest('export',market);const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=`${market}-交易复盘-${marketToday(market)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);if(receipt().apply)setNotice('已导出全部已保存记录（不包含草稿）')}catch(e){if(receipt().apply)setError((e as Error).message)}finally{setExporting(false)}}
  const current=data?.market===market&&data.day===day?data:null;
  return <section ref={section} className="daily-review" aria-label="每日复盘"><div className="review-page-header"><div className="review-page-title"><span className="review-title-icon"><BookOpen size={23}/></span><div><span className="review-eyebrow">TRADING JOURNAL</span><h1>每日复盘</h1><p>记录每一次偏离，让改进有迹可循。</p></div></div><button disabled={exporting} onClick={exportRecords}><Download size={15}/>{exporting?'导出中…':'导出记录'}</button></div>
-  <div className="review-controls"><div className="review-market-switch" role="group" aria-label="复盘市场"><button aria-pressed={market==='CN'} onClick={()=>onMarketChange('CN')}>A 股</button><button aria-pressed={market==='US'} onClick={()=>onMarketChange('US')}>美股</button></div>{tab!=='ledger'&&<><div className="review-date-picker"><button aria-label="前一天" onClick={()=>setDay(shiftDay(day,-1))}><ChevronLeft size={16}/></button><input aria-label="复盘日期" type="date" min="2000-01-01" max="2099-12-31" value={day} onChange={e=>{if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)&&e.target.validity.valid)setDay(e.target.value)}}/><button aria-label="后一天" onClick={()=>setDay(shiftDay(day,1))}><ChevronRight size={16}/></button><button onClick={()=>setDay(marketToday(market))}>今天</button></div><span className="review-timezone">{market==='CN'?'按北京时间记录':'按美东日期记录'} · 支持补录</span></>}</div>
-  <nav className="review-tabs" aria-label="复盘内容">{([['daily','每日记录'],['ledger','交易档案'],['weekly','每周总结'],['history','历史回看'],['rules','纪律管理']] as const).map(([id,label])=><button key={id} aria-pressed={tab===id} onClick={()=>{if(id==='ledger')setBookTarget(null);setTab(id)}}>{label}</button>)}<button type="button" aria-haspopup="dialog" onClick={onReports}>AI 分析归档</button></nav>
-  {notice&&<p className="review-success" role="status"><Check size={15}/>{notice}</p>}{error&&<div className="review-error" role="alert">{error}<button onClick={()=>setReload(n=>n+1)}>重新读取</button></div>}
+  {tab!=='reports'&&<div className="review-controls"><div className="review-market-switch" role="group" aria-label="复盘市场"><button aria-pressed={market==='CN'} onClick={()=>onMarketChange('CN')}>A 股</button><button aria-pressed={market==='US'} onClick={()=>onMarketChange('US')}>美股</button></div>{tab!=='ledger'&&<><div className="review-date-picker"><button aria-label="前一天" onClick={()=>setDay(shiftDay(day,-1))}><ChevronLeft size={16}/></button><input aria-label="复盘日期" type="date" min="2000-01-01" max="2099-12-31" value={day} onChange={e=>{if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)&&e.target.validity.valid)setDay(e.target.value)}}/><button aria-label="后一天" onClick={()=>setDay(shiftDay(day,1))}><ChevronRight size={16}/></button><button onClick={()=>setDay(marketToday(market))}>今天</button></div><span className="review-timezone">{market==='CN'?'按北京时间记录':'按美东日期记录'} · 支持补录</span></>}</div>}
+  <nav className="review-tabs" aria-label="复盘内容">{([['daily','每日记录'],['ledger','交易档案'],['weekly','每周总结'],['history','历史回看'],['rules','纪律管理'],['reports','AI 分析归档']] as const).map(([id,label])=><button key={id} aria-pressed={tab===id} onClick={()=>{if(id==='ledger')setBookTarget(null);setTab(id)}}>{label}</button>)}</nav>
+  {tab==='reports'&&<div className="review-content">{reports}</div>}
+  {notice&&<p className="review-success" role="status"><Check size={15}/>{notice}</p>}{tab!=='reports'&&error&&<div className="review-error" role="alert">{error}<button onClick={()=>setReload(n=>n+1)}>重新读取</button></div>}
   {tab==='ledger'&&<TradeBook key={market} market={market} currentSymbol={currentSymbol} target={bookTarget} onChart={(symbol,target)=>onOpen(symbol,names[symbol]||symbol,target)} onJournal={(kind,date)=>{setDay(date);setTab(kind==='day'?'daily':'weekly')}}/>}
-  {loading&&tab!=='ledger'&&<p className="review-loading" role="status">正在读取复盘…</p>}
-  {current&&<div className="review-content" aria-busy={loading}>
+  {loading&&tab!=='reports'&&tab!=='ledger'&&<p className="review-loading" role="status">正在读取复盘…</p>}
+  {current&&tab!=='reports'&&<div className="review-content" aria-busy={loading}>
    {tab==='daily'&&<DailyEditor key={`${day}:${current.entry?.revision||0}`} data={current} market={market} currentSymbol={currentSymbol} names={names} onOpen={onOpen} onSaved={refresh} onReload={()=>{setNotice('');setReload(n=>n+1)}}/>}
    {tab==='weekly'&&<WeeklyReview key={`${current.week_start}:${current.weekly.revision}`} data={current} market={market} onDate={setDay} onSaved={refresh} onReload={()=>{setNotice('');setReload(n=>n+1)}}/>}
    {tab==='rules'&&<RulesManager data={current} market={market} onSaved={refresh}/>}
