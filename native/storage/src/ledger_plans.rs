@@ -137,6 +137,11 @@ pub fn save<E>(
                 "修改计划不能变更标的或交易方向",
             )));
         }
+        if fields["status"] == "closed" && fields.get("reflection").is_none() {
+            if let Some(review) = prior.get("reflection") {
+                fields["reflection"] = review.clone();
+            }
+        }
         remember(id)?;
         if fields.get("details").is_none() {
             if let Some(details) = prior.get("details") {

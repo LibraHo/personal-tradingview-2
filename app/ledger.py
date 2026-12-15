@@ -189,7 +189,21 @@ class NewPlan(Plan):
     request_id: Key
 
 
+class PlanReflection(Input):
+    why: Text
+    outcome: Text
+    next_step: Text
+
+
 class UpdatePlan(Plan):
+    reflection: PlanReflection | None = None
+
+    @model_validator(mode='after')
+    def closed_review(self):
+        if self.reflection and self.status != 'closed':
+            raise ValueError('执行完成后才能复盘')
+        return self
+
     revision: int = Field(ge=1)
     request_id: Key | None = None
 

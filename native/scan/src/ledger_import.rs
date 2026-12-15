@@ -160,8 +160,24 @@ pub fn ledger_embedded_executions<'py>(
                 continue;
             }
             let fields = ledger_trade_fields(&broker, host)?;
+            let mut plan = none.clone();
+            if status == "OK" {
+                let args = (
+                    fields.get_item("symbol")?,
+                    fields.get_item("kind")?,
+                    fields.get_item("side")?,
+                    fields.get_item("at")?,
+                    account,
+                );
+                let found = db
+                    .call_method1("execute", (sql::MATCH_PLAN, args))?
+                    .call_method0("fetchone")?;
+                if !found.is_none() {
+                    plan = found.get_item(0)?;
+                }
+            }
             let item = ledger_new_fill(
-                host, db, "US", account, &fields, source, &id, &none, allocate,
+                host, db, "US", account, &fields, source, &id, &plan, allocate,
             )?;
             if status != "OK" {
                 item.set_item("broker_status", status)?;

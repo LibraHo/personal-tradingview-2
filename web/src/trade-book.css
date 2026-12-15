@@ -66,3 +66,10 @@
 .book-plan-actions button:last-child{color:var(--theme-danger,#f3a4a9)}
 
 .daily-review button.book-day-symbol{display:inline;padding:0;min-height:0;border:0;background:transparent;color:var(--review-accent);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+
+.plan-reflection,.plan-reflection form,.plan-reflection label,.reflection-summary{display:grid;min-width:0;gap:10px}
+.plan-reflection{padding:14px 0;border-block:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+.plan-reflection label{gap:5px}
+.plan-reflection textarea{width:100%;box-sizing:border-box;resize:vertical;font:inherit}
+.reflection-summary dt{font-weight:600}
+.reflection-summary dd{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}

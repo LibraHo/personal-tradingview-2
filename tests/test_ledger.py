@@ -116,6 +116,45 @@ class LedgerTests(unittest.TestCase):
         self.call(path, status=404)
         self.assertNotIn(plan['id'], [p['id'] for p in self.call('book')['plans']])
 
+    def test_auto_link_only_unique_active_stock_and_preserve_unlink(self):
+        plan = dict(symbol='US.AAPL', period='1d', side='BUY', trigger='回踩')
+        trade = dict(symbol='US.AAPL', kind='stock', code='US.AAPL', at=AT,
+                     qty=2, price=150, side='BUY', broker_id='auto1')
+        with patch('app.ledger.now', return_value='2026-11-19T01:00:00.000000+00:00'):
+            p = self.call('plans', dict(plan, request_id='first'), market='US')
+        path = 'plans/' + p['id']
+        self.sync([trade, dict(trade, broker_id='op', **US), dict(trade, broker_id='sale', side='SELL'),
+                   dict(trade, broker_id='early', at='2026-11-18T14:12:05-05:00')])
+        rows = {r['broker_id']: r for r in self.call('book', market='US')['fills']}
+        self.assertEqual(rows['auto1']['plan_snapshot']['revision'], 1)
+        self.assertEqual(rows['auto1']['plan_id'], p['id'])
+        self.assertTrue(all(not rows[k]['plan_id'] for k in ['early', 'sale', 'op']))
+        self.assertEqual(self.call(path, market='US')['status'], 'active')
+        self.call(path + '/fills/' + rows['auto1']['id'], {'revision': 1}, 'DELETE', 'US')
+        self.sync([trade])
+        self.assertFalse(self.call(path, market='US')['fill_ids'])
+        with patch('app.ledger.now', return_value='2026-11-19T02:00:00.000000+00:00'):
+            self.call('plans', dict(plan, request_id='second'), market='US')
+        self.sync([dict(trade, broker_id='ambiguous')])
+        self.assertTrue(all(not r['plan_id'] for r in self.call('book', market='US')['fills']))
+
+    def test_plan_reflection_requires_personal_summary_and_keeps_history(self):
+        data = dict(symbol=CN['symbol'], period='1d', side='BUY', trigger='回踩')
+        p = self.call('plans', dict(data, request_id='loop'))
+        path = 'plans/' + p['id']
+        review = dict(why='回踩企稳', outcome='只成交一半', next_step='检查成交量')
+        self.call(path, dict(data, revision=1, reflection=review), 'PUT', status=422)
+        data['status'] = 'closed'
+        self.call(path, dict(data, revision=1), 'PUT')
+        self.call(path, dict(data, revision=2, reflection=dict(review, why='  ')), 'PUT', status=422)
+        self.call(path, dict(data, revision=2, reflection=review), 'PUT')
+        self.call(path, dict(data, revision=2, reflection=review), 'PUT', status=409)
+        self.call(path, dict(data, revision=3), 'PUT')
+        record = self.call(path)
+        self.assertEqual(record['reflection'], review)
+        self.assertEqual(record['history'][2]['reflection'], review)
+        self.assertNotIn('reflection', record['history'][1])
+
     def test_synced_fill_retrospective_link_and_correction(self):
         trade = {**US, 'at': AT, 'qty': 1, 'price': 1.5, 'side': 'BUY', 'broker_id': 'retro'}
         self.sync([trade])

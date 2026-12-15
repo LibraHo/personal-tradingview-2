@@ -6,6 +6,7 @@ import type {FillChartTarget} from './fillChartHistory';
 import FillDayChart from './FillDayChart';
 import PlanDailyHistory from './PlanDailyHistory';
 import {displayPlanPrice} from './tradePlanAnalysis';
+import {PlanReflection,ReflectionSummary} from './PlanReflection';
 import {EntryForm,ExecutionForm,PlanForm,PlanSummary} from './TradeBookForms';
 import {bookModel,bookWrite,bookCandidates,mergeBookRows,projectBook,type BrokerControls,description,displayTime,ledgerRequest,ledgerSymbol,periodNames,sideNames,sourceName,statusNames,unit,type Backlink,type BookPage,type Fill,type Holding,type Plan,type RecordTarget,type SyncStatus} from './tradeBookClient';
 import './trade-book.css';
@@ -129,9 +130,10 @@ export function PlanFillManager({market,plan,onChange,openRecord}:{market:Review
   catch(e){setError((e as Error).message)}finally{setBusy(false)}
  }
  return <section className="book-plan-fills"><h3>关联成交</h3>
+  {market==='US'&&<small className="review-muted">新同步的美股正股成交，仅在成交时有唯一同标的、同方向的有效计划时自动关联。历史成交可手动补关联。</small>}
   <div className="book-links">{plan.fill_ids?.length?plan.fill_ids.map(id=>{
    const f=fills.find(row=>row.id===id);
-   return <span className="book-plan-fill" key={id}><button onClick={()=>openRecord({kind:'fill',id})}>{f?`${displayTime(market,f.at)} · ${f.qty}${unit(f)} @ ${f.price}`:'成交 '+id.slice(-8)}<ArrowUpRight size={13}/></button>
+   return <span className="book-plan-fill" key={id}><button onClick={()=>openRecord({kind:'fill',id})}>{f?`${displayTime(market,f.at)} · ${f.qty}${unit(f)} @ ${f.price}${f.broker_status==="CANCELLED"?" · 已撤销":""}`:'成交 '+id.slice(-8)}<ArrowUpRight size={13}/></button>
     {f&&<button disabled={busy} onClick={()=>void change(f,true)}>解除关联</button>}</span>;
   }):<span className="review-muted">尚未关联成交</span>}</div>
   <div className="book-plan-link"><select aria-label="选择要关联的成交" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">选择同标的、同方向的未关联成交</option>
@@ -223,7 +225,7 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
    </div>
    {area==='plans'&&<div className="book-rows">{book.plans.map(p=><div key={p.id} className="book-record-row"><button className="book-list-row" onClick={()=>openRecord({kind:'plan',id:p.id,symbol:p.symbol})}>
     <span><strong>{p.symbol}</strong><small>{periodNames[p.period]} · {sideNames[p.side]} · {displayTime(market,p.updated_at)}</small></span>
-    <span>{p.details?.title||p.trigger}<small>仓位 {p.size||'待定'} · 防守 {p.stop==null?'待定':displayPlanPrice(p.stop)}</small></span><span>{statusNames[p.status]}</span><ChevronRight size={15}/></button><ChartButton symbol={p.symbol} onChart={onChart}/></div>)}</div>}
+    <span>{p.details?.title||p.trigger}<small>仓位 {p.size||'待定'} · 防守 {p.stop==null?'待定':displayPlanPrice(p.stop)}</small></span><span>{p.status==='closed'?(p.reflection?'已复盘':'待复盘'):statusNames[p.status]}</span><ChevronRight size={15}/></button><ChartButton symbol={p.symbol} onChart={onChart}/></div>)}</div>}
    {area==='fills'&&<div className="book-rows">{visibleFills.map(f=><div key={f.id} className="book-record-row"><button className="book-list-row" onClick={()=>openRecord({kind:'fill',id:f.id,symbol:f.symbol})}>
     <span><strong>{description(f)}</strong><small>{displayTime(market,f.at)} · {f.account}</small></span>
     <span>{sideNames[f.side]||f.side} {f.qty} {unit(f)} @ {f.price}<small>{sourceName(f.source)}{f.candidate_ids?.length?' · 有待核对成交':''}</small></span>
@@ -242,9 +244,10 @@ export default function TradeBook({market,currentSymbol,target,onChart,onJournal
   {plan&&!form&&<article className="book-detail">
    <header><div><h3 ref={planHeading} tabIndex={-1} style={{scrollMarginTop:72}}>{plan.symbol} · {sideNames[plan.side]}计划</h3><small>{periodNames[plan.period]} · {statusNames[plan.status]} · 制定于 {displayTime(market,plan.created_at)}</small></div><div className="book-plan-actions"><ChartButton symbol={plan.symbol} onChart={onChart}/><button onClick={()=>setForm('plan')}>修订计划</button><button disabled={planBusy} onClick={()=>void removePlan(plan)}>删除计划</button></div></header>
    <PlanSummary plan={plan}/>
-   <PlanDailyHistory key={market+plan.id+reload} market={market} id={plan.id} period={plan.details?.tracking_period}/>
-   {plan.history?.length>0&&<details><summary>计划版本（{plan.history.length}）</summary>{plan.history.map(v=><section className="book-version" key={v.revision}><strong>版本 {v.revision} · {displayTime(market,v.updated_at)}</strong><PlanSummary plan={v}/></section>)}</details>}
    <PlanFillManager market={market} plan={plan} onChange={()=>{if(receipt().reload)refresh()}} openRecord={openRecord}/>
+   <PlanReflection key={"reflection-"+market+plan.id+plan.revision} market={market} plan={plan} onSaved={()=>saved()}/>
+   <PlanDailyHistory key={market+plan.id+reload} market={market} id={plan.id} period={plan.details?.tracking_period}/>
+   {plan.history?.length>0&&<details><summary>计划版本（{plan.history.length}）</summary>{plan.history.map(v=><section className="book-version" key={v.revision}><strong>版本 {v.revision} · {displayTime(market,v.updated_at)}</strong><PlanSummary plan={v}/>{v.reflection&&<ReflectionSummary value={v.reflection}/>}</section>)}</details>}
   </article>}
   {fill&&!form&&<article className="book-detail">
    <header><div><h3>{description(fill)}</h3><small>{displayTime(market,fill.at)} · {sourceName(fill.source)} · {fill.account}</small></div><div className="book-actions"><ChartButton symbol={fill.symbol} onChart={onChart}/><button className="review-primary" onClick={()=>setForm('review')}>{fill.review?'修改复盘':'写逐笔复盘'}</button></div></header>

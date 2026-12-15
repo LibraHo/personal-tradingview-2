@@ -199,6 +199,12 @@ fn ledger_embedded_plan<'py>(
         {
             return Err(http_error(py, 422, Some("修改计划不能变更标的或交易方向")));
         }
+        if record.get_item("status")?.eq("closed")?
+            && !record.contains("reflection")?
+            && prior.contains("reflection")?
+        {
+            record.set_item("reflection", prior.get_item("reflection")?)?;
+        }
         if !body.getattr("model_fields_set")?.contains("details")? && prior.contains("details")? {
             let mut details = prior.get_item("details")?;
             if details.is_truthy()? && body.getattr("trigger")?.ne(prior.get_item("trigger")?)? {

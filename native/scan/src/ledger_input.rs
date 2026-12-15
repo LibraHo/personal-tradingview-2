@@ -193,6 +193,9 @@ pub fn ledger_plan_fields<'py>(market: &str, body: &Obj<'py>) -> PyResult<Obj<'p
     let kwargs = PyDict::new(py);
     kwargs.set_item("exclude", PySet::new(py, ["request_id", "revision"])?)?;
     let fields = body.call_method("model_dump", (), Some(&kwargs))?;
+    if fields.contains("reflection")? && fields.get_item("reflection")?.is_none() {
+        fields.del_item("reflection")?;
+    }
     if !body.getattr("model_fields_set")?.contains("details")? {
         fields.del_item("details")?;
     }

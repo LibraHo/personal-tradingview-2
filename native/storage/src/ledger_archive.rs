@@ -13,6 +13,22 @@ use std::{
     time::Duration,
 };
 
+// Only first imports qualify. Resolve the effective revision before filtering
+// status, so a later pause never exposes an older active revision.
+pub const MATCH_PLAN: &str = "
+WITH candidates AS (
+ SELECT p.id,p.value FROM ledger_plans p
+ WHERE p.market='US' AND p.symbol=?1 AND ?2='stock' AND ?3 IN ('BUY','SELL')
+ AND p.revision=(SELECT max(revision) FROM ledger_plans
+   WHERE market=p.market AND id=p.id AND effective<=?4)
+ AND json_extract(p.value,'$.status')='active'
+ AND json_extract(p.value,'$.side')=?3
+ LIMIT 2
+)
+SELECT id,value FROM candidates c WHERE (SELECT count(*) FROM candidates)=1
+ AND NOT EXISTS (SELECT 1 FROM ledger_fills f WHERE market='US' AND symbol=?1
+ AND alias_of IS NULL AND account<>?5 AND json_extract(f.value,'$.plan_id')=c.id)";
+
 pub const RECEIPT: &str =
     "SELECT result FROM ledger_snapshot_receipts WHERE market=? AND account=? AND fingerprint=?";
 pub const ACCOUNT: &str = "SELECT as_of,complete FROM ledger_accounts WHERE market=? AND account=?";
@@ -236,6 +252,26 @@ fn archive<E, F: FnOnce() -> Result<String, E>>(
             fill["plan_id"] = Value::Null;
             fill["plan_snapshot"] = Value::Null;
             fill["review"] = Value::Null;
+            if status == "OK" {
+                let found = db
+                    .query_row(
+                        MATCH_PLAN,
+                        params![
+                            fill["symbol"].as_str(),
+                            fill["kind"].as_str(),
+                            fill["side"].as_str(),
+                            fill["at"].as_str(),
+                            s.account
+                        ],
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                    )
+                    .optional()?;
+                if let Some((plan, record)) = found {
+                    fill["plan_id"] = plan.into();
+                    fill["plan_snapshot"] =
+                        serde_json::from_str(&record).map_err(|_| Failure::Legacy)?;
+                }
+            }
             write(db, &fill, encode)?;
             if status != "OK" {
                 fill["broker_status"] = status.into();

@@ -258,8 +258,23 @@ fn details(source: &Object) -> Option<Value> {
 pub fn fields(input: &Object) -> Option<Value> {
     let mut out = shape(
         input,
-        json!({"symbol":null,"period":null,"side":null,"trigger":null,"size":"","stop":null,"status":"active","details":null}),
+        json!({"symbol":null,"period":null,"side":null,"trigger":null,"size":"","stop":null,"status":"active","details":null,"reflection":null}),
     )?;
+    if out["reflection"].is_null() {
+        out.remove("reflection");
+    } else {
+        if out["status"] != "closed" {
+            return None;
+        }
+        let mut review = shape(
+            out["reflection"].as_object()?,
+            json!({"why":null,"outcome":null,"next_step":null}),
+        )?;
+        for name in ["why", "outcome", "next_step"] {
+            text(&mut review, name, 1, 2000)?;
+        }
+        out.insert("reflection".into(), Value::Object(review));
+    }
     text(&mut out, "symbol", 1, 128)?;
     choice(&out["period"], PERIODS)?;
     choice(&out["side"], &["BUY", "SELL"])?;

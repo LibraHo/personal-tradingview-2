@@ -155,6 +155,9 @@ fn save_plan(
     } else {
         0
     };
+    if id.is_none() && data.contains_key("reflection") {
+        return None;
+    }
     let fields = crate::plan_model::fields(&data)?;
     if !crate::ledger_routes::symbol(fields["symbol"].as_str()?, market) {
         return Some(Ok(Some(Reply::detail(422, "请填写当前市场的标的代码"))));

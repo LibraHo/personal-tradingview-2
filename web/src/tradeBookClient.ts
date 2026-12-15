@@ -3,7 +3,9 @@ import {reviewModel,reviewRequest, type ReviewMarket} from './reviewClient';
 import type {PlanDetails} from './tradePlanAnalysis';
 
 export type Side='BUY'|'SELL'|'SELL_SHORT'|'BUY_BACK';
+export type Reflection={why:string;outcome:string;next_step:string};
 export type PlanVersion={
+ reflection?:Reflection;
  id:string; symbol:string; period:PlanPeriod; side:'BUY'|'SELL';
  trigger:string; size:string; stop:number|null; status:'draft'|'active'|'skipped'|'closed'; details?:PlanDetails|null;
  revision:number; updated_at:string;
