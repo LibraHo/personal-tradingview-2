@@ -7,6 +7,21 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_first_point_compares_entry_and_exit_only(self):
+        for sign, side in [(1, '卖'), (-1, '买')]:
+            def evaluate(incoming, inner, low=105, extreme=121):
+                values = [90,96,92,95,93,120,low,115,108,extreme,110,118,112]
+                prices = [200 + sign*v for v in values]
+                hist = [0.] * 60
+                hist[45], hist[47], hist[49] = sign*incoming, sign*inner, sign*4
+                return [(i,k) for i,k,_,_ in native.chan_signals(
+                    prices, native.chan_zones(prices), list(range(40,53)), hist)
+                    if not k.startswith('三')]
+            self.assertEqual(evaluate(8,2), [(9,'一'+side),(11,'二'+side)])
+            self.assertFalse(evaluate(2,8))
+            self.assertFalse(evaluate(8,8,low=96))
+            self.assertFalse(evaluate(8,8,extreme=119))
+
     def test_departure_requires_completed_center_and_first_retest(self):
         for sign, label in [(1, '三买'), (-1, '三卖')]:
             def signals(values):

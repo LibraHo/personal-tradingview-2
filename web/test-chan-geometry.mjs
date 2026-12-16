@@ -13,7 +13,7 @@ const parts = source.statements.filter(s =>
 const code = ts.transpileModule(parts.map(s=>s.getText()).join('\n'), {
   compilerOptions:{target:ts.ScriptTarget.ES2022, jsx:ts.JsxEmit.React}
 }).outputText;
-const {Preview,batchFor} = new Function('React',code+';return {Preview,batchFor}')(React);
+const {Preview,batchFor} = new Function('React','pointLabel',code+';return {Preview,batchFor}')(React,kind=>kind==='一买'?'B1':'S2');
 const strokes = [10,16,8,13,9,12,8,13,9,12,9].map((p,i)=>[1700000000+i*1800,p]);
 const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,range_high:16,clipped:false};
 const data = {platforms:[zone],strokes,candidates:[]};
@@ -45,6 +45,11 @@ assert.equal(apply(false).length,1);
 assert.deepEqual(apply(true).slice(1).map(t=>[t.lineStyle,t.points[1].time]),[[2,3],[2,4]]);
 const image=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[]},proposals:[swing],us:true});
 assert.ok([...elements(image)].some(n=>n.type==='polyline'&&n.props.strokeDasharray&&n.props.points.endsWith('470,64')));
+const marked=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,
+  candidates:[{index:0,kind:'一买'}],observations:[{index:1,kind:'二卖',state:'pending'}]},proposals:[swing],us:true});
+const badges=[...elements(marked)].filter(n=>n.type==='rect'&&n.props.rx==='8');
+assert.deepEqual(badges.map(n=>n.props.strokeDasharray),[undefined,'3 2']);
+assert.deepEqual([...elements(marked)].filter(n=>n.type==='text'&&n.props.fontWeight==='700').map(n=>n.props.children),['B1','S2']);
 const hiddenTail=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[]},proposals:[swing],us:true,includeTail:false});
 assert.ok(![...elements(hiddenTail)].some(n=>n.type==='polyline'&&n.props.strokeDasharray));
 for(const [state,expected] of [['pending','顶背?'],['candidate','顶背'],['invalid',''],['stale','']]){

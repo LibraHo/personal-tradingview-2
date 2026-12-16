@@ -1,5 +1,5 @@
 //! Compute evidence before cropping the chart. Visible anchors must never choose a different center.
-use crate::market_v2::{chan_momentum, chan_signals, chan_zones, volume_signal};
+use crate::market_v2::{trend_entry, chan_momentum, chan_signals, chan_zones, volume_signal};
 use chrono::{DateTime, Timelike};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::{json, Value};
@@ -125,19 +125,19 @@ fn divergence(
             let side = if dir>0. {"top"} else {"bottom"};
             let edge = if dir>0. {hi} else {lo};
             let toward = |i:usize| i>0 && (prices[i]-prices[i-1])*dir>0.;
-            let migrated = n>0 && a>offset && toward(a) &&
-                if dir>0. { zones[n-1].3<lo } else { zones[n-1].2>hi };
+            let migrating = |k| trend_entry(prices, zones, n, k, dir);
             // A migrating pair uses the incoming leg. For a single platform
             // compare the two latest pushes in the same direction.
-            let basis = |k:usize| if migrated {a} else {k-2};
+            let basis = |k:usize, migrated:bool| if migrated {a} else {k-2};
             let level = |k:usize| prices[a..k].iter().fold(edge,|v,&p|if (p-v)*dir>0. {p} else {v});
             for k in a+3..=b {
-                let r=basis(k);
+                let migrated=migrating(k);
+                let r=basis(k,migrated);
                 if !toward(k) || !toward(r) || (prices[k]-level(k))*dir<=0.
                     || (prices[k-1]-edge)*dir>0. {continue}
                 let (Some(prev),Some(now)) = (area(ix(r-1),ix(r),dir),area(ix(k-1),ix(k),dir)) else {continue};
                 if now>=prev {continue}
-                let breach=rows[ix(k)+1..].iter().find(|row|(wick(row,dir)-prices[k])*dir>0.);
+                let breach=rows[ix(k)+1..].iter().find(|row|(wick(row,dir)-prices[k])*dir>=0.);
                 let state=if stale {"stale"} else if breach.is_some() {"invalid"}
                     else if k+1<end {"candidate"} else {"pending"};
                 hits.push(json!({"side":side,"trend":migrated,"state":state,"index":k-offset,
@@ -148,7 +148,8 @@ fn divergence(
             }
             if stale || n+1!=zones.len() {continue}
             let k=if toward(end-1) {end+1} else {end};
-            let r=basis(k);
+            let migrated=migrating(b);
+            let r=basis(k,migrated);
             if !toward(r) {continue}
             let Some(prev)=area(ix(r-1),ix(r),dir) else {continue};
             let mut threshold=level(end);
@@ -240,8 +241,12 @@ fn report(
         let mut valid = anchors[i].1 == if buy { 3 } else { 2 };
         let crossed = |r: &Row| if buy { r.3 <= level } else { r.2 >= level };
         if kind.starts_with('一') {
-            p["compared_from"] = json!(time(i-3));
-            p["previous_extreme"] = json!(prices[i-2]);
+            if let Some(&(a,_,lo,hi)) = zones.iter().find(|&&(a,b,_,_)| a+3<=i && i<=b) {
+                p["compared_from"] = json!(time(a-1));
+                p["basis"] = json!({"low":lo,"high":hi,"start":time(a),"end":time(a+3)});
+                p["previous_extreme"] = json!(prices[a..i].iter().copied().reduce(
+                    |x,y| if buy {x.min(y)} else {x.max(y)}).unwrap());
+            }
         } else if kind.starts_with('二') {
             p["first_time"] = json!(time(i-2));
         }

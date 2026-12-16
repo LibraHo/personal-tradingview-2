@@ -128,3 +128,6 @@
 .settings-panel .chart-mark-settings label {display:flex;align-items:center;gap:8px;font-size:13px}
 .settings-panel .chart-mark-settings input {width:16px;height:16px;margin:0;flex:none}
 .candle-readout .chart-line-value {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+
+.structure-brief{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:10px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.structure-brief span:first-child{font-weight:700}

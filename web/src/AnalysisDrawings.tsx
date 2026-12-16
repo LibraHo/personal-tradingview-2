@@ -61,7 +61,7 @@ function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{pr
         <text x="2" y={y(v)+3} fontSize="10" fill="currentColor">{Number(v.toPrecision(4))}</text>
       </g>)}
       {[0,Math.floor(trace.length/2),trace.length-1].map((i,k)=><text key={k} x={x(i)} y={height-3} fontSize="10" fill="currentColor" textAnchor="middle">{date(trace[i][0])}</text>)}
-      {data.candidates.concat(data.observations??[]).filter(p=>p.basis&&p.state!=='invalid'&&p.state!=='stale').map(p=>{
+      {data.candidates.concat(data.observations??[]).filter(p=>p.kind.startsWith('三')&&p.basis&&p.state!=='invalid'&&p.state!=='stale').map(p=>{
         const z=p.basis!,start=trace.findIndex(([t])=>t>=z.start),end=tx(data.strokes[p.index][0]);
         if(start<0||end<=x(start))return null;
         const level=p.boundary??z.low;
@@ -113,17 +113,25 @@ function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{pr
       const cx=x(trace.findIndex(([t])=>t===a.time)), cy=y(a.price);
       const divergence=data?.divergence?.history.find(h=>h.pivot===a.time&&(h.state==='candidate'||h.state==='pending'));
 
-      const pending=data?.observations?.some(c=>c.state==='pending'&&data.strokes[c.index][0]===a.time);
+      const pending=data?.observations?.filter(c=>c.state==='pending'&&data.strokes[c.index][0]===a.time).map(c=>pointLabel(c.kind)).join('/');
       const signals=data?.candidates.filter(c=>data.strokes[c.index][0]===a.time).map(c=>pointLabel(c.kind)).join('/');
       if(!signals&&!divergence&&!pending)return null;
+      const label=signals||pending||'';
+      const color=label.startsWith('B')?'#bd2646':'#08775c';
+      const half=label.length*3.6+5;
+      const badgeY=cy+(isTop?-12:12);
+      const badgeX=Math.max(half,Math.min(width-half,cx));
       return <g key={a.time} fill={signals?'var(--theme-text)':colors['swing-strokes']}>
-        <title>{[date(a.time),price(a.price),signals,divergence?'背驰候选 · 面积比 '+(divergence.ratio*100).toFixed(1)+'%':''].filter(Boolean).join(' · ')}</title>
+        <title>{[date(a.time),price(a.price),signals||pending&&pending+' 待确认',divergence?'背驰候选 · 面积比 '+(divergence.ratio*100).toFixed(1)+'%':''].filter(Boolean).join(' · ')}</title>
         {divergence&&<g fill="var(--theme-text,#627f9e)">
           <circle cx={cx} cy={cy} r="5" fill="none" stroke="currentColor" strokeDasharray={divergence.state==='pending'?'2 2':undefined}/>
-          <text x={cx} y={cy+(isTop?-19:26)} fontSize="10" textAnchor="middle">{isTop?'顶背':'底背'}{divergence.state==='pending'?'?':''}</text>
+          <text x={cx} y={Math.min(height-14,Math.max(10,cy+(isTop?-26:30)))} fontSize="10" textAnchor="middle">{isTop?'顶背':'底背'}{divergence.state==='pending'?'?':''}</text>
         </g>}
         <circle cx={cx} cy={cy} r="2.5"/>
-        {(signals||pending)&&<text x={cx} y={cy+(isTop?-5:14)} textAnchor="middle" fontSize="12">{signals||'待确认'}</text>}
+        {label&&<g transform={`translate(${badgeX} ${badgeY})`}>
+          <rect x={-half} y="-8" width={half*2} height="16" rx="8" fill={signals?color:'#fff'} stroke={color} strokeDasharray={signals?undefined:'3 2'}/>
+          <text y="4" fill={signals?'white':color} textAnchor="middle" fontWeight="700" fontSize="11">{label}</text>
+        </g>}
       </g>;
     })}
   </svg>;
@@ -289,6 +297,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
       </div>}
       {!!result.proposals.length&&<><Preview previous={comparable&&compare} trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} includeTail={includeTail} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[],observations:[]}} us={chart.symbol.startsWith('US.')}/>
 
+        {showSignals&&result.structure&&checked.some(p=>p.id==='swing-strokes')&&<small>红 B 买点 · 绿 S 卖点　实心为反向笔已出现的候选，虚线待确认，仅在预览显示。</small>}
         {result.structure?<div className="chan-choices" role="group" aria-label="选择画线">
           {result.proposals.map(p=><label key={p.id}>
             <input type="checkbox" checked={selected.includes(p.id)} onChange={e=>{

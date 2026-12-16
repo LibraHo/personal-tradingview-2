@@ -99,6 +99,9 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
       {p.exit_price!=null?'，离开至 '+price(p.exit_price):''}</div>
   }
   const relation={first:'首个参考中枢',overlapping:'两段核心区重合，按同一震荡区域观察',expansion:'核心区分离，外围波动重叠，可能扩展成更大级别中枢',higher:'两个独立参考中枢，后一个上移',lower:'两个独立参考中枢，后一个下移'};
+  const pending=d.observations?.filter(p=>p.state==='pending')??[];
+  const latest=[...d.candidates,...pending].sort((a,b)=>b.index-a.index)[0];
+  const trend=!zone?'中枢未形成':zone.relation==='higher'?'中枢上移':zone.relation==='lower'?'中枢下移':zone.relation==='expansion'?'可能扩张':'盘整参考';
   const overview=<>
     <strong>缠论结构 · {d.period}　{date(d.as_of)}　收盘 {price(d.close)}</strong>
     {!!d.tail_bars&&<p>最后参考端点 {date(d.strokes[d.strokes.length-1][0])}，之后 {d.tail_bars} 根已收盘 K 线以虚线跟踪至 {date(d.as_of)}。后续走势尚未与前笔衔接，不计入中枢或买卖点。</p>}
@@ -120,7 +123,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
   const points=<>
     {!compact&&<h3>买卖点候选 · {d.candidates.length} 个</h3>}
     <p>以下为历史结构复核，反向笔形成后才能观察到，仍可能修订。不可按拐点价格假设成交。</p>
-    <small>一买 B1、二买 B2、三买 B3　·　一卖 S1、二卖 S2、三卖 S3</small>
+    <small>B1 / S1　两中枢同向分离，离开笔创新极值且同向 MACD 面积小于进入笔。盘整背驰单列。<br/>B2 / S2　一类点之后首次回试守住极值。<br/>B3 / S3　离开中枢后首次回试未触及边界。</small>
     {d.candidates.map(({index:i,kind,area_ratio,boundary,source_start,source_end,departure},k)=><div key={k}>
       {basis(d.candidates[k])}
       {d.candidates[k].previous_extreme!=null&&<div>同向笔越过前极值 {price(d.candidates[k].previous_extreme!)}，MACD 同向面积缩小。</div>}
@@ -140,7 +143,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
       {p.state==='pending'&&<div>末笔仍可能延伸，需等待反向笔。{p.invalidation!=null&&'触及 '+price(p.invalidation)+' 则失效。'}</div>}
       {p.state==='invalid'&&p.invalid_at&&p.invalidation!=null&&<div>{date(p.invalid_at)} 已触及或越过 {price(p.invalidation)}，不再标注。</div>}
     </div>)}
-    {!d.candidates.length&&!d.observations?.length&&<div>最近各笔未检出候选。一类需平台迁移后创新极值且 MACD 面积缩小，二类需首次回试守住一类极值，三类需离开后首次回试不进入原中枢。</div>}
+    {!d.candidates.length&&!d.observations?.length&&<div>最近各笔未检出候选。一类需两个独立中枢同向迁移后创新极值且 MACD 面积缩小，二类需首次回试守住一类极值，三类需离开后首次回试不进入原中枢。</div>}
   </>;
   const scenarios=<>
     {!d.stale&&!!d.paths?.length&&<><h3>可能走势 · 条件推演</h3><Scenarios data={d}/></>}
@@ -149,9 +152,14 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
     <small>时间标在历史拐点，须等后续反向笔才列为候选。笔级近似，不代表确认交易信号。倍数按同类交易时段前 5–20 根成交量中位数计算。</small>
   </>;
   if(compact)return <>
+    <div className="structure-brief">
+      <span>{d.period} · {trend}</span>
+      {zone&&<span>{d.close>zone.high?'中枢上方':d.close<zone.low?'中枢下方':'中枢内'} · {price(zone.low)} – {price(zone.high)}</span>}
+      <span>{d.stale?'行情过期':latest?pointLabel(latest.kind)+(latest.state==='pending'?' 待确认':' 候选')+' · '+date(d.strokes[latest.index][0]):'暂无有效信号'}</span>
+    </div>
     <details><summary>中枢与震荡区间</summary>{overview}</details>
     {divergence&&<details><summary>背驰与潜在背驰</summary>{divergence}</details>}
-    <details><summary>买卖点候选 · {d.candidates.length} 个</summary>{points}</details>
+    <details><summary>买卖点 · {d.candidates.length} 个候选 · {pending.length} 个待确认</summary>{points}</details>
     <details><summary>走势推演与量价变化</summary>{scenarios}</details>
   </>;
   return <section className="structure-panel">{overview}{divergence}{points}{scenarios}</section>

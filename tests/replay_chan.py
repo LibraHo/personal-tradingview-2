@@ -101,6 +101,12 @@ def replay(group, period, rows, totals):
                 key = (version,p['kind'],pivot)
                 current.add(key)
                 assert pivot < p['opposite_time'] < rows[t][0]
+                if version=='new' and p['kind'].startswith('一'):
+                    assert p['compared_from'] < p['basis']['start'] < pivot
+                    if p['basis']['start'] >= result['strokes'][0][0]:
+                        assert any(h['trend'] and h['pivot']==pivot and
+                                   h['from']==p['compared_from'] and abs(h['ratio']-p['area_ratio'])<=0.00051
+                                   for h in result['divergence']['history'])
                 if version=='new' and p['kind'].startswith('三'):
                     basis = p['basis']
                     assert basis['end'] < pivot

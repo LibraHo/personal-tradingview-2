@@ -201,6 +201,19 @@ pub fn chan_zones(prices: Vec<f64>) -> Vec<(usize, usize, f64, f64)> {
     zones
 }
 
+// Test the envelopes only through the pivot under review. The common
+// departure endpoint belongs to the incoming leg of the second center.
+pub(crate) fn trend_entry(prices: &[f64], zones: &[(usize,usize,f64,f64)],
+    n: usize, k: usize, dir: f64) -> bool {
+    if n == 0 { return false; }
+    let (prev,end,_,_) = zones[n-1];
+    let a = zones[n].0;
+    if prev >= end || end > a || a > k || k >= prices.len() ||
+        (prices[a]-prices[a-1])*dir <= 0. { return false; }
+    let limit = prices[prev..end].iter().map(|p| p*dir).fold(f64::NEG_INFINITY, f64::max);
+    prices[a..=k].iter().all(|p| p*dir > limit)
+}
+
 type Signal = (usize, String, Option<f64>, Option<f64>);
 #[pyfunction]
 pub fn chan_signals(
@@ -210,7 +223,7 @@ pub fn chan_signals(
     hist: Vec<f64>,
 ) -> Vec<Signal> {
     let mut out = Vec::new();
-    if indices.len() != prices.len() || indices.windows(2).any(|v| v[0] >= v[1]) {
+    if indices.last().is_some_and(|&i| i >= hist.len()) || indices.len() != prices.len() || indices.windows(2).any(|v| v[0] >= v[1]) {
         return out;
     }
     for (n, &(start, j, lo, hi)) in zones.iter().enumerate() {
@@ -224,7 +237,7 @@ pub fn chan_signals(
             if j > start + 3 && j + 1 < prices.len() && p(j) > top && top < p(j + 1) && p(j + 1) < p(j) {
                 out.push((j + 1, format!("三{label}"), None, Some(sign * top)));
             }
-            if n == 0 || (sign * zones[n - 1].2).min(sign * zones[n - 1].3) <= top {
+            if start == 0 || indices[start-1] < 34 || !trend_entry(&prices, &zones, n, start, -sign) {
                 continue;
             }
             let area = |k: usize| {
@@ -235,10 +248,11 @@ pub fn chan_signals(
                     .sum::<f64>()
             };
             for k in start + 3..=j {
-                if indices[k - 3] < 26 || p(k) >= bottom.min(p(k - 1)).min(p(k - 2)) {
+                if p(k-1) < bottom || p(k) >= bottom || (start..k).any(|t| p(t) <= p(k))
+                    || !trend_entry(&prices, &zones, n, k, -sign) {
                     continue;
                 }
-                let (a, b) = (area(k - 2), area(k));
+                let (a, b) = (area(start), area(k));
                 if b > 0. && b < a {
                     out.push((k, format!("一{label}"), Some(b / a), None));
                     if k + 2 < prices.len() && p(k) < p(k + 2) && p(k + 2) < p(k + 1) {
