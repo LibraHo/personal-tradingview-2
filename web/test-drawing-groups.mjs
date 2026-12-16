@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
-const {groupView,changeGroup,syncGroups,stampBatch}=await loadTS('drawingGroups');
+const {clearSymbolDrawings,groupView,changeGroup,syncGroups,stampBatch}=await loadTS('drawingGroups');
 const {drawingsForPeriod:view,updateDrawingRecords:save}=await loadTS('drawingScope');
 const {drawingSelection}=await loadTS('workspaceModel');
 const symbol='US.QQQ', period='5m',key=symbol+':'+period;
@@ -17,6 +17,24 @@ for(const id of ['a','b']){
 w=JSON.parse(JSON.stringify(w));
 const groups=()=>groupView(w,symbol,period);
 assert.deepEqual(groups().folders.map(g=>g.keys.length),[1,1]);
+{
+ const other='US.QQQM';
+ const folders=[{id:'empty',name:'empty',keys:[]}];
+ const original={...w,drawingFolders:{...w.drawingFolders,[symbol]:[...w.drawingFolders[symbol],...folders],[other]:folders}};
+ for(const field of ['drawings','trends','fibos','measures']){
+   original[field]={...w[field],[symbol+':1d']:[{id:'hidden',visible:false}],[other+':1d']:[{id:'other'}]};
+ }
+ const after=JSON.parse(JSON.stringify(clearSymbolDrawings(original,symbol)));
+ assert.equal(groupView(after,symbol,period).folders.length,0);
+ assert.deepEqual(after.drawingFolders,{[other]:folders});
+ assert.equal(original.drawingFolders[symbol].length,3);
+ for(const field of ['drawings','trends','fibos','measures']){
+   assert.equal(Object.keys(after[field]).some(k=>k.startsWith(symbol+':')),false);
+   assert.deepEqual(after[field][other+':1d'],[{id:'other'}]);
+ }
+ assert.deepEqual(clearSymbolDrawings(after,other).drawingFolders,{});
+ assert.equal(after.drawings['US.AAPL:5m'][0].price,99);
+}
 const member=groups().member('horizontal','manual');
 assert.equal(member[1],'');
 w=changeGroup(w,symbol,{op:'move',target:'a',key:member[0]});

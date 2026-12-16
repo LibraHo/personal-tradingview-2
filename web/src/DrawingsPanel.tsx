@@ -85,7 +85,7 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
  return <details className="drawing-manager" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary title="画线管理" aria-label="画线管理"><Layers/><span>画线管理</span> <small>{horizontal.length+trends.length+fibos.length+measures.length}</small></summary><div className="drawing-list" role="region" aria-label="画线对象列表">
   {open&&<DrawingGroupBar key={view.symbol+':'+period} groupView={view} onGroup={onGroup}
     rows={rows} remove={remove} active={active?.key??null} editor={editor} hidden={hidden}
-    onHidden={onHidden} onClear={onClear} close={()=>setOpen(false)}
+    onHidden={onHidden} onClear={()=>{setExpanded(null);onClear()}} close={()=>setOpen(false)}
     inspect={({kind,id})=>{
       if(visible(kind,id)){setExpanded(null);onSelect(null)}
       else{setExpanded(id);onSelect({kind,id})}

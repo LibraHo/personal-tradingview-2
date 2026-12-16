@@ -47,6 +47,16 @@ export function changeGroup<T extends Store>(w:T,symbol:string,action:GroupActio
  }
  return next;
 }
+// Bulk deletion removes the folder definitions too, including empty folders.
+export function clearSymbolDrawings<T extends Store>(w:T,symbol:string):T {
+ const drawingFolders={...w.drawingFolders};
+ delete drawingFolders[symbol];
+ const keep=(records:Record<string,Item[]>)=>Object.fromEntries(
+   Object.entries(records).filter(([key])=>!key.startsWith(symbol+':'))
+ );
+ return {...w,drawingFolders,drawings:keep(w.drawings),trends:keep(w.trends),
+   fibos:keep(w.fibos),measures:keep(w.measures)};
+}
 export function syncGroups<T extends Store>(w:T,symbol:string,patch:Partial<T>):T{
  const next={...w,...patch};
  return w.drawingFolders?.[symbol]?.length?changeGroup(next,symbol,{op:'sync',target:''},w):next;

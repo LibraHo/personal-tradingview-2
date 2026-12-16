@@ -34,7 +34,11 @@ export function DrawingGroupBar({onClear,hidden,onHidden,close,...tree}:Props){
   <div className="drawing-list-heading">
    <button type="button" onClick={()=>setEdit({id:'',name:''})}><FolderPlus size={15}/>新建组</button>
    <button type="button" aria-pressed={hidden} title="当前图表的所有画线" onClick={()=>onHidden(!hidden)}>{hidden?'全部显示':'全部隐藏'}</button>
-   <button type="button" className="clear-lines" title="删除当前股票所有周期的画线" onClick={onClear}>全部删除</button>
+   <button type="button" className="clear-lines" title="删除当前股票所有周期的画线和分组" onClick={()=>{
+     if(!window.confirm('删除 '+view.symbol+' 所有周期的全部画线和分组？包括隐藏画线、未分组画线和空分组。此操作无法撤销。'))return;
+     setEdit(null);
+     onClear();
+   }}>全部删除</button>
    <button type="button" aria-label="关闭画线管理" title="收起" className="drawing-dismiss" onClick={close}><X size={15}/></button>
   </div>
   {edit&&<div className="folder-row">
