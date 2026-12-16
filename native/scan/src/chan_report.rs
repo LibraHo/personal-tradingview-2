@@ -413,3 +413,58 @@ fn read_rows(bars: &Bound<'_, PyAny>) -> PyResult<Vec<Row>> {
     }
     Ok(rows)
 }
+
+// Lesson 53 allows a second point without a same-level first point.
+// Five-minute screen only. A full crossing of an established center is
+// our conservative filter. Minute strokes approximate sublevel moves.
+#[pyfunction]
+pub fn chan_retest_checks(py: Python<'_>, bars: &Bound<'_, PyAny>,
+    lower: &Bound<'_, PyAny>, us: bool) -> PyResult<String> {
+    let upper = read_rows(bars)?;
+    let Some(last) = upper.last() else { return Ok("[]".into()) };
+    let cutoff = last.0;
+    let rows = read_rows(lower)?;
+    if rows.windows(2).any(|w| w[0].0 >= w[1].0) { return Ok("[]".into()) }
+    let n = rows.partition_point(|r| r.0<=cutoff);
+    let rows = &rows[..n];
+    if rows.last().map(|r| r.0)!=Some(cutoff) ||
+        rows.iter().any(|r| !r.2.is_finite() || !r.3.is_finite() || r.2<r.3) { return Ok("[]".into()) }
+    let sliced=lower.get_item(pyo3::types::PySlice::new(py,0,n as isize,1))?;
+    let Some(micro)=crate::analysis_strokes::history_anchors(py,&sliced)? else {return Ok("[]".into())};
+    let Some(chain)=crate::analysis_strokes::history_anchors(py,bars)? else {return Ok("[]".into())};
+    let px: Vec<_>=chain.iter().map(|&(i,c)| if c==2 {upper[i].2} else {upper[i].3}).collect();
+    let zones=chan_zones(px.clone());
+    let mut checks=vec![];
+    let stamp=|i:usize| upper[chain[i].0].0;
+    let locate=|i:usize| micro.iter().position(|&(j,c)| {
+        let t=rows[j].0;
+        let value=if c==2 {rows[j].2} else {rows[j].3};
+        c==chain[i].1 && t>stamp(i)-300 && t<=stamp(i) && (value-px[i]).abs()<1e-6
+    });
+    for i in chain.len().saturating_sub(2).max(2)..chain.len() {
+        let a=i-2;
+        let buy=chain[i].1==3;
+        let side=if buy {1.} else {-1.};
+        if (px[i]-px[a])*side<=0. {continue}
+        let Some(&(_,_,lo,hi))=zones.iter().rev().find(|&&(start,end,lo,hi)|
+            start+3<=a && a<=end && hi>lo) else {continue};
+        if !(if buy {px[a]<=lo && px[a+1]>=hi} else {px[a]>=hi && px[a+1]<=lo}) {continue}
+        let (Some(x),Some(y),Some(z))=(locate(a),locate(a+1),locate(i)) else {continue};
+        if !(x<y && y<z) {continue}
+        let start=micro[x].0;
+        // Same-session evidence only. Allow the exchange lunch recess.
+        if rows[start..].windows(2).any(|w| {
+            let gap=w[1].0-w[0].0;
+            gap!=60 && !(!us && w[0].0.rem_euclid(86400)==12600 && gap==5460)
+        }) {continue}
+        let crossed=|r:&Row| if buy {r.3<=px[a]} else {r.2>=px[a]};
+        if rows[start+1..].iter().any(crossed) || upper[chain[a].0+1..].iter().any(crossed) {continue}
+        let established=y-x>=3 && z-y>=3 && z+1<micro.len();
+        checks.push(json!({"time":stamp(i),"prior_time":stamp(a),"kind":if buy {"二买"}else{"二卖"},
+            "state":if established {"candidate"} else {"pending"},"invalidation":px[a],
+            "evaluated_at":cutoff,"method":"minute_retest","legs":[y-x,z-y],
+            "lower_turns":[rows[start].0,rows[micro[y].0].0,rows[micro[z].0].0],
+            "lower_opposite":micro.get(z+1).map(|t|rows[t.0].0)}));
+    }
+    Ok(Value::Array(checks).to_string())
+}

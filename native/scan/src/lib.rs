@@ -482,6 +482,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(market_v2::flow_merge, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::flow_directory, module)?)?;
     module.add_function(wrap_pyfunction!(chan_report::chan_report, module)?)?;
+    module.add_function(wrap_pyfunction!(chan_report::chan_retest_checks, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::volume_signal, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::relative_flow, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::chan_zones, module)?)?;

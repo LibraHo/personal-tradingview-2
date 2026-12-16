@@ -51,7 +51,7 @@ PROMPT = (
     '这里以笔近似次级别走势，不能宣称已确认严格递归中枢。先给出周期、证据和不足。按参考中枢上下沿判断离开、回试和重返，外围极值仅用于描述波动，重合时合并解释，不可重复计为共振。'
     '三买三卖必须复核离开方向、首次次级别回试与原中枢边界，普通分型和中枢内震荡不能当作三买三卖。'
     '单列「缠论结构」。列出震荡区间（平台内各笔端点的最低至最高）、参考中枢（平台三笔重叠区间）的上下沿、所处位置和一二三类买卖候选的时间、价位与失效条件。仅按 candidates 解读，不补造。'
-    '一类为两平台同向迁移后创新极值且同向 MACD 面积减弱，二类为首次回试未越一类极值，三类为离开后首回试不入平台。均属笔级近似。'
+    '一类为两平台同向迁移后创新极值且同向 MACD 面积减弱，二类包括一类后的首次回试和经一分钟结构复核的转折回试，三类为离开后首回试不入平台。均属笔级近似。'
     'volume 按时间排列，multiple 为相对同周期同交易时段前最多20根成交量中位数的倍数，body 是实体占振幅比例，close_position 从最低0到最高1。'
     '结合量倍数、收盘位置和平台边界解释分歧转一致、一致转分歧或状态延续，区分放量滞涨、下跌承接与方向延续，不能由单根断言资金意图。'
     '主周期只按 paths 给出各情景的触发和失效条件，示意线不代表目标价、时间或概率。缺数据时明示。'
@@ -184,6 +184,26 @@ def stroke_analysis(chart, frame=None):
     frame['stale'] = result['stale']
     zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
     evidence = structure_evidence(bars, anchors, frame, zone, len(ends))
+    if chart.period == '5m' and evidence.get('retests') and not evidence.get('stale'):
+        from nasmarket_scan_native import chan_retest_checks
+        minute = sample(chart, '1m', 1000)
+        if (minute.get('period') == '1m' and not minute.get('issue') and not minute.get('stale')
+                and all(frame.get(k) == minute.get(k) for k in ('mode', 'provider', 'adjustment'))):
+            checks = json.loads(chan_retest_checks(bars, minute['bars'], zone == 'America/New_York'))
+            for point in checks:
+                match = next((r for r in evidence['retests'] if r['time'] == point['time']
+                              and r['prior_time'] == point['prior_time']), None)
+                if match is None:
+                    continue
+                point['index'] = by_pivot = next(i for i, pivot in enumerate(evidence['strokes'])
+                                                if pivot[0] == point['time'])
+                evidence['retests'].remove(match)
+                if any(p['index'] == by_pivot and p['kind'] == point['kind']
+                       for p in evidence['candidates'] + evidence['observations']):
+                    continue
+                key = 'candidates' if point['state'] == 'candidate' else 'observations'
+                evidence[key].append(point)
+                evidence[key].sort(key=lambda p: p['index'])
     snapshot = [chart.symbol, chart.mode, chart.adjustment, evidence, bars]
     evidence['key'] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     if getattr(chart, 'structure_key', None) and chart.structure_key != evidence['key']:
@@ -250,7 +270,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
                 '只解读主周期 structure。最多三行，每行一句，依次写结构、最近信号状态、下一步确认或失效条件。'
                 '不复述图上的点位、涨跌幅、回调距离、日期或逐笔过程。仅在区分失效条件时可写一个关键边界。'
                 '仅 candidates 可称候选。observations 中 pending 待确认，invalid 已失效，stale 和 unverified 不可用。'
-                'retests 仅为未成立的回试，tail 为未确认走势，均不作为买卖点。依据当时中枢与背驰证据判断。'
+                'minute_retest 是一分钟笔级近似，不能宣称同级一类点已成立。retests 仅为未成立的回试，tail 为未确认走势，均不作为买卖点。依据当时中枢与背驰证据判断。'
                 '没有候选就说明缺少的条件。不得补造信号、预测价格、给出交易指令或调用工具。'
             )
         report = analysis_report(context, body, config)

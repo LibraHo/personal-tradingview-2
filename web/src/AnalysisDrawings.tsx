@@ -297,7 +297,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
       </div>}
       {!!result.proposals.length&&<><Preview previous={comparable&&compare} trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} includeTail={includeTail} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[],observations:[]}} us={chart.symbol.startsWith('US.')}/>
 
-        {showSignals&&result.structure&&checked.some(p=>p.id==='swing-strokes')&&<small>红 B 买点 · 绿 S 卖点　实心为反向笔已出现的候选，虚线待确认，仅在预览显示。</small>}
+        {showSignals&&result.structure&&checked.some(p=>p.id==='swing-strokes')&&<small>红 B 买点 · 绿 S 卖点　实心为候选，虚线待确认，仅在预览显示。</small>}
         {result.structure?<div className="chan-choices" role="group" aria-label="选择画线">
           {result.proposals.map(p=><label key={p.id}>
             <input type="checkbox" checked={selected.includes(p.id)} onChange={e=>{

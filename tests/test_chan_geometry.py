@@ -7,6 +7,35 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_minute_retest_checks_turns_gaps_and_future_cutoff(self):
+        for sign,kind in [(1,'二买'),(-1,'二卖')]:
+            def bars(anchors, step):
+                rows=[]
+                for (i,a),(j,b) in zip(anchors,anchors[1:]):
+                    for k in range(i,j,step):
+                        v=100+sign*(a+(b-a)*(k-i)/(j-i))
+                        rows.append([1700000100+k*60,v,v,v,v,100])
+                return rows
+            path=[(0,10),(30,15),(60,5),(90,14),(120,6),(150,16),
+                  (180,3),(210,15),(240,7),(265,12)]
+            upper=bars(path,5)
+            lower=bars(path[:7]+[(190,10),(200,8),(210,15),(220,10),
+                                  (230,12),(240,7),(250,11),(255,9),(265,12),(300,1)],1)
+            def check(rows):
+                # The preceding high can independently qualify on the other side.
+                return [point for point in json.loads(native.chan_retest_checks(upper,rows,True))
+                        if point['kind']==kind]
+            hit=check(lower)
+            self.assertEqual(len(hit),1)
+            self.assertEqual((hit[0]['kind'],hit[0]['state']),(kind,'candidate'))
+            self.assertEqual(hit, check(lower[:261]))
+            self.assertFalse(check(lower[:199]+lower[200:]))
+            self.assertFalse(check(lower[:260]))
+            breached=[r[:] for r in lower]
+            breached[259][3 if sign==1 else 2]=100+sign*2
+            self.assertFalse(check(breached))
+            self.assertEqual(check(bars(path+[(300,1)],1))[0]['state'],'pending')
+
     def test_retest_without_first_point_is_explained_not_promoted(self):
         for sign, code in [(1,'B2'),(-1,'S2')]:
             prices=[100+sign*x for x in [8,0,7,3]]
