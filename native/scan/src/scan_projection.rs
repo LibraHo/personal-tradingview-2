@@ -10,6 +10,7 @@ type Obj<'py> = Bound<'py, PyAny>;
 type Dict<'py> = Bound<'py, PyDict>;
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(scan_inbox, module)?)?;
     module.add_function(wrap_pyfunction!(scan_event_page, module)?)?;
     module.add_function(wrap_pyfunction!(scan_job_page, module)?)?;
     module.add_function(wrap_pyfunction!(scan_job_response, module)?)?;
@@ -26,6 +27,32 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(scan_run_options, module)?)?;
     module.add_function(wrap_pyfunction!(scan_run_status, module)?)?;
     Ok(())
+}
+
+// Single shared V2 workspace. Only advance to an observed event, never
+// to the current MAX on write: arrivals after the click must stay unread.
+#[pyfunction]
+fn scan_inbox<'py>(factory: &Obj<'py>, read: i64, clear: i64) -> PyResult<Dict<'py>> {
+    let py = factory.py();
+    with_connection(factory, |db| {
+        db.call_method1("execute", ("CREATE TABLE IF NOT EXISTS scanner_inbox_state(
+            id INTEGER PRIMARY KEY CHECK(id=1), seen INTEGER NOT NULL, cleared INTEGER NOT NULL)",))?;
+        if read != 0 || clear != 0 {
+            let cursor = read.max(clear);
+            if read < 0 || clear < 0 || !db.call_method1("execute",
+                ("SELECT 1 FROM scan_events WHERE cursor=?", (cursor,)))?.call_method0("fetchone")?.is_truthy()? {
+                return Err(http_error(py, 422, Some("通知位置已变化，请刷新")));
+            }
+            db.call_method1("execute", ("INSERT INTO scanner_inbox_state VALUES(1,?,?)
+              ON CONFLICT(id) DO UPDATE SET seen=max(seen,excluded.seen),cleared=max(cleared,excluded.cleared)",
+              (cursor,clear)))?;
+        }
+        let row = db.call_method1("execute", ("SELECT coalesce(max(seen),0),coalesce(max(cleared),0) FROM scanner_inbox_state",))?.call_method0("fetchone")?;
+        let out = PyDict::new(py);
+        out.set_item("read", row.get_item(0)?)?;
+        out.set_item("clear", row.get_item(1)?)?;
+        Ok(out)
+    })
 }
 
 #[pyfunction]

@@ -294,8 +294,16 @@ fn annotations(d: &Value) -> Value {
     let mut separators=Vec::new();
     for (i,pair) in bars.windows(2).enumerate() {
         let day=pair[0][1]!=pair[1][1];
-        let elapsed=pair[1][0].as_i64().unwrap_or(0)-pair[0][0].as_i64().unwrap_or(0);
-        if day || elapsed > step {
+        // End-labelled 11:30 belongs to the first block. A missing bar
+        // within a block must not create a new vertical guide.
+        let block=|bar:&Value| {
+            let minute=bar[3].as_i64().unwrap_or_else(||
+                (bar[0].as_i64().unwrap_or(0)/60+480).rem_euclid(1440));
+            let start=minute-if bar[2]=="end" {step/60} else {0};
+            if d["us"]==true { (start-570).div_euclid(120) }
+            else { i64::from(start>=780) }
+        };
+        if day || (step<=7200 && block(&pair[0])!=block(&pair[1])) {
             separators.push(json!([i+1,day]));
         }
     }
@@ -331,8 +339,12 @@ mod annotation_tests {
     }
     #[test]
     fn intraday_boundaries() {
-        let data=json!({"step":300,"bars":[[300,"a","end"],[600,"a","end"],[6300,"a","end"],[86700,"b","end"]],
+        let data=json!({"step":300,"bars":[[300,"a","end"],[600,"a","end"],[6300,"a","end",785],[86700,"b","end"]],
           "fills":[[301,"BUY","a"],[600,"BUY","a"],[700,"SELL","a"],[86450,"SELL","b"]]});
+        let sparse=json!({"step":300,"bars":[[1,"a","end",580],[2,"a","end",610],[3,"a","end",690],[4,"a","end",785],[5,"b","end",575]]});
+        assert_eq!(annotations(&sparse)["separators"],json!([[3,false],[4,true]]));
+        let us=json!({"step":300,"us":true,"bars":[[1,"a","end",690],[2,"a","end",695],[3,"a","end",810],[4,"a","end",815]]});
+        assert_eq!(annotations(&us)["separators"],json!([[1,false],[3,false]]));
         let got=annotations(&data);
         assert_eq!(got["groups"],json!([[600,true,2],[86700,false,1]]));
         assert_eq!(got["separators"],json!([[2,false],[3,true]]));

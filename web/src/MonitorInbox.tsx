@@ -18,6 +18,15 @@ const key='nas-market:monitor-inbox:';
 function stored(field:string){
  try{return Number(localStorage.getItem(key+field))||0}catch{return 0}
 }
+async function inbox(signal?:AbortSignal,field?:'clear'|'read',cursor?:number){
+ const r=await fetch('/api/scanner/inbox'+(field?'?field='+field+'&cursor='+cursor:''),{
+  method:field?'POST':'GET',signal,cache:'no-store',...(field?{headers:{'Content-Type':'application/json'},body:'{}'}:{})
+ });
+ if(!r.ok)throw Error('同步失败');
+ const data=await r.json();
+ if(!Number.isSafeInteger(data.clear)||!Number.isSafeInteger(data.read)||data.clear<0||data.read<data.clear)throw Error('进度无效');
+ return data as {clear:number;read:number};
+}
 export function EventRow({hit:h,open,name}:{hit:Hit;open:()=>void;name?:string}){
  const time=new Date(h.detected_at*1000).toLocaleString('zh-CN',{timeZone:h.market==='US'?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
  return <button className="event-row" onClick={open}>
@@ -34,14 +43,27 @@ export default function MonitorInbox({chart,monitors}:{chart:(h:Hit)=>void;monit
  useEffect(()=>{if(notice){const timer=setTimeout(()=>announce(''),5200);return ()=>clearTimeout(timer)}},[notice]);
  const button=useRef<HTMLButtonElement>(null),menu=useRef<HTMLDivElement>(null);
  const latest=list[0]?.cursor||0,unread=list.filter(h=>h.cursor>read).length;
- function mark(field:'clear'|'read'){
-  const n=Math.max(stored(field),latest);
-  try{localStorage.setItem(key+field,String(n))}catch{warn('浏览器未允许保存，刷新后状态会重置')}
-  if(field==='read')setRead(n);
-  else{setClear(n);setList([]);count(40);setMore(false)}
+ const floor=useRef(clear);
+ const [remote,setRemote]=useState<number>();
+ const [saving,save]=useState(false);
+ function apply(progress:{clear:number;read:number}){
+  const cutoff=Math.max(floor.current,stored('clear'),progress.clear);
+  const viewed=Math.max(cutoff,stored('read'),progress.read);
+  try{localStorage.setItem(key+'clear',String(cutoff));localStorage.setItem(key+'read',String(viewed))}catch{}
+  if(cutoff>floor.current){
+   floor.current=cutoff;setClear(cutoff);setList(old=>old.filter(h=>h.cursor>cutoff));setMore(false);count(40);announce('');
+  }
+  setRead(old=>Math.max(old,viewed));
+ }
+ async function mark(field:'clear'|'read',cursor=latest){
+  if(!cursor||saving)return;
+  save(true);
+  try{const state=await inbox(undefined,field,cursor);apply(state);setRemote(state.clear);warn('')}
+  catch{warn('未能同步到 NAS，请重试。原通知仍保留。')}
+  finally{save(false)}
  }
  useEffect(()=>{
-  const sync=()=>{setRead(stored('read'));setClear(stored('clear'))};
+  const sync=(e:StorageEvent)=>{if(e.key?.startsWith(key))apply({read:stored('read'),clear:stored('clear')})};
   window.addEventListener('storage',sync);
   return ()=>window.removeEventListener('storage',sync);
  },[]);
@@ -52,17 +74,25 @@ export default function MonitorInbox({chart,monitors}:{chart:(h:Hit)=>void;monit
    if(pending||document.hidden)return;
    pending=true;wait(true);
    try{
+    let synced=true;
+    try{
+     const state=await inbox(ctl.signal);
+     if(ctl.signal.aborted)return;
+     apply(state);setRemote(state.clear);
+    }catch{synced=false}
+    if(ctl.signal.aborted)return;
     let rows:Hit[]=[],next=0,hasMore=false;
     do{
-     const page=await events(next,clear,'',ctl.signal,Math.min(100,limit-rows.length));
+     const page=await events(next,floor.current,'',ctl.signal,Math.min(100,limit-rows.length));
      rows=rows.concat(page.items);hasMore=page.has_more;
      next=page.next_cursor;
      if(!page.items.length)break;
     }while(hasMore&&rows.length<limit);
     if(!ctl.signal.aborted){
-     const top=rows[0]?.cursor??clear;
+     rows=rows.filter(h=>h.cursor>floor.current);
+     const top=rows[0]?.cursor??floor.current;
      if(!open&&seen.current!==null&&top>seen.current&&rows.length){const n=rows.filter(h=>h.cursor>seen.current!).length;announce('新增 '+n+(hasMore&&n===rows.length?'+':'')+' 条监控触发')}
-     seen.current=Math.max(top,seen.current??0);setList(rows);setMore(hasMore);fail('')
+     seen.current=Math.max(top,seen.current??0);setList(rows);setMore(hasMore&&!!rows.length);fail(synced?'':'暂时无法同步已读和清除进度')
     }
    }catch(e){if(!ctl.signal.aborted)fail((e as Error).message)}
    finally{pending=false;if(!ctl.signal.aborted)wait(false)}
@@ -85,7 +115,8 @@ export default function MonitorInbox({chart,monitors}:{chart:(h:Hit)=>void;monit
  {!open&&notice&&createPortal(<button className="inbox-toast" role="status" onClick={()=>{announce('');toggle(true)}}>{notice} · 查看</button>,document.body)}
  {open&&createPortal(<div className="monitor-inbox" ref={menu} role="dialog" aria-label="监控通知">
   <div className="desk-title"><strong>监控通知</strong><button onClick={()=>{toggle(false);monitors()}}>行情监控 <ArrowUpRight size={14}/></button><button aria-label="关闭通知" onClick={()=>toggle(false)}><X size={16}/></button></div>
-  <div className="inbox-actions"><small>A 股与美股</small><button disabled={!unread} onClick={()=>mark('read')}>全部已读</button><button disabled={!latest} onClick={()=>{if(confirm('清除本浏览器截至当前的全部监控通知？监控历史和外部推送不受影响。'))mark('clear')}}>清除通知</button></div>
+  <div className="inbox-actions"><small>A 股与美股</small><button disabled={!unread||saving} onClick={()=>mark('read')}>全部已读</button><button disabled={!latest||saving} onClick={()=>{if(confirm('清除共享工作区截至当前的通知？局域网和外网将同步清除。监控历史和外部推送不受影响。'))mark('clear')}}>清除通知</button></div>
+  {remote!=null&&clear>remote&&<button disabled={saving} onClick={()=>{if(confirm('将此浏览器过去已清除的通知同步清除到整个工作区？'))void mark('clear',clear)}}>同步本机旧清除记录</button>}
   {warning&&<p role="alert">{warning}</p>}{error&&<p role="alert">{error}</p>}
   <div className="inbox-scroll">{list.map(h=><div className={h.cursor>read?'unread':''} key={h.cursor}><EventRow hit={h} open={()=>{toggle(false);chart(h)}}/></div>)}
    {!list.length&&!error&&<p>{busy?'读取中…':'暂无新通知'}</p>}

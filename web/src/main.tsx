@@ -598,12 +598,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   entry.freeCrosshair.style.borderColor=crosshair;
   chart.applyOptions({
    layout:{background:{color:light?'#ffffff':'#0e1624'},textColor:light?'#41566f':'#9aa9be',panes:{separatorColor:axis}},
-   grid:{vertLines:{color:grid},horzLines:{color:grid}},
+   grid:{vertLines:{visible:!(showDays&&tile.period.endsWith('m')&&(!isUS||tile.period==='5m')),color:grid},horzLines:{color:grid}},
    crosshair:{mode:CrosshairMode.Normal,vertLine:{color:crosshair,visible:snapCrosshairTime,labelVisible:snapCrosshairTime},horzLine:{color:crosshair}},
    rightPriceScale:{borderColor:axis},
    timeScale:{borderColor:axis},
   });
- },[theme,index,snapCrosshairTime]);
+ },[theme,index,snapCrosshairTime,isUS,showDays,tile.period]);
  useEffect(()=>{
   const {detailed}=plan;
   chartRef.current?.applyOptions({timeScale:{tickMarkMaxCharacterLength:detailed?11:8,
@@ -628,8 +628,8 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const levelPrimitives:ReturnType<typeof sixPulseLevelsOverlay>[]=[];
   const readoutHosts:CapitalPaneHost[]=[];
   const nextLines:typeof lineSets=[];
-  const dividers=!isUS&&showDays&&tile.period.endsWith('m');
-  const marks=dividers||executions?chartMarks(filtered,drawingStep,executions):null;
+  const dividers=showDays&&tile.period.endsWith('m')&&(!isUS||tile.period==='5m');
+  const marks=dividers||executions?chartMarks(filtered,drawingStep,executions,isUS):null;
   if(marks){
    if(dividers){
     const primitive=dayDividers(filtered,marks.separators,theme==='light');

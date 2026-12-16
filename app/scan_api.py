@@ -9,7 +9,7 @@ from nasmarket_scan_native import (scan_monitor_views, scanner_dispatch as dispa
                                    scoped_token_issue, scoped_token_list, scoped_token_revoke)
 from .entry_urls import event_chart_url
 from nasmarket_scan_native import (
-    scan_market_menu, scan_event_page, scan_job_page, scan_job_response, scan_health,
+    scan_market_menu, scan_inbox, scan_event_page, scan_job_page, scan_job_response, scan_health,
     scan_sector_args, scan_sector_response, scan_bars_args, scan_token_args,
     scan_bars_response, scan_run_options, scan_run_status, scan_monitor_changes,
     scan_monitor_action, scan_monitor_detail as monitor_detail, scan_job_source,
@@ -279,6 +279,14 @@ def install(app, service):
     @both('/monitors/{ident}/{action}',['POST'])
     async def monitor_action(ident:str,action:str):
         return monitor_detail(await scanner_dispatch('enabled', (ident, scan_monitor_action(action))))
+
+    @browser.get('/inbox')
+    def inbox():
+        return scan_inbox(service.db, 0, 0)
+
+    @browser.post('/inbox')
+    def update_inbox(field: Literal['read', 'clear'], cursor: int = Query(gt=0, le=9007199254740991)):
+        return scan_inbox(service.db, cursor, cursor if field == 'clear' else 0)
 
     @both('/events',['GET'])
     def events(after:int=0,limit:int=100,monitor_id:str='',symbol:str='',confirmation:str='',market:str='',period:str='',plan_id:str='',before:int|None=None):

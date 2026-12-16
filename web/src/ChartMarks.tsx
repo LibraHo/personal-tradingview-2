@@ -25,7 +25,7 @@ export function MarkSettings(){
  return <fieldset className="chart-mark-settings"><legend>图表标注</legend>
   <Setting option="fills" label="实际买卖点 · 交易档案中的正股和 ETF 成交"/>
   <Setting option="chan" label="缠论买卖点 · B1–B3、S1–S3 候选"/>
-  <Setting option="days" label="A 股分钟图 · 分隔交易日和午休"/>
+  <Setting option="days" label="A 股分钟图和美股 5 分钟 · 日界实线、每两小时虚线"/>
  </fieldset>
 }
 export function quoteDigits(symbol:string){
@@ -65,9 +65,11 @@ export function useExecutions(symbol:string,enabled:boolean){
  },[enabled,symbol]);
  return enabled&&saved?.symbol===symbol?saved:undefined;
 }
-export function chartMarks(bars:Bar[],step:number,fills:Execution[]=[]){
+export function chartMarks(bars:Bar[],step:number,fills:Execution[]=[],us=false){
+ const clock=us?new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hourCycle:'h23',hour:'2-digit',minute:'2-digit'}):null;
+ const minutes=(t:number)=>{if(!clock)return null;const [h,m]=clock.format(t*1000).split(':');return Number(h)*60+Number(m)};
  return workspaceView<{groups:[number,boolean,number][];separators:[number,boolean][]}>('market_v2',{
-  op:'annotations',step,fills,bars:bars.map(b=>[b.time,b.trade_date,b.bar_label])
+  op:'annotations',step,fills,us,bars:bars.map(b=>[b.time,b.trade_date,b.bar_label,minutes(b.time)])
  });
 }
 export function dayDividers(bars:Bar[],separators:[number,boolean][],light:boolean):ISeriesPrimitive<Time>{
@@ -81,9 +83,9 @@ export function dayDividers(bars:Bar[],separators:[number,boolean][],light:boole
     const a=scale.timeToCoordinate(bars[i-1].time as UTCTimestamp),b=scale.timeToCoordinate(bars[i].time as UTCTimestamp);
     if(a==null||b==null||a>width||b<0)continue;
     const x=Math.floor((a+b)/2)+.5;
-    if(day){c.fillStyle=light?'rgba(46,92,150,.09)':'rgba(154,190,235,.12)';c.fillRect(x-2,0,4,height)}
-    c.strokeStyle=light?'#607fa7':'#95aecb';c.globalAlpha=day?.75:.45;
-    c.setLineDash(day?[]:[3,4]);c.beginPath();c.moveTo(x,0);c.lineTo(x,height);c.stroke();c.globalAlpha=1;
+    c.lineWidth=1;
+    c.strokeStyle=light?'#607fa7':'#95aecb';c.globalAlpha=day?.36:.24;
+    c.setLineDash(day?[]:[3,5]);c.beginPath();c.moveTo(x,0);c.lineTo(x,height);c.stroke();c.globalAlpha=1;
    }
    c.restore();
   });
