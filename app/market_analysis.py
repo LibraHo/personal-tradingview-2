@@ -69,6 +69,8 @@ class Chart(Input):
 
 
 class AnalysisRequest(Chart):
+    methods: list[Literal['strokes','patterns','levels','range','gaps','fibonacci','ai_trend']] | None = Field(default=None, max_length=7)
+    supplemented: bool = False
     preflight: bool = False
     expanded: bool = False
     structure_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
@@ -80,7 +82,15 @@ class AnalysisRequest(Chart):
 
 
 def reference_periods(chart):
-    return analysis_periods(chart, PERIODS)
+    higher, defaults = analysis_periods(chart, PERIODS)
+    if getattr(chart, 'methods', None) is not None:
+        return comparison_periods(chart), defaults
+    return higher, defaults
+
+
+def comparison_periods(chart):
+    primary = '1d' if chart.period == '240m' and not chart.symbol.startswith('US.') else chart.period
+    return [p for p in PERIODS if p != primary and (p != '240m' or chart.symbol.startswith('US.'))]
 
 
 def recent_bars(symbol, period, mode, limit, adjustment=None):
@@ -129,7 +139,7 @@ def data_check(body):
         # Six strokes are a convergence check in Rust's adaptive lookback.
         # A shorter initial chain is not evidence of missing market data.
         issues.extend(f'{period} · {reason}' for reason in reasons)
-    suggested = next((p for p in higher if p not in refs), None) if len(refs)<3 else None
+    suggested = next((p for p in analysis_periods(body, PERIODS)[0] if p not in refs), None) if len(refs)<3 else None
     if not refs and suggested and not body.expanded and not body.structure_key:
         issues.append('尚无更高周期用于交叉核对')
     return dict(issues=issues, counts=counts, higher=suggested)
@@ -141,21 +151,25 @@ def watch_draft(body, generate):
     return analysis_watch(body, generate, Plan, scan_engine)
 
 
+def closed_tail(chart, period, rows):
+    if not rows or not rows[-1] or period in LONG:
+        return False
+    us = chart.symbol.startswith('US.')
+    zone = ZoneInfo('America/New_York' if us else 'Asia/Shanghai')
+    last = datetime.fromtimestamp(rows[-1][0], zone)
+    now = datetime.now(zone)
+    close_hour = (16 if chart.mode == 'regular' else 20) if us else 15
+    return last.date() < now.date() or (last <= now and last.hour == close_hour and last.minute == 0)
+
+
 def stroke_analysis(chart, frame=None):
     from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
     frame = dict(frame) if frame is not None else sample(chart, chart.period, 80)
     frame['six'] = six = getattr(chart, 'six', False)
     policy = getattr(chart, 'chan_policy', 'balanced')
     rows = frame.get('bars') or []
-    if rows and chart.symbol.startswith(('SH.', 'SZ.', 'BJ.', 'US.')) and chart.period not in LONG:
-        us = chart.symbol.startswith('US.')
-        zone = ZoneInfo('America/New_York' if us else 'Asia/Shanghai')
-        last = datetime.fromtimestamp(rows[-1][0], zone)
-        now = datetime.now(zone)
-        close_hour = (16 if chart.mode == 'regular' else 20) if us else 15
-        if last.date() < now.date() or (last <= now and last.hour == close_hour and last.minute == 0):
-            # Native code slices [-80:-1]. Keep the last closed bar and align pagination.
-            frame['bars'] = [*rows[-(239 if frame.get('expanded') else 79):], None]
+    if closed_tail(chart, chart.period, rows):
+        frame['bars'] = [*rows[-(239 if frame.get('expanded') else 79):], None]
     if not confirmed_bars(frame):
         raise HTTPException(503, '当前周期暂无可用的已收盘 K 线，请稍后重试。')
     bars = []
@@ -245,7 +259,9 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
 
     @app.get(path, summary='查看盘面分析可用状态和参考周期')
     def options(symbol: str, period: PlanPeriod):
-        return analysis_options(host, symbol, period, config)
+        result = analysis_options(host, symbol, period, config)
+        result['comparisons'] = comparison_periods(Chart(symbol=symbol,period=period))
+        return result
 
     @app.get(path + '/fibonacci', summary='计算指定周期最近确认波段的斐波那契回撤')
     def fibonacci(symbol: str, period: PlanPeriod, mode: Literal['regular','extended','all'] = 'regular'):
@@ -262,6 +278,9 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         return JSONResponse(stroke_analysis(chart), headers={'Cache-Control':'no-store'})
 
     def analyze(body: AnalysisRequest):
+        if body.methods is not None and (body.structure_key or body.drawing_focus or body.watch_instruction
+                or len(set(body.methods)) != len(body.methods)):
+            raise HTTPException(422, '综合分析方法重复或请求冲突')
         if body.preflight:
             return data_check(body)
         if body.drawing_focus == 'strokes':
@@ -288,7 +307,8 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
                 '没有候选就说明缺少的条件。不得补造信号、预测价格、给出交易指令或调用工具。'
             )
         report = analysis_report(context, body, config)
-        report['structure'] = context.primary
+        if context.primary is not None and body.methods is None:
+            report['structure'] = context.primary
         return report
 
     # Keep the original authenticated API for existing callers. Browser jobs also

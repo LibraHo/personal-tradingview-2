@@ -333,7 +333,7 @@ pub fn analysis_drawing_proposals<'py>(
     let items = match focus {
         "levels" => {
             let mut price = 0.into_bound_py_any(py)?;
-            let rows = frame.get_item("bars")?;
+            let rows = if ask.is_none() { bars.clone().into_any() } else { frame.get_item("bars")? };
             for i in (0..rows.len()?).rev() {
                 let close = rows.get_item(i)?.get_item(4)?;
                 if close.gt(0)? {
@@ -349,7 +349,7 @@ pub fn analysis_drawing_proposals<'py>(
         "fibonacci" => grids(&bars, extensions)?,
         _ => range_candidates(&bars)?,
     };
-    let selected = if items.is_empty() || matches!(focus, "fibonacci" | "patterns" | "ai_trend") {
+    let selected = if ask.is_none() || items.is_empty() || matches!(focus, "fibonacci" | "patterns" | "ai_trend") {
         items.clone()
     } else {
         payload.set_item("focus", app.getattr("FOCUS")?.get_item(focus)?)?;

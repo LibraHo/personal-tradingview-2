@@ -2,7 +2,7 @@ import {browserInstance} from './browserModel';
 import {periodNames,type PlanPeriod} from './tradeBookClient';
 import type {Report} from './useBackgroundReport';
 
-export type AnalysisOptions={enabled:boolean;higher:PlanPeriod[];defaults:PlanPeriod[];indicators:Record<string,string>};
+export type AnalysisOptions={enabled:boolean;comparisons?:PlanPeriod[];higher:PlanPeriod[];defaults:PlanPeriod[];indicators:Record<string,string>};
 type Kernel={
  memory:WebAssembly.Memory;analysis_form_input(n:number):number;analysis_form_config():boolean;
  analysis_form_toggle(indicator:boolean,index:number,checked:boolean):void;analysis_form_flag(indicator:boolean,index:number):number;
@@ -17,9 +17,11 @@ export function analysisForm(){
  }
  function text(ptr:number){return decode.decode(new Uint8Array(kernel.memory.buffer,ptr,kernel.analysis_form_len()))}
  return {
-  configure(data:AnalysisOptions){
-   input({periods:(data.higher??[]).map(p=>[p,periodNames[p]??'']),indicators:Object.entries(data.indicators??{}),defaults:data.defaults??[]});
+  configure(data:AnalysisOptions,initial?:string[]){
+   input({periods:(data.comparisons??data.higher??[]).map(p=>[p,periodNames[p]??'']),indicators:Object.entries(data.indicators??{}),defaults:data.defaults??[]});
    if(!kernel.analysis_form_config())throw Error('读取失败，请重试。');
+   const selected=initial??['MACD','VOLUME'];
+   Object.keys(data.indicators??{}).forEach((name,i)=>kernel.analysis_form_toggle(true,i,selected.includes(name)));
   },
   selection:()=>JSON.parse(text(kernel.analysis_form_selection())) as [PlanPeriod[],string[]],
   choices:()=>text(kernel.analysis_form_choices()),
@@ -29,7 +31,7 @@ export function analysisForm(){
     const flags=kernel.analysis_form_flag(el.dataset.indicator==='1',Number(el.dataset.index));
     el.checked=Boolean(flags&1);el.disabled=Boolean(flags&2);
    });
-   hint.textContent=text(kernel.analysis_form_text());
+   hint.textContent='只分析已收盘 K 线，完成后自动归档。';
   },
   toggle(el:HTMLInputElement){kernel.analysis_form_toggle(el.dataset.indicator==='1',Number(el.dataset.index),el.checked)},
   report(result:Report,us:boolean){

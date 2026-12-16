@@ -25,14 +25,24 @@ class ReportContext:
     def __init__(self, host):
         self.host = host
         self.primary = None
+        self.snapshot = None
 
     def __getattr__(self, name):
         return getattr(self.host, name)
 
     def sample(self, body, period, limit):
         frame = self.host.sample(body, period, limit)
+        if getattr(body, 'methods', None) is not None:
+            if self.host.closed_tail(body, period, frame['bars']):
+                frame['bars'] = [*frame['bars'][-(239 if frame.get('expanded') else 79):], None]
+            if period == body.period and not self.host.confirmed_bars(frame):
+                from fastapi import HTTPException
+                raise HTTPException(503, '主周期暂无已收盘 K 线')
+            if 'strokes' not in body.methods:
+                return frame
         if period == body.period and hasattr(self.host, 'stroke_analysis') and frame.get('bars'):
-            self.primary = self.host.stroke_analysis(body, frame)['structure']
+            self.snapshot = self.host.stroke_analysis(body, frame)
+            self.primary = self.snapshot['structure']
             frame['structure'] = self.primary
             return frame
         bars = self.host.confirmed_bars(frame)

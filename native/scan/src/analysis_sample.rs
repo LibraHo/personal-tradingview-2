@@ -270,6 +270,10 @@ pub fn analysis_sample<'py>(
             }
         }
         if names.is_truthy()? {
+            if before.is_none() && chart.getattr("methods").is_ok_and(|m| !m.is_none())
+                && !accepted.is_empty() && !app.call_method1("closed_tail", (chart, period, &bars))?.is_truthy()? {
+                accepted.call_method0("pop")?;
+            }
             item.set_item(
                 "indicators",
                 app.call_method1("indicator_snapshot", (accepted, names))?,

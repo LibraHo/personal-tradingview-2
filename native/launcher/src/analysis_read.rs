@@ -98,12 +98,20 @@ impl Read {
         struct Options<'a> {
             enabled: bool,
             higher: Vec<&'a str>,
+            comparisons: Vec<&'a str>,
             defaults: Vec<&'a str>,
             indicators: indexmap::IndexMap<&'a str, &'a str>,
         }
         let data = Options {
             enabled,
             higher,
+            comparisons: analysis::PERIODS.into_iter().filter(|p| {
+                if symbol.starts_with("US.") {
+                    *p != period
+                } else {
+                    *p != "240m" && *p != if period == "240m" { "1d" } else { period.as_str() }
+                }
+            }).collect(),
             defaults,
             indicators: analysis::LABELS.into_iter().collect(),
         };

@@ -35,7 +35,7 @@
 .market-analysis :is(button,fieldset,select):disabled {opacity:.65; cursor:default}
 .market-analysis header>button {margin-left:auto; flex:none; width:34px; padding:var(--control-padding)}
 .market-analysis .analysis-mode {
-  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); flex:none; padding:0 24px;
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); flex:none; padding:0 24px;
   background:var(--theme-surface,#121e2d); border-bottom:1px solid var(--theme-border,#2d3d52);
 }
 .market-analysis .analysis-mode button {
@@ -128,4 +128,16 @@
  .review-reports .archive-filters input {order:3;width:100%}
  .daily-review .review-reports .report-archive button small {display:none}
  .daily-review .review-reports .report-archive button svg {grid-column:2}
+}
+
+.market-analysis .analysis-overlay {border-top:1px solid var(--theme-border);margin-top:12px}
+.market-analysis .analysis-overlay>summary {cursor:pointer;padding:13px 0;font-weight:600}
+.market-analysis .analysis-card>.chan-controls {display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.market-analysis .analysis-card>.chan-controls select {min-width:0;max-width:100%;min-height:34px}
+.market-analysis .analysis-card>.analysis-choices:not(:first-child) {margin-top:16px}
+.market-analysis .analysis-card>.analysis-choices legend {padding:0 0 8px}
+@media(max-width:520px){
+.market-analysis .analysis-card>.analysis-choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.market-analysis .analysis-choices label {font-size:12px;padding:5px;overflow-wrap:anywhere}
+.market-analysis .analysis-choices input {flex:none}
 }

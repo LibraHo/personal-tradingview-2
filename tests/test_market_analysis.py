@@ -60,7 +60,7 @@ class MarketAnalysisTests(unittest.TestCase):
     def test_report_receives_same_pattern_as_drawing(self):
         from test_chart_patterns import sample
         rows=sample([(0,110),(4,98),(9,108),(14,98.3),(18,104),(22,110)])
-        bars=[dict(zip(market_analysis.COLUMNS,r),session='regular') for r in rows+[rows[-1]]]
+        bars=[dict(zip(market_analysis.COLUMNS,r),session='regular') for r in rows+[[rows[-1][0]+60,*rows[-1][1:]]]]
         self.bars.return_value={'bars':bars,'stale':False}
         body={**self.chart,'references':[]}
         report=self.client.post(self.path,json=body)
@@ -94,10 +94,42 @@ class MarketAnalysisTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.path,json=body).json()['proposals'],[])
 
     def test_no_report_from_unclosed_candle(self):
-        self.bars.return_value={'bars':[dict(time=1,open=5,high=6,low=4,close=5,volume=100,session='regular')]}
+        self.bars.return_value={'bars':[dict(time=int(time.time())+60,open=5,high=6,low=4,close=5,volume=100,session='regular')]}
         response=self.client.post(self.path,json=self.chart)
         self.assertEqual(response.status_code,503)
         self.agent.assert_not_called()
+
+    def test_integrated_methods_and_supplement(self):
+        self.bars.return_value={'bars':[dict(time=100000+i*300,open=v,high=v+1,low=v-1,close=v,volume=100,session='regular')
+            for i in range(100) for v in [100+abs(i%16-8)]], 'stale':False}
+        body=dict(self.chart, period='5m',references=['1m','1d'],methods=['levels'], indicators=['MACD'])
+        headers={'X-Analysis-Archive':'a'*64}
+        def submit():
+            job=self.client.post(self.path+'/jobs',json=body,headers=headers).json()['id']
+            for _ in range(1800):
+                item=self.client.get(self.path+'/jobs/'+job).json()
+                if item['state']!='running':break
+                time.sleep(.01)
+            self.assertEqual(item['state'],'done',item)
+            return job,item['result']
+        self.agent.return_value='NEED:30m'
+        job,request=submit()
+        self.assertEqual(request['supplement'],'30m')
+        self.assertEqual(self.client.get(self.path+'/archive',headers=headers).json()['reports'],[])
+        for frame in self.agent.call_args.args[-1]['frames']:
+            self.assertTrue({'structure','patterns','price_gaps'}.isdisjoint(frame))
+            self.assertIn('indicators',frame)
+        body.update(methods=['strokes','patterns','levels','range','gaps','fibonacci'],expanded=True,supplemented=True)
+        body['references'].append('30m')
+        self.agent.return_value='综合报告'
+        job,report=submit()
+        self.assertEqual(self.agent.call_count,2)
+        self.assertEqual(len(report['coverage']),4)
+        self.assertEqual(len(report['gap_evidence']),4)
+        self.assertEqual([x['query_kind'] for x in report['drawings']],['strokes','patterns','levels','range','fibonacci'])
+        stored=self.client.get(self.path+'/archive/'+job,headers=headers).json()
+        self.assertEqual(stored['drawings'],report['drawings'])
+        self.assertEqual(stored['methods'],body['methods'])
 
     def test_archived_job_survives_server_restart_and_is_scoped(self):
         # Last candle is still open. Supply one closed candle for the archive path.
@@ -200,15 +232,15 @@ class MarketAnalysisTests(unittest.TestCase):
         self.bars.return_value = {'bars':[bar(i) for i in range(101,181)], 'series_revision':'raw'}
         pages = [
             {'bars': [], 'next_before':100, 'has_more':True},
-            {'bars':[bar(i) for i in range(20,100)], 'next_before':20, 'has_more':True}
+            {'bars':[bar(i) for i in range(20,100)], 'next_before':20, 'has_more':False}
         ]
         for page in pages:
             page['series_revision'] = 'raw'
-        with patch.object(market_analysis, 'read_analysis_bars', side_effect=pages) as older:
+        with patch.object(market_analysis, 'closed_tail', return_value=False), patch.object(market_analysis, 'read_analysis_bars', side_effect=pages) as older:
             response = self.client.post(self.path, json={**self.chart,'drawing_focus':'strokes','adjustment':'none'})
         response.raise_for_status()
         result = response.json()
-        self.assertEqual(result['lookback'], {'status':'stable', 'counts':[79,159]})
+        self.assertEqual(result['lookback'], {'status':'exhausted', 'counts':[79,159]})
         self.assertEqual([row[0] for row in result['candles']], list(range(20,100))+list(range(101,180)))
         lines = result['proposals'][0]['lines']
         self.assertGreater(len(lines), 6)

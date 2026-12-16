@@ -4,7 +4,10 @@ import {createBackgroundReport,type PendingReport} from './backgroundReport';
 import type {AnalysisChart} from './MarketAnalysis';
 import type {PlanPeriod} from './tradeBookClient';
 
-export type Report = {
+export type Selection={methods:string[];six:boolean;chan_policy:string;supplemented?:boolean};
+export type Report = Partial<Selection> & {
+  drawings?:import('./AnalysisDrawings').Result[];
+  ref_periods?:PlanPeriod[]; supplement?:PlanPeriod|'history'; expanded?:boolean;
   query_kind?:string; adjustment?:string;
   structure?:import('./StructurePanel').Evidence;
   gap_evidence?:{period:string;count:number;gaps:{time:number;direction:'up'|'down';original:[number,number];remaining:[number,number]|null}[]}[];
@@ -46,14 +49,14 @@ export function useBackgroundReport(onFinished:(item:OpenReport)=>void) {
     void monitor(pending);
     return ()=>controller.abort();
   },[pending,step]);
-  async function start(chart:AnalysisChart,references:PlanPeriod[],indicators:string[],expanded=false) {
+  async function start(chart:AnalysisChart,references:PlanPeriod[],indicators:string[],expanded=false,selection?:Selection) {
     const begin=step('start',stored());
     if(begin.effect==='ignore')return;
     setView(begin);
     if(begin.effect!=='submit')return;
     let id:string;
     try {
-      id=await submitAnalysis({...chart,references,indicators,expanded},undefined,true);
+      id=await submitAnalysis({...chart,references,indicators,expanded,...selection},undefined,true);
     } catch(error) {
       const next=step('rejected');
       if(next.effect==='failed'){

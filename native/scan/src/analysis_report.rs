@@ -117,6 +117,9 @@ struct SaveReport {
 impl SaveReport {
     fn __call__<'py>(&self, key: &Obj<'py>, report: &Obj<'py>) -> PyResult<Obj<'py>> {
         let py = key.py();
+        if report.contains("supplement")? {
+            return Ok(report.clone());
+        }
         self.archive.bind(py).call_method1(
             "save",
             (
@@ -286,9 +289,18 @@ pub fn analysis_report<'py>(
             (context, focus, ask()?, body.getattr("extensions")?),
         );
     }
+    let choices = body.getattr("methods").ok().filter(|x| !x.is_none());
+    let enabled = |name: &str| match &choices {
+        Some(list) => list.contains(name),
+        None => Ok(true),
+    };
     let gap_evidence = PyList::empty(py);
     for frame in frames.iter() {
         let bars = app.call_method1("confirmed_bars", (&frame,))?;
+        if enabled("patterns")? {
+            frame.set_item("patterns", app.call_method1("pattern_proposals", (&bars,))?)?;
+        }
+        if !enabled("gaps")? { continue; }
         let gaps = price_gaps(&bars)?;
         frame.set_item("price_gaps", &gaps)?;
         let evidence = PyDict::new(py);
@@ -296,7 +308,71 @@ pub fn analysis_report<'py>(
         evidence.set_item("count", bars.len()?)?;
         evidence.set_item("gaps", gaps)?;
         gap_evidence.append(evidence)?;
-        frame.set_item("patterns", app.call_method1("pattern_proposals", (bars,))?)?;
+
+    }
+    if let Some(methods) = choices {
+        let out = PyDict::new(py);
+        let drawings = PyList::empty(py);
+        let overlays = PyDict::new(py);
+        let mut prompt = String::from("你是技术分析助手。只依据给出的已收盘行情、selected_methods 与所选指标，用简短中文写一份综合结论。先说主周期状态，再结合大小周期交叉验证，突出支持证据、冲突、下一步观察条件与失效条件。不要逐项罗列，不编造点位，不给交易指令。缺失或过期需说明。禁止调用工具。overlays 是主周期候选坐标，不代表已确认。");
+        if methods.contains("strokes")? {
+            prompt.push_str("缠论 structure 仅 candidates 可称候选，observations 中 pending 待确认，invalid 已失效，tail 未确认。背驰只表示动力变化。");
+            let snapshot = app.getattr("snapshot")?;
+            if !snapshot.is_none() {
+                snapshot.set_item("query_kind","strokes")?;
+                drawings.append(snapshot)?;
+            }
+        }
+        if methods.contains("gaps")? {
+            prompt.push_str("说明相关缺口 price_gaps 的回补状态，remaining 为空表示已补。");
+        }
+        for name in ["patterns","levels","range","fibonacci","ai_trend"] {
+            if !methods.contains(name)? {continue;}
+            let selector = if name=="ai_trend" {ask()?} else {py.None().into_bound(py)};
+            let item = app.call_method1("drawing_proposals", (&context,name,selector,"auto"))?;
+            item.set_item("query_kind",name)?;
+            if name!="patterns" {overlays.set_item(name,item.get_item("proposals")?)?;}
+            drawings.append(item)?;
+        }
+        // Geometry helpers expect a trailing open bar. Remove it before sending
+        // OHLCV to the agent or computing archived coverage.
+        for frame in frames.iter() {
+            let closed = app.call_method1("confirmed_bars", (&frame,))?;
+            frame.set_item("bars", closed)?;
+        }
+        context.set_item("overlays",overlays)?;
+        context.set_item("selected_methods",&methods)?;
+        let available = PyList::empty(py);
+        if !body.getattr("supplemented")?.is_truthy()? {
+            if refs.len()? < 3 {
+                for p in higher.try_iter()? {
+                    let p = p?;
+                    if !refs.contains(&p)? {available.append(p)?;}
+                }
+            }
+            if !body.getattr("expanded")?.is_truthy()? {available.append("history")?;}
+        }
+        if !available.is_empty() {
+            context.set_item("available",&available)?;
+            prompt.push_str("仅当关键证据缺失，才可放弃本次报告，严格仅回复 NEED:选项，例如 NEED:30m。只能从 available 选一个，history 表示增加历史。");
+        }
+        let answer = ask()?.call1((prompt, context))?.extract::<String>()?;
+        if let Some(key)=answer.trim().strip_prefix("NEED:") {
+            let key=key.trim();
+            if !available.contains(key)? {return Err(http_error(py,502,Some("模型请求的补充数据不可用，请调整周期后重试")));}
+            out.set_item("supplement",key)?;
+        } else {
+            if answer.trim().is_empty(){return Err(http_error(py,502,Some("模型未返回报告")));}
+            out.set_item("analysis",answer)?;
+            out.set_item("drawings",drawings)?;
+            out.set_item("coverage",crate::plan_fill::frame_coverage(&frames)?)?;
+            out.set_item("gap_evidence",gap_evidence)?;
+        }
+        for name in ["indicators","methods","expanded","six","chan_policy","adjustment"] {
+            out.set_item(name,body.getattr(name)?)?;
+        }
+        out.set_item("ref_periods",refs)?;
+        return Ok(out.into_any());
     }
     let prompt = app.getattr("PROMPT")?.extract::<String>()? + " 结合各周期 price_gaps 与量价、MACD、缠论结构，说明最近相关缺口的周期、方向、原区间及尚未回补区间 remaining（空表示已补），区分回补与突破确认，无证据不推断。";
     let report = ask()?.call1((prompt, context))?;
