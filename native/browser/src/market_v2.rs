@@ -70,9 +70,15 @@ fn ranks(d: &Value) -> Value {
     }
     json!(all)
 }
+pub(super) fn quote_digits(symbol: &str) -> i32 {
+    if ["SH.5", "SZ.15", "SZ.16", "SZ.18"].iter().any(|prefix| symbol.starts_with(prefix)) { 3 } else { 2 }
+}
+
 pub(super) fn view(d: &Value) -> Value {
     match string(&d["op"]) {
         "scenarios" => crate::chart_interaction::scenarios(d).unwrap_or(Value::Null),
+        "quote_digits" => json!(quote_digits(string(&d["symbol"]))),
+        "annotations" => annotations(d),
         "gaps" => gaps(d),
         "ranks" => ranks(d),
         "breadth" => Value::Array(items(&d["columns"]).iter().map(|column|{
@@ -233,4 +239,57 @@ fn structures(d: &Value) -> Value {
         }
     }
     Value::Array(events)
+}
+
+// The chart uses exchange dates and bar-end stamps from OpenD. Never place
+// a lunch-break or overnight execution onto the next available candle.
+fn annotations(d: &Value) -> Value {
+    let bars=items(&d["bars"]);
+    let step=d["step"].as_i64().unwrap_or_default();
+    let mut separators=Vec::new();
+    for (i,pair) in bars.windows(2).enumerate() {
+        let day=pair[0][1]!=pair[1][1];
+        let elapsed=pair[1][0].as_i64().unwrap_or(0)-pair[0][0].as_i64().unwrap_or(0);
+        if day || elapsed > step {
+            separators.push(json!([i+1,day]));
+        }
+    }
+    let mut markers=std::collections::BTreeMap::new();
+    for fill in items(&d["fills"]) {
+        let Some(t)=fill[0].as_i64() else {continue};
+        let i=if step==86400 {
+            bars.iter().position(|bar| bar[1]==fill[2])
+        } else {
+            let end=bars.first().is_some_and(|b| b[2]=="end");
+            let pos=bars.partition_point(|bar|bar[0].as_i64().is_some_and(|stamp|if end {stamp<t} else {stamp<=t}));
+            if end {Some(pos)} else {pos.checked_sub(1)}
+        };
+        let Some(bar)=i.and_then(|i|bars.get(i)) else {continue};
+        let Some(stamp)=bar[0].as_i64() else {continue};
+        if bar[1]!=fill[2] || (step<86400 && (stamp-t).abs()>step) {continue}
+        let buy=matches!(string(&fill[1]),"BUY"|"BUY_BACK");
+        *markers.entry((stamp,buy)).or_insert(0usize)+=1;
+    }
+    let groups:Vec<_>=markers.into_iter().map(|((t,b),n)|(t,b,n)).collect();
+    json!({"separators":separators,"groups":groups})
+}
+
+#[cfg(test)]
+mod annotation_tests {
+    use super::*;
+    #[test]
+    fn price_digits() {
+        assert_eq!(quote_digits("SH.510300"), 3);
+        assert_eq!(quote_digits("SZ.159915"), 3);
+        assert_eq!(quote_digits("SZ.000636"), 2);
+        assert_eq!(quote_digits("US.QQQ"), 2);
+    }
+    #[test]
+    fn intraday_boundaries() {
+        let data=json!({"step":300,"bars":[[300,"a","end"],[600,"a","end"],[6300,"a","end"],[86700,"b","end"]],
+          "fills":[[301,"BUY","a"],[600,"BUY","a"],[700,"SELL","a"],[86450,"SELL","b"]]});
+        let got=annotations(&data);
+        assert_eq!(got["groups"],json!([[600,true,2],[86700,false,1]]));
+        assert_eq!(got["separators"],json!([[2,false],[3,true]]));
+    }
 }

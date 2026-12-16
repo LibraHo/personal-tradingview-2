@@ -57,8 +57,8 @@ export function recentLogicalRange(geometry:Geometry,total:number,width:number){
 export function resetPriceScales(chart:IChartApi){
  for(const pane of chart.panes())pane.priceScale('right').applyOptions({autoScale:true,mode:0,scaleMargins:{top:.12,bottom:.12}});
 }
-export function resetChartViewport(chart:IChartApi,total:number,geometry:Geometry){
- const scale=chart.timeScale(),range=recentLogicalRange(geometry,total,chart.paneSize().width);if(!range)return;
+export function resetChartViewport(chart:IChartApi,total:number,geometry:Geometry,period?:string){
+ const scale=chart.timeScale(),range=recentLogicalRange(geometry,total,chart.paneSize().width*(period==='5m'?0.8:1));if(!range)return;
  resetPriceScales(chart);
  scale.applyOptions({rightOffset:6,minBarSpacing:2});
  scale.setVisibleLogicalRange(range);

@@ -7,6 +7,7 @@ import type {PlanPeriod} from './tradeBookClient';
 export type Report = {
   query_kind?:string; adjustment?:string;
   structure?:import('./StructurePanel').Evidence;
+  gap_evidence?:{period:string;count:number;gaps:{time:number;direction:'up'|'down';original:[number,number];remaining:[number,number]|null}[]}[];
   analysis:string; indicators?:string[]; started:string; completed:string;
   coverage:{period:PlanPeriod;mode:AnalysisChart['mode'];count:number;last:number|null;stale:boolean;issue:string|null}[];
 };

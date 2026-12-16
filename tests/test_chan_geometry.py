@@ -7,6 +7,16 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_departure_requires_completed_center_and_first_retest(self):
+        for sign, label in [(1, '三买'), (-1, '三卖')]:
+            def signals(values):
+                prices = [100 + sign * v for v in values]
+                return native.chan_signals(prices, native.chan_zones(prices),
+                                           list(range(len(prices))), [0.] * len(prices))
+            self.assertFalse(signals([0, 8, 3, 12, 9]))
+            self.assertFalse(signals([0, 8, 3, 7, 4, 12, 7]))
+            self.assertEqual(signals([0, 8, 3, 7, 4, 12, 9])[0][1], label)
+
     def test_recent_chain_beats_longer_stale_chain(self):
         prices = [97,99,100,98,96,99,96,99,97,96,95,92,94,92,91,90,88,91,90,91,
                   89,90,88,91,94,92,95,98,97,99,97,95,96,94,93,96,95,97,94,97,

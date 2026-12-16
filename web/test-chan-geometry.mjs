@@ -53,6 +53,11 @@ for(const [state,expected] of [['pending','顶背?'],['candidate','顶背'],['in
   const labels=[...elements(chart)].filter(n=>n.type==='text').map(n=>[n.props.children].flat().join(''));
   assert.equal(labels.find(s=>s.startsWith('顶背'))??'',expected);
 }
+const pair={...data,platforms:[{...zone,start:0,end:3,origin_time:strokes[0][0]}, {...zone,start:4,origin_time:strokes[4][0]}]};
+const compared = batchFor(true,[proposals[0]],{},{structure:pair},'30m','strokes',true,true);
+assert.equal(compared.trends.length,2);
+assert.deepEqual(compared.trends.map(t=>t.points[0].time),[strokes[0][0],strokes[4][0]]);
+assert.equal(batchFor(true,[proposals[0]],{},{structure:pair},'30m','strokes',true,false).trends.length,1);
 zone.clipped=true;
 assert.throws(save,/重新计算/);
 console.log('Chan preview, applied rectangles and clipped snapshot rejection passed');

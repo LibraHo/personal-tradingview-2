@@ -37,6 +37,17 @@ function ReportChoices({form,busy,onPeriodChange}:{form:Form;busy:boolean;onPeri
   </>;
 }
 
+function Gaps({evidence,us}:{evidence:import('./useBackgroundReport').Report['gap_evidence'];us:boolean}){
+ if(!evidence?.length)return null;
+ const date=new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+ return <section className="analysis-card"><h3>跳空缺口 · 已收盘 K 线</h3>
+  {evidence.map(({period,gaps,count})=><div key={period}>
+   <strong>{period}</strong> · {count<2?'样本不足':!gaps.length?'未发现未补缺口或近期新缺口':'最近 '+gaps.length+' 个'}
+   {gaps.length>0&&<details open={gaps.length<=3}><summary>未回补 {gaps.filter(g=>g.remaining).length} 处 · 查看区间</summary>
+   {gaps.map(g=><p key={g.time}>{date.format(g.time*1000)}　{g.direction==='up'?'向上':'向下'} {g.original.join(' – ')}　{g.remaining?'未补 '+g.remaining.join(' – '):'已回补'}</p>)}</details>}
+  </div>)}</section>;
+}
+
 function ReportResult({html}:{html:string}){
   const ref=useRef<HTMLElement>(null);
   useLayoutEffect(()=>{
@@ -80,7 +91,7 @@ function ReportHistory({symbol,onApply,onChart}:ArchiveActions & {symbol?:string
       </div>
       <p><strong>{chart.symbol} · {periodNames[chart.period]}</strong> · {sessions[chart.mode]} · {new Date(result.completed).toLocaleString('zh-CN',{hour12:false})}</p>
       {usable?<AnalysisDrawings chart={chart} archived={drawing} onApply={batch=>onApply(batch,chart)}/>:<>
-        {result.analysis&&<ReportResult html={form.report({...result,coverage:result.coverage??[]},chart.symbol.startsWith('US.'))}/>}
+        <Gaps evidence={result.gap_evidence} us={chart.symbol.startsWith('US.')}/>{result.analysis&&<ReportResult html={form.report({...result,coverage:result.coverage??[]},chart.symbol.startsWith('US.'))}/>}
         {result.structure?.strokes&&<StructurePanel data={result.structure} us={chart.symbol.startsWith('US.')}/>}
         <p>这条记录没有保存可还原的画线坐标。可用该股票和周期的最新行情生成新候选。</p>
         {fresh?<AnalysisDrawings chart={chart} onApply={batch=>onApply(batch,chart)}/>:
@@ -167,6 +178,7 @@ export default function MarketAnalysis({chart,onMode,onClose,onSettings,onApply,
       {(options||error)&&<div hidden={view!=='drawings'}><AnalysisDrawings key={chart.symbol+chart.period+chart.mode+chart.adjustment} localOnly={!options?.enabled} chart={chart} onApply={batch=>onApply(batch,chart)}/></div>}
       {options && (options.enabled ? <>
       {view==='analysis'&&<div className="analysis-card">
+      <p className="analysis-hint">自动核对各周期跳空缺口及回补范围，只使用已收盘 K 线。</p>
       <ReportChoices form={form} busy={busy||checking} onPeriodChange={()=>setError('')}/>
       <div className="analysis-actions">
         <button type="button" className="analysis-run" disabled={busy||checking} onClick={()=>void start()}>
@@ -179,7 +191,7 @@ export default function MarketAnalysis({chart,onMode,onClose,onSettings,onApply,
       </div>}
     </> : view==='analysis'&&<p>启用 AI 助手后即可分析当前图表。 <button onClick={onSettings}>打开 AI 助手设置</button></p>)}
     {view==='analysis' && (error||opened?.error) && <p role="alert">{error||opened?.error} {!options && <button onClick={()=>setAttempt(a=>a+1)}>重试</button>}</p>}
-    {view==='analysis' && result && <>{result.structure?.strokes&&<details><summary>本次解读的缠论依据</summary><StructurePanel data={result.structure} us={us}/></details>}<ReportResult html={form.report(result,us)}/></>}
+    {view==='analysis' && result && <><Gaps evidence={result.gap_evidence} us={us}/>{result.structure?.strokes&&<details><summary>本次解读的缠论依据</summary><StructurePanel data={result.structure} us={us}/></details>}<ReportResult html={form.report(result,us)}/></>}
     </div>
   </dialog>,document.body);
 }

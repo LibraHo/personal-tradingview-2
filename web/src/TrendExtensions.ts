@@ -51,14 +51,14 @@ export function drawingTimeCoordinate(geometry:DrawingGeometry,chart:IChartApi,t
 }
 
 /** Draw rays in chart coordinates, so they extend to the viewport without inventing candles. */
-export function trendExtension(geometry:DrawingGeometry,initial:TrendDrawing,selected:boolean,timeToX?:(time:number)=>number|null):ISeriesPrimitive<Time>&{updateDrawing:(line:TrendDrawing)=>void}{
+export function trendExtension(geometry:DrawingGeometry,initial:TrendDrawing,selected:boolean,timeToX?:(time:number)=>number|null,showSignals=true):ISeriesPrimitive<Time>&{updateDrawing:(line:TrendDrawing)=>void}{
  let attached:SeriesAttachedParameter<Time>|null=null;
  let line=initial;
  const view={zOrder:()=>'top' as const,renderer:()=>({draw:(target:any)=>{
   if(!attached)return;
   const [a,b]=[...line.points].sort((a,b)=>a.time-b.time),{chart,series}=attached;
   const x1=timeToX?timeToX(a.time):chart.timeScale().timeToCoordinate(a.time as UTCTimestamp),x2=timeToX?timeToX(b.time):chart.timeScale().timeToCoordinate(b.time as UTCTimestamp),y1=series.priceToCoordinate(a.price),y2=series.priceToCoordinate(b.price);
-  const note=textNote(line.id),zone=zoneKind(line.id),labels=strokeLabels(line.id);
+  const note=textNote(line.id),zone=zoneKind(line.id),labels=strokeLabels(line.id,showSignals);
   if(x1===null||y1===null)return;
   const style=drawingStyle(line,'trend');
   target.useMediaCoordinateSpace(({context:ctx,mediaSize}:{context:CanvasRenderingContext2D;mediaSize:{width:number;height:number}})=>{

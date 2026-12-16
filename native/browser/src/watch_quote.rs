@@ -67,7 +67,7 @@ pub extern "C" fn quote_row_project(
         let price = if present & 1 == 0 {
             "—".into()
         } else {
-            format!("{}{}", if us { "$" } else { "¥" }, number(price, 2))
+            format!("{}{}", if us { "$" } else { "¥" }, number(price, crate::market_v2::quote_digits(&String::from_utf16_lossy(symbol))))
         };
         let change = percent(change, present & 2 != 0);
         let favorite_text = if favorite {

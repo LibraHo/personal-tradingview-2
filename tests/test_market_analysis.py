@@ -40,6 +40,9 @@ class MarketAnalysisTests(unittest.TestCase):
         gap = self.agent.call_args.args[-1]['frames'][0]['price_gaps'][0]
         self.assertEqual(tuple(gap['remaining']), (10, 11))
         self.assertEqual(tuple(gap['original']), (10, 12))
+        proof = response.json()['gap_evidence'][0]
+        self.assertEqual(proof['count'], 3)
+        self.assertEqual(proof['gaps'][0]['remaining'], [10, 11])
 
     def test_report_receives_same_pattern_as_drawing(self):
         from test_chart_patterns import sample

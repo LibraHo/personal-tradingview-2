@@ -1,3 +1,4 @@
+import {MarkSettings} from './ChartMarks';
 import {useLayoutEffect,useRef} from 'react';
 import {mountCandleSettings,type Props} from './candleSettingsHost';
 
@@ -10,5 +11,5 @@ export default function CandleSettings(props:Props) {
     return ()=>{panel.dispose();host.current=null};
   },[]);
   useLayoutEffect(()=>{host.current?.update(props)},[props]);
-  return <section ref={root} className="candle-settings"/>;
+  return <><MarkSettings/><section ref={root} className="candle-settings"/></>;
 }

@@ -1,6 +1,6 @@
 import {workspaceView} from './workspaceModel';
 type PointFact={
-  index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
+  previous_extreme?:number;first_time?:number;compared_from?:number;index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
   state?:'candidate'|'pending'|'invalid'|'stale'|'unverified';invalidation?:number;invalid_at?:number;opposite_time?:number;
   basis?:{start:number;end:number;low:number;high:number};exit_price?:number;
 };
@@ -53,7 +53,7 @@ export type Evidence={
   divergence?:Divergence;
   key?:string;as_of:number;close:number;stale:boolean;period:string;
   strokes:[number,number][];tail?:[number,number][];tail_bars?:number;
-  platforms:{start:number;end:number;low:number;high:number;origin_time?:number;clipped?:boolean;range_low?:number;range_high?:number}[];
+  platforms:{relation?:"first"|"overlapping"|"expansion"|"higher"|"lower";extensions?:number;start:number;end:number;low:number;high:number;origin_time?:number;clipped?:boolean;range_low?:number;range_high?:number}[];
   candidates:PointFact[];observations?:PointFact[];
   volume:{state:string;multiple?:number;time:number}[];
   paths?:{name:string;trigger:string;invalid:string}[];
@@ -98,11 +98,13 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
     return p.basis&&<div>依据　{date(p.basis.start)} 至 {date(p.basis.end)} 重叠区 {price(p.basis.low)} – {price(p.basis.high)}
       {p.exit_price!=null?'，离开至 '+price(p.exit_price):''}</div>
   }
+  const relation={first:'首个参考中枢',overlapping:'两段核心区重合，按同一震荡区域观察',expansion:'核心区分离，外围波动重叠，可能扩展成更大级别中枢',higher:'两个独立参考中枢，后一个上移',lower:'两个独立参考中枢，后一个下移'};
   const overview=<>
     <strong>缠论结构 · {d.period}　{date(d.as_of)}　收盘 {price(d.close)}</strong>
     {!!d.tail_bars&&<p>最后参考端点 {date(d.strokes[d.strokes.length-1][0])}，之后 {d.tail_bars} 根已收盘 K 线以虚线跟踪至 {date(d.as_of)}。后续走势尚未与前笔衔接，不计入中枢或买卖点。</p>}
     {d.stale&&<p>缓存过期，暂停情景推演。</p>}
     {zone&&<p>参考中枢取连续三笔的重叠部分，震荡范围取整个平台的最高和最低点。两者来自同一组笔，不能重复计作信号。这里用笔近似次级别走势，尚未递归确认。</p>}
+    {zone?.relation&&<p><strong>{relation[zone.relation]}</strong> · 三笔确定核心区后，另有 {zone.extensions??0} 笔与它相交。{zone.clipped?'起点早于当前展示范围。':''}</p>}
     {zone&&<div className="structure-summary">
       <div>平台震荡区间<strong>{range(zone).map(price).join(' – ')}</strong></div>
       <div>参考中枢 · 三笔重叠<strong>{price(zone.low)} – {price(zone.high)}</strong></div>
@@ -110,7 +112,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
     </div>}
     {zone?<>
       <details><summary>平台明细 · 共 {d.platforms.length} 个</summary>
-      {d.platforms.map((z,i)=><p key={i}>平台 {i+1}　{date(z.origin_time??d.strokes[z.start][0])} – {date(d.strokes[z.end][0])}<br/>
+      {d.platforms.map((z,i)=><p key={i}>平台 {i+1}　{z.relation&&relation[z.relation]}　{date(z.origin_time??d.strokes[z.start][0])} – {date(d.strokes[z.end][0])}<br/>
         震荡区间 {range(z).map(price).join(' – ')}　中枢 {price(z.low)} – {price(z.high)}</p>)}</details></>:
       <p>已识别 {Math.max(0,d.strokes.length-1)} 笔，尚未形成三笔重叠的参考中枢，暂无平台推演。</p>}
   </>;
@@ -121,6 +123,8 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
     <small>一买 B1、二买 B2、三买 B3　·　一卖 S1、二卖 S2、三卖 S3</small>
     {d.candidates.map(({index:i,kind,area_ratio,boundary,source_start,source_end,departure},k)=><div key={k}>
       {basis(d.candidates[k])}
+      {d.candidates[k].previous_extreme!=null&&<div>同向笔越过前极值 {price(d.candidates[k].previous_extreme!)}，MACD 同向面积缩小。</div>}
+      {d.candidates[k].first_time&&<div>一类候选后首次反向回试，未越过 {date(d.candidates[k].first_time!)} 的极值。</div>}
       <b>{pointLabel(kind)}</b>　{kind}候选 · 拐点　{date(d.strokes[i][0])}　{price(d.strokes[i][1])}
       <div>评估截至 {date(d.as_of)}　失效参考 {d.candidates[k].invalidation??'—'}</div>
       {area_ratio!==undefined?'　同向 MACD 面积比 '+area_ratio:boundary!=null?'　当时边界 '+price(boundary):''}
@@ -128,7 +132,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
         {date(d.strokes[source_start][0])} 至 {date(d.strokes[source_end][0])} 三笔重叠后，
         {kind==='三买'?'向上离开至':'向下离开至'} {price(d.strokes[departure][1])}，
         {kind==='三买'?'首次回踩仍高于当时上沿':'首次反抽仍低于当时下沿'}。</div>}</div>)}
-    {!d.candidates.length&&!!d.observations?.length&&<p>当前无有效候选。</p>}
+    {!d.candidates.length&&<p>暂无有效候选。{!zone?'尚缺三笔重叠。':d.stale?'行情过期，等待更新。':d.observations?.some(p=>p.state==='pending')?'等待反向笔形成。':'一类需前后中枢和同向动能减弱，二类需一类后的首次回试，三类需离开后首次回试不触及中枢。'}</p>}
     {d.observations?.map(p=><div key={p.kind+p.index} className="chan-observation">
       <strong>{{pending:'待确认',invalid:'已失效',unverified:'依据不足',stale:'行情过期',candidate:'候选'}[p.state??'unverified']} · {p.kind}</strong>
       <div>{date(d.strokes[p.index][0])}　拐点 {price(d.strokes[p.index][1])}</div>

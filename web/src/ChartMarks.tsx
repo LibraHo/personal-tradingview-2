@@ -1,0 +1,92 @@
+import {useEffect,useState,useSyncExternalStore} from 'react';
+import type {ISeriesPrimitive,Time,UTCTimestamp,SeriesAttachedParameter} from 'lightweight-charts';
+import type {Bar} from './indicators';
+import {ledgerRequest,localStamp,type BookPage} from './tradeBookClient';
+import {workspaceView} from './workspaceModel';
+
+const defaults={chan:true,fills:false,days:true};
+type Option=keyof typeof defaults;
+const change='nas-market-chart-marks';
+function listen(update:()=>void){
+ window.addEventListener(change,update);window.addEventListener('storage',update);
+ return ()=>{window.removeEventListener(change,update);window.removeEventListener('storage',update)};
+}
+export function useMark(key:Option){
+ const storage='chart-marks-'+key;
+ return [useSyncExternalStore(listen,()=>{
+  try{return (localStorage.getItem(storage)??String(defaults[key]))==='true'}catch{return defaults[key]}
+ }), (value:boolean)=>{localStorage.setItem(storage,String(value));window.dispatchEvent(new Event(change))}] as const;
+}
+function Setting({option,label}:{option:Option;label:string}){
+ const [on,set]=useMark(option);
+ return <label><input type="checkbox" checked={on} onChange={e=>set(e.target.checked)}/>{label}</label>;
+}
+export function MarkSettings(){
+ return <fieldset className="chart-mark-settings"><legend>图表标注</legend>
+  <Setting option="fills" label="实际买卖点 · 交易档案中的正股和 ETF 成交"/>
+  <Setting option="chan" label="缠论买卖点 · B1–B3、S1–S3 候选"/>
+  <Setting option="days" label="A 股分钟图 · 分隔交易日和午休"/>
+ </fieldset>
+}
+export function quoteDigits(symbol:string){
+ return workspaceView<number>('market_v2',{op:'quote_digits',symbol});
+}
+type Execution=[number,string,string];
+export function useExecutions(symbol:string,enabled:boolean){
+ const [saved,set]=useState<{symbol:string;rows:Execution[];error?:string}>();
+ useEffect(()=>{
+  if(!enabled)return;
+  const controller=new AbortController();
+  const market=symbol.startsWith('US.')?'US':'CN';
+  let busy=false;
+  async function read(){
+   if(busy||document.hidden)return;
+   busy=true;
+   try{
+    const rows:Execution[]=[];
+    let offset=0;
+    for(;;){
+     const page:BookPage=await ledgerRequest(market,'book?symbol='+encodeURIComponent(symbol)+'&limit=100&offset='+offset,'GET',undefined,controller.signal);
+     for(const f of page.fills){
+      if(f.symbol!==symbol||f.kind!=='stock')continue;
+      const at=new Date(f.at);
+      if(Number.isFinite(at.getTime()))rows.push([Math.ceil(at.getTime()/1000),f.side,localStamp(market,at).slice(0,10)]);
+     }
+     if(page.fills.length<100||page.next_offset==null)break;
+     if(page.next_offset<=offset)throw Error();
+     offset=page.next_offset;
+    }
+    if(!controller.signal.aborted)set({symbol,rows});
+   }catch{if(!controller.signal.aborted)set({symbol,rows:[],error:'成交标注读取失败'})}
+   finally{busy=false}
+  }
+  void read();const timer=setInterval(read,60000);window.addEventListener('focus',read);
+  return ()=>{clearInterval(timer);controller.abort();window.removeEventListener('focus',read)};
+ },[enabled,symbol]);
+ return enabled&&saved?.symbol===symbol?saved:undefined;
+}
+export function chartMarks(bars:Bar[],step:number,fills:Execution[]=[]){
+ return workspaceView<{groups:[number,boolean,number][];separators:[number,boolean][]}>('market_v2',{
+  op:'annotations',step,fills,bars:bars.map(b=>[b.time,b.trade_date,b.bar_label])
+ });
+}
+export function dayDividers(bars:Bar[],separators:[number,boolean][],light:boolean):ISeriesPrimitive<Time>{
+ let host:SeriesAttachedParameter<Time>|undefined;
+ const view={zOrder:()=>'bottom' as const,renderer:()=>({draw(target:any){
+  if(!host)return;
+  const scale=host.chart.timeScale();
+  target.useMediaCoordinateSpace(({context:c,mediaSize:{height,width}}:{context:CanvasRenderingContext2D;mediaSize:{height:number;width:number}})=>{
+   c.save();
+   for(const [i,day] of separators){
+    const a=scale.timeToCoordinate(bars[i-1].time as UTCTimestamp),b=scale.timeToCoordinate(bars[i].time as UTCTimestamp);
+    if(a==null||b==null||a>width||b<0)continue;
+    const x=Math.floor((a+b)/2)+.5;
+    if(day){c.fillStyle=light?'rgba(46,92,150,.09)':'rgba(154,190,235,.12)';c.fillRect(x-2,0,4,height)}
+    c.strokeStyle=light?'#607fa7':'#95aecb';c.globalAlpha=day?.75:.45;
+    c.setLineDash(day?[]:[3,4]);c.beginPath();c.moveTo(x,0);c.lineTo(x,height);c.stroke();c.globalAlpha=1;
+   }
+   c.restore();
+  });
+ }})};
+ return {attached(p){host=p},detached(){host=undefined},paneViews:()=>[view]};
+}

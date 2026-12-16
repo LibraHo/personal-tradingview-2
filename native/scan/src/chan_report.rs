@@ -239,6 +239,12 @@ fn report(
         }
         let mut valid = anchors[i].1 == if buy { 3 } else { 2 };
         let crossed = |r: &Row| if buy { r.3 <= level } else { r.2 >= level };
+        if kind.starts_with('一') {
+            p["compared_from"] = json!(time(i-3));
+            p["previous_extreme"] = json!(prices[i-2]);
+        } else if kind.starts_with('二') {
+            p["first_time"] = json!(time(i-2));
+        }
         if kind.starts_with('三') {
             // Only the first retest after departure from the original, fixed overlap.
             if let Some(&(a, _, lo, hi)) = zones.iter().find(|&&(a, j, lo, hi)| {
@@ -283,15 +289,35 @@ fn report(
     }
     let mut platforms = vec![];
     let mut paths = vec![];
-    for &(a, b, lo, hi) in &zones {
+    for (zone_index, &(a, b, lo, hi)) in zones.iter().enumerate() {
         if b < offset {
             continue;
         }
         let segment = &prices[a..=b];
         let low = segment.iter().copied().fold(f64::INFINITY, f64::min);
         let high = segment.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        // Compare fixed three-stroke cores separately from surrounding swings.
+        // The end of a departure stroke belongs to the next formation; exclude
+        // this shared endpoint from the previous oscillation envelope.
+        let relation = if zone_index == 0 {
+            "first"
+        } else {
+            let (prev, end, pl, ph) = zones[zone_index - 1];
+            let previous = &prices[prev..end];
+            let outer_low = previous.iter().copied().fold(f64::INFINITY, f64::min);
+            let outer_high = previous.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if hi >= pl && ph >= lo {
+                "overlapping"
+            } else if high >= outer_low && outer_high >= low {
+                "expansion"
+            } else if lo > ph {
+                "higher"
+            } else {
+                "lower"
+            }
+        };
         platforms.push(
-            json!({"start":a.saturating_sub(offset),"end":b-offset,"low":lo,"high":hi,
+            json!({"relation":relation,"extensions":b-a-3,"start":a.saturating_sub(offset),"end":b-offset,"low":lo,"high":hi,
      "range_low":low,"range_high":high,"origin_time":time(a),"clipped":a<offset}),
         );
         if !stale {

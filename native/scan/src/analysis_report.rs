@@ -286,15 +286,23 @@ pub fn analysis_report<'py>(
             (context, focus, ask()?, body.getattr("extensions")?),
         );
     }
+    let gap_evidence = PyList::empty(py);
     for frame in frames.iter() {
         let bars = app.call_method1("confirmed_bars", (&frame,))?;
-        frame.set_item("price_gaps", price_gaps(&bars)?)?;
+        let gaps = price_gaps(&bars)?;
+        frame.set_item("price_gaps", &gaps)?;
+        let evidence = PyDict::new(py);
+        evidence.set_item("period", frame.get_item("period")?)?;
+        evidence.set_item("count", bars.len()?)?;
+        evidence.set_item("gaps", gaps)?;
+        gap_evidence.append(evidence)?;
         frame.set_item("patterns", app.call_method1("pattern_proposals", (bars,))?)?;
     }
     let prompt = app.getattr("PROMPT")?.extract::<String>()? + " 结合各周期 price_gaps 与量价、MACD、缠论结构，说明最近相关缺口的周期、方向、原区间及尚未回补区间 remaining（空表示已补），区分回补与突破确认，无证据不推断。";
     let report = ask()?.call1((prompt, context))?;
     let out = PyDict::new(py);
     out.set_item("analysis", report)?;
+    out.set_item("gap_evidence", gap_evidence)?;
     out.set_item("coverage", crate::plan_fill::frame_coverage(&frames)?)?;
     out.set_item("indicators", body.getattr("indicators")?)?;
     Ok(out.into_any())

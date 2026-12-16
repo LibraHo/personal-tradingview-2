@@ -35,10 +35,10 @@ export function noteId(id:string,text:string){
  const start=origin+(base.slice(origin).match(/^grp\.[a-z0-9-]+\./)?.[0].length??0);
  return base.slice(0,start)+'note-'+code+'.'+base.slice(start);
 }
-export function strokeLabels(id:string){
+export function strokeLabels(id:string,show=true){
  const match=id.match(/ai-strokes-\w+-(\d+)-(up|down)-([BS123]+|n)-([BS123]+|n)-/);
  if(!match)return null;
  const event=id.match(/-evt(td|bd|tdp|bdp|br|dn)-/)?.[1];
- const events:Record<string,string>={td:'顶背驰候选',bd:'底背驰候选',tdp:'顶背待确认',bdp:'底背待确认',br:'突破',dn:'跌破'};
- return [match[1]==='1'&&match[3]!=='n'?match[3]:'',[match[4]==='n'?'':match[4],event?events[event]:''].filter(Boolean).join(' · ')];
+ const events:Record<string,string>={td:'顶背驰候选',bd:'底背驰候选',tdp:'顶背待确认',bdp:'底背待确认',br:'',dn:''};
+ return [show&&match[1]==='1'&&match[3]!=='n'?match[3]:'',[!show||match[4]==='n'?'':match[4],event?events[event]:''].filter(Boolean).join(' · ')];
 }

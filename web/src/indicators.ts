@@ -9,7 +9,7 @@ import {computeExtra} from './extraIndicators';
 import {formula} from './formula';
 import {computeTdx,tdxCatalog} from './tdxIndicators';
 export type Bar = {time:number;open:number;high:number;low:number;close:number;volume:number|null;fields?:Record<string,number|null>;provider?:string;adjustment?:string;bar_label?:string;turnover?:number|null;session:string;trade_date:string;session_date:string};
-export type Indicator = {id:string;name:string;params:string;visible:boolean;title?:string;pane?:'main'|'separate';charts?:number[];periods?:string[];colors?:Record<string,string>};
+export type Indicator = {hiddenLines?:string[];id:string;name:string;params:string;visible:boolean;title?:string;pane?:'main'|'separate';charts?:number[];periods?:string[];colors?:Record<string,string>};
 export function indicatorPolicy({name,pane}:Pick<Indicator,'name'|'pane'>){
  return panePolicy(name,pane,tdxCatalog[name]?.pane,advancedCatalog[name]?.pane);
 }

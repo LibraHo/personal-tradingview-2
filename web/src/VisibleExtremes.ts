@@ -10,7 +10,7 @@ export type ExtremeGeometry = {
 };
 
 /** Short leaders at the visible candles, with no price-axis lines or autoscale changes. */
-export function visibleExtremeLabels(bars:Bar[],geometry:ExtremeGeometry):ISeriesPrimitive<Time>{
+export function visibleExtremeLabels(bars:Bar[],geometry:ExtremeGeometry,digits=2):ISeriesPrimitive<Time>{
  let attached:SeriesAttachedParameter<Time>|null=null;
  const view={zOrder:()=>'top' as const,renderer:()=>({draw:(target:any)=>{
   if(!attached)return;const {chart,series}=attached,range=chart.timeScale().getVisibleRange();
@@ -30,7 +30,7 @@ export function visibleExtremeLabels(bars:Bar[],geometry:ExtremeGeometry):ISerie
    for(const high of [true,false]){
     const point=bars[geometry.extreme_index(high)];if(!point)continue;const price=high?point.high:point.low;
     const x=chart.timeScale().timeToCoordinate(point.time as UTCTimestamp),y=series.priceToCoordinate(price);if(x===null||y===null||x<0||x>mediaSize.width||y<0||y>mediaSize.height)continue;
-    const text=price.toFixed(price<1?4:2),width=ctx.measureText(text).width;
+    const text=price.toFixed(digits===3?3:price<1?4:2),width=ctx.measureText(text).width;
     const dir=geometry.extreme_label_direction(x,width,mediaSize.width),labelY=geometry.extreme_label_y(y,mediaSize.height,high);
     ctx.strokeStyle=high?(light?'#8c570d':'#d9b36b'):(light?'#285c8f':'#8cb5dc');ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=1;ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+dir*10,labelY);ctx.lineTo(x+dir*22,labelY);ctx.stroke();
     ctx.textAlign=dir===1?'left':'right';ctx.fillText(text,x+dir*26,labelY);

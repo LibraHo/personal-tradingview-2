@@ -221,7 +221,7 @@ pub fn chan_signals(
             let p = |k: usize| prices[k] * sign;
             let top = (sign * lo).max(sign * hi);
             let bottom = (sign * lo).min(sign * hi);
-            if j + 1 < prices.len() && p(j) > top && top < p(j + 1) && p(j + 1) < p(j) {
+            if j > start + 3 && j + 1 < prices.len() && p(j) > top && top < p(j + 1) && p(j + 1) < p(j) {
                 out.push((j + 1, format!("三{label}"), None, Some(sign * top)));
             }
             if n == 0 || (sign * zones[n - 1].2).min(sign * zones[n - 1].3) <= top {
