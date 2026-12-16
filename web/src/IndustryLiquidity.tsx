@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {rankWindow,type Metric,type Snapshot} from './industryRanks';
 import './industryRanks.css';
+import Rotation from './Rotation';
 
 const headings:Record<Metric,string>={turnover:'成交额',share:'行业占比',change:'成交额变化',relative:'较前5次均额',flow:'主力净流入'};
 function format(n:number|null|undefined,key:Metric){
@@ -102,10 +103,13 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
      </div>)}</div>}
    {current&&<p className="radar-meta">{current.source} · {coverage} 个行业 · 已归档 {archive.length} 日 · 采集于 {new Date(current.captured*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}（北京）{flow?' · 按来源交易日显示，仅统计有数据的行业。':''}</p>}
    {!flow&&report&&!days.length&&<p className="radar-meta">暂无收盘记录。首次归档后可按日期回看。</p>}
+   {!flow&&trend&&<>
+     <div className="rank-controls"><strong>观察区间</strong>{[10,20,35].map(n=><button key={n} aria-pressed={count===n} onClick={()=>setCount(n)}>{n===35?'近 35 日':'近 '+n+' 日'}</button>)}</div>
+     <Rotation key={current.day+current.source+count} dates={trend.dates} query={query}/></>}
    {trend&&current&&<div className="rank-history">
      <div className="rank-controls">
        <strong>{headings[metric]}{unit&&'（'+unit+'）'} · {current.day}</strong>
-       {[10,20].map(n=><button key={n} aria-pressed={count===n} onClick={()=>setCount(n)}>近 {n} 日</button>)}
+       {flow&&[10,20].map(n=><button key={n} aria-pressed={count===n} onClick={()=>setCount(n)}>近 {n} 日</button>)}
        <select aria-label="行业排序" value={order} onChange={e=>setOrder(e.target.value as typeof order)}>
          <option value="rank">{flow?'净流入最多':'数值从高到低'}</option><option value="last">{flow?'净流出最多':'数值从低到高'}</option><option value="rise">排名上升最多</option>
          {flow&&<><option value="sum">累计净流入最多</option><option value="streak">连续流入最长</option></>}

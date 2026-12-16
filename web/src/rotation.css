@@ -1,0 +1,29 @@
+.rotation{border:1px solid var(--theme-border,#43546a);border-radius:10px;padding:16px;margin:12px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.rot-head,.rot-leaders{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.rot-head>strong,.rotation h4{margin:0 auto 0 0;font-size:15px}
+.rotation button,.rotation select{padding:5px 8px;font-size:12px;min-height:30px}
+.rot-head button[aria-pressed=true]{background:#205fb1;color:white;border-color:#205fb1}
+.rot-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:24px;border-block:1px solid var(--theme-border,#43546a);margin:12px 0;padding:14px 0}
+.rot-grid>div{min-width:0}
+.rotation svg{width:100%;max-height:310px;display:block;margin:10px auto}
+.rotation svg text{font-size:10px;fill:currentColor}
+.rotation circle{cursor:pointer}
+.rotation circle:hover{stroke:currentColor;stroke-width:2}
+.rot-note,.rotation details{font-size:12px;color:var(--theme-text-secondary,#889cb4);margin:10px 0;line-height:1.6}
+.rotation summary{cursor:pointer}
+.rot-note i{display:inline-block;width:90px;height:9px;border-radius:2px;margin:0 5px}
+.rot-info{border-left:3px solid #4486d8;padding:4px 10px;line-height:1.9;background:#528fe611}
+.rot-map{max-height:370px;overflow:auto}
+.rot-row{display:grid;grid-template-columns:6.5em 1fr;gap:5px;align-items:center;font-size:12px;text-align:right}
+.rot-row>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.rot-row>div{display:flex;min-width:0}
+.rotation .rot-row button{flex:1;min-width:0;width:0;min-height:0;height:22px;padding:0;border:0;border-radius:0;position:relative;margin:0;white-space:nowrap}
+.rotation .rot-row button[data-col=true]{box-shadow:inset 1px 0 #ffffffbb,inset -1px 0 #ffffffbb}
+.rotation .rot-row button:is(:hover,:focus-visible,[aria-pressed=true]){outline:2px solid white;outline-offset:-2px;z-index:1}
+.rotation .rot-axis button{background:transparent;font-size:11px;text-align:left}
+.rotation .rot-axis button{height:8px;border-radius:0}
+.rot-dates{justify-content:space-between;font-size:11px}
+.rotation .rot-axis button[aria-pressed=true]{background:#4282d93a;outline:none}
+.rot-read{margin:8px 0;line-height:1.7}
+.rot-leaders{gap:8px 18px}
+@media(max-width:960px){.rot-grid{grid-template-columns:minmax(0,1fr);gap:18px}.rotation{padding:10px}.rot-row{grid-template-columns:5em 1fr;font-size:11px}.rotation .rot-row button{height:26px}.rotation .rot-axis button{height:8px}.rotation .rot-head>strong{width:100%}}

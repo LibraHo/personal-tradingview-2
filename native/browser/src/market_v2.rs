@@ -49,6 +49,50 @@ fn gaps(d: &Value) -> Value {
     }
     json!(result)
 }
+// Percentage points relative to the equal-weight return of each day's
+// covered industries. Missing returns must never be filled with zero.
+fn rotation_day(column: &Value) -> Value {
+    let rows = items(column);
+    let values: Vec<_> = rows.iter().filter_map(Value::as_f64).collect();
+    let n = values.len();
+    if n < 2 { return Value::Null; }
+    let mean = values.iter().sum::<f64>() / n as f64;
+    let excess: Vec<_> = rows.iter().map(|v| v.as_f64().map(|x| x-mean)).collect();
+    let mut leaders: Vec<_> = excess.iter().flatten().copied().filter(|v| *v > 1e-9).collect();
+    leaders.sort_by(|a,b| b.total_cmp(a));
+    let total = leaders.iter().sum::<f64>();
+    let weights: Vec<_> = excess.iter().map(|v| v.map(|x| if x>1e-9 {100.*x/total} else {0.})).collect();
+    let top = (total > 0.).then(|| 100.*leaders.iter().take(3).sum::<f64>()/total);
+    json!({"mean":mean,"count":n,"above":leaders.len(),"below":excess.iter().flatten().filter(|x| **x < -1e-9).count(),
+           "weights":weights,"total":total,"top":top})
+}
+
+fn median(mut v: Vec<f64>) -> Option<f64> {
+    v.sort_by(f64::total_cmp);
+    let n = v.len();
+    (n>0).then(|| (v[n/2]+v[(n-1)/2])/2.)
+}
+
+fn rotation(d: &Value) -> Value {
+    let days: Vec<_> = items(&d["columns"]).iter().map(rotation_day).collect();
+    let center = |key:&str| median(days.iter().filter(|v| v["top"].is_number()).filter_map(|v| v[key].as_f64()).collect());
+    json!({"days":days,"x":center("above"),"y":center("top")})
+}
+
+#[test]
+fn rotation_handles_missing_flat_and_relative_strength() {
+    let result=rotation(&json!({"columns":[[null,1,2,3,4,5,-15],[1,1],[null,2]]}));
+    let a=&result["days"][0];
+    assert_eq!(a["above"],5);
+    assert_eq!(a["below"],1);
+    assert_eq!(a["top"],80.);
+    assert!(a["weights"][0].is_null());
+    assert_eq!(a["weights"][6],0.);
+    assert!(result["days"][1]["top"].is_null());
+    assert!(result["days"][2].is_null());
+    assert_eq!(result["x"],5.);
+}
+
 fn ranks(d: &Value) -> Value {
     let mut all = Vec::new();
     for col in items(&d["columns"]) {
@@ -80,6 +124,7 @@ pub(super) fn view(d: &Value) -> Value {
         "quote_digits" => json!(quote_digits(string(&d["symbol"]))),
         "annotations" => annotations(d),
         "gaps" => gaps(d),
+        "rotation" => rotation(d),
         "ranks" => ranks(d),
         "breadth" => Value::Array(items(&d["columns"]).iter().map(|column|{
             let mut up=0;let mut down=0;let mut flat=0;

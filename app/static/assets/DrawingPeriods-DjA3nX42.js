@@ -1,4 +1,4 @@
-import{c as S}from"./createLucideIcon-D9U7vNsw.js";import{j as o,r as g}from"./index-oYWYfcD8.js";import{l as y,e as E,p as x}from"./marketAnalysisClient-DNZUVjBx.js";import{w}from"./workspaceModel-C6mxR_l6.js";/**
+import{c as S}from"./createLucideIcon-D9U7vNsw.js";import{j as o,r as g}from"./index-oYWYfcD8.js";import{l as y,e as E,p as x}from"./marketAnalysisClient-B4F6160Z.js";import{w}from"./workspaceModel-D9T2nC_D.js";/**
  * @license lucide-react v0.468.0 - ISC
  *
  * This source code is licensed under the ISC license.
