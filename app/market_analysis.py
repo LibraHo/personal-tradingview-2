@@ -247,13 +247,10 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         if body.structure_key:
             context.PROMPT = (
                 DIVERGENCE +
-                '只解读主周期 structure 的缠论参考笔，简短中文，按证据、反证、待确认条件分段。'
-                'strokes 是时间戳秒和价格，所有下标从零开始。按给定时区引用最近端点时间、价位和收盘。'
-                'tail 为最后端点至最新收盘的未确认走势，单独描述，不用来推断已确认笔、中枢或买卖点。'
-                'platforms 是最近三笔重叠，区分震荡范围与中枢。逐条解释 candidates 的一二三买卖候选，'
-                'observations 单列，pending 缺反向笔，invalid 在 invalid_at 失效，stale 和 unverified 不可用，不得当成买卖点。时间为历史拐点时间。'
-                '引用当时的 boundary、突破笔 departure、回试位置或同向 MACD 面积比 area_ratio。'
-                '当时边界可能不同于最新中枢。结合 volume 量能和 paths 解释支持依据、反证和失效条件。'
+                '只解读主周期 structure。最多三行，每行一句，依次写结构、最近信号状态、下一步确认或失效条件。'
+                '不复述图上的点位、涨跌幅、回调距离、日期或逐笔过程。仅在区分失效条件时可写一个关键边界。'
+                '仅 candidates 可称候选。observations 中 pending 待确认，invalid 已失效，stale 和 unverified 不可用。'
+                'retests 仅为未成立的回试，tail 为未确认走势，均不作为买卖点。依据当时中枢与背驰证据判断。'
                 '没有候选就说明缺少的条件。不得补造信号、预测价格、给出交易指令或调用工具。'
             )
         report = analysis_report(context, body, config)

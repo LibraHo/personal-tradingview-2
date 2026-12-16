@@ -67,7 +67,7 @@ function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{pr
         const level=p.boundary??z.low;
         return <g key={p.kind+p.index} stroke="currentColor" opacity=".85">
           <line x1={x(start)} x2={end} y1={y(level)} y2={y(level)} strokeDasharray="2 3"/>
-          <text x={end-2} y={y(level)-4} textAnchor="end" stroke="none" fill="currentColor" fontSize="10">{Number(level.toPrecision(6))}</text>
+          <title>回试边界 {price(level)}</title>
         </g>
       })}
       {previous&&data.platforms.slice(-2,-1).map(z=>{

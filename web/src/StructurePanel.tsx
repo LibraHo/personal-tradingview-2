@@ -123,33 +123,23 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
   const divergence=d.divergence&&<DivergenceReview facts={d.divergence} date={date} stale={d.stale}/>;
   const points=<>
     {!compact&&<h3>买卖点候选 · {d.candidates.length} 个</h3>}
-    <p>以下为历史结构复核，反向笔形成后才能观察到，仍可能修订。不可按拐点价格假设成交。</p>
-    <small>B1 / S1　两中枢同向分离，离开笔创新极值且同向 MACD 面积小于进入笔。盘整背驰单列。<br/>B2 / S2　一类点之后首次回试守住极值。<br/>B3 / S3　离开中枢后首次回试未触及边界。</small>
-    {d.candidates.map(({index:i,kind,area_ratio,boundary,source_start,source_end,departure},k)=><div key={k}>
-      {basis(d.candidates[k])}
-      {d.candidates[k].previous_extreme!=null&&<div>同向笔越过前极值 {price(d.candidates[k].previous_extreme!)}，MACD 同向面积缩小。</div>}
-      {d.candidates[k].first_time&&<div>一类候选后首次反向回试，未越过 {date(d.candidates[k].first_time!)} 的极值。</div>}
-      <b>{pointLabel(kind)}</b>　{kind}候选 · 拐点　{date(d.strokes[i][0])}　{price(d.strokes[i][1])}
-      <div>评估截至 {date(d.as_of)}　失效参考 {d.candidates[k].invalidation??'—'}</div>
-      {area_ratio!==undefined?'　同向 MACD 面积比 '+area_ratio:boundary!=null?'　当时边界 '+price(boundary):''}
-      {departure!=null&&source_start!=null&&source_end!=null&&<div>
-        {date(d.strokes[source_start][0])} 至 {date(d.strokes[source_end][0])} 三笔重叠后，
-        {kind==='三买'?'向上离开至':'向下离开至'} {price(d.strokes[departure][1])}，
-        {kind==='三买'?'首次回踩仍高于当时上沿':'首次反抽仍低于当时下沿'}。</div>}</div>)}
-    {!d.candidates.length&&<p>暂无有效候选。{!zone?'尚缺三笔重叠。':d.stale?'行情过期，等待更新。':d.observations?.some(p=>p.state==='pending')?'等待反向笔形成。':'一类需前后中枢和同向动能减弱，二类需一类后的首次回试，三类需离开后首次回试不触及中枢。'}</p>}
-    {d.observations?.map(p=><div key={p.kind+p.index} className="chan-observation">
-      <strong>{{pending:'待确认',invalid:'已失效',unverified:'依据不足',stale:'行情过期',candidate:'候选'}[p.state??'unverified']} · {p.kind}</strong>
-      <div>{date(d.strokes[p.index][0])}　拐点 {price(d.strokes[p.index][1])}</div>
-      {basis(p)}
-      {p.state==='pending'&&<div>末笔仍可能延伸，需等待反向笔。{p.invalidation!=null&&'触及 '+price(p.invalidation)+' 则失效。'}</div>}
-      {p.state==='invalid'&&p.invalid_at&&p.invalidation!=null&&<div>{date(p.invalid_at)} 已触及或越过 {price(p.invalidation)}，不再标注。</div>}
-    </div>)}
-    {d.retests?.map(r=><div key={r.time} className="chan-observation">
-      <strong>{date(r.time)} · 为何没有 {r.side}？</strong>
-      <div>{r.side==='B2'?'回调低点抬高':'反弹高点降低'}，{price(r.prior)} → {price(r.price)}。
-        {date(r.prior_time)} 的前{r.side==='B2'?'低未识别为 B1':'高未识别为 S1'}，仅凭这次回试不能判为{r.side==='B2'?'二买':'二卖'}。</div>
-    </div>)}
-    {!d.candidates.length&&!d.observations?.length&&<div>最近各笔未检出候选。一类需两个独立中枢同向迁移后创新极值且 MACD 面积缩小，二类需首次回试守住一类极值，三类需离开后首次回试不进入原中枢。</div>}
+    {!d.candidates.length&&!pending.length&&<p>{d.stale?'行情过期':'暂无有效信号'}</p>}
+    {[...d.candidates,...pending].sort((a,b)=>b.index-a.index).map(p=>
+      <details key={p.index+p.kind}>
+        <summary><b>{pointLabel(p.kind)}</b> · {p.state==='pending'?'待确认':'候选'}　{date(d.strokes[p.index][0])}</summary>
+        {basis(p)}
+        {p.previous_extreme!=null&&<div>创新极值，同向 MACD 面积缩小。</div>}
+        {p.first_time&&<div>首次回试守住一类点。</div>}
+        {p.state==='pending'&&<div>等待反向笔。</div>}
+        {p.invalidation!=null&&<div>失效参考 {price(p.invalidation)}</div>}
+      </details>)}
+    <details><summary>判定依据与历史状态</summary>
+      <p>一类看趋势背驰，二类看一类后的首次回试，三类看离开后首次回试是否触及中枢。候选仍可能修订。</p>
+      {d.retests?.map(r=><div key={r.time}>{r.side} 未成立 · 缺少对应的 {r.side==='B2'?'B1':'S1'}</div>)}
+      {d.observations?.filter(p=>p.state!=='pending').map(p=><div key={p.kind+p.index}>
+        {pointLabel(p.kind)} · {p.state==='invalid'?'已失效':p.state==='stale'?'行情过期':'依据不足'}　{date(p.invalid_at??d.strokes[p.index][0])}
+      </div>)}
+    </details>
   </>;
   const scenarios=<>
     {!d.stale&&!!d.paths?.length&&<><h3>可能走势 · 条件推演</h3><Scenarios data={d}/></>}
@@ -160,7 +150,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
   if(compact)return <>
     <div className="structure-brief">
       <span>{d.period} · {trend}</span>
-      {zone&&<span>{d.close>zone.high?'中枢上方':d.close<zone.low?'中枢下方':'中枢内'} · {price(zone.low)} – {price(zone.high)}</span>}
+      {zone&&<span>{d.close>zone.high?'中枢上方':d.close<zone.low?'中枢下方':'中枢内'}</span>}
       <span>{d.stale?'行情过期':latest?pointLabel(latest.kind)+(latest.state==='pending'?' 待确认':' 候选')+' · '+date(d.strokes[latest.index][0]):'暂无有效信号'}</span>
     </div>
     <details><summary>中枢与震荡区间</summary>{overview}</details>
