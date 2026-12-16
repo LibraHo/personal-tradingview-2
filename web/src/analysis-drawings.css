@@ -95,3 +95,10 @@
   .market-analysis .drawing-apply button {padding-inline:6px}
   .market-analysis .drawing-apply>span {font-size:12px}
 }
+
+.chan-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.chan-controls select{min-width:0;max-width:100%;flex:1 1 auto;width:auto}
+.chan-controls button[aria-pressed=true],.chan-levels button[aria-pressed=true]{background:#215eaa;color:#fff;border-color:#215eaa}
+.chan-levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.chan-levels button{display:grid;gap:3px;height:auto;min-width:0;padding:6px 2px;font-size:12px}
+.chan-levels small{color:inherit}

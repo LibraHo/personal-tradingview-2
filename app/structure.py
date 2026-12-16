@@ -4,17 +4,20 @@ import json
 import nasmarket_scan_native as native
 
 
-def report_anchors(bars):
-    chain = native.history_anchors(bars)
+def report_anchors(bars, six=False):
+    chain = native.history_anchors(bars, six)
     if chain is None:
         raise ValueError('参考笔行情必须为有限数值')
     return chain
 
 
 def structure_evidence(bars, anchors, frame, timezone, visible_count=None):
-    return json.loads(native.chan_report(
+    result = json.loads(native.chan_report(
         bars, anchors, frame['period'], timezone == 'America/New_York',
         bool(frame.get('stale')), len(anchors) if visible_count is None else visible_count))
+    if visible_count is None:
+        result.pop('histogram', None)
+    return result
 
 
 class ReportContext:
@@ -34,7 +37,7 @@ class ReportContext:
             return frame
         bars = self.host.confirmed_bars(frame)
         zone = 'America/New_York' if body.symbol.startswith('US.') else 'Asia/Shanghai'
-        frame['structure'] = structure_evidence(bars, report_anchors(bars), frame, zone)
+        frame['structure'] = structure_evidence(bars, report_anchors(bars, getattr(body, 'six', False)), frame, zone)
         if period == body.period:
             self.primary = frame['structure']
         return frame

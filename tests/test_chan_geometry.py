@@ -7,6 +7,34 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_six_candles_after_inclusion(self):
+        def anchors(values,six):
+            rows=[[1700000000+i*300,v,v,v,v,1] for i,v in enumerate(values)]
+            return native.history_anchors(rows,six)
+        self.assertEqual(anchors([3,1,2,3,5,4],True), [(1,3),(4,2)])
+        self.assertLess(len(anchors([3,1,2,3,5,4],False)),2)
+        self.assertLess(len(anchors([3,1,2,2,5,4],True)),2)
+
+    def test_feature_gap_waits_for_reverse_fractal(self):
+        for sign in (1,-1):
+            def segments(prices):
+                rows=[[1700000000+i*300,v,v,v,v,1] for i in range(len(prices))
+                      for v in [100+sign*prices[i]]]
+                chain=[(i,2 if (i%2==1)==(sign==1) else 3) for i in range(len(rows))]
+                return json.loads(native.chan_report(rows,chain,'5m',False,False,len(rows)))['segments']
+            simple=segments([0,6,2,12,5,9,3])
+            self.assertEqual((simple[0]['end'],simple[0]['reason']),(3,'fractal'))
+            gap=[0,6,2,12,8,10,4]
+            self.assertEqual(segments(gap)[0]['reason'],'gap_wait')
+            self.assertIsNone(segments(gap)[0]['confirmed'])
+            confirmed=segments(gap+[7,5,9])
+            self.assertEqual(confirmed[0]['reason'],'gap')
+            self.assertEqual(confirmed[0]['confirmed'],9)
+            self.assertEqual(confirmed[1]['start'],confirmed[0]['end'])
+            self.assertEqual(segments([0,6,2,12,-1])[0]['reason'],'origin')
+            restarted=segments([0,6,2,12,-1,15,3,9,1])
+            self.assertEqual((restarted[-1]['start'],restarted[-1]['end']),(5,8))
+
     def test_minute_retest_checks_turns_gaps_and_future_cutoff(self):
         for sign,kind in [(1,'二买'),(-1,'二卖')]:
             def bars(anchors, step):

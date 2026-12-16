@@ -1,6 +1,6 @@
 import {workspaceView} from './workspaceModel';
 type PointFact={
-  method?:'minute_retest';previous_extreme?:number;first_time?:number;compared_from?:number;index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
+  method?:'minute_retest'|'early';previous_extreme?:number;first_time?:number;compared_from?:number;index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
   state?:'candidate'|'pending'|'invalid'|'stale'|'unverified';invalidation?:number;invalid_at?:number;opposite_time?:number;
   basis?:{start:number;end:number;low:number;high:number};exit_price?:number;
 };
@@ -50,6 +50,8 @@ function DivergenceReview({facts,date,stale}:{facts:Divergence;date:(t:number)=>
 }
 
 export type Evidence={
+  trend?:string;six?:boolean;chan_policy?:string;
+  segments?:{start:number;end:number;confirmed:number|null;reason:string;up:boolean}[];
   divergence?:Divergence;
   key?:string;as_of:number;close:number;stale:boolean;period:string;
   strokes:[number,number][];tail?:[number,number][];tail_bars?:number;
@@ -130,7 +132,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
         {basis(p)}
         {p.previous_extreme!=null&&<div>创新极值，同向 MACD 面积缩小。</div>}
         {p.first_time&&<div>首次回试守住一类点。</div>}
-        {p.method==='minute_retest'?<div>1 分钟笔级复核{p.state==='pending'?' · 结构未完整':' · 转折回试'}</div>:p.state==='pending'&&<div>等待反向笔。</div>}
+        {p.method==='early'?<div>早期回试 · 尚未通过次级别复核</div>:p.method==='minute_retest'?<div>1 分钟笔级复核{p.state==='pending'?' · 结构未完整':' · 转折回试'}</div>:p.state==='pending'&&<div>等待反向笔。</div>}
         {p.invalidation!=null&&<div>失效参考 {price(p.invalidation)}</div>}
       </details>)}
     <details><summary>判定依据与历史状态</summary>
@@ -149,7 +151,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
   </>;
   if(compact)return <>
     <div className="structure-brief">
-      <span>{d.period} · {trend}</span>
+      <span>{d.period} · {d.trend??trend}</span>
       {zone&&<span>{d.close>zone.high?'中枢上方':d.close<zone.low?'中枢下方':'中枢内'}</span>}
       <span>{d.stale?'行情过期':latest?pointLabel(latest.kind)+(latest.state==='pending'?' 待确认':' 候选')+' · '+date(d.strokes[latest.index][0]):'暂无有效信号'}</span>
     </div>

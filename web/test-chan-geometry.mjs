@@ -66,3 +66,13 @@ assert.equal(batchFor(true,[proposals[0]],{},{structure:pair},'30m','strokes',tr
 zone.clipped=true;
 assert.throws(save,/重新计算/);
 console.log('Chan preview, applied rectangles and clipped snapshot rejection passed');
+
+const segmentData={...suffix.structure,candidates:[],segments:[{start:0,end:1,confirmed:null,up:true,reason:'forming'}]};
+const savedSeg=batchFor(false,[swing],{},{structure:segmentData},'5m','strokes',false,false,true).trends;
+assert.equal(savedSeg.length,2);
+assert.equal(savedSeg[0].lineStyle,2);
+assert.ok(savedSeg[1].id.startsWith('chan-segment-'));
+assert.equal(savedSeg[1].lineStyle,2);
+const layer=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:segmentData,proposals:[swing],us:true,segments:true,histogram:[[1,1],[2,-2]]});
+assert.ok([...elements(layer)].some(n=>n.type==='path'&&n.props.stroke==='#e5841c'));
+assert.ok([...elements(layer)].some(n=>n.type==='path'&&n.props.stroke==='#089673'));

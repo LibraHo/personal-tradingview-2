@@ -1,3 +1,4 @@
+import ChanLevels from './ChanLevels';
 import {useMark} from './ChartMarks';
 import {Check, Plus, Sparkles} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
@@ -28,7 +29,7 @@ const lookbackMessages = {
   unavailable:'较早的行情暂时无法继续读取，仅展示已取得的数据。',
   changed:'行情来源或复权口径发生变化，本次回看已停止。'
 };
-export type Result = {expanded?:boolean;ref_periods?:string[];references?:Evidence[];query_kind?:string;structure?:Evidence;proposals:Proposal[];trace:[number,number][];candles?:Candle[];stale:boolean;evaluated:number;
+export type Result = {histogram?:[number,number][];expanded?:boolean;ref_periods?:string[];references?:Evidence[];query_kind?:string;structure?:Evidence;proposals:Proposal[];trace:[number,number][];candles?:Candle[];stale:boolean;evaluated:number;
   lookback?:{status:keyof typeof lookbackMessages;counts:number[]}};
 export type AnalysisDrawingBatch = {groupTitle?:string;horizontal:HorizontalDrawing[];trends:TrendDrawing[];fibos:FibDrawing[]};
 const colors:Record<string,string> = {
@@ -40,7 +41,7 @@ const colors:Record<string,string> = {
 };
 const price = (value:number)=>value.toLocaleString('zh-CN',{maximumFractionDigits:6});
 
-function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{previous?:boolean;includeTail?:boolean;data?:Evidence;us:boolean;trace:Result['trace'];candles?:Candle[];proposals:Proposal[]}) {
+function Preview({trace,candles,proposals,data,us,previous,segments=false,histogram,invalid=false,includeTail=true}:{segments?:boolean;invalid?:boolean;histogram?:[number,number][];previous?:boolean;includeTail?:boolean;data?:Evidence;us:boolean;trace:Result['trace'];candles?:Candle[];proposals:Proposal[]}) {
   if (!trace.length) return null;
   const width=480, height=candles?226:128, pad=candles?32:10;
   const prices=trace.map(([,close])=>close).concat(proposals.flatMap(p=>p.lines.flatMap(l=>l.kind==='fib'?fibPrices(l).map(level=>level.price):l.points.map(a=>a.price))));
@@ -54,7 +55,10 @@ function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{pr
   const tx=(t:number)=>x(Math.max(0,trace.findIndex(row=>row[0]>=t)));
   const date=(t:number)=>new Date(t*1000).toLocaleDateString('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit'});
   const bound=zone&&data?[tx(zone.origin_time??data.strokes[zone.start][0]),tx(data.strokes[zone.end][0])]:null;
-  return <svg className="analysis-drawing-preview" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={candles?'K 线与顶底分型画笔预览':'收盘走势和所选候选线预览'}>
+  const macd=histogram?.filter(([t])=>t>=trace[0][0]&&t<=trace[trace.length-1][0])??[];
+  const max=Math.max(.0000001,...macd.map(r=>Math.abs(r[1])));
+  const match=data?.divergence?.history.filter(h=>h.from>=trace[0][0]&&['candidate','pending'].includes(h.state)).at(-1);
+  return <svg className="analysis-drawing-preview"  viewBox={`0 0 ${width} ${height+(macd.length?76:0)}`} role="img" aria-label={candles?'K 线与顶底分型画笔预览':'收盘走势和所选候选线预览'}>
     {data&&<>
       {[hi,(hi+lo)/2,lo].map((v,i)=><g key={i}>
         <path d={`M${pad} ${y(v)}H${width-pad}`} stroke="currentColor" opacity=".18"/>
@@ -67,7 +71,7 @@ function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{pr
         const level=p.boundary??z.low;
         return <g key={p.kind+p.index} stroke="currentColor" opacity=".85">
           <line x1={x(start)} x2={end} y1={y(level)} y2={y(level)} strokeDasharray="2 3"/>
-          <title>回试边界 {price(level)}</title>
+          <title>{'回试边界 '+price(level)}</title>
         </g>
       })}
       {previous&&data.platforms.slice(-2,-1).map(z=>{
@@ -99,7 +103,7 @@ function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{pr
       const horizontal=line.kind==='horizontal';
       return <line key={p.id+line.id} x1={horizontal?bound?.[0]??pad:x(trace.findIndex(([t])=>t===a.time))}
         y1={y(a.price)} x2={horizontal?bound?.[1]??width-pad:x(trace.findIndex(([t])=>t===b.time))}
-        y2={y(horizontal?a.price:b.price)} stroke={colors[p.id]||'#72a8ed'} strokeWidth="2" strokeDasharray={horizontal||p.group==='局部'?'5 3':undefined}><title>{p.label+' · '+p.evidence}</title></line>;
+        y2={y(horizontal?a.price:b.price)} stroke={colors[p.id]||'#72a8ed'} strokeWidth="2" strokeDasharray={horizontal||p.group==='局部'||(p.id==='swing-strokes'&&line===strokeLines?.at(-1))?'5 3':undefined}><title>{p.label+' · '+p.evidence}</title></line>;
     }))}
     {proposals.flatMap(p=>p.anchors?.map((a,i)=><circle key={p.id+a.time} cx={tx(a.time)} cy={y(a.price)}
       r="3.6" fill="var(--theme-page,#fff)" stroke={colors[p.id]} strokeWidth="1.8">
@@ -108,6 +112,17 @@ function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{pr
       <polyline points={data.tail.map(([t,v])=>tx(t)+','+y(v)).join(' ')} fill="none" stroke="currentColor" style={{color:'#c48a13'}} strokeWidth="2" strokeDasharray="4 3"/>
       <circle cx={tx(data.as_of)} cy={y(data.close)} r="3"><title>{'最新收盘 '+price(data.close)}</title></circle>
     </g>:null}
+    {segments&&data?.segments?.map(seg=>{
+      const a=data.strokes[seg.start],b=data.strokes[seg.end];
+      if(!a||!b||a[0]<trace[0][0])return null;
+      return <path key={'seg'+seg.start} d={`M${tx(a[0])} ${y(a[1])}L${tx(b[0])} ${y(b[1])}`} stroke="#e5841c" strokeWidth="3" opacity=".86" strokeDasharray={seg.confirmed==null?'6 4':undefined}><title>{(seg.up?'向上':'向下')+' · '+(seg.confirmed==null?'未确认':'已结束')}</title></path>
+    })}
+    {!!macd.length&&<g transform={`translate(0 ${height+6})`}>
+      {match&&[[match.from,match.to,'#8495af'],[match.start,match.pivot,'#ec5795']].map(([a,b,c])=>
+        <rect key={a} x={tx(Number(a))} width={tx(Number(b))-tx(Number(a))} height="67" fill={String(c)} opacity=".22"/>)}
+      <text x={pad} y="11" fontSize="10" fill="currentColor">MACD 12/26/9{match?' · '+(match.trend?'趋势':'盘整')+'背驰 · 面积比 '+(match.ratio*100).toFixed(0)+'%':''}</text>
+      {macd.map(([t,v])=><path key={t} d={`M${tx(t)} 40v${-24*v/max}`} stroke={v>0?'#d34e65':'#089673'} strokeWidth={Math.min(4,340/macd.length)}/>)}
+    </g>}
     {endpoints.map((a,i)=>{
       const isTop=a.price>endpoints[i===0?1:i-1].price;
       const cx=x(trace.findIndex(([t])=>t===a.time)), cy=y(a.price);
@@ -115,7 +130,8 @@ function Preview({trace,candles,proposals,data,us,previous,includeTail=true}:{pr
 
       const pending=data?.observations?.filter(c=>c.state==='pending'&&data.strokes[c.index][0]===a.time).map(c=>pointLabel(c.kind)).join('/');
       const signals=data?.candidates.filter(c=>data.strokes[c.index][0]===a.time).map(c=>pointLabel(c.kind)).join('/');
-      if(!signals&&!divergence&&!pending)return null;
+      const expired=invalid&&data?.observations?.find(c=>c.state==='invalid'&&data.strokes[c.index][0]===a.time);
+      if(!signals&&!divergence&&!pending)return expired?<g key={a.time}><circle cx={cx} cy={cy} r="7" stroke="#8893a4" strokeDasharray="2 2" fill="none"/><title>{pointLabel(expired.kind)+' 已失效'}</title></g>:null;
       const label=signals||pending||'';
       const color=label.startsWith('B')?'#bd2646':'#08775c';
       const half=label.length*3.6+5;
@@ -149,7 +165,7 @@ function StrokeDetails({lines,symbol}:{lines:Line[];symbol:string}) {
   </details>;
 }
 
-function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Result,period:string,focus:Focus,includeTail=true,previous=false):AnalysisDrawingBatch {
+function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Result,period:string,focus:Focus,includeTail=true,previous=false,segments=false):AnalysisDrawingBatch {
   const batch:AnalysisDrawingBatch={horizontal:[],trends:[],fibos:[]};
   const ids=new Set<string>(),data=result.structure,zone=data?.platforms.at(-1);
   const signals=(i:number)=>!showSignals?'n':data?.candidates.filter(c=>c.index===i).map(c=>pointLabel(c.kind)).join('')||'n';
@@ -191,8 +207,12 @@ function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Re
       const id='ai-'+focus+'-'+period+'-'+ids.size+'-'+side+'-'+(tag?'evt'+tag+'-':'')+line.id;
       if(line.kind==='horizontal')batch.horizontal.push({id,color,price:line.points[0].price,lineStyle:2,...scope});
       else if(line.kind==='fib')batch.fibos.push({id,points:line.points,levels:line.levels,...scope});
-      else batch.trends.push({id,color,points:line.points,lineWidth:2,extend:'none',...scope});
+      else batch.trends.push({id,color,points:line.points,lineWidth:2,...(proposal.id==='swing-strokes'&&line===proposal.lines.at(-1)?{lineStyle:2 as const}:{}),extend:'none',...scope});
     }
+  }
+  if(segments&&data)for(const seg of data.segments??[]){
+    const points=[seg.start,seg.end].map(i=>({time:data.strokes[i][0],price:data.strokes[i][1]}));
+    batch.trends.push({id:'chan-segment-'+period+'-'+points[0].time+'-'+data.key?.slice(0,12),color:'#e5841c',points,lineWidth:3,lineStyle:seg.confirmed==null?2:0,extend:'none',...scope});
   }
   if(includeTail&&data?.tail&&proposals.some(p=>p.id==='swing-strokes')){
     const tail=data.tail;
@@ -214,6 +234,9 @@ function ModelPoints({points,symbol}:{points:DrawingPoint[];symbol:string}){
 }
 
 export default function AnalysisDrawings({chart,onApply,localOnly=false,archived}:{archived?:Result;localOnly?:boolean;chart:AnalysisChart;onApply:(batch:AnalysisDrawingBatch)=>void}){
+  const [six,setSix]=useState(!!archived?.structure?.six);
+  const [policy,setPolicy]=useState(archived?.structure?.chan_policy??'balanced');
+  const [segments,setSegments]=useState(false),[macd,setMacd]=useState(false),[invalid,setInvalid]=useState(false),[levels,setLevels]=useState(false);
   const [extensions,setExtensions]=useState('auto');
   const [focus,setFocus]=useState<Focus>(()=>archived?.query_kind&&Object.hasOwn(focusNames,archived.query_kind)?archived.query_kind as Focus:'strokes')
   const [scope,setScope]=useState<Scope>({timeframeScope:'current'});
@@ -233,7 +256,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
     pending.current=controller;setInterpreting(true);setInterpretError('');
     try{
       const reply=await marketAnalysisRequest<{analysis:string;structure:Evidence}>(
-        {...chart,indicators:['MACD'],references:result?.ref_periods??[],expanded:result?.expanded,structure_key:key},controller.signal,true);
+        {...chart,indicators:['MACD'],references:result?.ref_periods??[],expanded:result?.expanded,structure_key:key,six,chan_policy:policy},controller.signal,true);
       if(reply.structure?.key!==key)throw Error('行情已变化，请重新计算参考笔。');
       if(!controller.signal.aborted)setReading(reply.analysis);
     }catch(e){if(!controller.signal.aborted)setInterpretError((e as Error).message)}
@@ -245,7 +268,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
     const controller=new AbortController();
     pending.current=controller;setBusy(true);setResult(null);setError('');setNotice('');
     try {
-      const body={...chart,drawing_focus:focus,extensions,references:[]};
+      const body={...chart,...(focus==='strokes'?{six,chan_policy:policy}:{}),drawing_focus:focus,extensions,references:[]};
       const sample=await checkSample(body,controller.signal);
       if(!sample)return;
       const data=await marketAnalysisRequest<Result>({...body,...sample},controller.signal,true);
@@ -279,6 +302,14 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
           {focus===k&&<Check size={15} aria-hidden="true"/>}{focusButtons[k]}
         </button>)}
     </div>
+    {focus==='strokes'&&!archived&&<div className="chan-controls">
+      <select aria-label="成笔规则" disabled={busy||interpreting} value={six?'six':'seven'} onChange={e=>{setSix(e.target.value==='six');setResult(null);setNotice('')}}>
+        <option value="seven">七根起笔</option><option value="six">六根起笔</option>
+      </select>
+      <select aria-label="信号口径" disabled={busy||interpreting} value={policy} onChange={e=>{setPolicy(e.target.value);setResult(null);setNotice('')}}>
+        <option value="early">宽松 · 提前观察</option><option value="balanced">中等 · 跨周期复核</option><option value="strict">严格 · 同级一类优先</option>
+      </select>
+    </div>}
     {focus==='ai_trend'&&<p>将当前周期已收盘的开高低收发给已配置的模型，由它独立选择高低点。圆点标出原始价格，实线为拟合结果。没有清晰趋势时可以不画。</p>}
     {focus==='patterns'&&<p>自动筛选趋势线、W 底、M 顶、多重顶底、旗形、杯形和杯柄形。最近的吞没与顶底分型可单独标注。</p>}
     {focus==='fibonacci'&&<label className="analysis-select">顺势扩展
@@ -295,8 +326,18 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
         <button type="button" onClick={()=>{setSelected(result.proposals.filter(p=>p.visible).map(p=>p.id));setNotice('')}}>恢复默认</button>
         <button type="button" onClick={()=>{setSelected([]);setNotice('')}}>清空选择</button>
       </div>}
-      {!!result.proposals.length&&<><Preview previous={comparable&&compare} trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} includeTail={includeTail} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[],observations:[]}} us={chart.symbol.startsWith('US.')}/>
+      {!!result.proposals.length&&<><Preview segments={segments} invalid={invalid} histogram={macd?result.histogram:undefined} previous={comparable&&compare} trace={result.trace.slice(previewStart)} candles={result.candles?.slice(previewStart)} includeTail={includeTail} proposals={checked} data={showSignals||!result.structure?result.structure:{...result.structure,candidates:[],observations:[]}} us={chart.symbol.startsWith('US.')}/>
 
+        {result.structure&&<div className="chan-controls">
+          {!!result.structure.segments?.length&&<button type="button" aria-pressed={segments} onClick={()=>{setSegments(!segments);if(!segments)setDepth(0)}}>线段</button>}
+          {!!result.histogram?.length&&<button type="button" aria-pressed={macd} onClick={()=>setMacd(!macd)}>MACD 对照</button>}
+          {showSignals&&<button type="button" aria-pressed={invalid} onClick={()=>setInvalid(!invalid)}>失效点</button>}
+          {!archived&&['1d','5m'].includes(chart.period)&&<button type="button" aria-pressed={levels} onClick={()=>setLevels(!levels)}>三级对照</button>}
+        </div>}
+        {levels&&!archived&&result.structure&&<ChanLevels current={result.structure} chart={chart}/>}
+        {segments&&result.structure?.segments?.length?<details><summary>线段依据 · 橙色虚线未确认</summary>
+          {result.structure.segments.map(s=><p key={s.start}>{s.up?'上升':'下降'} · {s.end-s.start} 笔 · {({gap:'缺口后反向分型确认',origin:'回到起点',fractal:'特征序列分型',gap_wait:'等待缺口后反向分型',forming:'形成中'} as Record<string,string>)[s.reason]}</p>)}
+        </details>:null}
         {showSignals&&result.structure&&checked.some(p=>p.id==='swing-strokes')&&<small>红 B 买点 · 绿 S 卖点　实心为候选，虚线待确认，仅在预览显示。</small>}
         {result.structure?<div className="chan-choices" role="group" aria-label="选择画线">
           {result.proposals.map(p=><label key={p.id}>
@@ -308,7 +349,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
           </label>)}
           {comparable&&<label><input type="checkbox" checked={compare} onChange={e=>setCompare(e.target.checked)}/><span>对照前中枢</span><small>{earlier?.low} – {earlier?.high}</small></label>}
           {withStrokes&&<div className="chan-extras"><label>显示范围<select value={depth} onChange={e=>{setDepth(Number(e.target.value));setNotice("")}}><option value="3">最近 3 笔</option><option value="6">最近 6 笔</option><option value="0">全部参考笔</option></select></label>
-            {!!result.structure.tail?.length&&<label><input type="checkbox" checked={includeTail} onChange={e=>{setIncludeTail(e.target.checked);setNotice('')}}/>末笔虚线（未确认）</label>}
+            {!!result.structure.tail?.length&&<label><input type="checkbox" checked={includeTail} onChange={e=>{setIncludeTail(e.target.checked);setNotice('')}}/>跟踪至收盘</label>}
             {<label><input type="checkbox" checked={showSignals} onChange={e=>{setShowSignals(e.target.checked);setNotice('')}}/>缠论买卖点（可修订）</label>}
           </div>}
         </div>:<>
@@ -327,14 +368,14 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
           <span>显示周期</span>
           <DrawingPeriods period={chart.period} value={scope} name="新增画线" onChange={v=>{setScope(v);setNotice('')}}/>
         <button className="analysis-run" type="button" disabled={!checked.length||!!notice} onClick={()=>{
-          try{onApply({...batchFor(true,checked,scope,result,chart.period,focus,includeTail,comparable&&compare),groupTitle:(archived?'归档 · ':'')+focusButtons[focus]});setError('');setNotice('已添加并自动分组，可在「画线管理」中调整。')}
+          try{onApply({...batchFor(true,checked,scope,result,chart.period,focus,includeTail,comparable&&compare,segments),groupTitle:(archived?'归档 · ':'')+focusButtons[focus]});setError('');setNotice('已添加并自动分组，可在「画线管理」中调整。')}
           catch(e){setError((e as Error).message)}
         }}><Plus size={16} aria-hidden="true"/>{archived?'将所选画线添加到 '+chart.symbol:'添加所选画线'}</button>
         </div>
         {notice&&<p role="status">{notice}</p>}
       </>}
       {error&&<p role="alert">{error}</p>}
-      {!result.proposals.length&&<p>{focus==='ai_trend'?'模型未找到有足够依据的趋势线，本次没有添加规则线。':focus==='strokes'?'这段行情还没有能连成一笔的顶底分型。合并包含 K 线后，两个分型之间至少要留一根独立 K 线。':result.evaluated?'AI 判断本次候选依据不足。':'这段行情没有形成所选结构。'}</p>}
+      {!result.proposals.length&&<p>{focus==='ai_trend'?'模型未找到有足够依据的趋势线，本次没有添加规则线。':focus==='strokes'?'这段行情还没有能连成一笔的顶底分型。请检查合并后的分型间距。':result.evaluated?'AI 判断本次候选依据不足。':'这段行情没有形成所选结构。'}</p>}
     </section>}
     {result?.structure&&<section className="chan-review structure-panel" aria-label="缠论分析">
       <div className="review-title"><h3>缠论分析</h3>
@@ -347,7 +388,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
       <StructurePanel compact data={result.structure} us={chart.symbol.startsWith('US.')}/>
       {swing&&<StrokeDetails lines={swing.lines} symbol={chart.symbol}/>}
       <details><summary>图例与计算依据</summary>
-        <p>金色实线为参考笔，虚线跟踪到本次收盘。蓝色为中枢，绿色虚线为震荡范围。顶背、底背为背驰候选，问号表示尚缺反向笔。细虚线为回试边界。</p>
+        <p>金色为参考笔，末笔和收盘跟踪用虚线。MACD 灰底为对照段，粉底为离开段。蓝色为中枢，绿色虚线为震荡范围。顶背、底背为背驰候选，问号表示尚缺反向笔。细虚线为回试边界。</p>
         {result.proposals.map(p=><p key={p.id}>{p.label} · {p.evidence}</p>)}
       {result.references?.filter(d=>d.strokes).map(d=><details key={d.period}><summary>{d.period} 参考结构</summary>
         <StructurePanel data={d} us={chart.symbol.startsWith('US.')}/></details>)}

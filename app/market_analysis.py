@@ -60,6 +60,8 @@ PROMPT = (
 
 
 class Chart(Input):
+    six: bool = False
+    chan_policy: Literal['early', 'balanced', 'strict'] = 'balanced'
     adjustment: Literal['none'] | None = None
     symbol: str = Field(pattern=SYMBOL.pattern, max_length=32)
     period: PlanPeriod
@@ -142,6 +144,8 @@ def watch_draft(body, generate):
 def stroke_analysis(chart, frame=None):
     from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
     frame = dict(frame) if frame is not None else sample(chart, chart.period, 80)
+    frame['six'] = six = getattr(chart, 'six', False)
+    policy = getattr(chart, 'chan_policy', 'balanced')
     rows = frame.get('bars') or []
     if rows and chart.symbol.startswith(('SH.', 'SZ.', 'BJ.', 'US.')) and chart.period not in LONG:
         us = chart.symbol.startswith('US.')
@@ -159,7 +163,7 @@ def stroke_analysis(chart, frame=None):
     def build(window):
         # Keep the exact window chosen by the drawing engine, including volume.
         bars[:] = window
-        return stroke_candidates(window)
+        return stroke_candidates(window, True) if six else stroke_candidates(window)
 
     def older(before, limit):
         return sample(chart, chart.period, limit, before)
@@ -177,19 +181,20 @@ def stroke_analysis(chart, frame=None):
         anchors.append((i, column))
     # Keep earlier evidence only when its entire visible suffix matches the drawn strokes.
     if anchors:
-        chain = report_anchors(bars)
+        chain = report_anchors(bars, six)
         if chain[-len(anchors):] != anchors:
             raise HTTPException(409, '完整历史与画线端点不一致，暂停标注，请刷新行情。')
         anchors = chain
     frame['stale'] = result['stale']
     zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
     evidence = structure_evidence(bars, anchors, frame, zone, len(ends))
-    if chart.period == '5m' and evidence.get('retests') and not evidence.get('stale'):
+    evidence.update(six=six, chan_policy=policy)
+    if policy != 'strict' and chart.period == '5m' and evidence.get('retests') and not evidence.get('stale'):
         from nasmarket_scan_native import chan_retest_checks
         minute = sample(chart, '1m', 1000)
         if (minute.get('period') == '1m' and not minute.get('issue') and not minute.get('stale')
                 and all(frame.get(k) == minute.get(k) for k in ('mode', 'provider', 'adjustment'))):
-            checks = json.loads(chan_retest_checks(bars, minute['bars'], zone == 'America/New_York'))
+            checks = json.loads(chan_retest_checks(bars, minute['bars'], zone == 'America/New_York', six))
             for point in checks:
                 match = next((r for r in evidence['retests'] if r['time'] == point['time']
                               and r['prior_time'] == point['prior_time']), None)
@@ -204,10 +209,17 @@ def stroke_analysis(chart, frame=None):
                 key = 'candidates' if point['state'] == 'candidate' else 'observations'
                 evidence[key].append(point)
                 evidence[key].sort(key=lambda p: p['index'])
+    if policy == 'early':
+        for check in evidence.get('retests', []):
+            if not check.get('early'):
+                continue
+            evidence['observations'].append(dict(index=check['index'], state='pending', method='early',
+                kind='二买' if check['side']=='B2' else '二卖', invalidation=check['prior']))
     snapshot = [chart.symbol, chart.mode, chart.adjustment, evidence, bars]
     evidence['key'] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     if getattr(chart, 'structure_key', None) and chart.structure_key != evidence['key']:
         raise HTTPException(409, '行情已变化，请重新计算参考笔后再解读。')
+    result['histogram'] = evidence.pop('histogram', [])
     result['structure'] = evidence
     if evidence['platforms']:
         z = evidence['platforms'][-1]
@@ -243,8 +255,10 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
     def structure(symbol: str = Query(pattern=SYMBOL.pattern, max_length=32),
                   period: PlanPeriod = Query(),
                   mode: Literal['regular', 'extended', 'all'] = 'regular',
-                  adjustment: Literal['none'] | None = None):
-        chart = Chart(symbol=symbol, period=period, mode=mode, adjustment=adjustment)
+                  adjustment: Literal['none'] | None = None, six: bool = False,
+                  chan_policy: Literal['early', 'balanced', 'strict'] = 'balanced'):
+        chart = Chart(symbol=symbol, period=period, mode=mode, adjustment=adjustment,
+                      six=six, chan_policy=chan_policy)
         return JSONResponse(stroke_analysis(chart), headers={'Cache-Control':'no-store'})
 
     def analyze(body: AnalysisRequest):
@@ -259,7 +273,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
                 frame = sample(body, period, 40)
                 bars = confirmed_bars(frame)
                 zone = 'America/New_York' if body.symbol.startswith('US.') else 'Asia/Shanghai'
-                result['references'].append(structure_evidence(bars, report_anchors(bars), frame, zone))
+                result['references'].append(structure_evidence(bars, report_anchors(bars, body.six), frame, zone))
             return result
         if body.drawing_focus or body.watch_instruction:
             return analysis_report(host, body, config)

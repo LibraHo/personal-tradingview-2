@@ -155,6 +155,7 @@ pub fn analysis_adaptive_strokes<'py>(
     let mut pages = 0;
     let mut more = true;
     let mut status = "limit";
+    let six=frame.call_method1("get",("six",false))?.is_truthy()?;
     let mut prior_structure = None;
     let mut previous = py.None().into_bound(py);
     let mut counts = Vec::new();
@@ -239,7 +240,7 @@ pub fn analysis_adaptive_strokes<'py>(
         let n = lines.len()?;
         let recent = lines.get_item(PySlice::new(py, -6, n as isize, 1))?;
         let structure = if n>=6 && bars.len()>=159 {
-            crate::chan_report::signature(bars.as_any())?
+            crate::chan_report::signature(bars.as_any(),six)?
         } else { None };
         if bars.len()>=319 && structure.is_some() && structure==prior_structure && recent.eq(&previous)?
             && matches!(status, "limit" | "exhausted") {

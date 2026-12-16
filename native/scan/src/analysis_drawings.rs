@@ -147,9 +147,10 @@ pub fn range_candidates<'py>(bars: &Obj<'py>) -> PyResult<List<'py>> {
 }
 
 #[pyfunction]
-pub fn stroke_candidates<'py>(bars: &Obj<'py>) -> PyResult<List<'py>> {
+#[pyo3(signature=(bars,six=false))]
+pub fn stroke_candidates<'py>(bars: &Obj<'py>,six:bool) -> PyResult<List<'py>> {
     let py = bars.py();
-    let (count, points) = analysis_stroke_points(bars)?;
+    let (count, points) = if six {crate::analysis_strokes::stroke_points_for(bars,true)?} else {analysis_stroke_points(bars)?};
     let out = PyList::empty(py);
     if points.len() >= 2 {
         let mut lines = Vec::new();
@@ -160,6 +161,7 @@ pub fn stroke_candidates<'py>(bars: &Obj<'py>) -> PyResult<List<'py>> {
             )?);
         }
         let evidence=format!("{} 根已收盘 K 线经包含处理后为 {count} 根。相邻顶、底分型之间至少留一根独立 K 线。末笔端点可随新分型延伸。",bars.len()?);
+        let evidence=if six {format!("{count} 根合并 K 线。两分型不共用 K 线，最少覆盖六根。")} else {evidence};
         out.append(group("swing-strokes", "缠论参考笔", &evidence, lines, py)?)?;
     }
     Ok(out)

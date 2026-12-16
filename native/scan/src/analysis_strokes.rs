@@ -132,7 +132,7 @@ pub(super) fn recent_fractals(rows: &[(f64, f64)]) -> PyResult<Vec<(usize, usize
     Ok(out)
 }
 
-fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, usize)>)> {
+fn anchors<N: Price>(rows: &[(N, N)], zero: N, six: bool) -> PyResult<(usize, Vec<(usize, usize)>)> {
     let candles = merge(rows)?;
     let high = |c: &Candle| &rows[c.high].0;
     let low = |c: &Candle| &rows[c.low].1;
@@ -162,7 +162,7 @@ fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, u
             parent: None,
         };
         for (k, previous) in paths.iter().enumerate() {
-            if top == previous.top || index - previous.index < 4 {
+            if top == previous.top || index - previous.index < (if six {3} else {4}) {
                 continue;
             }
             let other = &candles[previous.index];
@@ -174,6 +174,13 @@ fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, u
                 || low(trough).gt(min)?
             {
                 continue;
+            }
+            if six {
+                // Compare both complete three-candle fractals, not just their middle bars.
+                let (t,b)=if top {(index,previous.index)} else {(previous.index,index)};
+                let top_low=low(&candles[t-1]).min(low(&candles[t+1]))?;
+                let bottom_high=high(&candles[b-1]).max(high(&candles[b+1]))?;
+                if top_low.le(low(trough))? || bottom_high.ge(high(peak))? {continue}
             }
             let travel = previous.travel.travel(high(peak), low(trough))?;
             let length = previous.length + 1;
@@ -216,7 +223,7 @@ fn anchors<N: Price>(rows: &[(N, N)], zero: N) -> PyResult<(usize, Vec<(usize, u
 }
 
 pub(super) fn local_path(rows: &[(f64, f64)]) -> PyResult<Vec<(usize, usize)>> {
-    Ok(anchors(rows, 0.)?.1)
+    Ok(anchors(rows, 0., false)?.1)
 }
 
 pub(super) fn price(value: &Bound<'_, PyAny>, int_limit: f64) -> Option<f64> {
@@ -255,9 +262,10 @@ fn wick_rows(bars: &Bound<'_, PyAny>) -> PyResult<Option<Vec<(f64, f64)>>> {
 }
 
 #[pyfunction]
-pub fn history_anchors(py: Python<'_>, bars: &Bound<'_, PyAny>) -> PyResult<Option<Vec<(usize,usize)>>> {
+#[pyo3(signature=(bars,six=false))]
+pub fn history_anchors(py: Python<'_>, bars: &Bound<'_, PyAny>, six:bool) -> PyResult<Option<Vec<(usize,usize)>>> {
     let Some(rows) = wick_rows(bars)? else { return Ok(None) };
-    Ok(Some(py.allow_threads(|| anchors(&rows, 0.))?.1))
+    Ok(Some(py.allow_threads(|| anchors(&rows, 0., six))?.1))
 }
 
 #[pyfunction]
@@ -268,7 +276,7 @@ pub fn stroke_anchors(
     let Some(rows) = wick_rows(bars)? else {
         return Ok(None);
     };
-    Ok(Some(py.allow_threads(|| anchors(&rows, 0.))?))
+    Ok(Some(py.allow_threads(|| anchors(&rows, 0., false))?))
 }
 
 #[pyfunction]
@@ -337,8 +345,16 @@ pub fn swing_chain(
 pub fn analysis_stroke_points<'py>(
     bars: &Bound<'py, PyAny>,
 ) -> PyResult<(usize, Bound<'py, PyList>)> {
-    let py = bars.py();
-    let (count, positions, original) = if let Some(result) = stroke_anchors(py, bars)? {
+    stroke_points_for(bars,false)
+}
+
+pub fn stroke_points_for<'py>(bars:&Bound<'py,PyAny>,six:bool) -> PyResult<(usize,Bound<'py,PyList>)> {
+    let py=bars.py();
+    let result=if six {
+        let rows=wick_rows(bars)?.ok_or_else(|| pyo3::exceptions::PyValueError::new_err("六根成笔需要有效行情"))?;
+        Some(py.allow_threads(|| anchors(&rows,0.,true))?)
+    } else {stroke_anchors(py,bars)?};
+    let (count, positions, original) = if let Some(result) = result {
         (result.0, result.1, bars.clone())
     } else {
         let original = PyList::empty(py);
@@ -355,7 +371,7 @@ pub fn analysis_stroke_points<'py>(
             wicks.push((fields.get_item(2)?, fields.get_item(3)?));
             original.append(fields)?;
         }
-        let (count, positions) = anchors(&wicks, 0_i32.into_pyobject(py)?.into_any())?;
+        let (count, positions) = anchors(&wicks, 0_i32.into_pyobject(py)?.into_any(), false)?;
         (count, positions, original.into_any())
     };
     let points = PyList::empty(py);

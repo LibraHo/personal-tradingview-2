@@ -183,8 +183,8 @@ fn divergence(
 
 // Compare *observable* structure across lookbacks. A matching stroke suffix
 // is insufficient when a different earlier pivot seeded the current zone.
-pub(crate) fn signature(bars: &Bound<'_, PyAny>) -> PyResult<Option<Value>> {
-    let Some(chain) = crate::analysis_strokes::history_anchors(bars.py(), bars)? else {
+pub(crate) fn signature(bars: &Bound<'_, PyAny>,six:bool) -> PyResult<Option<Value>> {
+    let Some(chain) = crate::analysis_strokes::history_anchors(bars.py(), bars, six)? else {
         return Ok(None);
     };
     let rows = read_rows(bars)?;
@@ -322,7 +322,10 @@ fn report(
         let has_first = active.iter().chain(&observations).any(|p|
             p["index"]==i-2-offset && p["kind"]==if buy {"一买"} else {"一卖"});
         if !has_first {
-            retests.push(json!({"side":if buy {"B2"}else{"S2"},"time":time(i),
+            let intact=rows[ix[i-2]+1..].iter().all(|r| if buy {r.3>prices[i-2]} else {r.2<prices[i-2]});
+            let early=intact && !stale && zones.iter().any(|&(a,b,lo,hi)| a+3<=i-2 && i-2<=b &&
+                if buy {prices[i-2]<=lo && prices[i-1]>=hi} else {prices[i-2]>=hi && prices[i-1]<=lo});
+            retests.push(json!({"early":early,"index":i-offset,"side":if buy {"B2"}else{"S2"},"time":time(i),
                 "price":prices[i],"prior":prices[i-2],"prior_time":time(i-2)}));
         }
     }
@@ -377,6 +380,18 @@ fn report(
         }
     }
     let disconnected = out["tail"].as_array().is_some_and(|tail|tail.len()>4);
+    if !period.is_empty() {
+        out["segments"]=json!(crate::chan_segments::segments(&prices,offset));
+        if !zones.is_empty() && visible>0 {
+            out["histogram"]=json!(rows.iter().zip(&hist).skip(ix[offset]).map(|(r,h)|(r.0,h)).collect::<Vec<_>>());
+        }
+        out["trend"]=json!(match zones.as_slice() {
+            []=>"未成形",
+            [..,(_,_,_,ph),(_,_,lo,_)] if lo>ph=>"上升趋势",
+            [..,(_,_,pl,_),(_,_,_,hi)] if hi<pl=>"下降趋势",
+            _=>"盘整"
+        });
+    }
     out["divergence"] = divergence(rows, anchors, &prices, &hist, &zones, offset, stale, disconnected);
     if !paths.is_empty() {
         out["paths"] = json!(paths)
@@ -418,8 +433,9 @@ fn read_rows(bars: &Bound<'_, PyAny>) -> PyResult<Vec<Row>> {
 // Five-minute screen only. A full crossing of an established center is
 // our conservative filter. Minute strokes approximate sublevel moves.
 #[pyfunction]
+#[pyo3(signature=(bars,lower,us,six=false))]
 pub fn chan_retest_checks(py: Python<'_>, bars: &Bound<'_, PyAny>,
-    lower: &Bound<'_, PyAny>, us: bool) -> PyResult<String> {
+    lower: &Bound<'_, PyAny>, us: bool,six:bool) -> PyResult<String> {
     let upper = read_rows(bars)?;
     let Some(last) = upper.last() else { return Ok("[]".into()) };
     let cutoff = last.0;
@@ -430,8 +446,8 @@ pub fn chan_retest_checks(py: Python<'_>, bars: &Bound<'_, PyAny>,
     if rows.last().map(|r| r.0)!=Some(cutoff) ||
         rows.iter().any(|r| !r.2.is_finite() || !r.3.is_finite() || r.2<r.3) { return Ok("[]".into()) }
     let sliced=lower.get_item(pyo3::types::PySlice::new(py,0,n as isize,1))?;
-    let Some(micro)=crate::analysis_strokes::history_anchors(py,&sliced)? else {return Ok("[]".into())};
-    let Some(chain)=crate::analysis_strokes::history_anchors(py,bars)? else {return Ok("[]".into())};
+    let Some(micro)=crate::analysis_strokes::history_anchors(py,&sliced,six)? else {return Ok("[]".into())};
+    let Some(chain)=crate::analysis_strokes::history_anchors(py,bars,six)? else {return Ok("[]".into())};
     let px: Vec<_>=chain.iter().map(|&(i,c)| if c==2 {upper[i].2} else {upper[i].3}).collect();
     let zones=chan_zones(px.clone());
     let mut checks=vec![];

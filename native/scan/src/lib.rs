@@ -17,6 +17,7 @@ mod analysis_report;
 mod analysis_sample;
 mod analysis_strokes;
 mod analysis_windows;
+mod chan_segments;
 mod market_v2;
 mod chan_report;
 mod analytics_task;
