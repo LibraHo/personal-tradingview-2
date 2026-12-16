@@ -143,11 +143,13 @@ def stroke_analysis(chart, frame=None):
     from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
     frame = dict(frame) if frame is not None else sample(chart, chart.period, 80)
     rows = frame.get('bars') or []
-    if rows and chart.symbol.startswith(('SH.', 'SZ.', 'BJ.')) and chart.period not in LONG:
-        cn = ZoneInfo('Asia/Shanghai')
-        last = datetime.fromtimestamp(rows[-1][0], cn)
-        now = datetime.now(cn)
-        if last.date() < now.date() or (last <= now and now.hour >= 15 and last.hour == 15):
+    if rows and chart.symbol.startswith(('SH.', 'SZ.', 'BJ.', 'US.')) and chart.period not in LONG:
+        us = chart.symbol.startswith('US.')
+        zone = ZoneInfo('America/New_York' if us else 'Asia/Shanghai')
+        last = datetime.fromtimestamp(rows[-1][0], zone)
+        now = datetime.now(zone)
+        close_hour = (16 if chart.mode == 'regular' else 20) if us else 15
+        if last.date() < now.date() or (last <= now and last.hour == close_hour and last.minute == 0):
             # Native code slices [-80:-1]. Keep the last closed bar and align pagination.
             frame['bars'] = [*rows[-(239 if frame.get('expanded') else 79):], None]
     if not confirmed_bars(frame):

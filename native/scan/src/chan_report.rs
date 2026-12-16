@@ -181,6 +181,26 @@ fn divergence(
     json!({"history":hits,"watch":scenarios})
 }
 
+// Compare *observable* structure across lookbacks. A matching stroke suffix
+// is insufficient when a different earlier pivot seeded the current zone.
+pub(crate) fn signature(bars: &Bound<'_, PyAny>) -> PyResult<Option<Value>> {
+    let Some(chain) = crate::analysis_strokes::history_anchors(bars.py(), bars)? else {
+        return Ok(None);
+    };
+    let rows = read_rows(bars)?;
+    let d = report(&rows, &chain, "", false, false, chain.len())?;
+    let cores: Vec<_> = d["platforms"].as_array().into_iter().flatten().rev().take(2)
+        .map(|z| json!([z["low"],z["high"],z["relation"]])).collect();
+    let points: Vec<_> = ["candidates","observations"].into_iter()
+        .flat_map(|key| d[key].as_array().into_iter().flatten())
+        .filter_map(|p| {
+            let i=p["index"].as_u64()? as usize;
+            (i+7>=chain.len()).then(|| json!([d["strokes"][i],p["kind"],p["state"],
+                p["invalidation"],p["first_time"],p["invalid_at"],p["basis"]["low"],p["basis"]["high"]]))
+        }).collect();
+    Ok(Some(json!([cores,points])))
+}
+
 fn report(
     rows: &[Row],
     anchors: &[Anchor],
@@ -292,6 +312,20 @@ fn report(
             observations.push(p)
         }
     }
+    // A higher low or lower high alone does not establish a second point.
+    // Report the most recent retest on each side without fabricating a signal.
+    let mut retests = vec![];
+    for i in (offset+2).max(prices.len().saturating_sub(2))..prices.len() {
+        let buy = anchors[i].1==3;
+        let held = if buy { prices[i]>prices[i-2] } else { prices[i]<prices[i-2] };
+        if !held || anchors[i-2].1!=anchors[i].1 { continue; }
+        let has_first = active.iter().chain(&observations).any(|p|
+            p["index"]==i-2-offset && p["kind"]==if buy {"一买"} else {"一卖"});
+        if !has_first {
+            retests.push(json!({"side":if buy {"B2"}else{"S2"},"time":time(i),
+                "price":prices[i],"prior":prices[i-2],"prior_time":time(i-2)}));
+        }
+    }
     let mut platforms = vec![];
     let mut paths = vec![];
     for (zone_index, &(a, b, lo, hi)) in zones.iter().enumerate() {
@@ -334,7 +368,7 @@ fn report(
         }
     }
     let mut out = json!({"period":period,"stale":stale,"as_of":last.0,"close":last.4,"strokes":strokes,
-   "platforms":platforms,"candidates":active,"observations":observations,"volume":volume(rows,period,us)});
+   "retests":retests,"platforms":platforms,"candidates":active,"observations":observations,"volume":volume(rows,period,us)});
     if visible >= 2 {
         let start = anchors[anchors.len()-1];
         if start.0 + 1 < rows.len() {
@@ -360,6 +394,11 @@ pub fn chan_report(
     stale: bool,
     visible: usize,
 ) -> PyResult<String> {
+    let rows = read_rows(bars)?;
+    py.allow_threads(|| report(&rows, &anchors, period, us, stale, visible).map(|v| v.to_string()))
+}
+
+fn read_rows(bars: &Bound<'_, PyAny>) -> PyResult<Vec<Row>> {
     let mut rows = Vec::with_capacity(bars.len()?);
     for r in bars.try_iter()? {
         let r = r?;
@@ -372,5 +411,5 @@ pub fn chan_report(
             r.get_item(5)?.extract()?,
         ));
     }
-    py.allow_threads(|| report(&rows, &anchors, period, us, stale, visible).map(|v| v.to_string()))
+    Ok(rows)
 }

@@ -17,6 +17,19 @@ class MarketAnalysisTests(unittest.TestCase):
     path = '/api/trade/market-analysis'
     chart = {'symbol': 'US.AAPL', 'period': '1m', 'mode': 'extended'}
 
+    def test_qqq_last_regular_close_is_included_after_session(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        end = int(datetime(2024, 5, 6, 16, tzinfo=ZoneInfo('America/New_York')).timestamp())
+        bars = [[end-(79-i)*300, v, v+1, v-1, v, 100] for i in range(80)
+                for v in [100+abs(i%12-6)]]
+        frame = dict(bars=bars, period='5m', stale=False)
+        chart = market_analysis.Chart(symbol='US.QQQ',period='5m',mode='regular')
+        with patch.object(market_analysis,'sample',return_value=dict(bars=[],stale=False,has_more=False)):
+            result=market_analysis.stroke_analysis(chart, frame)
+        self.assertEqual(result['structure']['as_of'],end)
+        self.assertEqual(result['structure']['close'],bars[-1][4])
+
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         path = str(Path(tmp) / 'market.sqlite3')

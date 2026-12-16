@@ -148,11 +148,14 @@ pub fn analysis_adaptive_strokes<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let py = frame.py();
     let mut bars = analysis_confirmed_bars(frame)?;
-    let mut cursor = frame.get_item("bars")?.get_item(0)?.get_item(0)?;
+    let mut cursor = if bars.is_empty() {
+        frame.get_item("bars")?.get_item(0)?.get_item(0)?
+    } else { bars.get_item(0)?.get_item(0)? };
     let mut stale = frame.get_item("stale")?;
     let mut pages = 0;
     let mut more = true;
     let mut status = "limit";
+    let mut prior_structure = None;
     let mut previous = py.None().into_bound(py);
     let mut counts = Vec::new();
     let mut result = None;
@@ -232,14 +235,18 @@ pub fn analysis_adaptive_strokes<'py>(
             PyList::empty(py).into_any()
         };
         result = Some(preview);
-        // Compare only the recent suffix for convergence. The full path must
-        // remain available to draw zones from their original starting wick.
+        // Keep the full path for centers seeded before the recent six strokes.
         let n = lines.len()?;
         let recent = lines.get_item(PySlice::new(py, -6, n as isize, 1))?;
-        if bars.len() == target && n >= 6 && recent.eq(&previous)? {
+        let structure = if n>=6 && bars.len()>=159 {
+            crate::chan_report::signature(bars.as_any())?
+        } else { None };
+        if bars.len()>=319 && structure.is_some() && structure==prior_structure && recent.eq(&previous)?
+            && matches!(status, "limit" | "exhausted") {
             status = "stable";
             break;
         }
+        prior_structure = structure;
         previous = recent;
         if !more {
             break;

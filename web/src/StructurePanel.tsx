@@ -54,6 +54,7 @@ export type Evidence={
   key?:string;as_of:number;close:number;stale:boolean;period:string;
   strokes:[number,number][];tail?:[number,number][];tail_bars?:number;
   platforms:{relation?:"first"|"overlapping"|"expansion"|"higher"|"lower";extensions?:number;start:number;end:number;low:number;high:number;origin_time?:number;clipped?:boolean;range_low?:number;range_high?:number}[];
+  retests?:{side:'B2'|'S2';time:number;price:number;prior:number;prior_time:number}[];
   candidates:PointFact[];observations?:PointFact[];
   volume:{state:string;multiple?:number;time:number}[];
   paths?:{name:string;trigger:string;invalid:string}[];
@@ -142,6 +143,11 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
       {basis(p)}
       {p.state==='pending'&&<div>末笔仍可能延伸，需等待反向笔。{p.invalidation!=null&&'触及 '+price(p.invalidation)+' 则失效。'}</div>}
       {p.state==='invalid'&&p.invalid_at&&p.invalidation!=null&&<div>{date(p.invalid_at)} 已触及或越过 {price(p.invalidation)}，不再标注。</div>}
+    </div>)}
+    {d.retests?.map(r=><div key={r.time} className="chan-observation">
+      <strong>{date(r.time)} · 为何没有 {r.side}？</strong>
+      <div>{r.side==='B2'?'回调低点抬高':'反弹高点降低'}，{price(r.prior)} → {price(r.price)}。
+        {date(r.prior_time)} 的前{r.side==='B2'?'低未识别为 B1':'高未识别为 S1'}，仅凭这次回试不能判为{r.side==='B2'?'二买':'二卖'}。</div>
     </div>)}
     {!d.candidates.length&&!d.observations?.length&&<div>最近各笔未检出候选。一类需两个独立中枢同向迁移后创新极值且 MACD 面积缩小，二类需首次回试守住一类极值，三类需离开后首次回试不进入原中枢。</div>}
   </>;

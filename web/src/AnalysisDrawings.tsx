@@ -21,10 +21,10 @@ type Line = {id:string;kind:'horizontal'|'trend'|'fib'|'marker';points:DrawingPo
 type Proposal = {anchors?:DrawingPoint[];visible?:boolean;group?:string;span?:number;id:string;label:string;evidence:string;lines:Line[];fibonacci?:Retracement};
 type Candle = [number,number,number,number,number];
 const lookbackMessages = {
-  stable:'最近 6 笔的端点时间和价格在最后两次计算中一致。',
-  exhausted:'已查到可用历史的起点，尚未验证最近 6 笔一致。',
-  limit:'已达到 639 根已收盘 K 线的回看上限，尚未验证最近 6 笔一致。',
-  page_limit:'已达到本次历史翻页上限，尚未验证最近 6 笔一致。',
+  stable:'两次回看中，最近 6 笔端点、最近中枢边界与近期买卖点状态一致。',
+  exhausted:'已查到可用历史的起点，未完成结构一致性验证，标注可能随样本变化。',
+  limit:'已达到 639 根已收盘 K 线的回看上限，未完成结构一致性验证，标注可能随样本变化。',
+  page_limit:'已达到本次历史翻页上限，未完成结构一致性验证，标注可能随样本变化。',
   unavailable:'较早的行情暂时无法继续读取，仅展示已取得的数据。',
   changed:'行情来源或复权口径发生变化，本次回看已停止。'
 };

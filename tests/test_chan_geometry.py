@@ -7,6 +7,23 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_retest_without_first_point_is_explained_not_promoted(self):
+        for sign, code in [(1,'B2'),(-1,'S2')]:
+            prices=[100+sign*x for x in [8,0,7,3]]
+            rows=[[1700000000+i*300,v,v,v,v,100] for i,v in enumerate(prices)]
+            chain=[(i,2 if (i%2==0)==(sign==1) else 3) for i in range(4)]
+            d=json.loads(native.chan_report(rows,chain,'5m',False,False,4))
+            self.assertFalse(d['candidates'])
+            self.assertEqual(d['retests'][-1]['side'],code)
+            self.assertEqual(d['retests'][-1]['prior_time'],rows[1][0])
+
+    def test_fast_swings_do_not_stop_at_matching_six_strokes(self):
+        rows=[[1700000000+i*300,v,v,v,v,100] for i in range(400)
+              for v in [100+abs(i%12-6)]]
+        sample,chain,count=window(rows)
+        self.assertGreaterEqual(len(sample),319)
+        self.assertGreaterEqual(count,7)
+
     def test_first_point_compares_entry_and_exit_only(self):
         for sign, side in [(1, '卖'), (-1, '买')]:
             def evaluate(incoming, inner, low=105, extreme=121):
