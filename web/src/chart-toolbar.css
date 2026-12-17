@@ -38,11 +38,12 @@
 .chart-command-list hr {border:0;border-top:1px solid var(--theme-border,#344252);margin:4px;}
 .chart-command-list .date-command {display:grid;gap:4px;padding:5px;font-size:12px;}
 .chart-command-list input {width:100%;min-width:0;}
-.chart-workspace .chart-card .chart-head {height:auto;min-height:60px;padding-block:5px;flex-wrap:wrap;gap:8px 16px;position:relative;z-index:7;}
-.chart-head .instrument-quote {display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;min-width:0;max-width:100%;}
+.chart-workspace .chart-card .chart-head {height:auto;min-height:0;padding:5px 12px;flex-wrap:wrap;gap:6px 14px;position:relative;z-index:7;}
+.chart-head .instrument-quote {display:flex;align-items:center;gap:14px;min-width:0;max-width:100%;}
 .compact-chart-tools > .chart-command-menu:first-child .chart-command-list {left:0;right:auto;}
-.chart-workspace .chart-card .chart-head .quote {display:grid;justify-items:start;align-content:center;row-gap:3px;text-align:left;}
-.chart-workspace .chart-card .chart-head .quote > strong {font-size:clamp(28px,2.3vw,34px);font-weight:750;line-height:1;letter-spacing:-.035em;}
+.chart-workspace .chart-card .chart-head .quote {display:flex;align-items:baseline;gap:8px;white-space:nowrap;
+ padding-left:14px;border-left:1px solid var(--theme-border,#32435a);}
+.chart-workspace .chart-card .chart-head .quote > strong {font-size:24px;font-weight:750;line-height:1;letter-spacing:-.035em;}
 .chart-workspace .chart-card .chart-head .quote > span {font-size:14px;line-height:1.1;font-weight:650;}
 .chart-workspace .header-right .connection .header-stream-host {display:inline-flex;align-items:center;}
 .header-stream-host:not(:empty) {border-left:1px solid var(--theme-border,#39495e);padding-left:6px;margin-left:3px;}
@@ -93,8 +94,24 @@
 .instrument-meta .multi-chart-active {display:none;}
 .charts-grid:not(.cols-1) .instrument-meta .multi-chart-active {display:inline;}
 
-.chart-head .quote > small {font-size:11px;line-height:1.1;color:var(--theme-muted,#93a6bf)}
+.chart-workspace .chart-card {container-type:inline-size}
+.chart-workspace .chart-card .quote:has(small) {display:grid;grid-template-columns:auto auto;gap:1px 6px}
+.chart-head .quote > small {grid-column:1/-1;font-size:11px;line-height:1.1;color:var(--theme-muted,#93a6bf)}
 
+.chart-pane-scroll > .candle-readout {
+ position:absolute;inset:0 64px auto 0;z-index:2;pointer-events:none;
+ background:transparent;border:0;line-height:1.35;
+}
+.chart-pane-scroll > .candle-readout button {pointer-events:auto}
+@container (max-width:540px){
+ .chart-head .instrument-quote {width:100%;justify-content:space-between;gap:6px}
+ .chart-workspace .chart-card .chart-head .quote {flex-direction:column;align-items:flex-end;gap:2px;padding-left:8px;border:0}
+ .chart-workspace .chart-card .chart-head .quote > strong {font-size:20px}
+ .chart-workspace .chart-card .chart-head .quote > span {font-size:12px}
+ .chart-workspace .chart-card .instrument-name strong {font-size:16px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .chart-workspace .chart-card .instrument-name {gap:2px 6px}
+ .chart-pane-scroll > .candle-readout {right:52px;padding:4px 7px;gap:2px 8px;font-size:11px}
+}
 .chart-canvas {isolation:isolate;}
 .compact-chart-tools > .chart-command-menu:first-child .chart-command-list {
  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(260px,80vw);

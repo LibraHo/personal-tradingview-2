@@ -54,8 +54,32 @@ export function recentLogicalRange(geometry:Geometry,total:number,width:number){
  if(!Number.isFinite(total)||total<=0)return null;
  return {from:geometry.recent_first(total,width),to:geometry.recent_last(total)};
 }
+// Measure the wrapped DOM readout in CSS pixels, including when a pane is resized.
+const readoutInsets=new WeakMap<IChartApi,()=>void>();
+export function bindCandleReadout(chart:IChartApi,canvas:HTMLElement){
+ const readout=canvas.parentElement?.querySelector<HTMLElement>('.candle-readout');
+ if(!readout)return ()=>{};
+ const reserve=()=>{
+  const pane=chart.panes()[0],height=pane?.getHeight();
+  if(!height)return;
+  const scale=pane.priceScale('right'),current=scale.options().scaleMargins;
+  const top=Math.min(.60,Math.max(.12,(readout.offsetHeight+10)/height));
+  if(Math.abs(current.top-top)>.003)scale.applyOptions({scaleMargins:{top,bottom:current.bottom}});
+ };
+ const observer=new ResizeObserver(reserve);
+ observer.observe(readout);
+ observer.observe(canvas);
+ const frame=requestAnimationFrame(()=>{
+  const pane=chart.panes()[0]?.getHTMLElement();
+  if(pane)observer.observe(pane);
+  reserve();
+ });
+ readoutInsets.set(chart,reserve);
+ return ()=>{cancelAnimationFrame(frame);observer.disconnect();readoutInsets.delete(chart)};
+}
 export function resetPriceScales(chart:IChartApi){
  for(const pane of chart.panes())pane.priceScale('right').applyOptions({autoScale:true,mode:0,scaleMargins:{top:.12,bottom:.12}});
+ readoutInsets.get(chart)?.();
 }
 export function resetChartViewport(chart:IChartApi,total:number,geometry:Geometry,period?:string){
  const scale=chart.timeScale(),range=recentLogicalRange(geometry,total,chart.paneSize().width*(period==='5m'?0.8:1));if(!range)return;
