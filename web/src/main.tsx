@@ -1003,10 +1003,10 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   <span title="相对上一根 K 线收盘价的涨跌幅">单根涨跌 <b style={{color:quoteChange?quoteChange>0?appearance.upColor:appearance.downColor:undefined}}>{quoteChange===null?'—':`${quoteChange>0?'+':''}${quoteChange.toFixed(2)}%`}</b></span>
   {showFills&&(tile.period==='1w'||tile.period==='1mo'||fillHistory?.contract)&&<span>成交标注适用于正股和 ETF 分钟线、日线</span>}
   {fillError&&<span role="status">{fillError}</span>}
-  {quoteBar&&lineSets.filter(group=>group.overlay).map(group=>group.lines.filter(line=>!line.hidden).map(line=>{
+  <div className="chart-line-readout">{quoteBar&&lineSets.filter(group=>group.overlay).map(group=>group.lines.filter(line=>!line.hidden).map(line=>{
    const value=line.values[quoteIndex];
    return <span className="chart-line-value" key={group.id+':'+line.key}><i style={{background:line.color}}/>{line.label} <b>{value==null||!Number.isFinite(value)?'—':value.toFixed(digits)}</b></span>;
-  }))}
+  }))}</div>
   {hint&&<span role="status" className="draw-instruction">{hint} · Esc 取消</span>}{isPattern(draw)&&canFinish&&<button onClick={()=>finishPattern(draw,anchors)}>完成形态</button>}
  </div>;
  const resetView=()=>{const chart=chartRef.current;if(!chart||loadedKey!==key)return;historyInteraction.current=false;chartGroup.defer(index);resetChartViewport(chart,filtered.length,geometry,tile.period)};

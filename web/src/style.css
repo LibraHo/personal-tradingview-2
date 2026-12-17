@@ -121,6 +121,14 @@ aside .side-title{padding-bottom:16px}aside .side-group{min-height:0;overflow-y:
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.candle-readout .chart-line-readout {
+  display: flex;
+  flex: 0 0 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: inherit;
+}
+.candle-readout .chart-line-readout:empty { display: none; }
 .candle-readout span, .candle-readout time { white-space: nowrap; }
 
 .chart-workspace .chart-card .chart-head { height: auto; min-height: 44px; }
