@@ -1,5 +1,5 @@
 import ChanLevels from './ChanLevels';
-import {useMark} from './ChartMarks';
+
 import {Check, Plus, Sparkles} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {displayTime} from './tradeBookClient';
@@ -168,7 +168,6 @@ function StrokeDetails({lines,symbol}:{lines:Line[];symbol:string}) {
 function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Result,period:string,focus:Focus,includeTail=true,previous=false,segments=false):AnalysisDrawingBatch {
   const batch:AnalysisDrawingBatch={horizontal:[],trends:[],fibos:[]};
   const ids=new Set<string>(),data=result.structure,zone=data?.platforms.at(-1);
-  const signals=(i:number)=>!showSignals?'n':data?.candidates.filter(c=>c.index===i).map(c=>pointLabel(c.kind)).join('')||'n';
   for(const proposal of proposals){
     const color=colors[proposal.id];
     const center=proposal.id==='chan-center';
@@ -198,16 +197,24 @@ function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Re
       }
       if(ids.has(line.id))continue;
       ids.add(line.id);
-      const index=data?.strokes.findIndex(([t])=>t===line.points[0].time)??-1;
-      const i=index<0?proposal.lines.indexOf(line):index;
       const end=line.points[1]?.time;
       const divergence=data?.divergence?.history.find(h=>h.pivot===end&&['candidate','pending'].includes(h.state));
       const tag=focus!=='strokes'?'':divergence&&!data?.stale?(divergence.side==='top'?'td':'bd')+(divergence.state==='pending'?'p':''):'';
-      const side=focus==='strokes'?(line.points[1].price>line.points[0].price?'up':'down')+'-'+signals(i)+'-'+signals(i+1):'line';
+      const side=focus==='strokes'?(line.points[1].price>line.points[0].price?'up':'down')+'-n-n':'line';
       const id='ai-'+focus+'-'+period+'-'+ids.size+'-'+side+'-'+(tag?'evt'+tag+'-':'')+line.id;
       if(line.kind==='horizontal')batch.horizontal.push({id,color,price:line.points[0].price,lineStyle:2,...scope});
       else if(line.kind==='fib')batch.fibos.push({id,points:line.points,levels:line.levels,...scope});
       else batch.trends.push({id,color,points:line.points,lineWidth:2,...(proposal.id==='swing-strokes'&&line===proposal.lines.at(-1)?{lineStyle:2 as const}:{}),extend:'none',...scope});
+    }
+  }
+  if(showSignals&&focus==='strokes'&&data&&!data.stale){
+    const times=new Set(proposals.filter(p=>p.id==='swing-strokes').flatMap(p=>p.lines.flatMap(l=>l.points.map(pt=>pt.time))));
+    for(const [index,[time,price]] of data.strokes.entries()){
+      if(!times.has(time))continue;
+      const labels=[...new Set(data.candidates.filter(c=>c.index===index).map(c=>pointLabel(c.kind)))];
+      if(!labels.length)continue;
+      const id=noteId('chan-point-'+period+'-'+time,labels.join('/'));
+      if(id)batch.trends.push({id,points:[{time,price},{time:time+1,price}],color:labels[0].startsWith('B')?'#bd3749':'#08795a',lineWidth:1,extend:'none',...scope});
     }
   }
   if(segments&&data)for(const seg of data.segments??[]){
@@ -244,7 +251,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
   const [reading,setReading]=useState(''),[interpreting,setInterpreting]=useState(false);
   const [result,setResult]=useState<Result|null>(archived??null);
   const [includeTail,setIncludeTail]=useState(true);
-  const [showSignals,setShowSignals]=useMark('chan');
+  const [showSignals,setShowSignals]=useState(true);
   const [selected,setSelected]=useState<string[]>(()=>archived?.proposals.filter(p=>p.id!=='chan-range'&&p.visible!==false).map(p=>p.id)??[]);
   const [notice,setNotice]=useState(''), [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const pending=useRef<AbortController|null>(null);
@@ -338,7 +345,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
         {segments&&result.structure?.segments?.length?<details><summary>线段依据 · 橙色虚线未确认</summary>
           {result.structure.segments.map(s=><p key={s.start}>{s.up?'上升':'下降'} · {s.end-s.start} 笔 · {({gap:'缺口后反向分型确认',origin:'回到起点',fractal:'特征序列分型',gap_wait:'等待缺口后反向分型',forming:'形成中'} as Record<string,string>)[s.reason]}</p>)}
         </details>:null}
-        {showSignals&&result.structure&&checked.some(p=>p.id==='swing-strokes')&&<small>红 B 买点 · 绿 S 卖点　实心为候选，虚线待确认，仅在预览显示。</small>}
+        {showSignals&&result.structure&&checked.some(p=>p.id==='swing-strokes')&&<small>红 B 买点 · 绿 S 卖点　实心候选可加入为文字，虚线待确认仅供预览。</small>}
         {result.structure?<div className="chan-choices" role="group" aria-label="选择画线">
           {result.proposals.map(p=><label key={p.id}>
             <input type="checkbox" checked={selected.includes(p.id)} onChange={e=>{
@@ -350,7 +357,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
           {comparable&&<label><input type="checkbox" checked={compare} onChange={e=>setCompare(e.target.checked)}/><span>对照前中枢</span><small>{earlier?.low} – {earlier?.high}</small></label>}
           {withStrokes&&<div className="chan-extras"><label>显示范围<select value={depth} onChange={e=>{setDepth(Number(e.target.value));setNotice("")}}><option value="3">最近 3 笔</option><option value="6">最近 6 笔</option><option value="0">全部参考笔</option></select></label>
             {!!result.structure.tail?.length&&<label><input type="checkbox" checked={includeTail} onChange={e=>{setIncludeTail(e.target.checked);setNotice('')}}/>跟踪至收盘</label>}
-            {<label><input type="checkbox" checked={showSignals} onChange={e=>{setShowSignals(e.target.checked);setNotice('')}}/>缠论买卖点（可修订）</label>}
+            {<label><input type="checkbox" checked={showSignals} onChange={e=>{setShowSignals(e.target.checked);setNotice('')}}/>加入买卖点文字</label>}
           </div>}
         </div>:<>
         <ul className="analysis-proposals">{[...result.proposals].sort((a,b)=>Number(!!b.visible)-Number(!!a.visible)).map(p=><li key={p.id}>
@@ -368,7 +375,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
           <span>显示周期</span>
           <DrawingPeriods period={chart.period} value={scope} name="新增画线" onChange={v=>{setScope(v);setNotice('')}}/>
         <button className="analysis-run" type="button" disabled={!checked.length||!!notice} onClick={()=>{
-          try{onApply({...batchFor(true,checked,scope,result,chart.period,focus,includeTail,comparable&&compare,segments),groupTitle:(archived?'归档 · ':'')+focusButtons[focus]});setError('');setNotice('已添加并自动分组，可在「画线管理」中调整。')}
+          try{onApply({...batchFor(showSignals,checked,scope,result,chart.period,focus,includeTail,comparable&&compare,segments),groupTitle:(archived?'归档 · ':'')+focusButtons[focus]});setError('');setNotice('已添加并自动分组，可在「画线管理」中调整。')}
           catch(e){setError((e as Error).message)}
         }}><Plus size={16} aria-hidden="true"/>{archived?'将所选画线添加到 '+chart.symbol:'添加所选画线'}</button>
         </div>

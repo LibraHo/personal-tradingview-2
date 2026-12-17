@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import React from 'react';
+import {loadTS} from './test-load-ts.mjs';
+const {noteId,textNote}=await loadTS('drawingNames');
 
 // Exercise the actual TSX preview and saved drawing geometry without mounting a chart or network.
 const file = new URL('./src/AnalysisDrawings.tsx', import.meta.url);
@@ -13,7 +15,7 @@ const parts = source.statements.filter(s =>
 const code = ts.transpileModule(parts.map(s=>s.getText()).join('\n'), {
   compilerOptions:{target:ts.ScriptTarget.ES2022, jsx:ts.JsxEmit.React}
 }).outputText;
-const {Preview,batchFor} = new Function('React','pointLabel',code+';return {Preview,batchFor}')(React,kind=>kind==='一买'?'B1':'S2');
+const {Preview,batchFor} = new Function('React','noteId','pointLabel',code+';return {Preview,batchFor}')(React,noteId,kind=>kind==='一买'?'B1':'S2');
 const strokes = [10,16,8,13,9,12,8,13,9,12,9].map((p,i)=>[1700000000+i*1800,p]);
 const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,range_high:16,clipped:false};
 const data = {platforms:[zone],strokes,candidates:[]};
@@ -47,6 +49,13 @@ const image=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure
 assert.ok([...elements(image)].some(n=>n.type==='polyline'&&n.props.strokeDasharray&&n.props.points.endsWith('470,64')));
 const marked=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,
   candidates:[{index:0,kind:'一买'}],observations:[{index:1,kind:'二卖',state:'pending'}]},proposals:[swing],us:true});
+const withNotes={structure:{...suffix.structure,candidates:[{index:0,kind:'一买'}],observations:[{index:1,kind:'二卖',state:'pending'}]}};
+const notes=show=>batchFor(show,[swing],{timeframeScope:'current'},withNotes,'5m','strokes',false).trends;
+assert.deepEqual(notes(true).map(line=>textNote(line.id)),['','B1']);
+assert.deepEqual(notes(false).map(line=>textNote(line.id)),['']);
+assert.equal(notes(true)[0].id,notes(false)[0].id);
+assert.deepEqual(notes(true)[1].points[0],{time:1,price:9});
+assert.equal(batchFor(true,[],{},withNotes,'5m','strokes').trends.length,0);
 const badges=[...elements(marked)].filter(n=>n.type==='rect'&&n.props.rx==='8');
 assert.deepEqual(badges.map(n=>n.props.strokeDasharray),[undefined,'3 2']);
 assert.deepEqual([...elements(marked)].filter(n=>n.type==='text'&&n.props.fontWeight==='700').map(n=>n.props.children),['B1','S2']);

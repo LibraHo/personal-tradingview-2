@@ -308,7 +308,7 @@ fn annotations(d: &Value) -> Value {
         }
     }
     let mut markers=std::collections::BTreeMap::new();
-    for fill in items(&d["fills"]) {
+    for (index,fill) in items(&d["fills"]).iter().enumerate() {
         let Some(t)=fill[0].as_i64() else {continue};
         let i=if step==86400 {
             bars.iter().position(|bar| bar[1]==fill[2])
@@ -320,10 +320,19 @@ fn annotations(d: &Value) -> Value {
         let Some(bar)=i.and_then(|i|bars.get(i)) else {continue};
         let Some(stamp)=bar[0].as_i64() else {continue};
         if bar[1]!=fill[2] || (step<86400 && (stamp-t).abs()>step) {continue}
-        let buy=matches!(string(&fill[1]),"BUY"|"BUY_BACK");
-        *markers.entry((stamp,buy)).or_insert(0usize)+=1;
+        let direction=match string(&fill[1]) {
+            "BUY" | "BUY_BACK" => 1u8,
+            "SELL" | "SELL_SHORT" => 2,
+            _ => continue,
+        };
+        let (mask,indices)=markers.entry(stamp).or_insert((0u8,Vec::new()));
+        *mask |= direction;
+        indices.push(index);
     }
-    let groups:Vec<_>=markers.into_iter().map(|((t,b),n)|(t,b,n)).collect();
+    let groups:Vec<_>=markers.into_iter().map(|(stamp,(mask,mut indices))|{
+        indices.sort_by_key(|&i| d["fills"][i][0].as_i64());
+        (stamp,match mask {1=>"B",2=>"S",_=>"T"},indices)
+    }).collect();
     json!({"separators":separators,"groups":groups})
 }
 
@@ -338,6 +347,15 @@ mod annotation_tests {
         assert_eq!(quote_digits("US.QQQ"), 2);
     }
     #[test]
+    fn execution_details() {
+        let mut data=json!({"step":300,"bars":[[300,"a","start"],[600,"a","start"]],
+          "fills":[[610,"SELL","a"],[450,"BUY","a"],[310,"SELL","a"],[460,"BUY_BACK","a"],[700,"UNKNOWN","a"]]});
+        assert_eq!(annotations(&data)["groups"],json!([[300,"T",[2,1,3]],[600,"S",[0]]]));
+        data["step"]=json!(86400);
+        data["bars"]=json!([[1,"a","end"]]);
+        assert_eq!(annotations(&data)["groups"],json!([[1,"T",[2,1,3,0]]]));
+    }
+    #[test]
     fn intraday_boundaries() {
         let data=json!({"step":300,"bars":[[300,"a","end"],[600,"a","end"],[6300,"a","end",785],[86700,"b","end"]],
           "fills":[[301,"BUY","a"],[600,"BUY","a"],[700,"SELL","a"],[86450,"SELL","b"]]});
@@ -346,7 +364,7 @@ mod annotation_tests {
         let us=json!({"step":300,"us":true,"bars":[[1,"a","end",690],[2,"a","end",695],[3,"a","end",810],[4,"a","end",815]]});
         assert_eq!(annotations(&us)["separators"],json!([[1,false],[3,false]]));
         let got=annotations(&data);
-        assert_eq!(got["groups"],json!([[600,true,2],[86700,false,1]]));
+        assert_eq!(got["groups"],json!([[600,"B",[0,1]],[86700,"S",[3]]]));
         assert_eq!(got["separators"],json!([[2,false],[3,true]]));
     }
 }

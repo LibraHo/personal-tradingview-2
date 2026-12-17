@@ -1,4 +1,4 @@
-import{c as H}from"./createLucideIcon-D9U7vNsw.js";import{w as C}from"./workspaceModel-Dxj8Olgn.js";import{b as U}from"./browserModel-DV7HrUoY.js";/**
+import{c as H}from"./createLucideIcon-D9U7vNsw.js";import{w as C}from"./workspaceModel-BltxXzoX.js";import{b as U}from"./browserModel-CvmmZFoR.js";/**
  * @license lucide-react v0.468.0 - ISC
  *
  * This source code is licensed under the ISC license.

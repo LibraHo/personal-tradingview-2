@@ -63,7 +63,8 @@ export function trendExtension(geometry:DrawingGeometry,initial:TrendDrawing,sel
   const style=drawingStyle(line,'trend');
   target.useMediaCoordinateSpace(({context:ctx,mediaSize}:{context:CanvasRenderingContext2D;mediaSize:{width:number;height:number}})=>{
    if(note){
-    badge(ctx,x1,y1,note,style.color,y1>32,mediaSize.width);
+    const below=line.id.includes('chan-point-')&&note.startsWith('B')&&y1+30<mediaSize.height;
+    badge(ctx,x1,y1,note,style.color,!below&&y1>32,mediaSize.width);
     ctx.save();ctx.fillStyle=style.color;ctx.beginPath();ctx.arc(x1,y1,selected?5:3,0,Math.PI*2);ctx.fill();ctx.restore();return;
    }
    if(x2===null||y2===null||x1===x2)return;
