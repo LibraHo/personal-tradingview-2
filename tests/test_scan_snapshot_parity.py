@@ -20,7 +20,7 @@ class ScanSnapshotParity(unittest.TestCase):
         @contextmanager
         def database():
             yield db
-        with closing(sqlite3.connect(':memory:')) as db, patch('time.time',return_value=1700000999.25):
+        with closing(sqlite3.connect(':memory:')) as db, patch.object(old_audit,'FORMULA_REVISION',scan_audit.FORMULA_REVISION), patch('time.time',return_value=1700000999.25):
             db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)')
             host=SimpleNamespace(connect_db=database, market_data=SimpleNamespace(identity='fixture/前复权'))
             v1=old_service.ScanService(host,None)

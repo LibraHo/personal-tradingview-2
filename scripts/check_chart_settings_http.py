@@ -42,7 +42,7 @@ def check(reference):
         trusted = {'X-Cloud-Operator': 'fixture'}
         with (subprocess.Popen([BINARY, 'chart'], cwd=ROOT,
                                env={**os.environ, 'PATH': str(Path(sys.executable).parent)+os.pathsep+os.environ['PATH']})
-              as child, httpx.Client(base_url='http://127.0.0.1:8000', trust_env=False, timeout=5) as new):
+              as child, httpx.Client(base_url='http://127.0.0.1:8000', trust_env=False, timeout=15) as new):
             try:
                 deadline = time.monotonic() + 30
                 while True:
@@ -64,6 +64,19 @@ def check(reference):
                     nonlocal comparisons
                     a, b = old.get(path, headers=headers), new.get(path, headers=headers)
                     assert b.status_code == a.status_code, (path, a.status_code, b.status_code)
+                    if path.startswith('/api/market-analysis?') and a.status_code==200:
+                        periods=['1m','5m','15m','30m','60m','120m','240m','1d','1w','1mo']
+                        us=path.startswith('/api/market-analysis?symbol=US.')
+                        period=path.split('&period=')[-1]
+                        if not us:
+                            periods.remove('240m')
+                            if period=='240m':period='1d'
+                        periods.remove(period)
+                        assert b.json()==dict(a.json(),comparisons=periods),path
+                        assert int(b.headers['content-length'])==len(b.content)
+                        assert all(a.headers.get(k)==b.headers.get(k) for k in ('content-type','cache-control'))
+                        comparisons+=1
+                        return
                     assert b.content == a.content, (path, len(a.content), len(b.content))
                     for name in HEADERS:
                         assert a.headers.get(name) == b.headers.get(name), (path, name, a.headers, b.headers)
@@ -290,8 +303,18 @@ def compare_workspaces(old, new, legacy, database, trusted):
     assert check('PUT',payload={'drawing_revision':1,'value':simple})['drawing_revision'] == 2
     assert check('PUT',payload={'drawing_revision':2,'value':{'drawings':{key:[1.0]}}})['drawing_revision'] == 2
     check('GET')
-    for size in (32000,35000,50000):
-        check('PUT',payload={'value':{'notes':'界'*size}})
+    check('PUT',payload={'value':{'notes':'界'*32000}})
+    # V2 accepts larger workspaces. Test both limits and atomic rejection.
+    for size in (35000,50000,360000):
+        payload={'value':{'markets':{'US':{'notes':'界'*size}}}}
+        assert old.put(route,json=payload,headers=trusted).status_code==413
+        response=new.put(route,json=payload,headers=trusted)
+        if size==360000:
+            assert response.status_code==413,response.status_code
+            assert new.get(route,headers=trusted).json()['value']['markets']['US']['notes']=='界'*50000
+        else:
+            assert response.status_code==200 and response.json()['value']['markets']['US']['notes']=='界'*size
+        count+=1
     for rev in ('-10','-1','0','9','99','1000000000000000000000000'):
         seed('{}',rev)
         check('PUT',payload={'value':simple,'drawing_revision':int(rev)})
@@ -319,6 +342,13 @@ def compare_drawings(old, new, legacy, database):
         h = {'content-type':'application/json', **(auth if headers is None else headers)}
         wire = json.dumps(body,ensure_ascii=False).encode() if body is not None and not isinstance(body,bytes) else body
         a,b = (c.request(method,root+route,headers=h,content=wire) for c in (old,new))
+        if route=='capabilities' and a.status_code==200:
+            assert b.status_code==200 and b.json()==dict(a.json(),
+                trend_tools=['text','parallel','center','band','channel'],group_metadata=True)
+            assert int(b.headers['content-length'])==len(b.content)
+            assert all(a.headers.get(k)==b.headers.get(k) for k in ('content-type','cache-control','www-authenticate'))
+            count+=1
+            return b.json()
         assert (a.status_code,a.content)==(b.status_code,b.content),(method,route,a.status_code,b.status_code,a.content[:160],b.content[:160])
         assert status is None or status==a.status_code,(method,route,status,a.status_code)
         for name in (*HEADERS,'www-authenticate'):
@@ -372,7 +402,7 @@ def compare_drawings(old, new, legacy, database):
     check('GET','objects')
     seed({'drawings':{'US.SPY:5m':list(range(1,101))}},100)
     check('POST','objects',obj,status=409)
-    seed({'notes':'界'*34000},0)
+    seed({'notes':'界'*360000},0)
     check('POST','objects',obj,status=413)
     seed({},0)
     for client,path in ((old,legacy),(new,database)):

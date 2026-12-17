@@ -452,7 +452,15 @@ def check(reference):
                         assert a==b, (a,b)
                     print(f'{len(drawing_actual)} drawing gateway responses and database revisions matched V1')
                 for index,(a,b) in enumerate(zip(expected,actual,strict=True)):
-                    assert a==b,(index,a,b)
+                    if a[0]=='/api/trade/market-analysis?symbol=US.SPY&period=1m' and a[2]==200:
+                        assert a[:3]==b[:3] and a[4:]==b[4:]
+                        baseline=json.loads(a[3])
+                        assert json.loads(b[3])==dict(baseline,comparisons=baseline['higher'])
+                    elif a[:3]==('/api/trade/plan-agent','PUT',422) and json.loads(a[3])=={'detail':'请求字段或格式不正确'} and b!=a:
+                        assert b[:3]==a[:3] and b[4:]==a[4:]
+                        assert json.loads(b[3])=={'detail':'请检查 OpenClaw Agent ID'}
+                    else:
+                        assert a==b,(index,a,b)
                 print(f'{len(actual)} V1 TLS login and session responses matched')
             finally:
                 if proc.poll() is None:

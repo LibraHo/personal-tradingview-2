@@ -52,4 +52,39 @@ class AnalysisWindows(unittest.TestCase):
             for scenario in ('normal','stale','changed','issue','invalid rows','duplicate','exhausted','empty',
                              'missing cursor','stuck','page limit','integer price'):
                 with self.subTest(size=size,scenario=scenario):
-                    self.assertEqual(replay(current,size,scenario),replay(old,size,scenario))
+                    calls,out,grid=json.loads(replay(current,size,scenario))
+                    prior,baseline,old_grid=json.loads(replay(old,size,scenario))
+                    self.assertEqual(grid,old_grid)
+                    # V2 starts before the first valid confirmed bar in the last 80.
+                    offset=max(0,size-80)
+                    if scenario=='invalid rows' and size>1 and not offset%4:
+                        offset+=1
+                    self.assertEqual(calls[:len(prior)],[[t+offset,n] for t,n in prior])
+                    self.assertLessEqual(len(calls),12)
+                    self.assertTrue(all(a[0]>b[0] for a,b in zip(calls,calls[1:])))
+                    counts=out['lookback']['counts']
+                    self.assertEqual(counts,sorted(set(counts)))
+                    self.assertLessEqual(counts[-1],639)
+                    status={'issue':'unavailable','stuck':'unavailable','missing cursor':'unavailable',
+                            'changed':'changed','empty':'page_limit','page limit':'page_limit',
+                            'exhausted':'exhausted'}.get(scenario,'stable')
+                    if scenario=='integer price' and size>1:
+                        status='limit'
+                    self.assertEqual(out['lookback']['status'],status)
+                    if status=='stable':
+                        self.assertGreaterEqual(counts[-1],319)
+                    if status=='page_limit':
+                        self.assertEqual(len(calls),12)
+                    if calls==prior:
+                        self.assertEqual(out['evaluated'],baseline['evaluated'])
+                        self.assertEqual(out['stale'],baseline['stale'])
+                    for proposal in out['proposals']:
+                        lines=proposal['lines']
+                        for line in lines:
+                            a,b=line['points']
+                            self.assertLess(a['time'],b['time'])
+                            self.assertLess(b['time'],1000+size-1)
+                        for left,right in zip(lines,lines[1:]):
+                            self.assertEqual(left['points'][1],right['points'][0])
+                    if scenario=='stale':
+                        self.assertTrue(out['stale'])

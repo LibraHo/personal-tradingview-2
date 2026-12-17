@@ -47,7 +47,7 @@ REPLAY = r"""(async()=>{
 })()"""
 
 BUILD = """import {build} from 'vite';
-await build({root:process.argv[1],logLevel:'warn',esbuild:{jsx:'automatic'},build:{outDir:process.argv[2],emptyOutDir:true}});"""
+await build({root:process.argv[1],logLevel:'warn',esbuild:{jsx:'automatic'},build:{target:'esnext',outDir:process.argv[2],emptyOutDir:true}});"""
 
 
 def run(source, reference, width, market):

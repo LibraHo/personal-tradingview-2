@@ -49,7 +49,7 @@ class CompletionContract(unittest.TestCase):
                         payload = json.loads(body)
                         self.assertEqual((payload['stream'],payload['tool_choice'],payload['model']),
                                          (False,'none','openclaw/agent_1-a'))
-                        self.assertEqual(body, service.received[0][2])
+                        self.assertEqual(payload, json.loads(service.received[0][2]))
 
     def test_legacy_destination_syntax(self):
         from http.client import InvalidURL

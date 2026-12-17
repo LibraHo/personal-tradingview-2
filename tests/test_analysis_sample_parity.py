@@ -96,7 +96,7 @@ class AnalysisSampleParity(unittest.TestCase):
                 return ('local' if scenario=='disabled' else 'openclaw','fixture','unused','')
             def frame(chart,period,limit,before=None):
                 events.append(('frame',period,limit,before))
-                bars=[[111,1,2,0,1.5,100]]
+                bars=[[111,1,2,0.5,1.5,100],[112,1,2,0.5,1.5,100]]
                 return dict(period=period,mode=chart.mode,bars=[] if scenario=='empty' else bars,
                             stale=period=='1d',issue='sample')
             def ask(url,token,agent,prompt,facts):
@@ -133,4 +133,31 @@ class AnalysisSampleParity(unittest.TestCase):
         for scenario in ('default','custom','repeat','lower','none','disabled','empty','cn','strokes','levels',
                          'watch-valid','watch-invalid','watch-missing'):
             with self.subTest(scenario=scenario):
-                self.assertEqual(run(original,scenario),run(market_analysis,scenario))
+                expected,prior=run(original,scenario)
+                result,events=run(market_analysis,scenario)
+                if scenario=='strokes':
+                    self.assertEqual(events,[('frame','5m',80,None),('frame','5m',77,111)])
+                    self.assertEqual(result['lookback'],{'status':'unavailable','counts':[2]})
+                    self.assertEqual(result['structure']['candidates'],[])
+                    self.assertEqual(result['proposals'],[])
+                    continue
+                if scenario.startswith('watch'):
+                    lines=events[-1][-1]['lines']
+                    self.assertIn('快线',lines.pop('SUPER_CHIEF'))
+                elif scenario in ('default','custom','none','cn'):
+                    self.assertEqual(events.pop(2),('frame','5m',77,111))
+                    frames=events[-1][-1]['frames']
+                    self.assertEqual(result.pop('structure'),frames[0]['structure'])
+                    self.assertEqual(result.pop('gap_evidence'),[
+                        {'period':f['period'],'count':2,'gaps':[]} for f in frames])
+                    for frame in frames:
+                        self.assertEqual(frame.pop('structure')['candidates'],[])
+                        self.assertEqual(frame.pop('price_gaps'),[])
+                    self.assertIn('缠论',events[-1][2])
+                    self.assertIn('缺口',events[-1][2])
+                    self.assertEqual(events[-1][:2],prior[-1][:2])
+                    self.assertEqual(events[-1][3],prior[-1][3])
+                    events.pop()
+                    prior.pop()
+                self.assertEqual(result,expected)
+                self.assertEqual(events,prior)

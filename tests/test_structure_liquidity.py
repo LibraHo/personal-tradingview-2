@@ -24,9 +24,9 @@ class Structure(unittest.TestCase):
         prices = [120, 110, 118, 108, 112, 95, 101, 91, 97, 89, 95, 92, 110, 105]
         for sign, label in [(1, '买'), (-1, '卖')]:
             p = [sign*x for x in prices]
-            hist = [-sign*(2 if i <= 35 else 1) for i in range(70)]
+            hist = [-sign*(2 if i <= 75 else 1) for i in range(110)]
             zones = centers(p)
-            signals = candidates(p, zones, list(range(0, 70, 5)), hist)
+            signals = candidates(p, zones, list(range(40, 110, 5)), hist)
             self.assertEqual([(s['index'], s['kind']) for s in signals if label in s['kind']],
                              [(9, '一'+label), (11, '二'+label), (13, '三'+label)])
             self.assertFalse(any(s['kind']=='一'+label for s in candidates(p,zones,list(range(14)),hist)))

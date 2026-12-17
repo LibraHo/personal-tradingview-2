@@ -78,7 +78,13 @@ class TdxGraphParity(unittest.TestCase):
         rows=[dict(open=2,high=3,low=1,close=2,volume=10,time=0,symbol='SH.6１２３４５',period='1d')]*15
         for name in [*current.NAMES,'unknown']:
             for bars in (tuple(rows),rows,[{**r,'period':'2m'} for r in rows]):
-                self.assertEqual(observe(current.calculate_tdx,bars,name),observe(old.calculate_tdx,bars,name),name)
+                if name=='SUPER_CHIEF':
+                    value=current.calculate_tdx(bars,name)
+                    self.assertIsNone(old.calculate_tdx(bars,name))
+                    self.assertIn('快线',value)
+                    self.assertTrue(all(len(line)==len(bars) for line in value.values()))
+                else:
+                    self.assertEqual(observe(current.calculate_tdx,bars,name),observe(old.calculate_tdx,bars,name),name)
 
         malformed = [
             [[]], [['out','abs']], [['out','abs',[],None]],

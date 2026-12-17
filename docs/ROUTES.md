@@ -38,6 +38,7 @@
 | 看盘 | PUT | `/api/drawings/visibility` | `app.drawing_api.visibility` |
 | 看盘 | GET | `/api/market-analysis` | `app.market_analysis.options` |
 | 看盘 | GET | `/api/market-analysis/fibonacci` | `app.market_analysis.fibonacci` |
+| 看盘 | GET | `/api/market-analysis/structure` | `app.market_analysis.structure` |
 | 看盘 | GET | `/api/market-analysis/archive` | `app.market_analysis.history` |
 | 看盘 | GET | `/api/market-analysis/archive/{job_id}` | `app.market_analysis.archived` |
 | 看盘 | POST | `/api/market-analysis/jobs` | `app.market_analysis.submit` |
@@ -102,6 +103,7 @@
 | 看盘 | PUT | `/api/v1/review/weeks/{day}` | `app.review.replace_week` |
 | 看盘 | GET | `/api/v1/review/export` | `app.review.export` |
 | 看盘 | GET | `/api/chart/time-grid` | `app.radar.time_grid` |
+| 看盘 | GET | `/api/radar/liquidity` | `app.radar.liquidity` |
 | 看盘 | GET | `/api/radar/catalog` | `app.radar.catalog` |
 | 看盘 | GET | `/api/radar/members` | `app.radar.members` |
 | 看盘 | GET | `/api/radar/heatmap` | `app.radar.heatmap` |
@@ -171,6 +173,8 @@
 | 看盘 | PUT | `/api/scanner/monitors/{ident}` | `app.scan_api.update_monitor` |
 | 看盘 | DELETE | `/api/scanner/monitors/{ident}` | `app.scan_api.delete_monitor` |
 | 看盘 | POST | `/api/scanner/monitors/{ident}/{action}` | `app.scan_api.monitor_action` |
+| 看盘 | GET | `/api/scanner/inbox` | `app.scan_api.inbox` |
+| 看盘 | POST | `/api/scanner/inbox` | `app.scan_api.update_inbox` |
 | 看盘 | GET | `/api/scanner/events` | `app.scan_api.events` |
 | 看盘 | GET | `/api/scanner/health` | `app.scan_api.health` |
 | 看盘 | GET | `/{path:path}` | `app.main.frontend` |
@@ -203,6 +207,7 @@
 | 交易 TLS | PUT | `/api/trade/plan-agent` | `app.agent_settings.save` |
 | 交易 TLS | GET | `/api/trade/market-analysis` | `app.market_analysis.options` |
 | 交易 TLS | GET | `/api/trade/market-analysis/fibonacci` | `app.market_analysis.fibonacci` |
+| 交易 TLS | GET | `/api/trade/market-analysis/structure` | `app.market_analysis.structure` |
 | 交易 TLS | POST | `/api/trade/market-analysis` | `app.market_analysis.analyze` |
 | 交易 TLS | GET | `/api/trade/market-analysis/archive` | `app.market_analysis.history` |
 | 交易 TLS | GET | `/api/trade/market-analysis/archive/{job_id}` | `app.market_analysis.archived` |

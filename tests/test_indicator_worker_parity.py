@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,9 @@ from test_python_indicator import sample_bars
 
 class WorkerParity(unittest.TestCase):
     def test_projection_validation_and_subprocess_outputs(self):
+        # Populate standard library bytecode before the V1 worker applies its
+        # zero-byte file limit. A cold, writable Python install can hit SIGXFSZ.
+        subprocess.run([sys.executable,'-I','-S','-c','import ast, math, re, json, statistics'],check=True)
         old=importlib.import_module(legacy().__package__+'.main')
         bars=sample_bars()
         big=[{**bars[i%len(bars)],'time':i,'close':8.25+i/13} for i in range(2200)]
