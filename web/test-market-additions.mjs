@@ -74,7 +74,7 @@ assert.deepEqual([heat.up,heat.flat,heat.down],[1,1,1]);
 assert.notEqual(heat.colors[0],heat.colors[1]);
 const scene=workspaceView('market_v2',{op:'scenarios',low:11,high:13,prices:[15,9,13,11,18],close:10});
 assert.equal(scene.routes.length,3);
-const output=await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
+const output=await build({stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
 import {renderToStaticMarkup as render} from 'react-dom/server';
 import Panel from './src/StructurePanel';
 import Settings from './src/SettingsPanel';

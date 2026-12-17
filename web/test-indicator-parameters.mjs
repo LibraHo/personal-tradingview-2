@@ -57,10 +57,16 @@ for(const [name,params,issue] of [
 if(process.env.NAS_MARKET_V1_REFERENCE){
  const {loadFrozenTS}=await import('./test-load-ts.mjs');
  const v1=await loadFrozenTS(process.env.NAS_MARKET_V1_REFERENCE,'advancedCatalog');
- assert.deepEqual(advancedDefaults,v1.advancedDefaults);
+ const additions=['FS_AMOUNT','FS_BURST','FS_ENERGY','FS_EYE','FS_MACD','FS_STRENGTH','SUPER_CHIEF'];
+ assert.deepEqual(advancedDefaults,{...v1.advancedDefaults,...Object.fromEntries(additions.map(name=>[name,{}]))});
+ assert.deepEqual(Object.keys(advancedCatalog).sort(),[...Object.keys(v1.advancedCatalog),...additions].sort());
+ for(const name of additions){
+  assert.deepEqual(advancedCatalog[name].fields,[],name);
+  assert.deepEqual(advancedParams(name,{}),{},name);
+ }
  const output=fn=>{try{return fn()}catch(e){return e.message}};
- for(const [name,{fields}] of Object.entries(advancedCatalog)){
-  assert.deepEqual(fields,v1.advancedCatalog[name].fields,name);
+ for(const [name,{fields}] of Object.entries(v1.advancedCatalog)){
+  assert.deepEqual(advancedCatalog[name].fields,fields,name);
   assert.deepEqual(advancedParams(name,{}),v1.advancedParams(name,{}),name);
   for(const {key,max=2000} of fields)for(const value of [0,.0001,1.5,max,max+1,Infinity,NaN,null,undefined,'3',true]){
    const input={[key]:value};
