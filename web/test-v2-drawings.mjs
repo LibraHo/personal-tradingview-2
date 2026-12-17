@@ -25,7 +25,9 @@ assert.equal(rows('5m').length,0);
 assert.equal(zoneKind('@SH.000001:30m@zone-center-ai-strokes-30m-1-line-x'),'center');
 assert.deepEqual(strokeLabels('grp.abc.ai-strokes-30m-6-down-n-B3-ai-test'),['','B3']);
 assert.equal(drawingName('ai-strokes-30m-6-down-n-B3-ai-test'),'缠论 · 30m · 下行笔 6 · B3');
-console.log('PASS linked scopes, text restore, zone identity, Chan labels');
+// Legacy breakout flags must not restore labels removed from the chart.
 
 assert.deepEqual(strokeLabels('ai-strokes-5m-1-down-n-n-example'),['','']);
-assert.deepEqual(strokeLabels('ai-strokes-5m-1-down-n-n-evtdn-example'),['','跌破']);
+assert.deepEqual(strokeLabels('ai-strokes-5m-1-down-n-n-evtdn-example'),['','']);
+assert.deepEqual(strokeLabels('ai-strokes-5m-1-up-n-n-evtup-example'),['','']);
+console.log('PASS linked scopes, text restore, zone identity, Chan labels');
