@@ -94,7 +94,9 @@ def serve(dist, mock=MOCK, tls=None):
             data=(dist/'index.html').read_text().replace('<head>','<head>'+mock,1).encode()
             self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8')
             self.end_headers();self.wfile.write(data)
-    with ThreadingHTTPServer(('127.0.0.1',0),Handler) as http:
+    class FixtureServer(ThreadingHTTPServer):
+        request_queue_size=64
+    with FixtureServer(('127.0.0.1',0),Handler) as http:
         if tls:
             http.socket=tls.wrap_socket(http.socket,server_side=True)
         thread=Thread(target=http.serve_forever,daemon=True);thread.start()

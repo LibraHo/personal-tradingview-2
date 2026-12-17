@@ -120,10 +120,14 @@ def main():
                     first=next((k for k in expected if expected[k]!=new[key].get(k)),None)
                     raise AssertionError((key,first,expected.get(first),new[key].get(first)))
                 raise AssertionError((key,expected,new[key]))
-        digest=hashlib.sha256(json.dumps(new['answers'],sort_keys=True).encode()).hexdigest()
+        additions={'PRICE_GAP','YAOQI_CHANNEL','YAOQI_SIGNAL','YAOQI_VOLUME','FS_AMOUNT','FS_BURST','FS_ENERGY','FS_EYE','FS_MACD','FS_STRENGTH','SUPER_CHIEF'}
+        assert additions <= new['answers'].keys()
+        assert hashlib.sha256(json.dumps(new['answers'],sort_keys=True).encode()).hexdigest()=='dd1f9766afd8b98d38e9ec514203e771f1983e15d671f86e3b9d30f13ba6b332'
+        legacy={k:v for k,v in new['answers'].items() if k not in additions}
+        digest=hashlib.sha256(json.dumps(legacy,sort_keys=True).encode()).hexdigest()
         assert digest=='bad37db03efc97603112f4e1891f2e24b8253622484ccb047a85115be8500b34',digest
         assert new['searches'][5]['picked'] is None and new['cleared']['query']==''
-        assert len(new['cleared']['options'])==len(new['answers'])==62
+        assert len(new['cleared']['options'])==len(new['answers'])==73
         print(f'{width}px {route} {theme}: {len(new["answers"])} guides and navigation verified')
 
 

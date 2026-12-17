@@ -9,7 +9,7 @@ const net=fetch.bind(window);
 window.queue=[];window.paths=[];Date.now=()=>1762069800000;
 window.fetch=(path,init)=>{
  if(typeof path!=='string'||!path.startsWith('/api/'))return net(path,init);
- const reply=(code,body)=>new Response(JSON.stringify(body),{status:code});
+ const reply=(code,body)=>new Response(JSON.stringify(body),{status:code,headers:{'Content-Type':'application/json'}});
  if(/\/radar\/(catalog|members|heatmap)\?/.test(path)||path.includes('/quotes?symbols=US.XL')){
   paths.push(path);return new Promise((resolve,reject)=>{
    queue.push({path,reply:(c,v)=>resolve(reply(c,v))});
@@ -28,8 +28,8 @@ REPLAY=r"""(async()=>{
  const until=async f=>{for(let i=0;i<160;i++){if(f())return;await frame()}throw Error('rankings '+JSON.stringify(paths)+' '+document.body.innerText.slice(-420))};
  const button=(label,n=document)=>[...n.querySelectorAll('button')].find(e=>e.textContent===label);
  const cn=location.search.includes('CN'),prefix=cn?'SH.':'US.';
- await until(()=>button('板块雷达')&&button('A 股'));
- if(cn){button('A 股').click();await frame()}button('板块雷达').click();
+ await until(()=>button('市场雷达')&&button('A 股'));
+ if(cn){button('A 股').click();await frame()}button('市场雷达').click();await until(()=>button('板块行情'));button('板块行情').click();
  const reply=async(kind,body,status=200)=>{await until(()=>queue.some(x=>x.path.includes(kind)));const i=queue.findIndex(x=>x.path.includes(kind));queue.splice(i,1)[0].reply(status,body);await frame()};
  const radar=()=>document.querySelector('.market-radar'),dialog=()=>radar().querySelector('dialog');
  const find=s=>radar().querySelector(s),all=s=>[...radar().querySelectorAll(s)];
@@ -72,7 +72,7 @@ REPLAY=r"""(async()=>{
   await reply('quotes?symbols=US.XL',{quotes:[{symbol:'US.XLK',change_percent:5.25,provider:'ETF 源'}],stale:true});history.push(state());
  }else{
   await search('银行');await setSort('name');
-  button('打板行情',radar()).click();await frame();button('板块排行',radar()).click();await reply('catalog?',cat);await reply('heatmap?',{...heat,next_page:''});history.push(state());
+  button('打板行情',radar()).click();await frame();button('板块行情',radar()).click();await reply('catalog?',cat);await reply('heatmap?',{...heat,next_page:''});history.push(state());
  }
  button('全选当前结果',radar()).click();await frame();
  const scan=all('.radar-toolbar button').find(e=>e.textContent.startsWith('扫描已选'));const scanned=scan.textContent;
@@ -92,7 +92,7 @@ def main():
                 return inspect_page(origin+route+'?fixture='+market+('&late=1' if late else ''),width,'dark',REPLAY)
         result=capture(args.dist)
         assert not result['empty']['rows'] and '数据源重复返回分页游标' in result['history'][3]['text']
-        assert len(result['history'][3]['rows'])==3 and '成分名单为缓存' in result['members'][2]['text']
+        assert len(result['history'][3]['rows'])==3 and '成分名单为缓存' in result['members'][2]['text'],(len(result['history'][3]['rows']),result['members'][2]['text'])
         assert '扫描已选（2）'==result['scanned']
         if market=='US':
             assert capture(args.dist,late=True)==result

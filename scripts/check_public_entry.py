@@ -13,8 +13,9 @@ from check_indicator_guide import inspect_page
 
 
 REPLAY = """(async()=>{
- for(let i=0;i<150&&(!document.querySelector('.trade-login h2')||document.documentElement.dataset.theme!==EXPECTED_THEME);i++)
+ for(let i=0;i<150&&!window.destination&&(!document.querySelector('.trade-login h2')||document.documentElement.dataset.theme!==EXPECTED_THEME);i++)
   await new Promise(resolve=>requestAnimationFrame(resolve));
+ if(window.destination)return {destination:window.destination};
  const page=document.querySelector('.trade-login');
  return {heading:page.querySelector('h2').textContent,paragraphs:[...page.querySelectorAll('p')].map(p=>p.textContent),
   links:[...page.querySelectorAll('a')].map(a=>[a.textContent,a.getAttribute('href')]),
@@ -34,7 +35,12 @@ def serve(dist, tls, cert, key):
             path=self.path.split('?')[0]
             requests.append(path)
             if path.rstrip('/') in ('/chart','/trade'):
-                data=(dist/'index.html').read_text().replace('<html ', '<html data-market-entry="public" data-lan-origin="https://127.0.0.1:9555" ',1).encode()
+                data=(dist/'index.html').read_text().replace('<head>',"""<head><script>
+                  navigation.addEventListener('navigate',event=>{
+                    window.destination=event.destination.url;
+                    event.preventDefault();
+                  });
+                </script>""").replace('<html ', '<html data-market-entry="public" data-lan-origin="https://127.0.0.1:9555" ',1).encode()
                 content='text/html; charset=utf-8'
             elif path.startswith('/api/'):
                 data=json.dumps({'value':'light'}).encode()
@@ -68,18 +74,20 @@ def main():
         cert,key=Path(temp)/'cert.pem',Path(temp)/'key.pem'
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
                         '-keyout',key,'-out',cert],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        for route,tls,width in [('/trade?acc=paper',False,1100),('/chart/?settings=agents&x=%26',False,390),('/chart?intent=',True,1100)]:
+        for route,tls,width in [('/trade?acc=paper',False,1100),('/chart/?intent=agents&x=%26',False,390),('/chart?intent=',True,1100)]:
             answers=[]
             for dist in ([args.v1/'app/static',args.dist] if args.v1 else [args.dist]):
                 with serve(dist,tls,cert,key) as (origin,requests):
                     state=inspect_page(origin+route,width,'light',REPLAY,tls)
+                    if not tls:
+                        path,query=route.split('?',1)
+                        assert state=={'destination':'https://127.0.0.1:9555'+path.rstrip('/')+'?'+query},state
+                        assert not any(r.startswith('/api/') for r in requests),requests
+                        answers.append(state)
+                        continue
                     assert state['theme']=='light' and state['heading']=='打开安全入口',state
                     assert state['links'][-1]==['返回行情','/'],state
-                    if tls:
-                        assert len(state['links'])==1 and 'PUBLIC_TRADING_URL' in state['paragraphs'][0],state
-                    else:
-                        path,query=route.split('?',1)
-                        assert state['links'][0][1]=='https://127.0.0.1:9555'+path.rstrip('/')+'?'+query,state
+                    assert len(state['links'])==1 and 'PUBLIC_TRADING_URL' in state['paragraphs'][0],state
                     theme_path='/api/market/settings/theme' if route.startswith('/trade') else '/api/settings/theme'
                     assert {r for r in requests if r.startswith('/api/')}=={theme_path},requests
                     if dist==args.dist:

@@ -11,6 +11,7 @@ window.setTimeout=(fn,ms,...args)=>{if(ms===2500){delays.push(ms);ms=5}return cl
 window.fetch=(path,init)=>{
  if(typeof path!=='string'||!path.startsWith('/api/'))return net(path,init);
  const reply=(code,body)=>new Response(JSON.stringify(body),{status:code});
+ if(path.includes('/radar/limit-up'))return Promise.resolve(reply(200,{sealed:[],broken:[],dates:[],trade_date:'2026-11-26'}));
  if(path.includes('/radar/emotion?'))return new Promise(done=>emotions.push((code,body)=>done(reply(code,body))));
  if(path.includes('/radar/analytics?')){
   analyticsPaths.push(path);return new Promise(done=>pending.push((code,body)=>done(reply(code,body))));
@@ -27,11 +28,15 @@ REPLAY=r"""(async()=>{
  const find=(label,scope=document)=>[...scope.querySelectorAll('button')].find(e=>e.textContent===label);
  const until=async f=>{for(let i=0;i<180;i++){if(f())return;await frame()}throw Error('analytics '+document.body.innerText.slice(0,420))};
  const cn=location.search.includes('CN'),market=cn?'CN':'US';
- await until(()=>find('市场情绪')&&find('A 股'));
+ await until(()=>find('市场雷达')&&find('A 股'));
  if(cn){find('A 股').click();await frame()}
- find('市场情绪').click();
+ find('市场雷达').click();
  const refresh=()=>find('刷新扩展统计'),panel=()=>refresh().parentElement;
- await until(()=>refresh()&&pending.length);
+ const enter=async()=>{
+   const label=cn?'打板行情':'全球指数';
+   await until(()=>find(label));find(label).click();
+   await until(()=>refresh()&&pending.length);
+ };
  const state=()=>({text:panel().innerText,disabled:refresh().disabled,
   paragraphs:[...panel().querySelectorAll('h3,h4,p,strong,button,summary')].map(n=>[n.tagName,n.textContent,n.getAttribute('role')]),
   layout:[...panel().querySelectorAll('h3,.emotion-cards,.radar-member-list,details')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}),
@@ -48,9 +53,9 @@ REPLAY=r"""(async()=>{
   bins:[{label:'<img>',side:'up',count:7},{label:'下跌',side:'down',count:3},{label:'跨零',side:'unknown',count:1},{label:'零',side:'flat',count:0}],
   updated:1762069800,source:'源 <&>',coverage_note:'覆盖',time_note:'时刻'});
  await until(()=>document.querySelector('.emotion-bin'));emotion.push(captureEmotion());
- find('刷新',document.querySelector('.radar-header')).click();await until(()=>emotions.length);
+ find('刷新',document.querySelector('.review-page-header')).click();await until(()=>emotions.length);
  emotions.shift()(503,{detail:'市场情绪暂不可用'});await until(()=>document.querySelector('.radar-error'));emotion.push(captureEmotion());
- const initial=state();
+ await enter();const initial=state();
  const running={status:'running',done:2,total:8,updated:1762069800};
  pending.shift()(200,running);await until(()=>pending.length&&refresh().disabled);const busy=state();
  const base={trade_date:'2026-11-27',scope:'样本 <&>',source:'测试来源',definition:'定义'};
@@ -75,7 +80,7 @@ REPLAY=r"""(async()=>{
  refresh().click();await until(()=>pending.length);pending.shift()(200,{...running,error:'部分样本不可用'});await until(()=>pending.length&&refresh().disabled);
  pending.shift()(503,{});await until(()=>panel().innerText.includes('统计请求失败'));const pollError=state();
  // Reenter the panel to exercise the row action through the actual workspace callback.
- find('板块雷达').click();await frame();find('市场情绪').click();await until(()=>pending.length);
+ find('市场情绪').click();await frame();await enter();
  pending.shift()(200,complete);await until(()=>panel().querySelector('.radar-member-list button'));
  panel().querySelector('.radar-member-list button').click();await until(()=>!refresh());
  const opened=document.body.innerText.includes(cn?'SH.600000':'US.IWM');

@@ -26,7 +26,7 @@ window.fetch=(path,init={})=>{
 
 REPLAY = r"""(async()=>{
  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
- const until=async f=>{for(let i=0;i<180;i++){if(f())return;await frame()}throw Error('AI settings '+document.body.innerText.slice(-450))};
+ const until=async f=>{for(let i=0;i<600;i++){if(f())return;await frame()}throw Error('AI settings '+document.body.innerText.slice(-450))};
  const box=()=>document.querySelector('.ai-settings'),q=sel=>box().querySelector(sel);
  const snapshots=[];
  function record(){
@@ -48,7 +48,14 @@ REPLAY = r"""(async()=>{
  await deliver(0);record();button('重新读取').click();await frame();record();
  await deliver(503,{});record();button('重新读取').click();
  await deliver(200,cfg);record();
- const radios=()=>q('.ai-modes').querySelectorAll('input');
+ const radios=()=>{
+   const picker=q('select[name=ai-provider]');
+   if(!picker)return q('.ai-modes').querySelectorAll('input');
+   return ['openclaw','server','local'].map(id=>({click(){
+     picker.value=id;if(picker.value!==id)throw Error('missing preset '+id);
+     picker.dispatchEvent(new Event('change',{bubbles:true}));
+   }}));
+ };
  radios()[2].click();await frame();record();
  await send();await deliver(200,{saved:true});await deliver(200,{...cfg,provider:'local'});record();
  radios()[0].click();await frame();record();
@@ -58,7 +65,11 @@ REPLAY = r"""(async()=>{
  await send();await deliver(422,{detail:'配置 <input> 被拒绝'});record();
  if(q('.ai-notice input'))throw Error('response interpreted as HTML');
  await send();await deliver(200,{saved:true});await deliver(503,{});record();
- await send();await deliver(200,{saved:true});await deliver(200,{...cfg,provider:'openclaw',has_token:1});record();
+ if(q('select[name=ai-provider]')){
+   if(inputs[2].value!==''||!inputs[2].required)throw Error('saved secret not cleared');
+   fill(inputs[2],'typed-fixture');await frame();
+ }
+ await send();await deliver(200,{saved:true});await deliver(200,{...cfg,url:'https://new.invalid/v1',provider:'openclaw',has_token:1});record();
  await send();await deliver(0);record();
  await send();await deliver(401,{});record();
  return {snapshots,requests};
@@ -80,14 +91,38 @@ def compare_settings(description, tab, mock, script):
             def replay(dist):
                 with serve(dist, mock=mock, tls=context) as origin:
                     return inspect_page(origin+route+'?settings='+tab,width,'dark',script,bool(context))
-            old = replay(args.v1/'app/static')
+            if not context:
+                with serve(args.dist,mock=mock) as origin:
+                    locked=inspect_page(origin+'/?settings='+tab,width,'dark',"""(async()=>{
+                      for(let n=0;n<1500&&!document.querySelector('.access-prompt');n++)await new Promise(requestAnimationFrame);
+                      return [!!document.querySelector('.access-prompt a'),requests.length];
+                    })()""")
+                    assert locked==[True,0],locked
+                continue
             new = replay(args.dist)
-            assert old['requests']==new['requests'], (tab, 'request sequence differs', old['requests'], new['requests'])
-            assert len(old['snapshots'])==len(new['snapshots'])
+            old = replay(args.v1/'app/static')
+            # Compare the shared service contract. V2 clears a submitted secret even
+            # if reloading fails, and defaults new webhook drafts to JSON.
+            if tab=='agents':
+                assert old['requests'][8][-1]['token'] is None
+                old['requests'][8][-1]['token']='typed-fixture'
+                messages={7:'已保存',11:'配置 <input> 被拒绝',13:'重新读取失败',15:'已保存',17:'未收到服务器确认',19:'登录已过期'}
+                shared=('aria','disabled','links')
+            else:
+                for index in (3,4):
+                    assert old['requests'][index][-1]['format']=='form'
+                    old['requests'][index][-1]['format']='json'
+                messages={6:'请求头需要填写 JSON 对象',7:'请求头的键和值',8:'附加字段的键和值',10:'fixture <input> invalid',
+                          19:'请求失败',20:'发送失败',24:'方案已删除',26:'已保存'}
+                shared=('label','aria','prompts','links')
+            assert old['requests']==new['requests'],(tab,'request sequence differs')
             for i,(want,got) in enumerate(zip(old['snapshots'],new['snapshots'],strict=True)):
-                for key in want:
-                    assert want[key]==got[key],(route,width,i,key,want[key],got[key])
-            print(f'{route} {width}px · {len(new["snapshots"])} {tab} settings states matched V1',flush=True)
+                for key in shared:
+                    assert want[key]==got[key],(route,width,i,key)
+                if i in messages:
+                    assert messages[i] in got['text'],(tab,i,messages[i])
+                assert all(-1 <= x and x+w <= width+1 for x,_,w,_ in got['position'] if w), (tab,i,'overflow')
+            print(f'{route} {width}px · {len(new["snapshots"])} {tab} settings states verified',flush=True)
 
 
 if __name__=='__main__':

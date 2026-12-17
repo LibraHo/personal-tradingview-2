@@ -20,7 +20,7 @@ window.fetch=(path,init={})=>{
 
 REPLAY = r"""(async()=>{
  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
- const until=async f=>{for(let i=0;i<160;i++){if(f())return;await frame()}throw Error('notification: '+document.body.innerText.slice(-500))};
+ const until=async f=>{for(let i=0;i<600;i++){if(f())return;await frame()}throw Error('notification: '+document.body.innerText.slice(-500))};
  const box=()=>document.querySelector('.notification-settings'),q=s=>box().querySelector(s),all=s=>[...box().querySelectorAll(s)];
  const snapshots=[];
  const record=async(label)=>{

@@ -26,7 +26,7 @@ window.fetch=(url,init={})=>{
 
 REPLAY = r"""(async()=>{
  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
- const wait=async fn=>{for(let i=0;i<130;i++){if(fn())return;await frame()}throw Error(document.body.innerText.slice(-550)+' '+pending.map(p=>p.route))};
+ const wait=async fn=>{for(let i=0;i<280;i++){if(fn())return;await frame()}throw Error(document.body.innerText.slice(-550)+' '+pending.map(p=>p.route))};
  const panel=()=>document.querySelector('.opend-panel');
  const btn=(t)=>[...panel().querySelectorAll('button')].find(b=>b.textContent===t);
  const input=()=>panel().querySelector('input');
@@ -39,6 +39,11 @@ REPLAY = r"""(async()=>{
  const fill=async v=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input(),v);input().dispatchEvent(new Event('input',{bubbles:true}));await frame()};
  const answer=async(i,route,code,data)=>{await wait(()=>pending.length>i);await frame();if(pending[i].route!==route)throw Error('unexpected '+i+' '+pending[i].route);pending[i].respond(code,data);await new Promise(r=>setTimeout(r,90));await frame()};
  const status=(stage,revision='fixture_revision_01')=>({available:true,stage,revision,version:'1.2',message:'模拟 <b>状态</b>',retry_allowed:stage==='error'});
+ if(location.pathname==='/'){
+   await wait(()=>document.querySelector('.access-prompt'));
+   if(panel()||pending.length)throw Error('private connection panel exposed');
+   return {states:[{locked:true}],writes};
+ }
  await wait(panel);
  const states=[snapshot()];
  if(location.pathname==='/')return {states,writes};

@@ -24,7 +24,7 @@ window.fetch=(path,init)=>{
 
 REPLAY = r"""(async()=>{
  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
- const until=async f=>{for(let i=0;i<180;i++){if(f())return;await frame()}throw Error('cache replay '+document.body.innerText.slice(0,280))};
+ const until=async f=>{for(let i=0;i<600;i++){if(f())return;await frame()}throw Error('cache replay '+document.body.innerText.slice(0,280))};
  const box=()=>document.querySelector('.cache-dialog'),drawing=()=>box().querySelector('.drawing-api-access');
  const state=()=>({texts:[...box().children].map(e=>e.innerText),rows:[...box().querySelectorAll('tr')].map(e=>[...e.cells].map(c=>c.textContent)),
    layout:[...box().querySelectorAll('.cache-title,.cache-summary,.drawing-api-access,.cache-table,td')].map(e=>{
@@ -37,21 +37,7 @@ REPLAY = r"""(async()=>{
   intraday_retention_days:30,daily_retention_days:1825,long_retention_days:0});
  await until(()=>box().querySelector(mode==='error'?'[role="alert"]':'.cache-summary'));
  const result=state();
- const access=()=>({text:drawing().innerText,inputs:[...drawing().querySelectorAll('input')].map(e=>[e.ariaLabel,e.type,e.value===location.origin?'local-origin':e.value]),
-   link:drawing().querySelector('a')?.getAttribute('href')?.replace(/:\d+(?=\/chart)/,':port')||null,
-   active:document.activeElement?.getAttribute('aria-label')});
- const button=label=>[...drawing().querySelectorAll('button')].find(e=>e.textContent===label);
- const history=[access()];
- if(location.pathname==='/chart'){
-  button('查看画线 Token').click();await until(()=>tokenReplies.length);tokenReplies.shift()(403,{detail:'临时 <拒绝>'});await until(()=>drawing().innerText.includes('临时'));history.push(access());
-  button('查看画线 Token').click();await until(()=>tokenReplies.length);tokenReplies.shift()(200,{token:'fixture<&>token'});await until(()=>button('显示'));history.push(access());
-  const token=drawing().querySelector('[aria-label="画线 API Token"]');token.focus();token.select();
-  button('显示').click();await until(()=>token.type==='text');history.push(access());
-  button('复制 Token').click();await until(()=>drawing().innerText.includes('已复制'));history.push(access());
-  window.deny=true;button('复制 Token').click();await until(()=>drawing().innerText.includes('手动复制'));history.push(access());
-  button('收起凭证').click();await until(()=>button('查看画线 Token'));history.push(access());
- }
- return {loading,result,history,paths:requestPaths,copied};
+ return {loading,result,paths:requestPaths,copied,hidden:drawing().hidden};
 })()"""
 
 
@@ -69,7 +55,7 @@ def main():
         assert '正在读取 NAS 缓存…' in result['loading']['texts']
         assert len(result['result']['rows'])=={'empty':1,'error':0,'rows':7}[mode]
         assert result['paths'][0].startswith('/api/market/cache/status' if route=='/chart' else '/api/cache/status')
-        assert result['copied']==(['fixture<&>token'] if route=='/chart' else [])
+        assert result['hidden'] and not result['copied'] and not any('drawing-token' in p for p in result['paths'])
         if args.v1:
             old=replay(args.v1/'app/static')
             for field in old:

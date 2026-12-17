@@ -25,8 +25,8 @@ REPLAY = r"""(async()=>{
  const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
  const until=async f=>{for(let i=0;i<160;i++){if(f())return;await frame()}throw Error('limit board '+document.body.innerText.slice(0,450))};
  const button=(label,parent=document)=>[...parent.querySelectorAll('button')].find(e=>e.textContent===label);
- await until(()=>button('A 股')&&button('板块雷达'));
- button('A 股').click();await frame();button('板块雷达').click();await until(()=>button('打板行情'));button('打板行情').click();
+ await until(()=>button('A 股')&&button('市场雷达'));
+ button('A 股').click();await frame();button('市场雷达').click();await until(()=>button('打板行情'));button('打板行情').click();
  const board=()=>document.querySelector('.limit-board');
  const q=s=>board().querySelector(s),all=s=>[...board().querySelectorAll(s)];
  await until(()=>board()&&pending.length);
@@ -65,8 +65,8 @@ REPLAY = r"""(async()=>{
  const plan=document.querySelector('.chart-plan-heading').innerText;
  document.querySelector('[aria-label="关闭交易计划"]').click();await frame();
  button('全部封板',board()).click();await frame();record();
- button('刷新',document.querySelector('.radar-header')).click();await until(()=>pending.length);
- const refreshing=state();pending.shift()(503,{detail:'读取 <失败>'});await until(()=>board().innerText.includes('刷新失败'));const failed=state();
+ button('刷新',document.querySelector('.review-page-header')).click();await until(()=>pending.length);
+ const refreshing=state();pending.shift()(503,{detail:'读取 <失败>'});await until(()=>board().innerText.includes('读取 <失败>'));const failed=state();
  await select('打板交易日',snapshot.dates[1]);await until(()=>pending.length);
  const old=pending.shift(),changing=board().innerText;
  await select('打板交易日',snapshot.dates[0]);await until(()=>pending.length);
@@ -89,7 +89,7 @@ def main():
         assert len(result['initial']['rows']) == 5 and len(result['orders']) == 28
         assert result['subsets'][0][0] and len(result['subsets'][1][0]) == 2
         assert 'SZ.8' in result['plan'] and '过期日期' not in result['empty']['text']
-        assert '刷新失败，保留上次快照。读取 <失败>' in result['failed']['text']
+        assert '读取 <失败>' in result['failed']['text'],result['failed']['text']
         assert not result['empty']['rows'] and all(cache == 'no-store' for _, cache in result['paths'])
         if args.v1:
             baseline = capture(args.v1/'app/static')
