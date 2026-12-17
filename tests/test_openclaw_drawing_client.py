@@ -26,8 +26,16 @@ class OpenClawDrawingClientTests(unittest.TestCase):
   with patch.object(client.urllib.request,'getproxies',return_value={'https':'http://openclaw:test-only@127.0.0.1:1234'}),patch.object(client.urllib.request,'proxy_bypass',return_value=False):
    client.validate_token_transport('oc-sent-v2.fake.end','https://192.168.101.103:8443')
  def test_diagnose_does_not_require_or_retrieve_token(self):
-  with patch.dict(os.environ,{},clear=True),patch.object(client.sys,'argv',['draw.py','diagnose']),patch.object(client,'create_tls_context',return_value=object()),patch.object(client,'diagnose') as diagnose:
-   self.assertEqual(client.main(),0);diagnose.assert_called_once()
+  url='https://market.invalid'
+  context=object()
+  with (patch.dict(os.environ,{'NAS_MARKET_URL':url},clear=True),
+        patch.object(client.sys,'argv',['draw.py','diagnose']),
+        patch.object(Path,'exists',return_value=False),
+        patch.object(Path,'read_text',side_effect=AssertionError('unexpected credential read')),
+        patch.object(client,'create_tls_context',return_value=context),
+        patch.object(client,'diagnose') as diagnose):
+   self.assertEqual(client.main(),0)
+   diagnose.assert_called_once_with(url,context)
  def test_port_specific_no_proxy_is_rejected(self):
   with patch.dict(os.environ,{'HTTPS_PROXY':'http://openclaw:test-only@127.0.0.1:1234','NO_PROXY':'192.168.101.103:8443'},clear=True):
    with self.assertRaises(ValueError):client.validate_token_transport('oc-sent-v2.fake.end','https://192.168.101.103:8443')
