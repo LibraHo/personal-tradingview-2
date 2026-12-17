@@ -631,6 +631,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const levelPrimitives:ReturnType<typeof sixPulseLevelsOverlay>[]=[];
   const readoutHosts:CapitalPaneHost[]=[];
   const nextLines:typeof lineSets=[];
+  const overlayValues:(number|null)[][]=[];
   const dividers=showDays&&tile.period.endsWith('m')&&(!isUS||tile.period==='5m');
   const marks=dividers||executions?chartMarks(filtered,drawingStep,executions,isUS):null;
   if(marks){
@@ -640,7 +641,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     sessionPrimitives.push({series:candle,primitive});
    }
    if(marks.groups.length&&executions&&box.current){
-    const primitive=executionDots(box.current,filtered,marks.groups,executions,showExecution);
+    const primitive=executionDots(box.current,filtered,marks.groups,executions,showExecution,overlayValues);
     candle.attachPrimitive(primitive);
     sessionPrimitives.push({series:candle,primitive});
    }
@@ -702,6 +703,9 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    if(lines.length)nextLines.push({id:ind.id,lines,overlay:!!overlay});
    const hidden=new Set(lines.filter(c=>c.hidden).map(c=>c.key));
    const columns=allColumns.filter(c=>!hidden.has(c.key));
+   if(target===0)for(const column of columns){
+    if(!column.histogram&&plotted[column.key])overlayValues.push(plotted[column.key]);
+   }
    const paneSignals=new Map<number,string[]>();
    if(target>0){
     positions.push({id:ind.id,target,strip:!!extra});

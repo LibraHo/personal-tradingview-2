@@ -1,14 +1,14 @@
 .execution-layer {position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden}
 .execution-layer .execution-dot {
  position:absolute;transform:translate(-50%,-50%);pointer-events:auto;touch-action:manipulation;
- padding:0;min-width:0;min-height:0;box-sizing:border-box;width:16px;height:16px;
+ padding:0;min-width:0;min-height:0;box-sizing:border-box;width:13px;height:13px;
  border-radius:50%;border:1px solid #fff;color:white;background:#c53248;
- font:700 10px/14px system-ui;cursor:pointer;
+ font:700 9px/11px system-ui;cursor:pointer;
 }
 .execution-dot[hidden]{display:none}
 .execution-dot[data-kind=S]{background:#087858}
 .execution-dot[data-kind=T]{background:#345fc4}
-.execution-dot::after{content:'';position:absolute;inset:-7px;border-radius:50%}
+.execution-dot::after{content:'';position:absolute;inset:-8.5px;border-radius:50%}
 .execution-layer .execution-dot:is(:hover,:focus-visible){outline:2px solid var(--theme-focus,#629de4);z-index:1}
 dialog.execution-details{position:fixed;inset:0;margin:auto;width:min(390px,94vw);max-height:78dvh;border:1px solid var(--theme-border);border-radius:12px;padding:0;color:var(--theme-text);background:var(--theme-surface);overflow:auto}
 .execution-details::backdrop{background:#06122766}
