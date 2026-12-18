@@ -23,7 +23,7 @@ const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,
 // Use the same timestamps and price coordinates as the chart. An index is not a timestamp.
 for(const show of [true,false]){
  const rectangles=[],dots=[];
- const overlay=chanOverlay({strokes,platforms:[{...zone,origin_time:undefined}]},show);
+ const overlay=chanOverlay({strokes,platforms:[{...zone,origin_time:undefined,band_start:show?strokes[2][0]:undefined}]},show);
  overlay.attached({chart:{timeScale:()=>({timeToCoordinate:t=>{
   const index=strokes.findIndex(([time])=>time===t);
   return index<0?null:index*10;
@@ -31,7 +31,7 @@ for(const show of [true,false]){
  const context={save(){},restore(){},beginPath(){},moveTo(){},lineTo(){},setLineDash(){},stroke(){},fill(){},
   fillRect(...args){rectangles.push(args)},strokeRect(){},arc(x,y){dots.push([x,y])}};
  overlay.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context})});
- assert.deepEqual(rectangles,[[10,87,80,4]]);
+ assert.deepEqual(rectangles,show?[[20,87,70,4]]:[[10,87,80,4]]);
  assert.equal(dots.length,show?strokes.length:0);
 }
 const data = {platforms:[zone],strokes,candidates:[]};
@@ -55,6 +55,11 @@ const x = i=>[...elements(candles[i])].find(n=>n.type==='line').props.x1;
 const bounds = nodes.filter(n=>n.type==='line' && n.props.x1!==n.props.x2);
 assert.equal(bounds.length,4);
 for(const line of bounds)assert.deepEqual([line.props.x1,line.props.x2],[x(1),x(9)]);
+zone.band_start=strokes[2][0];
+assert.deepEqual(save().trends.map(t=>t.points[0].time),[strokes[2][0],strokes[1][0]]);
+const adjusted=Preview({trace:strokes,candles:strokes.map(([t,p])=>[t,p,p,p,p]),data,proposals,us:false});
+assert.deepEqual([...elements(adjusted)].filter(n=>n.type==='line'&&n.props.x1!==n.props.x2).map(n=>n.props.x1),[x(2),x(2),x(1),x(1)]);
+delete zone.band_start;
 const swing = {id:'swing-strokes',lines:[{id:'abc',kind:'trend',points:[{time:1,price:9},{time:2,price:12}]}]};
 const suffix = {structure:{strokes:[[1,9],[2,12]],platforms:[],tail:[[2,12],[3,8],[4,10]],as_of:4,close:10,key:'sample'}};
 const apply = include=>batchFor(false,[swing],{},suffix,'30m','strokes',include).trends;

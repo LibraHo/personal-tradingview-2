@@ -16,7 +16,7 @@ export function chanOverlay(data:Evidence,showFractals=true):ISeriesPrimitive<Ti
     // Platform bounds index the returned stroke endpoints, including clipped windows.
     const start=data.strokes[zone.start],end=data.strokes[zone.end];
     if(!start||!end)continue;
-    const left=x(zone.origin_time??start[0])??x(start[0]);
+    const left=x(zone.band_start??zone.origin_time??start[0])??x(start[0]);
     const right=x(end[0]),top=y(zone.high),bottom=y(zone.low);
     if(left===null||right===null||top===null||bottom===null||right<=left)continue;
     c.fillStyle='rgba(140,100,218,.18)';

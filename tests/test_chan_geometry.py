@@ -7,6 +7,18 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_band_begins_at_first_touch_without_moving_strokes(self):
+        for sign in (1,-1):
+            values=[664.45,670,672.3,674.17,672.472,675.09]
+            rows=[[1700000000+i*60,v,v,v,v,1] for i,p in enumerate(values)
+                  for v in [p if sign==1 else 1400-p]]
+            rows[2][2 if sign==1 else 3]+=sign*0.2
+            chain=[(i,2 if (i in (3,5))==(sign==1) else 3) for i in (0,3,4,5)]
+            z=json.loads(native.chan_report(rows,chain,'1m',True,False,4))['platforms'][0]
+            self.assertEqual(z['origin_time'],rows[0][0])
+            self.assertEqual(z['band_start'],rows[2][0])
+            self.assertEqual((z['start'],z['end']),(0,3))
+
     def test_qqq_scenario_above_previous_center(self):
         values=[663.6009,664.33,663.07,669.15,664.45,674.17,672.472]
         rows=[[1700000000+i*60,v,v,v,v,1] for i,v in enumerate(values+[672.98])]

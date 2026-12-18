@@ -243,12 +243,13 @@ def stroke_analysis(chart, frame=None):
         start = evidence['strokes'][z['start']][0]
         for ident, label, keys in [('chan-center', '参考中枢上下沿', ('low', 'high')),
                                    ('chan-range', '平台震荡区间', ('range_low', 'range_high'))]:
+            line_start = z.get('band_start', start) if ident == 'chan-center' else start
             values = [z[k] for k in keys]
             if ident == 'chan-range' and values == [z['low'], z['high']]:
                 continue
             result['proposals'].append(dict(id=ident, label=label,
                 evidence=f'最近平台 · {values[0]:g} – {values[1]:g}',
-                lines=[analysis_geometry('horizontal', dict(time=start, price=v)) for v in values]))
+                lines=[analysis_geometry('horizontal', dict(time=line_start, price=v)) for v in values]))
     return result
 
 

@@ -361,9 +361,16 @@ fn report(
                 "lower"
             }
         };
+        // Preserve the structural anchor for signal calculations. Draw the band
+        // from the first wick touching it on the incoming leg. If a gap skips
+        // the entire band, start at the first turn instead of inventing a bar.
+        let band_start = rows[ix[a]..=ix[a + 1]]
+            .iter()
+            .find(|bar| bar.2 >= lo && bar.3 <= hi)
+            .map_or(time(a + 1), |bar| bar.0);
         platforms.push(
             json!({"relation":relation,"extensions":b-a-3,"start":a.saturating_sub(offset),"end":b-offset,"low":lo,"high":hi,
-     "range_low":low,"range_high":high,"origin_time":time(a),"clipped":a<offset}),
+     "range_low":low,"range_high":high,"band_start":band_start,"origin_time":time(a),"clipped":a<offset}),
         );
         if !stale {
             paths = chan_paths::conditions(lo, hi, last.4, &prices[a.max(offset)..]);

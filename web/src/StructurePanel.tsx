@@ -55,7 +55,7 @@ export type Evidence={
   divergence?:Divergence;
   key?:string;as_of:number;close:number;stale:boolean;period:string;
   strokes:[number,number][];tail?:[number,number][];tail_bars?:number;
-  platforms:{relation?:"first"|"overlapping"|"expansion"|"higher"|"lower";extensions?:number;start:number;end:number;low:number;high:number;origin_time?:number;clipped?:boolean;range_low?:number;range_high?:number}[];
+  platforms:{relation?:"first"|"overlapping"|"expansion"|"higher"|"lower";extensions?:number;start:number;end:number;low:number;high:number;band_start?:number;origin_time?:number;clipped?:boolean;range_low?:number;range_high?:number}[];
   retests?:{side:'B2'|'S2';time:number;price:number;prior:number;prior_time:number}[];
   candidates:PointFact[];observations?:PointFact[];
   volume:{state:string;multiple?:number;time:number}[];
@@ -120,7 +120,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
     </div>}
     {zone?<>
       <details><summary>平台明细 · 共 {d.platforms.length} 个</summary>
-      {d.platforms.map((z,i)=><p key={i}>平台 {i+1}　{z.relation&&relation[z.relation]}　{date(z.origin_time??d.strokes[z.start][0])} – {date(d.strokes[z.end][0])}<br/>
+      {d.platforms.map((z,i)=><p key={i}>平台 {i+1}　{z.relation&&relation[z.relation]}　{date(z.band_start??z.origin_time??d.strokes[z.start][0])} – {date(d.strokes[z.end][0])}<br/>
         震荡区间 {range(z).map(price).join(' – ')}　中枢 {price(z.low)} – {price(z.high)}</p>)}</details></>:
       <p>已识别 {Math.max(0,d.strokes.length-1)} 笔，尚未形成三笔重叠的参考中枢，暂无平台推演。</p>}
   </>;

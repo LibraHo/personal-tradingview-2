@@ -55,6 +55,7 @@ function Preview({trace,candles,proposals,data,us,previous,segments=false,histog
   const tx=(t:number)=>x(Math.max(0,trace.findIndex(row=>row[0]>=t)));
   const date=(t:number)=>new Date(t*1000).toLocaleDateString('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit'});
   const bound=zone&&data?[tx(zone.origin_time??data.strokes[zone.start][0]),tx(data.strokes[zone.end][0])]:null;
+  const bandLeft=zone?.band_start!=null?tx(zone.band_start):bound?.[0];
   const macd=histogram?.filter(([t])=>t>=trace[0][0]&&t<=trace[trace.length-1][0])??[];
   const max=Math.max(.0000001,...macd.map(r=>Math.abs(r[1])));
   const match=data?.divergence?.history.filter(h=>h.from>=trace[0][0]&&['candidate','pending'].includes(h.state)).at(-1);
@@ -75,10 +76,10 @@ function Preview({trace,candles,proposals,data,us,previous,segments=false,histog
         </g>
       })}
       {previous&&data.platforms.slice(-2,-1).map(z=>{
-        const start=tx(z.origin_time??data.strokes[z.start][0]),end=tx(data.strokes[z.end][0]);
+        const start=tx(z.band_start??z.origin_time??data.strokes[z.start][0]),end=tx(data.strokes[z.end][0]);
         return end>start?<rect key={start} x={start} width={end-start} y={y(z.high)} height={y(z.low)-y(z.high)} fill="#479deb" fillOpacity=".1" stroke="#479deb" strokeDasharray="4 3"><title>前中枢 {z.low} – {z.high}</title></rect>:null;
       })}
-      {zone&&bound&&proposals.some(p=>p.id==='chan-center')&&<rect x={bound[0]} width={bound[1]-bound[0]} y={y(zone.high)} height={y(zone.low)-y(zone.high)} fill={colors['chan-center']} opacity=".2"/>}
+      {zone&&bound&&bandLeft!=null&&proposals.some(p=>p.id==='chan-center')&&<rect x={bandLeft} width={bound[1]-bandLeft} y={y(zone.high)} height={y(zone.low)-y(zone.high)} fill={colors['chan-center']} opacity=".2"/>}
     </>}
     {candles ? candles.map(([t,open,high,low,close],i)=>{
       const bodyWidth=Math.min(6,(width-2*pad)/candles.length*.65);
@@ -101,7 +102,7 @@ function Preview({trace,candles,proposals,data,us,previous,segments=false,histog
         <line key={level.ratio} x1={pad} x2={width-pad} y1={y(level.price)} y2={y(level.price)} stroke={level.color} strokeDasharray="5 3"/>
       )}</g>;
       const horizontal=line.kind==='horizontal';
-      return <line key={p.id+line.id} x1={horizontal?bound?.[0]??pad:x(trace.findIndex(([t])=>t===a.time))}
+      return <line key={p.id+line.id} x1={horizontal?(p.id==='chan-center'?bandLeft:bound?.[0])??pad:x(trace.findIndex(([t])=>t===a.time))}
         y1={y(a.price)} x2={horizontal?bound?.[1]??width-pad:x(trace.findIndex(([t])=>t===b.time))}
         y2={y(horizontal?a.price:b.price)} stroke={colors[p.id]||'#72a8ed'} strokeWidth="2" strokeDasharray={horizontal||p.group==='局部'||(p.id==='swing-strokes'&&line===strokeLines?.at(-1))?'5 3':undefined}><title>{p.label+' · '+p.evidence}</title></line>;
     }))}
@@ -178,12 +179,12 @@ function batchFor(showSignals:boolean,proposals:Proposal[],scope:Scope,result:Re
           const earlier=data.platforms.at(-2);
           if(earlier&&!earlier.clipped&&earlier.end>earlier.start){
             batch.trends.push({id:'zone-center-ai-strokes-'+period+'-2-line-prev-'+proposal.lines[0].id,
-              points:[{time:earlier.origin_time??data.strokes[earlier.start][0],price:earlier.low},{time:data.strokes[earlier.end][0],price:earlier.high}],
+              points:[{time:earlier.band_start??earlier.origin_time??data.strokes[earlier.start][0],price:earlier.low},{time:data.strokes[earlier.end][0],price:earlier.high}],
               color,lineWidth:1,lineStyle:2,...scope});
           }
         }
         if(zone.clipped)throw Error('旧快照缺少平台起点，请重新计算参考笔。');
-        const points=[{time:zone.origin_time??data.strokes[zone.start][0],price:low},{time:data.strokes[zone.end][0],price:high}];
+        const points=[{time:(center?zone.band_start:undefined)??zone.origin_time??data.strokes[zone.start][0],price:low},{time:data.strokes[zone.end][0],price:high}];
         batch.trends.push({id:'zone-'+(center?'center':'band')+'-ai-strokes-'+period+'-1-line-'+proposal.lines[0].id,
           points,color,lineWidth:1,lineStyle:center?0:2,...scope});
         continue;
