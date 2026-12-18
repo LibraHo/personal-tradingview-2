@@ -19,9 +19,23 @@ function attachReadout(pane:Pane,parent:HTMLElement,element:HTMLDivElement){
   const previousPosition=parent.style.position,scale=pane.priceScale('right'),previousMargins={...scale.options().scaleMargins};
   if(!previousPosition)parent.style.position='relative';
   const hosts=new Set<HTMLElement>();
+  let width=parent.clientWidth;
+  const heights=new Map<HTMLElement,number>();
   const reserve=()=>{
+   // Hovering a different bar can shorten the legend or hide a signal.
+   // Keep the price scale stable until the pane is resized or reconfigured.
+   if(width!==parent.clientWidth){width=parent.clientWidth;heights.clear()}
+   for(const host of heights.keys())if(!hosts.has(host))heights.delete(host);
    let offset=4;
-   for(const host of hosts){host.style.top=offset+'px';offset+=host.getBoundingClientRect().height+3}
+   for(const host of hosts){
+    host.style.top=offset+'px';
+    let height=host.getBoundingClientRect().height;
+    if(host.querySelector('[data-indicator="MACD"]')){
+     height=Math.max(height,heights.get(host)??0);
+     heights.set(host,height);
+    }
+    offset+=height+3;
+   }
    const top=Math.min(.65,Math.max(.12,(offset+4)/Math.max(1,pane.getHeight())));
    const current=scale.options().scaleMargins;
    if(Math.abs(top-current.top)>.005||current.bottom!==.08)scale.applyOptions({scaleMargins:{top,bottom:.08}});

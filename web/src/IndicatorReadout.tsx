@@ -9,7 +9,7 @@ const number=new Intl.NumberFormat('zh-CN',{maximumSignificantDigits:6});
 export default function IndicatorReadout({readout,index,title}:{readout:PaneReadout;index:number;title:string}){
  const {indicator,values,signals,columns}=readout;
  const cross=!readout.detail&&indicator.name==='MACD'?macdCross(values.hist,index):'';
- return <div className="indicator-readout" role="group" aria-label={title+' 指标数值'}>
+ return <div className="indicator-readout" data-indicator={indicator.name} role="group" aria-label={title+' 指标数值'}>
   <strong>{title}</strong>
   {columns.map(({key,label,color:fallback,histogram})=>{
    const value=values[key]?.[index];
