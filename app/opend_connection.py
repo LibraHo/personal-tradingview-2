@@ -13,7 +13,9 @@ from nasmarket_scan_native import OpenDCallbacks, OpenDLifecycle, OpenDSockets, 
 
 # Protocol budgets are shared by SDK contexts and worker processes in this container.
 # Leave room for other clients connected to the same OpenD.
-_QUOTE_BUDGET = {3203: 54, 3207: 9, 3209: 9, 3211: 27, 3432: 54}
+_QUOTE_BUDGET = {3103: 54, 3203: 54, 3204: 9, 3205: 9, 3207: 9,
+                 3209: 9, 3211: 27, 3212: 27, 3432: 54}
+_query_scope = threading.local()
 _QUOTA_DIR = (Path('/dev/shm') if Path('/dev/shm').is_dir() else Path(tempfile.gettempdir())) / 'nas-market-quote-budget'
 
 
@@ -23,7 +25,7 @@ class QuoteBudgetFull(Exception):
 
 def _reserve_quote(proto_id, database=None):
     budget = _QUOTE_BUDGET.get(proto_id)
-    if budget is None:
+    if budget is None or (proto_id == 3103 and getattr(_query_scope, 'history_page', False)):
         return
     if database is None:
         import os
@@ -180,10 +182,14 @@ def _receiver_class(factory):
 
         def _get_sync_query_processor(self, pack_func, unpack_func):
             def query(**kwargs):
+                previous = getattr(_query_scope, 'history_page', False)
+                _query_scope.history_page = bool(kwargs.get('next_req_key'))
                 try:
                     return opend_query(self, open_context_base, pack_func, unpack_func, kwargs, 'connected')
                 except (QuoteBudgetFull, sqlite3.Error) as exc:
                     return open_context_base.RET_ERROR, str(exc), None
+                finally:
+                    _query_scope.history_page = previous
             return query
 
         def _query_sync(self, pack_func, unpack_func, **kwargs):
