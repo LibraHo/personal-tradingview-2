@@ -71,6 +71,7 @@ class Chart(Input):
 class AnalysisRequest(Chart):
     methods: list[Literal['strokes','patterns','levels','range','gaps','fibonacci','ai_trend']] | None = Field(default=None, max_length=7)
     supplemented: bool = False
+    chan_review: bool = False
     preflight: bool = False
     expanded: bool = False
     structure_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
@@ -299,6 +300,8 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         if body.drawing_focus or body.watch_instruction:
             return analysis_report(host, body, config)
         context = ReportContext(host)
+        if body.chan_review and 'strokes' in (body.methods or []):
+            context.complete = context.review_completion
         if body.structure_key:
             context.PROMPT = (
                 DIVERGENCE +
@@ -309,6 +312,10 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
                 '没有候选就说明缺少的条件。不得补造信号、预测价格、给出交易指令或调用工具。'
             )
         report = analysis_report(context, body, config)
+        if body.chan_review and 'strokes' in (body.methods or []):
+            report['chan_review'] = True
+            if context.review and not report.get('supplement'):
+                report['review'] = context.review
         if context.primary is not None and body.methods is None:
             report['structure'] = context.primary
         return report

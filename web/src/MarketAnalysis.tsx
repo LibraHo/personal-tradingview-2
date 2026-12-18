@@ -66,10 +66,28 @@ type ArchiveActions={
 };
 const methods:Record<string,string>={strokes:'缠论',patterns:'形态识别',gaps:'跳空缺口',levels:'支撑压力',range:'震荡区间',fibonacci:'斐波那契',ai_trend:'AI 趋势线'};
 
+function PivotReview({report,us}:{report:Report;us:boolean}){
+ const check=report.review;
+ if(!check)return null;
+ if(check.status!=='ok'){
+  const issue={invalid:'模型返回的端点格式无效',insufficient:'样本不足或行情过期',unavailable:'独立选点暂不可用'};
+  return <p className="analysis-hint">缠论复核未完成 · {issue[check.status]}</p>;
+ }
+ const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ const summary=check.differences.length?check.differences.length+' 处端点分歧':check.model.length?'端点一致':'双方均未成笔';
+ return <details className="analysis-overlay">
+  <summary>缠论复核 · {summary}</summary>
+  <p>同一窗口 {check.count} 根已收盘 K 线 · AI 选点 {check.model.length} 个，规则选点 {check.engine.length} 个，重合 {check.matched} 个。</p>
+  {check.differences.length>0&&<p>{us?'美东时间':'北京时间'} · {check.differences.map(d=>clock.format(d.time*1000)+(d.source==='model'?' 仅 AI':' 仅规则')).join(' / ')}</p>}
+  {check.replay.map(r=><p key={r.end}>回放至第 {r.end+1} 根 · 当时可见 {r.pivots.length} 个端点</p>)}
+ </details>;
+}
+
 function EvidenceDrawings({report,chart,onApply}:{report:Report;chart:AnalysisChart;onApply:ArchiveActions['onApply']}){
   return <>
     <p className="analysis-hint">{['量价',...(report.methods??[]).map(m=>methods[m])].join(' · ')}　
       {[chart.period,...(report.ref_periods??[])].map(p=>periodNames[p]).join(' / ')}</p>
+    <PivotReview report={report} us={chart.symbol.startsWith('US.')}/>
     {report.drawings?.map(snapshot=><details className="analysis-overlay" key={report.completed+snapshot.query_kind!}>
       <summary>{methods[snapshot.query_kind!]} · {snapshot.proposals.length? '预览并加入图表':'查看依据'}</summary>
       <AnalysisDrawings chart={chart} archived={snapshot} onApply={batch=>onApply(batch,chart)}/>
@@ -143,6 +161,7 @@ export default function MarketAnalysis({chart,onMode,onClose,onSettings,onApply,
   const [form]=useState(analysisForm);
   const [chosen,choose]=useState(opened?.result?.methods??['strokes','patterns','gaps']);
   const [six,setSix]=useState(opened?.result?.six??false);
+  const [review,setReview]=useState(opened?.result?.chan_review??true);
   const [policy,setPolicy]=useState(opened?.result?.chan_policy??'balanced');
   const output=useRef<HTMLDivElement>(null);
   const [checking,setChecking]=useState(false);
@@ -150,7 +169,7 @@ export default function MarketAnalysis({chart,onMode,onClose,onSettings,onApply,
   useEffect(()=>()=>check.current?.abort(),[chart]);
   async function start(){
     const [references,indicators]=form.selection();
-    const selection={methods:chosen,six,chan_policy:policy};
+    const selection={methods:chosen,six,chan_policy:policy,chan_review:review&&chosen.includes('strokes')};
     const controller=new AbortController();check.current=controller;setChecking(true);setError('');
     try{
       const data=await checkSample({...chart,references,indicators,...selection},controller.signal);
@@ -208,6 +227,7 @@ export default function MarketAnalysis({chart,onMode,onClose,onSettings,onApply,
           <option value="early">宽松 · 提前观察</option><option value="balanced">中等 · 跨周期复核</option><option value="strict">严格 · 同级一类优先</option>
         </select>
       </div>}
+      {chosen.includes('strokes')&&<label className="analysis-hint"><input type="checkbox" checked={review} disabled={busy||checking} onChange={e=>setReview(e.target.checked)}/> AI 独立复核 · 额外调用一次模型</label>}
       {chosen.includes('ai_trend')&&<p className="analysis-hint">AI 趋势线会额外调用一次模型选点。</p>}
       <ReportChoices form={form} busy={busy||checking} onPeriodChange={()=>setError('')}/>
       <div className="analysis-actions">
@@ -228,7 +248,7 @@ export default function MarketAnalysis({chart,onMode,onClose,onSettings,onApply,
         <button className="analysis-run" disabled={busy||checking} onClick={()=>{
           const refs=[...(result.ref_periods??[])];
           if(result.supplement && result.supplement!=='history')refs.push(result.supplement);
-          onStart(refs,result.indicators??[],true,{methods:result.methods??[],six:!!result.six,chan_policy:result.chan_policy??'balanced',supplemented:true});
+          onStart(refs,result.indicators??[],true,{methods:result.methods??[],six:!!result.six,chan_policy:result.chan_policy??'balanced',chan_review:result.chan_review,supplemented:true});
         }}>补取并继续</button>
       </section>:result&&<>
         <ReportResult html={form.report(result,us)}/>

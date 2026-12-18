@@ -99,6 +99,26 @@ class MarketAnalysisTests(unittest.TestCase):
         self.assertEqual(response.status_code,503)
         self.agent.assert_not_called()
 
+    def test_independent_review_is_blind_and_replay_is_bounded(self):
+        self.bars.return_value = {'bars': [
+            dict(time=100000+i*300, open=v, high=v+1, low=v-1, close=v,
+                 volume=100, session='regular')
+            for i in range(100) for v in [100+abs(i%16-8)]], 'stale': False}
+        body = dict(self.chart, period='5m', references=[], methods=['strokes'], chan_review=True)
+        self.agent.side_effect = ['{"pivots":[2,10],"replay":[12]}', '复核完成']
+        response = self.client.post(self.path, json=body)
+        response.raise_for_status()
+        blind, final = self.agent.call_args_list
+        self.assertEqual(set(blind.args[-1]), {'symbol', 'period', 'rows'})
+        review = response.json()['review']
+        self.assertEqual(final.args[-1]['independent_review'], review)
+        self.assertTrue(all(i<=12 for i in review['replay'][0]['pivots']))
+        self.assertEqual(review['model'], [2,10])
+        self.agent.side_effect = ['{"pivots":[2,999]}', '普通报告']
+        result = self.client.post(self.path, json=body).json()
+        self.assertEqual(result['review']['status'], 'invalid')
+        self.assertEqual(result['analysis'], '普通报告')
+
     def test_integrated_methods_and_supplement(self):
         self.bars.return_value={'bars':[dict(time=100000+i*300,open=v,high=v+1,low=v-1,close=v,volume=100,session='regular')
             for i in range(100) for v in [100+abs(i%16-8)]], 'stale':False}

@@ -4,8 +4,13 @@ import {createBackgroundReport,type PendingReport} from './backgroundReport';
 import type {AnalysisChart} from './MarketAnalysis';
 import type {PlanPeriod} from './tradeBookClient';
 
-export type Selection={methods:string[];six:boolean;chan_policy:string;supplemented?:boolean};
+export type Selection={methods:string[];six:boolean;chan_policy:string;supplemented?:boolean;chan_review?:boolean};
 export type Report = Partial<Selection> & {
+  review?:{status:'invalid'|'unavailable'|'insufficient'}|{
+    status:'ok';count:number;matched:number;model:number[];engine:number[];
+    differences:{index:number;time:number;source:'model'|'engine'}[];
+    replay:{end:number;pivots:number[]}[];
+  };
   drawings?:import('./AnalysisDrawings').Result[];
   ref_periods?:PlanPeriod[]; supplement?:PlanPeriod|'history'; expanded?:boolean;
   query_kind?:string; adjustment?:string;
