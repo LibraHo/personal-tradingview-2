@@ -148,7 +148,7 @@ import {chanOverlay} from './chanOverlay';
 import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
 import {gapOverlay} from './priceGaps';
-const names=['PRICE_GAP',...catalog.names,...Object.keys(advancedCatalog)];
+const names=['CHANLUN','PRICE_GAP',...catalog.names,...Object.keys(advancedCatalog)];
 
 function IndicatorScope({indicator,onChange}:{indicator:Indicator;onChange:(patch:Partial<Indicator>)=>void}){
   const charts=Array.isArray(indicator.charts)?indicator.charts:chartSlots;
@@ -223,7 +223,7 @@ function IndicatorSettings({indicator,onPatch,onDelete,period,order}:{indicator:
     <details className="indicator-scope-details"><summary>绘制位置与适用范围</summary>
     <label className="indicator-pane-control">绘制位置<select aria-label={`${displayName} 绘制位置`} value={indicatorPane(indicator)} disabled={indicatorPolicy(indicator).locked} onChange={e=>onPatch({pane:e.target.value as 'main'|'separate'})}><option value="main">主图叠加</option><option value="separate">独立副图</option></select><span className="indicator-pane-badge">{indicatorPane(indicator)==='main'?'主图指标':'副图指标'}</span></label>
     <IndicatorScope indicator={indicator} onChange={onPatch}/></details>
-    {indicator.name!=='PRICE_GAP'&&<IndicatorAppearance indicator={indicator} onChange={onPatch}/>}
+    {indicator.name!=='PRICE_GAP'&&indicator.name!=='CHANLUN'&&<IndicatorAppearance indicator={indicator} onChange={onPatch}/>}
     </div>}
   </div>;
 }
@@ -315,7 +315,9 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const plan=useMemo(()=>chartPlan(tile.symbol,tile.period,mode,raw,fillHistory?.contract),[tile.symbol,tile.period,mode,raw,fillHistory?.contract]);
  const {isUS,step:drawingStep}=plan;
  const digits=useMemo(()=>quoteDigits(tile.symbol),[tile.symbol]);
- const [showFills]=useMark('fills'),[showDays]=useMark('days'),[showOptions]=useMark('options'),[showChan]=useMark('chan');
+ const [showFills]=useMark('fills'),[showDays]=useMark('days'),[showOptions]=useMark('options');
+ const chan=activeIndicators.find(i=>i.name==='CHANLUN');
+ const chanParams=chan?.params;
  const [chanError,setChanError]=useState('');
  const [executionDetail,showExecution]=useState<ExecutionSelection|null>(null);
  useEffect(()=>showExecution(null),[tile.symbol,tile.period,showFills,showOptions]);
@@ -597,10 +599,11 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  useEffect(()=>{
   const candle=candleRef.current;
   setChanError('');
-  if(!showChan||!candle||!lastChanBar||loadedKey!==key||fillHistory)return;
+  if(chanParams===undefined||!candle||!lastChanBar||loadedKey!==key||fillHistory)return;
   const controller=new AbortController();
   let primitive:ReturnType<typeof chanOverlay>|undefined;
   const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:'strict'});
+  if(editableChanSix(chanParams))query.set('six','true');
   if(raw)query.set('adjustment','none');
   fetch(chanPath+'/structure?'+query,{signal:controller.signal}).then(async res=>{
    if(!res.ok)throw Error();
@@ -611,7 +614,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    if(structure.stale)setChanError('缠论 · 缓存行情');
   }).catch(()=>{if(!controller.signal.aborted)setChanError('缠论结构读取失败')});
   return ()=>{controller.abort();if(primitive&&candleRef.current===candle)candle.detachPrimitive(primitive)};
- },[index,key,lastChanBar,loadedKey,showChan]);
+ },[index,key,lastChanBar,loadedKey,chanParams]);
  useEffect(()=>{
   const light=theme==='light', chart=chartRef.current;
   const entry=chartGroup.get(index);
@@ -682,6 +685,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    let values:Record<string,(number|null)[]>;
    let second:ReturnType<typeof secondLayer>|ReturnType<typeof independentLayer>|undefined;
    try{
+   if(ind.name==='CHANLUN')continue;
    if(ind.name==='PRICE_GAP'){
     const overlay=gapOverlay(filtered,JSON.parse(ind.params));
     candle.attachPrimitive(overlay);
@@ -1130,16 +1134,26 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
 type Market = 'US' | 'CN';
 type WatchGroup = {id:string; name:string; symbols:string[]};
 type MarketWorkspace = {
+  chanCatalogVersion?:number;
   drawingFolders?:Record<string,Folder[]>;
   chartAppearance:CandleAppearance;groups:WatchGroup[]; selectedGroupId:string; layout:number; mode:Mode; tiles:Tile[];
   indicators:Indicator[]; drawings:Record<string,HorizontalDrawing[]>; trends:Record<string,TrendDrawing[]>;fibos:Record<string,FibDrawing[]>;measures:Record<string,MeasureDrawing[]>;drawingsHidden:Record<string,boolean>;
 };
 type WorkspaceV2 = {activeMarket:Market; markets:Record<Market,MarketWorkspace>};
 
-const freshMarket = (market:Market):MarketWorkspace => ({
-  ...projectWorkspace<Omit<MarketWorkspace,'chartAppearance'>>('defaults',{market}),
-  chartAppearance:defaultCandleAppearance(market),
-});
+function editableChanSix(params:string){
+  try{return JSON.parse(params)?.six===true}catch{return false}
+}
+function migrateChan(rows:Indicator[],version:unknown):Indicator[]{
+  if(version===1||rows.some(i=>i.name==='CHANLUN'))return rows;
+  let visible=false;
+  try{visible=localStorage.getItem('chart-marks-chan')==='true'}catch{}
+  return [...rows,{id:'builtin-chanlun',name:'CHANLUN',pane:'main',params:'{}',visible}];
+}
+const freshMarket = (market:Market):MarketWorkspace => {
+  const base=projectWorkspace<Omit<MarketWorkspace,'chartAppearance'>>('defaults',{market});
+  return {...base,chanCatalogVersion:1,indicators:migrateChan(base.indicators,0),chartAppearance:defaultCandleAppearance(market)};
+};
 const initialV2:WorkspaceV2={activeMarket:'US',markets:{US:freshMarket('US'),CN:freshMarket('CN')}};
 function restoreMarket(raw:any,market:Market):MarketWorkspace {
   const base=freshMarket(market);
@@ -1147,7 +1161,7 @@ function restoreMarket(raw:any,market:Market):MarketWorkspace {
   return {
     ...base,chartAppearance:normalizeCandleAppearance(raw?.chartAppearance,market),...watchlist,
     ...marketDisplay(market,raw),
-    indicators:Array.isArray(raw?.indicators)?distinctIndicators(raw.indicators.filter((ind:Indicator)=>tdxAvailable(ind.name,market)),periods):base.indicators,
+    indicators:Array.isArray(raw?.indicators)?migrateChan(distinctIndicators(raw.indicators.filter((ind:Indicator)=>tdxAvailable(ind.name,market)),periods),raw.chanCatalogVersion):base.indicators,
     ...readWorkspaceDrawings(raw),
   };
 }
@@ -1575,23 +1589,20 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
     setCustomLanguage(next);setCustomError('');
   };
 
-  const [chanVisible,setChanVisible]=useMark('chan');
-  const matchesChan='缠论结构 禅论 chanlun 笔 中枢 背驰'.includes(installedFilter.trim().toLowerCase());
   const hasDepthIndicator=focus.depth;
   const matchesInstalled=(ind:Indicator)=>[ind.name,ind.title,indicatorLabels[ind.name]].join(' ').toLowerCase().includes(installedFilter.trim().toLowerCase());
   const paneOrder:PaneOrder={
     ids:ws.indicators.filter(i=>indicatorPane(i)==='separate'&&matchesInstalled(i)).map(i=>i.id),
     move:(from,to)=>updateMarket(w=>({...w,indicators:movePane(w.indicators,paneOrder.ids,from,to)}))
   };
-  const indicatorSettings=<div className="indicator-panel"><div className="settings-section-heading"><div className="settings-indicator-title"><h3>{market==='CN'?'A 股':'美股'} · 已添加 {ws.indicators.length+1+Number(hasDepthIndicator)} 项</h3><a className="guide-library-link" href="?view=indicator-guide" target="_blank" rel="noopener" aria-label="指标说明" title="指标说明"><BookOpen size={15} aria-hidden="true"/><span>指标说明</span></a></div><input type="search" value={installedFilter} aria-label="查找已添加指标" placeholder="查找已添加指标" onChange={e=>setInstalledFilter(e.target.value)}/></div>
+  const indicatorSettings=<div className="indicator-panel"><div className="settings-section-heading"><div className="settings-indicator-title"><h3>{market==='CN'?'A 股':'美股'} · 已添加 {ws.indicators.length+Number(hasDepthIndicator)} 项</h3><a className="guide-library-link" href="?view=indicator-guide" target="_blank" rel="noopener" aria-label="指标说明" title="指标说明"><BookOpen size={15} aria-hidden="true"/><span>指标说明</span></a></div><input type="search" value={installedFilter} aria-label="查找已添加指标" placeholder="查找已添加指标" onChange={e=>setInstalledFilter(e.target.value)}/></div>
   <details className="add-indicator-panel"><summary>＋ 添加指标</summary><IndicatorPicker installed={ws.indicators.map(ind=>ind.name)} onConfigureDepth={hasDepthIndicator?()=>{
     setInstalledFilter('');
     const options=depthHost?.querySelector('details');
     if(options){options.open=true;options.querySelector('summary')?.focus()}
-  }:undefined} marketLabel={market==='CN'?'A 股':'美股'} names={names.filter(name=>tdxAvailable(name,market)&&(name!=='INSTITUTION_TREND'||status.historical_chips===true))} value={newIndicator} pane={newIndicatorPane} onSelect={name=>{setNewIndicator(name);setNewIndicatorPane(indicatorPane({name}))}} onPaneChange={setNewIndicatorPane} onAdd={(name,pane)=>{setInstalledFilter('');updateMarket(w=>({...w,indicators:appendIndicator(w.indicators,{id:`i-${Date.now()}-${Math.random().toString(36).slice(2)}`,name,title:name==='MSIGM8'?'MACD突破':undefined,pane,params:JSON.stringify(isCapitalIndicator(name)?capitalDefaults(name,market==='US'?'US.AAPL':'SH.600519'):indicatorDefaults[name]||{}),visible:true})}))}}/></details><div className="indicator-list">{(['main','separate'] as const).map(pane=><section className="indicator-pane-group" key={pane}><h3>{pane==='main'?'主图叠加指标':'独立副图指标'} <small>{ws.indicators.filter(ind=>indicatorPane(ind)===pane).length+(pane==='main'?1+Number(hasDepthIndicator):0)}</small></h3>
-  {pane==='main'&&matchesChan&&<label className="chan-indicator-setting"><span><strong>缠论结构</strong><small>笔、中枢与背驰</small></span><input type="checkbox" aria-label="缠论结构 显示" checked={chanVisible} onChange={e=>setChanVisible(e.target.checked)}/></label>}
+  }:undefined} marketLabel={market==='CN'?'A 股':'美股'} names={names.filter(name=>tdxAvailable(name,market)&&(name!=='INSTITUTION_TREND'||status.historical_chips===true))} value={newIndicator} pane={newIndicatorPane} onSelect={name=>{setNewIndicator(name);setNewIndicatorPane(indicatorPane({name}))}} onPaneChange={setNewIndicatorPane} onAdd={(name,pane)=>{setInstalledFilter('');updateMarket(w=>({...w,indicators:appendIndicator(w.indicators,{id:`i-${Date.now()}-${Math.random().toString(36).slice(2)}`,name,title:name==='MSIGM8'?'MACD突破':undefined,pane,params:JSON.stringify(isCapitalIndicator(name)?capitalDefaults(name,market==='US'?'US.AAPL':'SH.600519'):indicatorDefaults[name]||{}),visible:true})}))}}/></details><div className="indicator-list">{(['main','separate'] as const).map(pane=><section className="indicator-pane-group" key={pane}><h3>{pane==='main'?'主图叠加指标':'独立副图指标'} <small>{ws.indicators.filter(ind=>indicatorPane(ind)===pane).length+Number(pane==='main'&&hasDepthIndicator)}</small></h3>
   {pane==='main'&&hasDepthIndicator&&<div ref={setDepthHost} hidden={!!installedFilter.trim()&&!'盘口密集线'.includes(installedFilter.trim())}/>}
-  {ws.indicators.filter(ind=>indicatorPane(ind)===pane&&matchesInstalled(ind)).map(ind=><IndicatorSettings key={ind.id} order={pane==='separate'?paneOrder:undefined} indicator={ind} period={current?.period} onPatch={patch=>patchIndicator(ind.id,patch)} onDelete={()=>updateMarket(w=>({...w,indicators:w.indicators.filter(x=>x.id!==ind.id)}))}/>)}{pane==='separate'&&!ws.indicators.some(ind=>indicatorPane(ind)===pane)&&<p className="settings-empty">暂无此类指标，可从上方添加。</p>}</section>)}{installedFilter.trim()&&!matchesChan&&!ws.indicators.some(matchesInstalled)&&!(hasDepthIndicator&&'盘口密集线'.includes(installedFilter.trim()))&&<p>未找到匹配的指标</p>}</div><details className="indicator-advanced-tools" ><summary>自定义指标与模板</summary><div className="custom-editor"><h3>新建自定义指标</h3>
+  {ws.indicators.filter(ind=>indicatorPane(ind)===pane&&matchesInstalled(ind)).map(ind=><IndicatorSettings key={ind.id} order={pane==='separate'?paneOrder:undefined} indicator={ind} period={current?.period} onPatch={patch=>patchIndicator(ind.id,patch)} onDelete={()=>updateMarket(w=>({...w,indicators:w.indicators.filter(x=>x.id!==ind.id)}))}/>)}{!(pane==='main'&&hasDepthIndicator)&&!ws.indicators.some(ind=>indicatorPane(ind)===pane)&&<p className="settings-empty">暂无此类指标，可从上方添加。</p>}</section>)}{installedFilter.trim()&&!ws.indicators.some(matchesInstalled)&&!(hasDepthIndicator&&'盘口密集线'.includes(installedFilter.trim()))&&<p>未找到匹配的指标</p>}</div><details className="indicator-advanced-tools" ><summary>自定义指标与模板</summary><div className="custom-editor"><h3>新建自定义指标</h3>
   <div className="custom-language" role="tablist" aria-label="自定义指标语言"><button role="tab" aria-selected={customLanguage==='formula'} className={customLanguage==='formula'?'chosen':''} onClick={()=>selectCustomLanguage('formula')}>简易公式</button><button role="tab" aria-selected={customLanguage==='python'} className={customLanguage==='python'?'chosen':''} onClick={()=>selectCustomLanguage('python')}>Python</button></div>
   <input placeholder="名称，如双均线差" value={customName} onChange={e=>setCustomName(e.target.value)}/>
   <textarea aria-label={customLanguage==='python'?'Python 指标代码':'指标公式'} value={customFormula} onChange={e=>setCustomFormula(e.target.value)} spellCheck={false}/>

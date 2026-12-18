@@ -9,7 +9,7 @@ import './indicator-picker.css';
 
 type Pane='main'|'separate';
 type Props={installed:string[];onConfigureDepth?:()=>void;names:string[];value:string;pane:Pane;marketLabel:string;onSelect:(name:string)=>void;onPaneChange:(pane:Pane)=>void;onAdd:(name:string,pane:Pane)=>void};
-const quick=[{name:'PRICE_GAP',label:'跳空缺口'},{name:'CAPITAL_FLOW',label:'资金流'},{name:'CLASSIFIED_VWAP',label:'分类 VWAP'},{name:'MSIGM8',label:'MACD突破'},{name:'SIXPULSE_SIGNAL',label:'六脉 · 主图上下车'},{name:'SIXPULSE',label:'六脉 · 六项共振'}];
+const quick=[{name:'CHANLUN',label:'缠论结构'},{name:'PRICE_GAP',label:'跳空缺口'},{name:'CAPITAL_FLOW',label:'资金流'},{name:'CLASSIFIED_VWAP',label:'分类 VWAP'},{name:'MSIGM8',label:'MACD突破'},{name:'SIXPULSE_SIGNAL',label:'六脉 · 主图上下车'},{name:'SIXPULSE',label:'六脉 · 六项共振'}];
 export default function IndicatorPicker({installed,names,value,pane,marketLabel,onSelect,onPaneChange,onAdd,onConfigureDepth}:Props){
  const [query,setQuery]=useState(''),[notice,setNotice]=useState(''),[browse,setBrowse]=useState(false);
  const matches=searchIndicators(names,indicatorLabels,query),selected=matches.includes(value)?value:matches[0]||'';

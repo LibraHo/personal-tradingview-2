@@ -32,6 +32,7 @@ export default function IndicatorParameters({indicator,onChange,period}:{indicat
   if('error' in result){setIssue(result.error);return}
   onChange(result.params);setIssue('');
  };
+ if(indicator.name==='CHANLUN')return <label><input type="checkbox" checked={p.six===true} onChange={e=>patch('six',e.target.checked)}/> 使用六根合并 K 线成笔口径</label>;
  if(indicator.name==='PRICE_GAP')return <div className="indicator-parameters">
   <div className="parameter-grid">
     <label>最小缺口（占前收 %）<input type="number" min="0" max="100" step="0.01" defaultValue={p.minPercent??0}

@@ -140,5 +140,3 @@ aside .side-title{padding-bottom:16px}aside .side-group{min-height:0;overflow-y:
   letter-spacing: -0.025em;
 }
 .chart-head .quote > span:first-of-type { font-size: 13px; font-weight: 650; }
-
-.chan-indicator-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--theme-border);border-radius:8px}.chan-indicator-setting small{display:block;color:var(--theme-muted)}.chan-indicator-setting input[type=checkbox]{width:16px;height:16px;flex:none}
