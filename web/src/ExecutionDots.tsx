@@ -6,7 +6,7 @@ import type {Bar} from './indicators';
 import {extremeBoxes} from './VisibleExtremes';
 import './execution-dots.css';
 
-export type ExecutionSelection={kind:TradePoint[1];rows:Execution[]};
+export type ExecutionSelection={kind:TradePoint[1];rows:Execution[];anchor?:number;caption?:string};
 const names={B:'买入',S:'卖出',T:'做 T'};
 const sides:Record<string,string>={BUY:'买入',SELL:'卖出',BUY_BACK:'买回',SELL_SHORT:'卖空'};
 
@@ -17,29 +17,49 @@ export function executionDots(root:HTMLElement,bars:Bar[],groups:TradePoint[],fi
  const byTime=new Map(bars.map((bar,i)=>[Number(bar.time),i]));
  const layer=document.createElement('div');
  layer.className='execution-layer';
- const points=groups.map(([time,kind,indices])=>{
+ // Keep distinct contracts and sides separate, even in the same candle.
+ const marks=groups.flatMap(([time,,indices])=>{
+   const buckets=new Map<string,number[]>();
+   for(const i of indices){
+     const row=fills[i],contract=row[6];
+     const key=contract?JSON.stringify([contract.code,row[1]]):'stock';
+     const bucket=buckets.get(key)??[];bucket.push(i);buckets.set(key,bucket);
+   }
+   return [...buckets.values()].flatMap(bucket=>{
+     const buy=(i:number)=>['BUY','BUY_BACK'].includes(fills[i][1]);
+     const mixed=bucket.some(buy)&&bucket.some(i=>!buy(i));
+     const batches=mixed||fills[bucket[0]][6]?[bucket]:bucket.map(i=>[i]);
+     return batches.map(indices=>({time,indices,kind:(mixed?'T':buy(indices[0])?'B':'S') as TradePoint[1]}));
+   });
+ });
+ const points=marks.map(({time,kind,indices})=>{
    const index=byTime.get(time)!,bar=bars[index];
    const button=document.createElement('button');
    button.type='button';button.className='execution-dot';button.dataset.kind=kind;
-   button.textContent=kind;button.hidden=true;
-   button.title=names[kind]+' · '+indices.length+' 笔成交';
+   const rows=indices.map(i=>fills[i]),contract=rows[0][6];
+   const qty=rows.reduce((sum,r)=>sum+Math.abs(r[3]),0);
+   const anchor=contract?bar.close:qty?rows.reduce((sum,r)=>sum+r[4]*Math.abs(r[3]),0)/qty:rows[0][4];
+   const caption=contract?(contract.right==='C'?'看涨':'看跌')+' · 正股当根收盘参考价':kind==='T'?'做 T 双边成交量加权均价':'成交价';
+   if(contract)button.dataset.contract=contract.right;
+   button.textContent=contract?(contract.right==='C'?'C':'P')+kind:kind;button.hidden=true;
+   button.title=caption+' '+anchor+' · '+names[kind]+' · '+indices.length+' 笔成交';
    button.setAttribute('aria-label',bar.trade_date+' '+button.title);
-   button.onclick=e=>{e.stopPropagation();open({kind,rows:indices.map(i=>fills[i])})};
+   button.onclick=e=>{e.stopPropagation();open({kind,rows,anchor,caption})};
    layer.append(button);
-   return {button,bar,kind,time,index};
+   return {button,bar,kind,time,index,anchor};
  });
  const view={zOrder:()=>'top' as const,renderer:()=>({draw(target:any){
    const current=host;if(!current)return;
    const scale=current.chart.timeScale();
-   target.useMediaCoordinateSpace(({mediaSize:{width,height}}:{mediaSize:{width:number;height:number}})=>{
+   target.useMediaCoordinateSpace(({context,mediaSize:{width,height}}:{context:CanvasRenderingContext2D;mediaSize:{width:number;height:number}})=>{
      const occupied:{x:number;y:number}[]=[];
      const labels=extremeBoxes.get(current.series)??[];
      const heading=root.parentElement?.querySelector<HTMLElement>('.candle-readout');
      const top=Math.min(height-10,(heading?.offsetHeight??0)+10);
      const bottom=height-10;
-     for(const {button,bar,kind,time,index} of points){
+     for(const {button,bar,kind,time,index,anchor} of points){
        const x=scale.timeToCoordinate(time as UTCTimestamp);
-       const price=current.series.priceToCoordinate(kind==='B'?bar.low:bar.high);
+       const price=current.series.priceToCoordinate(anchor);
        if(x==null||price==null||x<0||x>width||price<0||price>height){button.hidden=true;continue}
        const left=Math.max(10,Math.min(width-10,x));
        while(occupied.length&&left-occupied[0].x>=19)occupied.shift();
@@ -79,6 +99,11 @@ export function executionDots(root:HTMLElement,bars:Bar[],groups:TradePoint[],fi
        }
        // In a very short pane retain access to the trade at the nearest edge.
        if(y===undefined)y=Math.max(top,Math.min(bottom,price+side*30));
+       const color=kind==='B'?'#cc3545':kind==='S'?'#087858':'#355fbd';
+       context.save();
+       context.strokeStyle=color;context.fillStyle=color;context.lineWidth=1;
+       context.setLineDash([2,3]);context.beginPath();context.moveTo(x,price);context.lineTo(left,y);context.stroke();
+       context.beginPath();context.arc(x,price,2,0,Math.PI*2);context.fill();context.restore();
        occupied.push({x:left,y});
        button.style.left=left+'px';
        button.style.top=y+'px';button.hidden=false;
@@ -88,7 +113,7 @@ export function executionDots(root:HTMLElement,bars:Bar[],groups:TradePoint[],fi
  return {attached(p){host=p;root.append(layer)},detached(){host=undefined;layer.remove()},paneViews:()=>[view]};
 }
 
-export function ExecutionDetails({value:{kind,rows},symbol,onClose}:{value:ExecutionSelection;symbol:string;onClose:()=>void}){
+export function ExecutionDetails({value:{kind,rows,anchor,caption},symbol,onClose}:{value:ExecutionSelection;symbol:string;onClose:()=>void}){
  const ref=useRef<HTMLDialogElement>(null);
  useEffect(()=>{const d=ref.current!;d.showModal();return ()=>d.close()},[]);
  return createPortal(<dialog className="execution-details" ref={ref} aria-label="成交明细" onCancel={onClose}
@@ -96,6 +121,7 @@ export function ExecutionDetails({value:{kind,rows},symbol,onClose}:{value:Execu
    <section>
      <header><strong>{names[kind]} · {rows.length} 笔成交</strong><button type="button" aria-label="关闭成交明细" onClick={onClose}>×</button></header>
      <p>{symbol}　{rows[0][2]} · {symbol.startsWith('US.')?'美东时间':'北京时间'}</p>
+     {caption&&<p>{caption} {anchor} {rows[0][6]?.code}</p>}
      <table><thead><tr><th>时间</th><th>方向</th><th>数量</th><th>成交价</th></tr></thead>
      <tbody>{rows.map(([,side,,qty,price,time],i)=><tr key={i}>
        <td>{time}</td><td>{sides[side]}</td><td>{qty}</td><td>{price}</td>

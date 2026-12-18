@@ -1,10 +1,48 @@
 """Connect SDK context callbacks to the shared Rust OpenD socket reactor."""
 import atexit
+import sqlite3
+import tempfile
+from contextlib import closing
+from pathlib import Path
 import threading
 import time
 from functools import lru_cache
 
 from nasmarket_scan_native import OpenDCallbacks, OpenDLifecycle, OpenDSockets, OpenDTransport, opend_context_start, opend_connect_quote, opend_handshake_ready, opend_query, opend_receive
+
+
+# Protocol budgets are shared by SDK contexts and worker processes in this container.
+# Leave room for other clients connected to the same OpenD.
+_QUOTE_BUDGET = {3203: 54, 3207: 9, 3209: 9, 3211: 27, 3432: 54}
+_QUOTA_DIR = (Path('/dev/shm') if Path('/dev/shm').is_dir() else Path(tempfile.gettempdir())) / 'nas-market-quote-budget'
+
+
+class QuoteBudgetFull(Exception):
+    pass
+
+
+def _reserve_quote(proto_id, database=None):
+    budget = _QUOTE_BUDGET.get(proto_id)
+    if budget is None:
+        return
+    if database is None:
+        import os
+        _QUOTA_DIR.mkdir(mode=0o700, exist_ok=True)
+        stat = _QUOTA_DIR.lstat()
+        if _QUOTA_DIR.is_symlink() or stat.st_uid != os.getuid() or stat.st_mode & 0o077:
+            raise QuoteBudgetFull('本地行情限频目录权限异常')
+        database = _QUOTA_DIR / 'budget.sqlite3'
+    with closing(sqlite3.connect(database, timeout=1)) as db, db:
+        db.execute('PRAGMA synchronous=OFF')  # Short-lived quota state on tmpfs.
+        db.execute('BEGIN IMMEDIATE')
+        now = time.monotonic()
+        db.execute('CREATE TABLE IF NOT EXISTS sent (proto INTEGER, at REAL)')
+        db.execute('DELETE FROM sent WHERE at <= ? OR at > ?', (now - 31, now))
+        count, first = db.execute('SELECT count(*), min(at) FROM sent WHERE proto=?',
+                                  (proto_id,)).fetchone()
+        if count >= budget:
+            raise QuoteBudgetFull(f'本地行情限频，请在 {max(1, int(first + 32 - now))} 秒后再试')
+        db.execute('INSERT INTO sent VALUES (?, ?)', (proto_id, now))
 
 
 _manager_lock = threading.Lock()
@@ -142,11 +180,17 @@ def _receiver_class(factory):
 
         def _get_sync_query_processor(self, pack_func, unpack_func):
             def query(**kwargs):
-                return opend_query(self, open_context_base, pack_func, unpack_func, kwargs, 'connected')
+                try:
+                    return opend_query(self, open_context_base, pack_func, unpack_func, kwargs, 'connected')
+                except (QuoteBudgetFull, sqlite3.Error) as exc:
+                    return open_context_base.RET_ERROR, str(exc), None
             return query
 
         def _query_sync(self, pack_func, unpack_func, **kwargs):
-            return opend_query(self, open_context_base, pack_func, unpack_func, kwargs, 'sync')
+            try:
+                return opend_query(self, open_context_base, pack_func, unpack_func, kwargs, 'sync')
+            except (QuoteBudgetFull, sqlite3.Error) as exc:
+                return open_context_base.RET_ERROR, str(exc), None
 
         def _query_async(self, pack_func, unpack_func, **kwargs):
             return opend_query(self, open_context_base, pack_func, unpack_func, kwargs, 'async')
@@ -168,7 +212,10 @@ def _receiver_class(factory):
 
         def can_send_proto(self, proto_id):
             with self._lock:
-                return OpenDTransport.can_send(self, open_context_base, proto_id)
+                allowed = OpenDTransport.can_send(self, open_context_base, proto_id)
+                if allowed:
+                    _reserve_quote(proto_id)
+                return allowed
 
         def _handle_recv(self):
             opend_receive(self, open_context_base)

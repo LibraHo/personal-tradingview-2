@@ -144,6 +144,8 @@ function PeriodSwitcher({current,onSelect}:{current:Period;onSelect:(period:Peri
 }
 
 import {executionDots,ExecutionDetails,type ExecutionSelection} from './ExecutionDots';
+import {chanOverlay} from './chanOverlay';
+import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
 import {gapOverlay} from './priceGaps';
 const names=['PRICE_GAP',...catalog.names,...Object.keys(advancedCatalog)];
@@ -313,10 +315,11 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const plan=useMemo(()=>chartPlan(tile.symbol,tile.period,mode,raw,fillHistory?.contract),[tile.symbol,tile.period,mode,raw,fillHistory?.contract]);
  const {isUS,step:drawingStep}=plan;
  const digits=useMemo(()=>quoteDigits(tile.symbol),[tile.symbol]);
- const [showFills]=useMark('fills'),[showDays]=useMark('days');
+ const [showFills]=useMark('fills'),[showDays]=useMark('days'),[showOptions]=useMark('options'),[showChan]=useMark('chan');
+ const [chanError,setChanError]=useState('');
  const [executionDetail,showExecution]=useState<ExecutionSelection|null>(null);
- useEffect(()=>showExecution(null),[tile.symbol,tile.period,showFills]);
- const {rows:executions,error:fillError}=useExecutions(tile.symbol,showFills&&!fillHistory?.contract&&(tile.period.endsWith('m')||tile.period==='1d'))??{};
+ useEffect(()=>showExecution(null),[tile.symbol,tile.period,showFills,showOptions]);
+ const {rows:executions,error:fillError}=useExecutions(tile.symbol,(showFills||showOptions)&&!fillHistory?.contract&&(tile.period.endsWith('m')||tile.period==='1d'),showOptions,showFills)??{};
  const openingEnabled=plan.opening&&openingIndicators.length>0;
  const [openingStyleError,setOpeningStyleError]=useState('');
  const [opening,setOpening]=useState<{key:string;data:OpeningRangeData|null;error:string}>({key:'',data:null,error:''});
@@ -590,6 +593,25 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const range=(r:Parameters<typeof chartGroup.range>[1])=>{if(chartGroup.get(index)?.chart!==chart)return;updateViewport.current(r);chartGroup.range(index,r,historyInteraction.current)};
   chart.subscribeCrosshairMove(cross);chart.timeScale().subscribeVisibleTimeRangeChange(range);
   return()=>{releaseReadout();unbindPinch();unbindDrag();unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);if(chartGroup.get(index)?.chart===chart)chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();panePositions.current=[];for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
+ const lastChanBar=filtered.at(-1)?.time;
+ useEffect(()=>{
+  const candle=candleRef.current;
+  setChanError('');
+  if(!showChan||!candle||!lastChanBar||loadedKey!==key||fillHistory)return;
+  const controller=new AbortController();
+  let primitive:ReturnType<typeof chanOverlay>|undefined;
+  const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:'strict'});
+  if(raw)query.set('adjustment','none');
+  fetch(chanPath+'/structure?'+query,{signal:controller.signal}).then(async res=>{
+   if(!res.ok)throw Error();
+   const {structure}=await res.json();
+   if(controller.signal.aborted)return;
+   if(!structure?.strokes?.length){setChanError('缠论 · 暂无成笔');return}
+   primitive=chanOverlay(structure);candle.attachPrimitive(primitive);
+   if(structure.stale)setChanError('缠论 · 缓存行情');
+  }).catch(()=>{if(!controller.signal.aborted)setChanError('缠论结构读取失败')});
+  return ()=>{controller.abort();if(primitive&&candleRef.current===candle)candle.detachPrimitive(primitive)};
+ },[index,key,lastChanBar,loadedKey,showChan]);
  useEffect(()=>{
   const light=theme==='light', chart=chartRef.current;
   const entry=chartGroup.get(index);
@@ -1004,15 +1026,16 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const candleReadout=<div className="candle-readout" role="group" aria-label={projected?'预测时间格':hoverIndex>=0?'所指 K 线行情':'最新 K 线行情'}>
 
   {projected&&<time>{typeof hoverTime==='number'?'预计 '+formatGridTime(hoverTime):forecast.issue}</time>}
-  {quoteBar&&<time>{quoteBar.trade_date}{!isLongPeriod(tile.period)&&' '+displayTime.clock.format(quoteBar.time*1000)}</time>}
+  {!projected&&<time>{quoteBar?.trade_date??'—'}{quoteBar&&!isLongPeriod(tile.period)&&' '+displayTime.clock.format(quoteBar.time*1000)}</time>}
   <span>开 <b>{quoteBar?.open.toFixed(digits)??'—'}</b></span>
   <span>高 <b>{quoteBar?.high.toFixed(digits)??'—'}</b></span>
   <span>低 <b>{quoteBar?.low.toFixed(digits)??'—'}</b></span>
   <span>收 <b>{quoteBar?.close.toFixed(digits)??'—'}</b></span>
   <span title="相对上一根 K 线收盘价的涨跌幅">单根涨跌 <b style={{color:quoteChange?quoteChange>0?appearance.upColor:appearance.downColor:undefined}}>{quoteChange===null?'—':`${quoteChange>0?'+':''}${quoteChange.toFixed(2)}%`}</b></span>
   {showFills&&(tile.period==='1w'||tile.period==='1mo'||fillHistory?.contract)&&<span>成交标注适用于正股和 ETF 分钟线、日线</span>}
+  {chanError&&<span role="status">{chanError}</span>}
   {fillError&&<span role="status">{fillError}</span>}
-  <div className="chart-line-readout">{quoteBar&&lineSets.filter(group=>group.overlay).map(group=>group.lines.filter(line=>!line.hidden).map(line=>{
+  <div className="chart-line-readout">{lineSets.filter(group=>group.overlay).map(group=>group.lines.filter(line=>!line.hidden).map(line=>{
    const value=line.values[quoteIndex];
    return <span className="chart-line-value" key={group.id+':'+line.key}><i style={{background:line.color}}/>{line.label} <b>{value==null||!Number.isFinite(value)?'—':value.toFixed(digits)}</b></span>;
   }))}</div>

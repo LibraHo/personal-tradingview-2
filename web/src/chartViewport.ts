@@ -59,11 +59,17 @@ const readoutInsets=new WeakMap<IChartApi,()=>void>();
 export function bindCandleReadout(chart:IChartApi,canvas:HTMLElement){
  const readout=canvas.parentElement?.querySelector<HTMLElement>('.candle-readout');
  if(!readout)return ()=>{};
+ let layout='',reserved=0;
  const reserve=()=>{
   const pane=chart.panes()[0],height=pane?.getHeight();
   if(!height)return;
   const scale=pane.priceScale('right'),current=scale.options().scaleMargins;
-  const top=Math.min(.60,Math.max(.12,(readout.offsetHeight+10)/height));
+  const signature=[readout.clientWidth,readout.querySelectorAll('.chart-line-value').length,
+    !!readout.querySelector('.draw-instruction')].join('/');
+  if(layout!==signature){layout=signature;reserved=0}
+  // Keep the plot scale steady when a shorter projected-time readout replaces OHLC.
+  reserved=Math.max(reserved,readout.offsetHeight);
+  const top=Math.min(.60,Math.max(.12,(reserved+10)/height));
   if(Math.abs(current.top-top)>.003)scale.applyOptions({scaleMargins:{top,bottom:current.bottom}});
  };
  const observer=new ResizeObserver(reserve);

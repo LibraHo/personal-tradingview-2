@@ -61,3 +61,7 @@
 .breadth-strip i:last-child{background:#009466}
 .radar-breadth strong:last-child{margin-left:auto}
 .rank-history .rank-scroll td small:last-child{font-variant-numeric:tabular-nums;opacity:1}
+
+.rank-history .compact-flow table{border-spacing:1px}
+.rank-history .compact-flow tbody tr>:is(th,td){padding:1px 4px;line-height:16px;height:18px;font-size:11px}
+.rank-history .compact-flow tbody td small{display:none}

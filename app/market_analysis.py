@@ -183,6 +183,8 @@ def stroke_analysis(chart, frame=None):
         return sample(chart, chart.period, limit, before)
 
     result = analysis_adaptive_strokes(frame, older, build)
+    if not bars:
+        raise HTTPException(503, '缺少已收盘的有效 K 线，无法计算参考笔。')
     lines = result['proposals'][0]['lines'] if result['proposals'] else []
     ends = [lines[0]['points'][0], *(line['points'][1] for line in lines)] if lines else []
     by_time = {bar[0]: i for i, bar in enumerate(bars)}

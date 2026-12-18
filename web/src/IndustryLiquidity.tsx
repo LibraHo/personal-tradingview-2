@@ -22,6 +22,7 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
  const [query,setQuery]=useState('');
  const [metric,setMetric]=useState<Metric>(flow?'flow':'turnover');
  const [date,setDate]=useState('');
+ const [compact,setCompact]=useState(true);
  const [order,setOrder]=useState<'rank'|'last'|'rise'|'sum'|'streak'>('rank');
  const [error,setError]=useState('');
  useEffect(()=>{
@@ -116,7 +117,8 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
        </select>
      </div>
      <p className="radar-meta">{flow?'红色为净流入，绿色为净流出。颜色越深，净额绝对值越大。':'红涨绿跌，颜色越深涨跌幅越大，灰色平盘。每格显示指标值、排名和行业涨跌幅。'}点击日期回看当日排行。升降对比首末列，共 {trend.dates.length} 列。缺失值用 — 表示。{latest?'最新快照尚未归档。':''}</p>
-     <div className="rank-scroll" key={current.day+count} tabIndex={0} ref={el=>{if(el&&!el.dataset.ready){el.scrollLeft=el.scrollWidth;el.dataset.ready='1'}}}>
+     {flow&&<label><input type="checkbox" checked={compact} onChange={e=>setCompact(e.target.checked)}/> 紧凑热力图</label>}
+     <div className={flow&&compact?"rank-scroll compact-flow":"rank-scroll"} key={current.day+count} tabIndex={0} ref={el=>{if(el&&!el.dataset.ready){el.scrollLeft=el.scrollWidth;el.dataset.ready='1'}}}>
        <table aria-label="行业排名走势"><thead><tr><th>行业</th>{trend.dates.map((d,i)=><th key={d.day} title={d.day}><button onClick={()=>{setDate(d.day);setOrder('rank')}}>{d.day.slice(5).replace('-','/')}</button><small>{trend.columns[i].size} 个</small>{!flow&&<><div className="breadth-strip" title="上涨 / 平盘 / 下跌">
           <i style={{flex:trend.breadth[i].up}}/><i style={{flex:trend.breadth[i].flat}}/><i style={{flex:trend.breadth[i].down}}/></div>
           <small>↑{trend.breadth[i].up} ↓{trend.breadth[i].down}</small></>}</th>)}{flow&&<th>区间净额<small>连续方向</small></th>}<th>升降</th></tr></thead>
@@ -128,7 +130,7 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
            return <td key={i} style={{backgroundColor:flow?'rgba('+color+','+(.035+.48*strength)+')':c.backgroundColor}} title={r.name+' · '+trend.dates[i].day+' · 第 '+c.rank+' 名 · '+format(c.value,metric)+unit}>
              <b>{format(c.value,metric)}</b><small>#{c.rank}</small>{!flow&&<small>{c.rise==null?'—':(c.rise>0?'+':'')+c.rise.toFixed(2)+'%'}</small>}</td>
          })}
-         {flow&&<td><b>{format(r.sum,'flow')}</b><small>{r.streak?(r.streak>0?'流入 ':'流出 ')+Math.abs(r.streak)+' 日':'—'}</small></td>}
+         {flow&&<td title={r.streak?(r.streak>0?'连续流入 ':'连续流出 ')+Math.abs(r.streak)+' 日':'—'}><b>{format(r.sum,'flow')}</b><small>{r.streak?(r.streak>0?'流入 ':'流出 ')+Math.abs(r.streak)+' 日':'—'}</small></td>}
          <td className={r.delta==null||!r.delta?'':r.delta>0?'radar-up':'radar-down'}>{r.delta==null?'—':r.delta>0?'↑ '+r.delta:r.delta<0?'↓ '+(-r.delta):'持平'}</td>
        </tr>)}</tbody></table>
        {!rows.length&&<p>未找到匹配的行业</p>}
