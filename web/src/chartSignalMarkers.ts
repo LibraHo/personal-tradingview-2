@@ -42,7 +42,9 @@ export function chartSignalMarkers(chart:IChartApi,module:WebAssembly.Module,ser
  scale.subscribeVisibleLogicalRangeChange(schedule);
  scale.subscribeSizeChange(schedule);
  chart.subscribeCrosshairMove(cross);
- schedule();
+ // Live bar updates replace the primitive. Resolve labels before its first paint.
+ if(scale.width()>0&&scale.getVisibleLogicalRange())layout();
+ else schedule();
  return {detach(){
   cancelAnimationFrame(frame);
   chart.unsubscribeCrosshairMove(cross);
