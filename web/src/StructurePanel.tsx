@@ -69,9 +69,10 @@ const price=(n:number)=>Number(n.toPrecision(6));
 function Scenarios({data:d}:{data:Evidence}){
   const z=d.platforms.at(-1);
   if(!z||d.stale||d.paths?.length!==3||z.high<=z.low)return null;
-  const scene=workspaceView<{top:number;height:number;history:string;close:number;routes:{path:string;label:number;dash:string}[]}|null>('market_v2',
+  const scene=workspaceView<{top:number;height:number;history:string;close:number;conditions?:Evidence['paths'];routes:{path:string;label:number;dash:string}[]}|null>('market_v2',
     {op:'scenarios',low:z.low,high:z.high,close:d.close,stale:d.stale,prices:d.strokes.slice(z.start).map(p=>p[1])});
   if(!scene)return null;
+  const paths=scene.conditions??d.paths;
   return <figure style={{margin:'12px 0'}}>
     <svg role="img" aria-label="历史参考笔与三条条件走势" viewBox="0 0 520 178" width="100%">
       <rect x="12" y={scene.top} width="425" height={scene.height} fill="#479deb" opacity=".16"/>
@@ -80,11 +81,12 @@ function Scenarios({data:d}:{data:Evidence}){
       <circle cx="224" cy={scene.close} r="3" fill="currentColor"/>
       {scene.routes.map((route,i)=><g key={i}>
         <path d={route.path} stroke={colors[i]} fill="none" strokeWidth="2.5" strokeDasharray={route.dash}/>
-        <text x="445" y={route.label} fontSize="13" fill="currentColor">{d.paths?.[i].name}</text>
+        <text x="445" y={route.label} fontSize="13" fill="currentColor">{paths[i].name}</text>
       </g>)}
       <g fontSize="12" fill="currentColor"><text x="12" y="173">历史参考笔</text><text x="224" y="173" textAnchor="middle">收盘 {price(d.close)}</text><text x="510" y="173" textAnchor="end">条件路径</text></g>
     </svg>
     <figcaption>蓝带为参考中枢。虚线仅表示触发顺序和方向，横向间距不代表时间，端点不代表目标价。</figcaption>
+    {paths.map((p,i)=><div key={p.name}><b style={{color:colors[i]}}>{p.name}</b>　{p.trigger}，{p.invalid}时失效</div>)}
   </figure>
 }
 
@@ -145,7 +147,6 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
   </>;
   const scenarios=<>
     {!d.stale&&!!d.paths?.length&&<><h3>可能走势 · 条件推演</h3><Scenarios data={d}/></>}
-    {!d.stale&&d.paths?.map((p,i)=><div key={p.name}><b style={{color:colors[i]}}>{p.name}</b>　{p.trigger}，{p.invalid}时失效</div>)}
     <div>量价变化　{d.volume.map(v=>v.state+(v.multiple===undefined?'':' '+v.multiple+'×')).join(' → ')}</div>
     <small>时间标在历史拐点，须等后续反向笔才列为候选。笔级近似，不代表确认交易信号。倍数按同类交易时段前 5–20 根成交量中位数计算。</small>
   </>;

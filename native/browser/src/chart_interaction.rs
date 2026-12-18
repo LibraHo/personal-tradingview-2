@@ -74,6 +74,9 @@ pub extern "C" fn drag_end(id: u32, commit: bool, t: f64, p: f64, nt: f64, np: f
     })
 }
 
+#[path = "../../scan/src/chan_paths.rs"]
+mod chan_paths;
+
 pub fn scenarios(d: &Value) -> Option<Value> {
     let lo = d["low"].as_f64()?;
     let hi = d["high"].as_f64()?;
@@ -91,11 +94,16 @@ pub fn scenarios(d: &Value) -> Option<Value> {
     if past.is_empty() {
         return None;
     }
+    let (lower, upper) = chan_paths::thresholds(lo, hi, close, &past);
+    let conditions = chan_paths::conditions(lo, hi, close, &past);
     past.push(close);
+    // Keep schematic turns visible when the center is narrow relative to the move.
+    let span = past.iter().copied().fold(hi, f64::max) - past.iter().copied().fold(lo, f64::min);
+    let step = w.max(span * 0.22);
     let routes = [
-        [close.max(hi) + w * 0.38, hi + w * 0.08, hi + w * 0.75],
+        [upper + step * 0.38, upper + step * 0.08, upper + step * 0.75],
         [mid - w * 0.25, mid + w * 0.28, mid],
-        [close.min(lo) - w * 0.38, lo - w * 0.08, lo - w * 0.75],
+        [lower - step * 0.38, lower - step * 0.08, lower - step * 0.75],
     ];
     let mut min = lo;
     let mut max = hi;
@@ -127,6 +135,6 @@ pub fn scenarios(d: &Value) -> Option<Value> {
         })
         .collect();
     Some(
-        json!({"top":y(hi),"height":y(lo)-y(hi),"history":history,"close":y(close),"routes":paths}),
+        json!({"top":y(hi),"height":y(lo)-y(hi),"history":history,"close":y(close),"routes":paths,"conditions":conditions}),
     )
 }

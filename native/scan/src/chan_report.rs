@@ -4,6 +4,9 @@ use chrono::{DateTime, Timelike};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::{json, Value};
 
+#[path = "chan_paths.rs"]
+mod chan_paths;
+
 type Row = (i64, f64, f64, f64, f64, Option<f64>);
 type Anchor = (usize, usize);
 fn volume(rows: &[Row], period: &str, us: bool) -> Vec<Value> {
@@ -363,11 +366,7 @@ fn report(
      "range_low":low,"range_high":high,"origin_time":time(a),"clipped":a<offset}),
         );
         if !stale {
-            paths = vec![
-                json!({"name":"向上延续","trigger":format!("放量站上 {hi}，回踩守住"),"invalid":format!("收回 {hi} 下方")}),
-                json!({"name":"平台震荡","trigger":format!("回到参考中枢 {lo} – {hi}，量能回落"),"invalid":"放量突破中枢任一边界"}),
-                json!({"name":"向下延续","trigger":format!("放量跌破 {lo}，反抽受阻"),"invalid":format!("收回 {lo} 上方")}),
-            ];
+            paths = chan_paths::conditions(lo, hi, last.4, &prices[a.max(offset)..]);
         }
     }
     let mut out = json!({"period":period,"stale":stale,"as_of":last.0,"close":last.4,"strokes":strokes,

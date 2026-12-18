@@ -7,6 +7,16 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_qqq_scenario_above_previous_center(self):
+        values=[663.6009,664.33,663.07,669.15,664.45,674.17,672.472]
+        rows=[[1700000000+i*60,v,v,v,v,1] for i,v in enumerate(values+[672.98])]
+        chain=[(i,2 if i%2 else 3) for i in range(len(values))]
+        report=json.loads(native.chan_report(rows,chain,'1m',True,False,len(chain)))
+        up,side,down=report['paths']
+        self.assertIn('674.17',up['trigger'])
+        self.assertIn('664.33',side['trigger'])
+        self.assertIn('663.6009',down['trigger'])
+
     def test_six_candles_after_inclusion(self):
         def anchors(values,six):
             rows=[[1700000000+i*300,v,v,v,v,1] for i,v in enumerate(values)]

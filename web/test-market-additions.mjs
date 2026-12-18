@@ -74,6 +74,20 @@ assert.deepEqual([heat.up,heat.flat,heat.down],[1,1,1]);
 assert.notEqual(heat.colors[0],heat.colors[1]);
 const scene=workspaceView('market_v2',{op:'scenarios',low:11,high:13,prices:[15,9,13,11,18],close:10});
 assert.equal(scene.routes.length,3);
+const qqq={op:'scenarios',low:663.6009,high:664.33,prices:[663.6009,664.33,663.07,669.15,664.45,674.17,672.472]};
+for(const close of [672.98,663.9,660,qqq.low,qqq.high]){
+  const view=workspaceView('market_v2',{...qqq,close});
+  const [up,range,down]=view.conditions;
+  assert.equal(up.name,close>qqq.high?'向上延续':'向上突破');
+  assert.equal(down.name,close<qqq.low?'向下延续':'向下跌破');
+  assert.equal(range.name,close>=qqq.low&&close<=qqq.high?'中枢震荡':'回到中枢');
+  if(close===672.98)assert.match(up.trigger,/674[.]17/);
+  for(const i of [0,2]){
+    const turns=view.routes[i].path.split(' L').slice(1).map(x=>Number(x.split(' ')[1]));
+    assert.equal(turns.length,3);
+    assert.ok(turns.every(y=>i===0?y<view.close:y>view.close));
+  }
+}
 const output=await build({stdin:{resolveDir:import.meta.dirname,loader:'tsx',contents:`
 import {renderToStaticMarkup as render} from 'react-dom/server';
 import Panel from './src/StructurePanel';
