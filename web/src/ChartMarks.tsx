@@ -15,7 +15,7 @@ export function useMark(key:Option){
  const storage='chart-marks-'+key;
  return [useSyncExternalStore(listen,()=>{
   try{return (localStorage.getItem(storage)??String(defaults[key]))==='true'}catch{return defaults[key]}
- }), (value:boolean)=>{localStorage.setItem(storage,String(value));window.dispatchEvent(new Event(change))}] as const;
+ },()=>defaults[key]), (value:boolean)=>{localStorage.setItem(storage,String(value));window.dispatchEvent(new Event(change))}] as const;
 }
 function Setting({option,label}:{option:Option;label:string}){
  const [on,set]=useMark(option);
@@ -25,7 +25,6 @@ export function MarkSettings(){
  return <fieldset className="chart-mark-settings"><legend>图表标注</legend>
   <Setting option="fills" label="实际买卖点 · 交易档案中的正股和 ETF 成交"/>
   <Setting option="options" label="正股图显示期权成交 · 看涨 / 看跌"/>
-  <Setting option="chan" label="缠论结构 · 自动显示笔、中枢与背驰"/>
   <Setting option="days" label="A 股分钟图和美股 5 分钟 · 日界实线、每两小时虚线"/>
  </fieldset>
 }
