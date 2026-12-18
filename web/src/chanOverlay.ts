@@ -2,7 +2,7 @@ import type {ISeriesPrimitive,SeriesAttachedParameter,Time,UTCTimestamp} from 'l
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
 import type {Evidence} from './StructurePanel';
 
-export function chanOverlay(data:Evidence):ISeriesPrimitive<Time>{
+export function chanOverlay(data:Evidence,showFractals=true):ISeriesPrimitive<Time>{
  let host:SeriesAttachedParameter<Time>|undefined;
  const view={zOrder:()=>'normal' as const,renderer:()=>({draw(target:CanvasRenderingTarget2D){
   if(!host)return;
@@ -11,10 +11,17 @@ export function chanOverlay(data:Evidence):ISeriesPrimitive<Time>{
   const y=(p:number)=>series.priceToCoordinate(p);
   target.useMediaCoordinateSpace(({context:c})=>{
    c.save();
-   c.fillStyle='rgba(128,105,195,.13)';
+   c.strokeStyle='#9270cf';c.lineWidth=1;
    for(const zone of data.platforms){
-    const left=x(zone.start),right=x(zone.end),top=y(zone.high),bottom=y(zone.low);
-    if(left!==null&&right!==null&&top!==null&&bottom!==null)c.fillRect(left,top,right-left,bottom-top);
+    // Platform bounds index the returned stroke endpoints, including clipped windows.
+    const start=data.strokes[zone.start],end=data.strokes[zone.end];
+    if(!start||!end)continue;
+    const left=x(zone.origin_time??start[0])??x(start[0]);
+    const right=x(end[0]),top=y(zone.high),bottom=y(zone.low);
+    if(left===null||right===null||top===null||bottom===null||right<=left)continue;
+    c.fillStyle='rgba(140,100,218,.18)';
+    c.fillRect(left,top,right-left,bottom-top);
+    c.strokeRect(left,top,right-left,bottom-top);
    }
    c.strokeStyle='#638ac3';c.lineWidth=1.25;
    for(const [path,dash] of [[data.strokes,[]],[data.tail??[],[3,4]]] as const){
@@ -26,6 +33,16 @@ export function chanOverlay(data:Evidence):ISeriesPrimitive<Time>{
      active=true;
     }
     c.stroke();
+   }
+   if(showFractals){
+    for(const [i,[time,price]] of data.strokes.entries()){
+     const adjacent=data.strokes[i===0?1:i-1];
+     const px=x(time),py=y(price);
+     if(!adjacent||px===null||py===null)continue;
+     const peak=price>adjacent[1];
+     c.fillStyle=peak?'#d34b61':'#13967c';
+     c.beginPath();c.arc(px,py,2.5,0,2*Math.PI);c.fill();
+    }
    }
    c.fillStyle='#ae5189';c.font='11px system-ui';
    for(const d of data.divergence?.history??[]){

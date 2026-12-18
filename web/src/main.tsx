@@ -144,6 +144,7 @@ function PeriodSwitcher({current,onSelect}:{current:Period;onSelect:(period:Peri
 }
 
 import {executionDots,ExecutionDetails,type ExecutionSelection} from './ExecutionDots';
+import {editableParameters} from './indicatorParameterModel';
 import {chanOverlay} from './chanOverlay';
 import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
@@ -603,14 +604,15 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const controller=new AbortController();
   let primitive:ReturnType<typeof chanOverlay>|undefined;
   const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:'strict'});
-  if(editableChanSix(chanParams))query.set('six','true');
+  const options=editableParameters(chanParams);
+  if(options.six===true)query.set('six','true');
   if(raw)query.set('adjustment','none');
   fetch(chanPath+'/structure?'+query,{signal:controller.signal}).then(async res=>{
    if(!res.ok)throw Error();
    const {structure}=await res.json();
    if(controller.signal.aborted)return;
    if(!structure?.strokes?.length){setChanError('缠论 · 暂无成笔');return}
-   primitive=chanOverlay(structure);candle.attachPrimitive(primitive);
+   primitive=chanOverlay(structure,options.fractals!==false);candle.attachPrimitive(primitive);
    if(structure.stale)setChanError('缠论 · 缓存行情');
   }).catch(()=>{if(!controller.signal.aborted)setChanError('缠论结构读取失败')});
   return ()=>{controller.abort();if(primitive&&candleRef.current===candle)candle.detachPrimitive(primitive)};
@@ -1141,9 +1143,6 @@ type MarketWorkspace = {
 };
 type WorkspaceV2 = {activeMarket:Market; markets:Record<Market,MarketWorkspace>};
 
-function editableChanSix(params:string){
-  try{return JSON.parse(params)?.six===true}catch{return false}
-}
 function migrateChan(rows:Indicator[],version:unknown):Indicator[]{
   if(version===1||rows.some(i=>i.name==='CHANLUN'))return rows;
   let visible=false;

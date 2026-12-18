@@ -17,7 +17,23 @@ const code = ts.transpileModule(parts.map(s=>s.getText()).join('\n'), {
 }).outputText;
 const {Preview,batchFor} = new Function('React','noteId','pointLabel',code+';return {Preview,batchFor}')(React,noteId,kind=>kind==='一买'?'B1':'S2');
 const strokes = [10,16,8,13,9,12,8,13,9,12,9].map((p,i)=>[1700000000+i*1800,p]);
+const {chanOverlay}=await loadTS('chanOverlay');
 const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,range_high:16,clipped:false};
+
+// Use the same timestamps and price coordinates as the chart. An index is not a timestamp.
+for(const show of [true,false]){
+ const rectangles=[],dots=[];
+ const overlay=chanOverlay({strokes,platforms:[{...zone,origin_time:undefined}]},show);
+ overlay.attached({chart:{timeScale:()=>({timeToCoordinate:t=>{
+  const index=strokes.findIndex(([time])=>time===t);
+  return index<0?null:index*10;
+ }})},series:{priceToCoordinate:p=>100-p}});
+ const context={save(){},restore(){},beginPath(){},moveTo(){},lineTo(){},setLineDash(){},stroke(){},fill(){},
+  fillRect(...args){rectangles.push(args)},strokeRect(){},arc(x,y){dots.push([x,y])}};
+ overlay.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context})});
+ assert.deepEqual(rectangles,[[10,87,80,4]]);
+ assert.equal(dots.length,show?strokes.length:0);
+}
 const data = {platforms:[zone],strokes,candidates:[]};
 const proposals = ['chan-center','chan-range'].map((id,i)=>({
   id, lines:(i?[8,16]:[9,13]).map(price=>({kind:'horizontal',id:id+price,points:[{time:zone.origin_time,price}]}))
