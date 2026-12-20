@@ -17,19 +17,18 @@ export function executionDots(root:HTMLElement,bars:Bar[],groups:TradePoint[],fi
  const byTime=new Map(bars.map((bar,i)=>[Number(bar.time),i]));
  const layer=document.createElement('div');
  layer.className='execution-layer';
- // Keep distinct contracts and sides separate, even in the same candle.
+ // Keep the Rust candle grouping intact. Separate stock and each option contract.
  const marks=groups.flatMap(([time,,indices])=>{
    const buckets=new Map<string,number[]>();
    for(const i of indices){
      const row=fills[i],contract=row[6];
-     const key=contract?JSON.stringify([contract.code,row[1]]):'stock';
+     const key=contract?JSON.stringify([contract.code,contract.right]):'stock';
      const bucket=buckets.get(key)??[];bucket.push(i);buckets.set(key,bucket);
    }
-   return [...buckets.values()].flatMap(bucket=>{
+   return [...buckets.values()].map(bucket=>{
      const buy=(i:number)=>['BUY','BUY_BACK'].includes(fills[i][1]);
      const mixed=bucket.some(buy)&&bucket.some(i=>!buy(i));
-     const batches=mixed||fills[bucket[0]][6]?[bucket]:bucket.map(i=>[i]);
-     return batches.map(indices=>({time,indices,kind:(mixed?'T':buy(indices[0])?'B':'S') as TradePoint[1]}));
+     return {time,indices:bucket,kind:(mixed?'T':buy(bucket[0])?'B':'S') as TradePoint[1]};
    });
  });
  const points=marks.map(({time,kind,indices})=>{
@@ -39,10 +38,10 @@ export function executionDots(root:HTMLElement,bars:Bar[],groups:TradePoint[],fi
    const rows=indices.map(i=>fills[i]),contract=rows[0][6];
    const qty=rows.reduce((sum,r)=>sum+Math.abs(r[3]),0);
    const anchor=contract?bar.close:qty?rows.reduce((sum,r)=>sum+r[4]*Math.abs(r[3]),0)/qty:rows[0][4];
-   const caption=contract?(contract.right==='C'?'看涨':'看跌')+' · 正股当根收盘参考价':kind==='T'?'做 T 双边成交量加权均价':'成交价';
+   const caption=contract?(contract.right==='C'?'看涨':'看跌')+' · 正股当根收盘参考价':kind==='T'?'做 T 双边成交量加权均价':rows.length>1?'成交量加权均价':'成交价';
    if(contract)button.dataset.contract=contract.right;
    button.textContent=contract?(contract.right==='C'?'C':'P')+kind:kind;button.hidden=true;
-   button.title=caption+' '+anchor+' · '+names[kind]+' · '+indices.length+' 笔成交';
+   button.title=caption+' '+Number(anchor.toFixed(6))+' · '+names[kind]+' · '+indices.length+' 笔成交';
    button.setAttribute('aria-label',bar.trade_date+' '+button.title);
    button.onclick=e=>{e.stopPropagation();open({kind,rows,anchor,caption})};
    layer.append(button);
@@ -121,7 +120,14 @@ export function ExecutionDetails({value:{kind,rows,anchor,caption},symbol,onClos
    <section>
      <header><strong>{names[kind]} · {rows.length} 笔成交</strong><button type="button" aria-label="关闭成交明细" onClick={onClose}>×</button></header>
      <p>{symbol}　{rows[0][2]} · {symbol.startsWith('US.')?'美东时间':'北京时间'}</p>
-     {caption&&<p>{caption} {anchor} {rows[0][6]?.code}</p>}
+     {caption&&<p>{caption} {anchor==null?'':Number(anchor.toFixed(6))} {rows[0][6]?.code}</p>}
+     {rows.length>1&&<p>{[true,false].map(buy=>{
+       const part=rows.filter(r=>['BUY','BUY_BACK'].includes(r[1])===buy);
+       const qty=part.reduce((sum,r)=>sum+Math.abs(r[3]),0);
+       if(!qty)return null;
+       const avg=part.reduce((sum,r)=>sum+r[4]*Math.abs(r[3]),0)/qty;
+       return (buy?'买入 ':'卖出 ')+Number(qty.toFixed(8))+(rows[0][6]?' 张':' 股')+' · 均价 '+Number(avg.toFixed(6));
+     }).filter(Boolean).join('　')}</p>}
      <table><thead><tr><th>时间</th><th>方向</th><th>数量</th><th>成交价</th></tr></thead>
      <tbody>{rows.map(([,side,,qty,price,time],i)=><tr key={i}>
        <td>{time}</td><td>{sides[side]}</td><td>{qty}</td><td>{price}</td>

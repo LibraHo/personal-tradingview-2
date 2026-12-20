@@ -94,7 +94,7 @@ for(const show of [true,false]){
  assert.deepEqual(paint(pane).boxes,[[20,0,40,90],[100,0,60,90]]);
  assert.deepEqual(paint(pane).words,['42%']);
  const main=paint(chanOverlay(data,false,{pens:false,merged:true,topFx:true}));
- assert.deepEqual(main.words,['顶','趋势顶背驰']);
+ assert.deepEqual(main.words,['顶','背驰']);
  assert.equal(main.outlines.length,1);
  assert.equal(paint(chanComparison(()=>data,{trendDiv:false})).boxes.length,0);
  history[0].state='pending';
@@ -151,11 +151,11 @@ assert.deepEqual(badges.map(n=>n.props.strokeDasharray),[undefined,'3 2']);
 assert.deepEqual([...elements(marked)].filter(n=>n.type==='text'&&n.props.fontWeight==='700').map(n=>n.props.children),['B1','S2']);
 const hiddenTail=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[]},proposals:[swing],us:true,includeTail:false});
 assert.ok(![...elements(hiddenTail)].some(n=>n.type==='polyline'&&n.props.strokeDasharray));
-for(const [state,expected] of [['pending','顶背?'],['candidate','顶背'],['invalid',''],['stale','']]){
+for(const [state,expected] of [['pending','背驰'],['candidate','背驰'],['invalid',''],['stale','']]){
   const divergence={history:[{pivot:2,ratio:0.5,state}],watch:[]};
   const chart=Preview({trace:[[1,9],[2,12],[3,8],[4,10]],data:{...suffix.structure,candidates:[],divergence},proposals:[swing],us:true});
   const labels=[...elements(chart)].filter(n=>n.type==='text').map(n=>[n.props.children].flat().join(''));
-  assert.equal(labels.find(s=>s.startsWith('顶背'))??'',expected);
+  assert.equal(labels.find(s=>s==='背驰')??'',expected);
 }
 const pair={...data,platforms:[{...zone,start:0,end:3,origin_time:strokes[0][0]}, {...zone,start:4,origin_time:strokes[4][0]}]};
 const compared = batchFor(true,[proposals[0]],{},{structure:pair},'30m','strokes',true,true);

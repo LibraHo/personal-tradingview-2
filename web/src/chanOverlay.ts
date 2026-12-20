@@ -111,7 +111,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={}):IS
     const px=x(d.pivot),py=y(d.price);
     if(px===null||py===null)continue;
     c.fillStyle=d.state==='pending'?'#8793a8':'#ae5189';
-    c.fillText((d.trend?'趋势':'盘整')+(d.side==='top'?'顶背驰':'底背驰')+(d.state==='pending'?'·待':''),px,py+(d.side==='top'?-8:17));
+    c.fillText('背驰',px,py+(d.side==='top'?-8:17));
    }
    c.restore();
   });

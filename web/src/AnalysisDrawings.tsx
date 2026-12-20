@@ -142,7 +142,7 @@ function Preview({trace,candles,proposals,data,us,previous,segments=false,histog
         <title>{[date(a.time),price(a.price),signals||pending&&pending+' 待确认',divergence?'背驰候选 · 面积比 '+(divergence.ratio*100).toFixed(1)+'%':''].filter(Boolean).join(' · ')}</title>
         {divergence&&<g fill="var(--theme-text,#627f9e)">
           <circle cx={cx} cy={cy} r="5" fill="none" stroke="currentColor" strokeDasharray={divergence.state==='pending'?'2 2':undefined}/>
-          <text x={cx} y={Math.min(height-14,Math.max(10,cy+(isTop?-26:30)))} fontSize="10" textAnchor="middle">{isTop?'顶背':'底背'}{divergence.state==='pending'?'?':''}</text>
+          <text x={cx} y={Math.min(height-14,Math.max(10,cy+(isTop?-26:30)))} fontSize="10" textAnchor="middle">背驰</text>
         </g>}
         <circle cx={cx} cy={cy} r="2.5"/>
         {label&&<g transform={`translate(${badgeX} ${badgeY})`}>
@@ -396,7 +396,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
       <StructurePanel compact data={result.structure} us={chart.symbol.startsWith('US.')}/>
       {swing&&<StrokeDetails lines={swing.lines} symbol={chart.symbol}/>}
       <details><summary>图例与计算依据</summary>
-        <p>金色为参考笔，末笔和收盘跟踪用虚线。MACD 灰底为对照段，粉底为离开段。蓝色为中枢，绿色虚线为震荡范围。顶背、底背为背驰候选，问号表示尚缺反向笔。细虚线为回试边界。</p>
+        <p>金色为参考笔，末笔和收盘跟踪用虚线。MACD 灰底为对照段，粉底为离开段。蓝色为中枢，绿色虚线为震荡范围。背驰标记的虚线圈表示尚缺反向笔。细虚线为回试边界。</p>
         {result.proposals.map(p=><p key={p.id}>{p.label} · {p.evidence}</p>)}
       {result.references?.filter(d=>d.strokes).map(d=><details key={d.period}><summary>{d.period} 参考结构</summary>
         <StructurePanel data={d} us={chart.symbol.startsWith('US.')}/></details>)}
