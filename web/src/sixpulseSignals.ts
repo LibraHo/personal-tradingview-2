@@ -9,10 +9,12 @@ export function signalValues(values:Record<string,(number|null)[]>,input:Record<
  return {...values,SCORE:signals.REDS,...signals};
 }
 
+export const usesMotionVotes=(input:Record<string,unknown>)=>input.voteMode==='motion';
+
 // Only ENTRY and EXIT change on the main chart. Keep color-based marks and
 // trial-close levels independent of the user's circle fill and theme.
 export function chartPulseVotes(bars:Bar[],values:Record<string,(number|null)[]>,input:Record<string,unknown>){
- if(input.voteMode==='color'||!values.DIFF)return values;
+ if(!usesMotionVotes(input)||!values.DIFF)return values;
  const motion=sixMotion(bars,values);
  const {enabled,enter,leave,confirm}=signalSettings(input);
  const votes=enabled.map(name=>{

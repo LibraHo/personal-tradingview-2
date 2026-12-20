@@ -14,24 +14,30 @@ for(const [l,r] of [['DIFF','DEA'],['K','D'],['RSI1','RSI2'],['LWR1','LWR2'],['M
 raw.BBI_VALUE=gaps.map(()=>100);
 const events=(p={},v=raw,b=bars)=>mainMarks({name,pane:'main'},b,signalValues(v,p),p).arrows.map(a=>[a.index,a.key]);
 const expected=[[1,'entry'],[4,'exit']];
-assert.deepEqual(events(),expected);
+// Shrinking green gaps at 1 must not enter. Shrinking red gaps at 4 must not exit.
+const motion={voteMode:'motion'};
+assert.deepEqual(events(),[[3,'entry'],[5,'exit']]);
+assert.deepEqual(events({voteMode:'unknown'}),events());
+assert.deepEqual(events({approachSolid:true}),events());
+assert.deepEqual(events(motion),expected);
 assert.deepEqual(events({voteMode:'color'}),[[3,'entry'],[5,'exit']]);
-assert.deepEqual(events({approachSolid:true,motionCircles:false}),expected);
-assert.deepEqual(events({confirm:'live'}),[...expected,[6,'entry']]);
-const subset={enabled:['RSI'],enterReds:1,exitGreens:1};
+assert.deepEqual(events({...motion,approachSolid:true,motionCircles:false}),expected);
+assert.deepEqual(events({...motion,confirm:'live'}),[...expected,[6,'entry']]);
+const subset={...motion,enabled:['RSI'],enterReds:1,exitGreens:1};
 assert.deepEqual(events(subset,{...raw,MACD:gaps.map(()=>null)}),expected);
 const fewer={...raw,K:gaps.map((g,i)=>i===1?-5:g),DIFF:gaps.map((g,i)=>i===1?-5:g)};
-assert.equal(events({},fewer)[0][0],2);
-assert.equal(events({enterReds:4,exitGreens:3},fewer)[0][0],1);
+assert.equal(events(motion,fewer)[0][0],2);
+assert.equal(events({...motion,enterReds:4,exitGreens:3},fewer)[0][0],1);
 const slower={...raw,K:gaps.map((g,i)=>i===4?4:g),DIFF:gaps.map((g,i)=>i===4?4:g)};
-assert.equal(events({exitGreens:5},slower)[1][0],5);
-assert.equal(events({},slower)[1][0],4);
+assert.equal(events({...motion,exitGreens:5},slower)[1][0],5);
+assert.equal(events(motion,slower)[1][0],4);
 const data=Array.from({length:180},(_,time)=>{
  const close=80+Math.sin(time/4)*3+Math.sin(time/7);
  return {time,open:close,close,high:close+1,low:close-1,volume:100};
 });
 const lines=compute(data,name,'{}'),flags=sixMotion(data,lines);
-const result=chartPulseVotes(data,lines,{});
+assert.equal(chartPulseVotes(data,lines,{}),lines);
+const result=chartPulseVotes(data,lines,motion);
 let holding=false;
 for(let i=0;i<data.length-1;i++){
  const votes=sixPulseRows.map((k,j)=>lines[k][i]==null?null:lines[k][i]^((flags[i]>>j)&1));
@@ -42,7 +48,7 @@ for(let i=0;i<data.length-1;i++){
  holding=buy||holding&&!sell;
 }
 for(const n of [25,60,122,160]){
- const part=data.slice(0,n),cut=chartPulseVotes(part,compute(part,name,'{}'),{});
+ const part=data.slice(0,n),cut=chartPulseVotes(part,compute(part,name,'{}'),motion);
  for(const key of ['ENTRY','EXIT'])assert.deepEqual(cut[key].slice(0,-1),result[key].slice(0,n-1));
 }
 console.log('PASS main chart momentum, color fallback, fill inversion, timing, thresholds, partial votes, prefix stability');

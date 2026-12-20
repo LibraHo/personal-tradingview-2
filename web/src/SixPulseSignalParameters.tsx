@@ -1,7 +1,7 @@
 import {toggleVote} from './indicatorParameterModel';
 import {useState} from 'react';
 import {sixPulseRows} from './sixpulse';
-import {signalSettings} from './sixpulseSignals';
+import {signalSettings,usesMotionVotes} from './sixpulseSignals';
 import './sixpulse.css';
 export default function SixPulseSignalParameters({params,onChange}:{params:string;onChange:(s:string)=>void}){
  const [issue,setIssue]=useState('');let input:Record<string,unknown>={};try{input=JSON.parse(params)||{}}catch{}
@@ -12,14 +12,14 @@ export default function SixPulseSignalParameters({params,onChange}:{params:strin
   if('error' in action){setIssue(action.error);return}
   patch(action.value);
  };
- const motion=input.voteMode!=='color';
+ const motion=usesMotionVotes(input);
  const long=motion?'多票':'红',short=motion?'空票':'绿';
  return <div className="indicator-parameters">
   <strong>上下车提示规则</strong>
   <label>计票方式
    <select aria-label="六脉主图计票方式" value={motion?'motion':'color'} onChange={e=>patch({voteMode:e.target.value})}>
-    <option value="motion">动量计票（默认）</option>
-    <option value="color">红绿计票（原版）</option>
+    <option value="color">红绿计票（默认）</option>
+    <option value="motion">动量计票</option>
    </select>
   </label>
   {motion?<div className="sixpulse-level-control">
