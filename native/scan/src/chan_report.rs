@@ -400,6 +400,11 @@ fn report(
     }
     out["divergence"] = divergence(rows, anchors, &prices, &hist, &zones, offset, stale, disconnected);
     if !paths.is_empty() {
+        if let Some(&(_, _, lo, hi)) = zones.last() {
+            out["last_range"] = json!([last.3, last.2]);
+            out["branches"] = json!([chan_paths::branches(lo,hi,last.4,true),
+                                      chan_paths::branches(lo,hi,last.4,false)]);
+        }
         out["paths"] = json!(paths)
     }
     Ok(out)

@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import {workspaceView} from './workspaceModel';
 type PointFact={
   method?:'minute_retest'|'early';previous_extreme?:number;first_time?:number;compared_from?:number;index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
@@ -60,6 +61,7 @@ export type Evidence={
   retests?:{side:'B2'|'S2';time:number;price:number;prior:number;prior_time:number}[];
   candidates:PointFact[];observations?:PointFact[];
   volume:{state:string;multiple?:number;time:number}[];
+  last_range?:[number,number];
   paths?:{name:string;trigger:string;invalid:string}[];
 };
 
@@ -68,27 +70,50 @@ const colors=['#e66b65','#c49b38','#29ab8b'];
 const price=(n:number)=>Number(n.toPrecision(6));
 
 function Scenarios({data:d}:{data:Evidence}){
+  const [direction,setDirection]=useState<boolean>();
   const z=d.platforms.at(-1);
-  if(!z||d.stale||d.paths?.length!==3||z.high<=z.low)return null;
-  const scene=workspaceView<{top:number;height:number;history:string;close:number;conditions?:Evidence['paths'];routes:{path:string;label:number;dash:string}[]}|null>('market_v2',
-    {op:'scenarios',low:z.low,high:z.high,close:d.close,stale:d.stale,prices:d.strokes.slice(z.start).map(p=>p[1])});
+  if(!z||d.stale||!d.paths?.length||z.high<=z.low)return null;
+  const up=direction??(d.close<=(z.high+z.low)/2);
+  type Choice={first:string;routes:[string,string][]};
+  const scene=workspaceView<{top:number;height:number;history:string;close:number;wick:number[];choices:Choice[];routes:{path:string;label:number;dash:string;end:number}[]}|null>('market_v2',
+    {op:'scenarios',low:z.low,high:z.high,close:d.close,up,range:d.last_range,tail:d.tail?.slice(1,-1).map(p=>p[1]),prices:d.strokes.slice(z.start).map(p=>p[1])});
   if(!scene)return null;
-  const paths=scene.conditions??d.paths;
+  // Draw shared legs once, so overlapping dashes don't suggest priority.
+  const coords=scene.routes.map(r=>r.path.slice(1).split(' L'));
+  const shared=coords.map(line=>line.findIndex((v,j)=>!coords.some(other=>other!==line&&other[j]===v&&other[j-1]===line[j-1])));
+  const paths=scene.choices[up?0:1].routes;
+  const inside=d.close>=z.low&&d.close<=z.high;
+  const [low,high]=d.last_range??[d.close,d.close];
+  const location=!inside?(d.close>z.high?'收于中枢上方':'收于中枢下方'):
+    low<z.low&&high>z.high?'上下沿均触及，收回中枢':low<z.low?'下探下沿后收回':high>z.high?'上穿上沿后收回':'收于中枢内';
+  const watches=d.divergence?.watch??[];
+  const watch=watches.find(w=>w.state==='forming'&&w.side===(low<z.low?'bottom':high>z.high?'top':up?'top':'bottom'))
+    ??watches.find(w=>w.side===(up?'top':'bottom'));
   return <figure style={{margin:'12px 0'}}>
-    <svg role="img" aria-label="历史参考笔与三条条件走势" viewBox="0 0 520 178" width="100%">
-      <rect x="12" y={scene.top} width="425" height={scene.height} fill="#479deb" opacity=".16"/>
+    <div><strong>{location}</strong>　中枢 {price(z.low)} – {price(z.high)}</div>
+    <div role="group" aria-label="选择第一段走势" style={{display:'flex',gap:6,margin:'10px 0'}}>
+     {scene.choices.map(({first},i)=><button type="button" key={first} aria-pressed={up===(i===0)}
+      style={{flex:1,padding:'6px 0',background:up===(i===0)?'#205eb1':undefined,color:up===(i===0)?'white':undefined}}
+      onClick={()=>setDirection(i===0)}>{first}</button>)}
+    </div>
+    <svg role="img" aria-label="历史参考笔与三条条件走势" viewBox="0 0 520 186" width="100%">
+      <rect x="10" y={scene.top} width="416" height={scene.height} fill="#479deb" opacity=".16"/>
       <path d={scene.history} fill="none" stroke="currentColor" strokeWidth="2"/>
-      <path d="M224 6V155" stroke="currentColor" opacity=".45" strokeDasharray="2 3"/>
-      <circle cx="224" cy={scene.close} r="3" fill="currentColor"/>
+      <path d="M192 6V161" stroke="currentColor" opacity=".45" strokeDasharray="2 3"/>
+      <line x1="192" x2="192" y1={scene.wick[0]} y2={scene.wick[1]} stroke="currentColor" strokeWidth="2"><title>{'末根最低 '+price(low)+' · 最高 '+price(high)}</title></line>
+      <path d={'M'+coords[1].slice(0,shared[1]).join(' L')} stroke="currentColor" opacity=".7" fill="none" strokeWidth="2" strokeDasharray="5 3"/>
       {scene.routes.map((route,i)=><g key={i}>
-        <path d={route.path} stroke={colors[i]} fill="none" strokeWidth="2.5" strokeDasharray={route.dash}/>
-        <text x="445" y={route.label} fontSize="13" fill="currentColor">{paths[i].name}</text>
+        <path d={'M'+coords[i].slice(shared[i]-1).join(' L')} stroke={colors[i]} fill="none" strokeWidth="2.5" strokeDasharray={route.dash}/>
+        <line x1="423" x2="439" y1={route.end} y2={route.label-4} stroke={colors[i]} opacity=".6"/>
+        <text x="444" y={route.label} fontSize="13" fill="currentColor">{paths[i][0]}</text>
       </g>)}
-      <g fontSize="12" fill="currentColor"><text x="12" y="173">历史参考笔</text><text x="224" y="173" textAnchor="middle">收盘 {price(d.close)}</text><text x="510" y="173" textAnchor="end">条件路径</text></g>
+      <circle cx="192" cy={scene.close} r="3" fill="currentColor"/>
+      <g fontSize="12" fill="currentColor"><text x="10" y="180">历史走势</text><text x="192" y="180" textAnchor="middle">收盘 {price(d.close)}</text><text x="510" y="180" textAnchor="end">条件路径</text></g>
     </svg>
-    <figcaption>蓝带为参考中枢。虚线仅表示触发顺序和方向，横向间距不代表时间，端点不代表目标价。</figcaption>
-    {paths.map((p,i)=><div key={p.name}><b style={{color:colors[i]}}>{p.name}</b>　{p.trigger}，{p.invalid}时失效</div>)}
-  </figure>
+    {paths.map(([name,detail],i)=><div key={name} style={{marginTop:5}}><b style={{color:colors[i]}}>{name}</b>　{detail}</div>)}
+    {watch&&<div style={{marginTop:8}}><b>{watch.trend?'趋势':'盘整'}{watch.side==='top'?'顶':'底'}背驰</b>　{watch.state==='forming'?'同向柱面积暂为参照段的 '+Math.round(100*(watch.area??0)/watch.base)+'%，待反向笔，不预设反转。':watch.state==='strong'?'同向力度未减弱。':'待价格创新'+(watch.side==='top'?'高':'低')+'且同向柱面积缩小，再看反向笔。'}</div>}
+    <figcaption style={{marginTop:6}}>蓝带为中枢。虚线只示意先后关系，不代表概率或目标价。B3、S3 须另核次级别。</figcaption>
+  </figure>;
 }
 
 export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;us:boolean;compact?:boolean}){

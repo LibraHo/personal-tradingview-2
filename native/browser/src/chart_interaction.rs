@@ -94,6 +94,9 @@ pub fn scenarios(d: &Value) -> Option<Value> {
     if past.is_empty() {
         return None;
     }
+    if let Some(up) = d["up"].as_bool() {
+        return Some(branch_scene(d, lo, hi, close, past, up));
+    }
     let (lower, upper) = chan_paths::thresholds(lo, hi, close, &past);
     let conditions = chan_paths::conditions(lo, hi, close, &past);
     past.push(close);
@@ -137,4 +140,52 @@ pub fn scenarios(d: &Value) -> Option<Value> {
     Some(
         json!({"top":y(hi),"height":y(lo)-y(hi),"history":history,"close":y(close),"routes":paths,"conditions":conditions}),
     )
+}
+
+fn branch_scene(d: &Value, lo: f64, hi: f64, close: f64, mut past: Vec<f64>, up: bool) -> Value {
+    let w = hi - lo;
+    let edge = if up {hi} else {lo};
+    let sign = if up {1.} else {-1.};
+    let q = (close-edge)*sign;
+    let inward = if up {close<lo} else {close>hi};
+    let tail = d["tail"].as_array().into_iter().flatten().filter_map(Value::as_f64);
+    past.extend(tail);
+    past.push(close);
+    let wick = [d["range"][0].as_f64().unwrap_or(close),d["range"][1].as_f64().unwrap_or(close)];
+    let min = past.iter().chain(&wick).copied().fold(lo, f64::min);
+    let max = past.iter().chain(&wick).copied().fold(hi, f64::max);
+    let step = w.max((max-min)*0.25);
+    // Project relative to the tested boundary and mirror for the downside.
+    let mut moves = if inward {
+        let test = -w+(q+w)*0.5;
+        [[test,-0.65*w,-0.8*w,-0.06*w],[test,-0.65*w,-0.9*w,-0.64*w],
+         [test,-w-0.12*step,-w-0.56*step,-w-0.85*step]]
+    } else if q>0. {
+        let far=q+0.36*step;
+        [[far,0.13*step,0.48*step,far+0.3*step],[far,-0.33*w,-0.12*w,-0.32*w],
+         [far,-0.33*w,-0.62*w,-0.94*w]]
+    } else {
+        let test=q*0.32;
+        [[test,0.44*step,0.12*step,0.8*step],[test,0.44*step,-0.15*w,-0.34*w],
+         [test,-0.56*w,-0.32*w,-0.83*w]]
+    };
+    if !up {moves.reverse();}
+    for v in moves.iter_mut().flatten() {*v=edge+sign * *v;}
+    let bottom=moves.iter().flatten().copied().fold(min,f64::min);
+    let top=moves.iter().flatten().copied().fold(max,f64::max);
+    let y=|p:f64| 14.+144.*(top-p)/(top-bottom);
+    let mut history=String::new();
+    for (i,p) in past.iter().enumerate(){
+        history.push_str(&format!("{}{:.2} {:.2}",if i==0 {"M"} else {"L"}, 10.+182.*i as f64/(past.len()-1) as f64,y(*p)));
+    }
+    let mut last=0.;
+    let routes:Vec<_>=moves.iter().enumerate().map(|(i,r)|{
+        let mut path=format!("M192 {:.2}",y(close));
+        for (j,v) in r.iter().enumerate(){path.push_str(&format!(" L{} {:.2}",246+59*j,y(*v)));}
+        last=(y(r[3])+4.).clamp(last+20.,119.+20.*i as f64);
+        json!({"path":path,"label":last,"dash":(["10 4","2 4","8 3 2 3"][i]),"end":y(r[3])})
+    }).collect();
+    json!({"top":y(hi),"height":y(lo)-y(hi),"history":history,"close":y(close),
+           "wick":[y(wick[1]),y(wick[0])],"routes":routes,
+           "choices":[chan_paths::branches(lo,hi,close,true),chan_paths::branches(lo,hi,close,false)]})
 }

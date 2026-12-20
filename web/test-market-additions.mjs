@@ -72,8 +72,28 @@ assert.equal(drawingAction('band',12,20,{time:10,price:10}).action,'trend');
 const heat=workspaceView('market_v2',{op:'breadth',columns:[[[2,1],[-2,3],[0,1],[null,3]]]})[0];
 assert.deepEqual([heat.up,heat.flat,heat.down],[1,1,1]);
 assert.notEqual(heat.colors[0],heat.colors[1]);
-const scene=workspaceView('market_v2',{op:'scenarios',low:11,high:13,prices:[15,9,13,11,18],close:10});
+const scene=workspaceView('market_v2',{op:'scenarios',low:11,high:13,prices:[15,9,13,11,18],close:10,up:true});
 assert.equal(scene.routes.length,3);
+const sh={op:'scenarios',low:3606.4719,high:3648.4103,close:3619.74,
+ prices:[3679.2742,3604.432,3648.4103,3606.4719,3641.2353],tail:[3605.5471],range:[3603.7343,3619.74]};
+for(const up of [true,false]){
+ const v=workspaceView('market_v2',{...sh,up});
+ const bottom=v.top+v.height;
+ assert.ok(v.wick[1]>bottom&&v.close<bottom&&v.close>v.top);
+ const points=v.routes.map(r=>r.path.split(' L').slice(1).map(s=>Number(s.split(' ')[1])));
+ assert.ok(points.every(p=>up?p[0]<v.close:p[0]>v.close));
+ const leave=points[up?0:2],back=points[1],stay=points[up?2:0];
+ assert.ok(up?leave[1]<v.top&&leave[2]<v.top:leave[1]>bottom&&leave[2]>bottom);
+ assert.equal(leave[1],back[1]);
+ assert.ok(back[2]>v.top&&back[2]<bottom);
+ assert.ok(stay.every(y=>y>v.top&&y<bottom));
+ assert.equal(v.choices[up?0:1].routes[up?0:2][0],up?'观察 B3':'观察 S3');
+ for(const close of [3595,3660,sh.low,sh.high]){
+  const w=workspaceView('market_v2',{...sh,close,up,range:[close,close]});
+  assert.ok(w.routes.every(r=>Number.isFinite(r.end)));
+ }
+}
+assert.equal(workspaceView('market_v2',{...sh,up:true,stale:true}),null);
 const qqq={op:'scenarios',low:663.6009,high:664.33,prices:[663.6009,664.33,663.07,669.15,664.45,674.17,672.472]};
 for(const close of [672.98,663.9,660,qqq.low,qqq.high]){
   const view=workspaceView('market_v2',{...qqq,close});

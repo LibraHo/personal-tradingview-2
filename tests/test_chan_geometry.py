@@ -24,6 +24,9 @@ class ChanGeometry(unittest.TestCase):
         rows=[[1700000000+i*60,v,v,v,v,1] for i,v in enumerate(values+[672.98])]
         chain=[(i,2 if i%2 else 3) for i in range(len(values))]
         report=json.loads(native.chan_report(rows,chain,'1m',True,False,len(chain)))
+        self.assertEqual(report['last_range'],[672.98,672.98])
+        self.assertIn('B3',report['branches'][0]['routes'][0][0])
+        self.assertEqual(len(report['branches'][1]['routes']),3)
         up,side,down=report['paths']
         self.assertIn('674.17',up['trigger'])
         self.assertIn('664.33',side['trigger'])
