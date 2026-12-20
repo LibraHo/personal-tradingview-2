@@ -41,8 +41,22 @@ function paint(module,{size=20,spacing=2,width=150,height=110,range={from:0,to:s
  return calls;
 }
 const commands=paint(current);
-assert.deepEqual(commands.filter(([op])=>op==='x').slice(0,13).map(([,i])=>i),
- [0,4,8,12,16,19,0,3,4,8,12,16,19]);
+// The cursor can address an unsampled candle without inserting a seventh column.
+assert.deepEqual(commands.filter(([op])=>op==='x').map(([,i])=>i),
+ Array(5).fill([0,4,8,12,19]).flat());
+for(const spacing of [0.5,2,4,6,6.9,7,10]){
+ const calls=paint(current,{spacing,size:21,width:440});
+ const frames=[];
+ for(const [op,i] of calls){
+  if(op==='update')frames.push([]);
+  if(op==='x')frames.at(-1).push(i);
+ }
+ for(const frame of frames){
+  assert.deepEqual(frame,frames[0]);
+  assert.equal(frame.at(-1),20);
+  assert.ok(frame.slice(1).every((i,n)=>(i-frame[n])*spacing>=7));
+ }
+}
 assert.ok(commands.some(([op,t])=>op==='fillText'&&t==='六脉神剑 · 光标共振 数据不足'));
 assert.ok(commands.some(([op,t])=>op==='fillStyle'&&t==='#abcdef'));
 assert.ok(commands.some(([op,t])=>op==='fillStyle'&&t==='#26a69a'));

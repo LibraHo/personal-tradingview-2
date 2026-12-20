@@ -85,7 +85,10 @@ pub extern "C" fn six_pane_samples(
         let end = ((to.ceil() + 2.) as usize).min(count);
         if !from.is_nan() && !to.is_nan() {
             for i in start..end {
-                if i as f64 % stride == 0. || i as i32 == hover || i + 1 == count {
+                // Hover selects the score only. Keep the sampling grid stable and
+                // reserve a full glyph interval for the latest candle.
+                let remaining = count - 1 - i;
+                if remaining == 0 || (i as f64 % stride == 0. && remaining as f64 >= stride) {
                     p.indices.push(i as u32);
                 }
             }
