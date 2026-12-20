@@ -1,12 +1,10 @@
 import type {ISeriesPrimitive,Time,SeriesAttachedParameter,UTCTimestamp,MouseEventParams} from 'lightweight-charts';
 import type {Bar} from './indicators';
-import {sixPulseRows} from './sixpulse';
+import {sixPulseRows,sixMotion} from './sixpulse';
 import {selectedColor} from './histogramColors';
 import {indicatorEngine} from './indicatorMath';
 
 type PaneEngine=ReturnType<typeof indicatorEngine>&{
- six_motion_buffer(count:number):number;
- six_motion(relative:boolean):void;
  six_pane_fields():number;
  six_pane_samples(count:number,from:number,to:number,spacing:number,width:number,height:number,hover:number,rows:number):number;
  six_pane_indices():number;
@@ -15,26 +13,6 @@ type PaneEngine=ReturnType<typeof indicatorEngine>&{
 };
 
 type CircleOptions={motionCircles?:boolean;approachSolid?:boolean};
-type Lines=Record<string,(number|null)[]>;
-
-// Copy flags out of the shared WASM scratch buffer once per data update.
-export function sixMotion(bars:Bar[],values:Lines){
- const wasm=indicatorEngine() as PaneEngine;
- const pairs=[['DIFF','DEA'],['K','D'],['RSI1','RSI2'],['LWR1','LWR2'],['','BBI_VALUE'],['MMS','MMM']];
- const flags=new Uint8Array(bars.length);
- const ptr=wasm.six_motion_buffer(bars.length);
- const data=new Float64Array(wasm.memory.buffer,ptr,2*bars.length);
- pairs.forEach(([left,right],j)=>{
-  for(let i=0;i<bars.length;i++){
-   data[2*i]=(left?values[left]?.[i]:bars[i].close)??NaN;
-   data[2*i+1]=values[right]?.[i]??NaN;
-  }
-  wasm.six_motion(!left);
-  for(let i=0;i<bars.length;i++)flags[i]|=data[2*i]<<j;
- });
- return flags;
-}
-
 /** Six fixed rows; numeric diagnostics and SCORE never distort the pane scale. */
 export function sixPulsePanel(bars:Bar[],values:Record<string,(number|null)[]>,colors?:Record<string,string>,options:CircleOptions={},externalReadout=false):ISeriesPrimitive<Time>{
  let attached:SeriesAttachedParameter<Time>|null=null,hover:number|null=null;

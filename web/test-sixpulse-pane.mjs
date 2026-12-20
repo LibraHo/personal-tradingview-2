@@ -65,7 +65,7 @@ const lines={BBI_VALUE:bars.map((_,i)=>i===1?200:100)};
 for(const [x,y] of [['DIFF','DEA'],['K','D'],['RSI1','RSI2'],['LWR1','LWR2'],['MMS','MMM']]){
  lines[x]=data.map(v=>v===null?null:v-5);lines[y]=data.map(()=>-5);
 }
-assert.deepEqual([...current.sixMotion(bars,lines)],[0,63,0,0,63,63,0,0,0]);
+assert.deepEqual([...(await loadTS('sixpulse')).sixMotion(bars,lines)],[0,63,0,0,63,63,0,0,0]);
 const {sizeStrips}=await loadTS('macdExtension');
 const panes=[2,1,1].map(weight=>({getStretchFactor:()=>weight,setStretchFactor:v=>{weight=v}}));
 const layout=[{id:'six',compact:true,target:1,strip:false},{id:'other',target:2,strip:false}];

@@ -3,6 +3,7 @@ import type {Bar,Indicator} from './indicators';
 import type {SeriesMarkerBar,Time} from 'lightweight-charts';
 import {macdDisplay} from './indicatorMath';
 import {macdDivergences,macdStructure,macdNearCross} from './macdStructure';
+import {chartPulseVotes} from './sixpulseSignals';
 import {sixPulseRows} from './sixpulse';
 import {buySellFlags, kdjFlags, macdCrossFlags, pulseFlags} from './indicatorMarkRows';
 
@@ -61,8 +62,10 @@ function projectMarks(ind:Indicator,bars:Bar[],values:Values,p:Params,plan:Plan,
  let flags:Uint8Array;
  switch(ind.name){
   case 'MSIGM8':flags=buySellFlags(bars.length,values);break;
-  case 'SIXPULSE':case 'SIXPULSE_SIGNAL':
-   flags=pulseFlags(Math.max(0,bars.length-Number(plan.closed)),values,sixPulseRows);break;
+  case 'SIXPULSE':case 'SIXPULSE_SIGNAL':{
+   const lines=ind.name==='SIXPULSE_SIGNAL'?chartPulseVotes(bars,values,p):values;
+   flags=pulseFlags(Math.max(0,bars.length-Number(plan.closed)),lines,sixPulseRows);break;
+  }
   case 'MACD':flags=macdCrossFlags(bars.length,values.hist);break;
   case 'KDJ':case 'KDJ_CANDLE':
    flags=kdjFlags(bars.length,values.k,values.d,false,kdjThreshold(p,'goldenBelow'),kdjThreshold(p,'deadAbove'),plan.limits);
