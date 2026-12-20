@@ -56,6 +56,7 @@ impl Price for Bound<'_, PyAny> {
 }
 
 struct Candle {
+    start: usize,
     high: usize,
     low: usize,
 }
@@ -98,6 +99,7 @@ fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
                     }
                     _ => {
                         *last = Candle {
+                            start: last.start,
                             high: index,
                             low: index,
                         };
@@ -107,11 +109,36 @@ fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
             }
         }
         candles.push(Candle {
+            start: index,
             high: index,
             low: index,
         });
     }
     Ok(candles)
+}
+
+// Chart-only geometry, built from the same inclusion pass as stroke selection.
+pub(super) fn inclusion_view(rows: &[(f64, f64)], times: &[i64]) -> PyResult<serde_json::Value> {
+    let candles = merge(rows)?;
+    let mut groups = Vec::new();
+    let mut turns = Vec::new();
+    let high = |c: &Candle| rows[c.high].0;
+    let low = |c: &Candle| rows[c.low].1;
+    for (i, b) in candles.iter().enumerate() {
+        let end = candles.get(i+1).map_or(rows.len(), |next| next.start) - 1;
+        if end > b.start {
+            groups.push((times[b.start], times[end], high(b), low(b)));
+        }
+        if i == 0 || i+1 == candles.len() { continue; }
+        let (a, c) = (&candles[i-1], &candles[i+1]);
+        let pending = i+2 == candles.len();
+        if high(b)>high(a).max(high(c)) && low(b)>low(a).max(low(c)) {
+            turns.push((times[b.high], high(b), true, pending));
+        } else if low(b)<low(a).min(low(c)) && high(b)<high(a).min(high(c)) {
+            turns.push((times[b.low], low(b), false, pending));
+        }
+    }
+    Ok(serde_json::json!({"groups":groups,"turns":turns}))
 }
 
 pub(super) fn recent_fractals(rows: &[(f64, f64)]) -> PyResult<Vec<(usize, usize)>> {

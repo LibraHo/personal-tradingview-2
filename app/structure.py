@@ -11,10 +11,10 @@ def report_anchors(bars, six=False):
     return chain
 
 
-def structure_evidence(bars, anchors, frame, timezone, visible_count=None):
+def structure_evidence(bars, anchors, frame, timezone, visible_count=None, *, visual=False):
     result = json.loads(native.chan_report(
         bars, anchors, frame['period'], timezone == 'America/New_York',
-        bool(frame.get('stale')), len(anchors) if visible_count is None else visible_count))
+        bool(frame.get('stale')), len(anchors) if visible_count is None else visible_count, visual))
     if visible_count is None:
         result.pop('histogram', None)
     return result

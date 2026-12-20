@@ -17,7 +17,7 @@ const code = ts.transpileModule(parts.map(s=>s.getText()).join('\n'), {
 }).outputText;
 const {Preview,batchFor} = new Function('React','noteId','pointLabel',code+';return {Preview,batchFor}')(React,noteId,kind=>kind==='一买'?'B1':'S2');
 const strokes = [10,16,8,13,9,12,8,13,9,12,9].map((p,i)=>[1700000000+i*1800,p]);
-const {chanOverlay}=await loadTS('chanOverlay');
+const {chanOverlay,chanComparison}=await loadTS('chanOverlay');
 const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,range_high:16,clipped:false};
 
 // Use the same timestamps and price coordinates as the chart. An index is not a timestamp.
@@ -33,6 +33,33 @@ for(const show of [true,false]){
  overlay.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context})});
  assert.deepEqual(rectangles,show?[[20,87,70,4]]:[[10,87,80,4]]);
  assert.equal(dots.length,show?strokes.length:0);
+}
+// Shared evidence is read lazily, including after an interval change.
+{
+ let data;
+ const history=[{from:1,to:3,start:5,pivot:8,price:100,side:'top',ratio:.42,trend:true,state:'candidate'}];
+ const host={chart:{timeScale:()=>({timeToCoordinate:t=>t*20})},series:{priceToCoordinate:p=>p}};
+ const paint=layer=>{
+  const boxes=[],words=[],outlines=[];
+  const context={save(){},restore(){},setLineDash(){},fillRect(...r){boxes.push(r)},strokeRect(...r){outlines.push(r)},fillText(t){words.push(t)}};
+  layer.attached(host);
+  layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{height:90}})});
+  return {boxes,words,outlines};
+ };
+ const pane=chanComparison(()=>data,{});
+ assert.equal(paint(pane).boxes.length,0);
+ data={platforms:[],strokes:[],divergence:{history},inclusion:{groups:[[1,2,10,5]],turns:[[2,10,true,false],[4,5,false,false]]}};
+ assert.deepEqual(paint(pane).boxes,[[20,0,40,90],[100,0,60,90]]);
+ assert.deepEqual(paint(pane).words,['42%']);
+ const main=paint(chanOverlay(data,false,{pens:false,merged:true,topFx:true}));
+ assert.deepEqual(main.words,['顶','趋势顶背驰']);
+ assert.equal(main.outlines.length,1);
+ assert.equal(paint(chanComparison(()=>data,{trendDiv:false})).boxes.length,0);
+ history[0].state='pending';
+ assert.equal(paint(pane).boxes.length,0);
+ assert.deepEqual(paint(chanComparison(()=>data,{pendingDiv:true})).words,['待 42%']);
+ data.stale=true;
+ assert.equal(paint(chanComparison(()=>data,{pendingDiv:true})).boxes.length,0);
 }
 const data = {platforms:[zone],strokes,candidates:[]};
 const proposals = ['chan-center','chan-range'].map((id,i)=>({

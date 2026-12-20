@@ -163,7 +163,7 @@ def closed_tail(chart, period, rows):
     return last.date() < now.date() or (last <= now and last.hour == close_hour and last.minute == 0)
 
 
-def stroke_analysis(chart, frame=None):
+def stroke_analysis(chart, frame=None, *, visual=False):
     from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
     frame = dict(frame) if frame is not None else sample(chart, chart.period, 80)
     frame['six'] = six = getattr(chart, 'six', False)
@@ -204,7 +204,7 @@ def stroke_analysis(chart, frame=None):
         anchors = chain
     frame['stale'] = result['stale']
     zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
-    evidence = structure_evidence(bars, anchors, frame, zone, len(ends))
+    evidence = structure_evidence(bars, anchors, frame, zone, len(ends), visual=visual)
     evidence.update(six=six, chan_policy=policy)
     if policy != 'strict' and chart.period == '5m' and evidence.get('retests') and not evidence.get('stale'):
         from nasmarket_scan_native import chan_retest_checks
@@ -279,7 +279,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
                   chan_policy: Literal['early', 'balanced', 'strict'] = 'balanced'):
         chart = Chart(symbol=symbol, period=period, mode=mode, adjustment=adjustment,
                       six=six, chan_policy=chan_policy)
-        return JSONResponse(stroke_analysis(chart), headers={'Cache-Control':'no-store'})
+        return JSONResponse(stroke_analysis(chart, visual=True), headers={'Cache-Control':'no-store'})
 
     def analyze(body: AnalysisRequest):
         if body.methods is not None and (body.structure_key or body.drawing_focus or body.watch_instruction

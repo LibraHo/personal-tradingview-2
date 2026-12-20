@@ -405,7 +405,7 @@ fn report(
     Ok(out)
 }
 
-#[pyfunction]
+#[pyfunction(signature=(bars, anchors, period, us, stale, visible, visual=false))]
 pub fn chan_report(
     py: Python<'_>,
     bars: &Bound<'_, PyAny>,
@@ -414,9 +414,18 @@ pub fn chan_report(
     us: bool,
     stale: bool,
     visible: usize,
+    visual: bool,
 ) -> PyResult<String> {
     let rows = read_rows(bars)?;
-    py.allow_threads(|| report(&rows, &anchors, period, us, stale, visible).map(|v| v.to_string()))
+    py.allow_threads(|| {
+        let mut result = report(&rows, &anchors, period, us, stale, visible)?;
+        if visual {
+            let ranges: Vec<_> = rows.iter().map(|r| (r.2, r.3)).collect();
+            let times: Vec<_> = rows.iter().map(|r| r.0).collect();
+            result["inclusion"] = crate::analysis_strokes::inclusion_view(&ranges, &times)?;
+        }
+        Ok(result.to_string())
+    })
 }
 
 fn read_rows(bars: &Bound<'_, PyAny>) -> PyResult<Vec<Row>> {

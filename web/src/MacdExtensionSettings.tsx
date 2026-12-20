@@ -25,7 +25,13 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
         if(value!==(p[field]??base))patch(field,value);
       }}/></label>;
   };
-  return <fieldset className="macd-extension">
+  return <>
+   <fieldset className="macd-extension">
+    <legend>本周期 · 缠论联动</legend>
+    {toggle('chanComparison','显示缠论背驰对照')}
+    {p.chanComparison===true&&<small>需开启主图缠论。仅标最近一组，灰色为参照段，粉色为比较段。面积比按缠论固定参数 12、26、9 计算，不随副图参数改变。</small>}
+   </fieldset>
+   <fieldset className="macd-extension">
     <legend>第二周期</legend>
     {toggle('secondEnabled','上方增加独立 MACD 副图')}
     {p.secondEnabled===true&&<>
@@ -88,5 +94,5 @@ export default function MacdExtensionSettings({p,patch,period,indicator}:Props){
         </div>}
       </details></>}
     </>}
-  </fieldset>;
+  </fieldset></>;
 }

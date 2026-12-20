@@ -29,6 +29,17 @@ class ChanGeometry(unittest.TestCase):
         self.assertIn('664.33',side['trigger'])
         self.assertIn('663.6009',down['trigger'])
 
+    def test_optional_overlay_uses_directional_inclusion(self):
+        rows=[[1700000000+i*60,l,h,l,h,1] for i,(h,l) in enumerate(
+            [(3,1),(6,3),(5,4),(4,2),(3,1),(4,0),(6,2)])]
+        args=(rows,[(1,2),(5,3)],'1m',False,False,2)
+        basic=json.loads(native.chan_report(*args))
+        chart=json.loads(native.chan_report(*args,True))
+        detail=chart.pop('inclusion')
+        self.assertEqual(basic,chart)
+        self.assertEqual(detail['groups'],[[rows[1][0],rows[2][0],6,4],[rows[4][0],rows[5][0],3,0]])
+        self.assertEqual(detail['turns'],[[rows[1][0],6,True,False],[rows[5][0],0,False,True]])
+
     def test_six_candles_after_inclusion(self):
         def anchors(values,six):
             rows=[[1700000000+i*300,v,v,v,v,1] for i,v in enumerate(values)]

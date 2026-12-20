@@ -145,7 +145,7 @@ function PeriodSwitcher({current,onSelect}:{current:Period;onSelect:(period:Peri
 
 import {executionDots,ExecutionDetails,type ExecutionSelection} from './ExecutionDots';
 import {editableParameters} from './indicatorParameterModel';
-import {chanOverlay} from './chanOverlay';
+import {chanOverlay,chanComparison} from './chanOverlay';
 import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
 import {gapOverlay} from './priceGaps';
@@ -319,6 +319,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const [showFills]=useMark('fills'),[showDays]=useMark('days'),[showOptions]=useMark('options');
  const chan=activeIndicators.find(i=>i.name==='CHANLUN');
  const chanParams=chan?.params;
+ const chanData=useRef<Parameters<typeof chanOverlay>[0]|undefined>(undefined);
  const [chanError,setChanError]=useState('');
  const [executionDetail,showExecution]=useState<ExecutionSelection|null>(null);
  useEffect(()=>showExecution(null),[tile.symbol,tile.period,showFills,showOptions]);
@@ -612,11 +613,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    const {structure}=await res.json();
    if(controller.signal.aborted)return;
    if(!structure?.strokes?.length){setChanError('缠论 · 暂无成笔');return}
-   primitive=chanOverlay(structure,options.fractals!==false);candle.attachPrimitive(primitive);
+   chanData.current=structure;
+   primitive=chanOverlay(structure,options.fractals!==false,options);candle.attachPrimitive(primitive);
    if(structure.stale)setChanError('缠论 · 缓存行情');
   }).catch(()=>{if(!controller.signal.aborted)setChanError('缠论结构读取失败')});
-  return ()=>{controller.abort();if(primitive&&candleRef.current===candle)candle.detachPrimitive(primitive)};
- },[index,key,lastChanBar,loadedKey,chanParams]);
+  return ()=>{controller.abort();chanData.current=undefined;if(primitive&&candleRef.current===candle)candle.detachPrimitive(primitive)};
+ },[index,key,lastChanBar,loadedKey,chanParams,fillHistory,raw,mode]);
  useEffect(()=>{
   const light=theme==='light', chart=chartRef.current;
   const entry=chartGroup.get(index);
@@ -789,6 +791,13 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
      ...(extra&&!plot.histogram?secondLineStyle(extra.params):{}),
      ...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),
     },target,plot.histogram?second?.opacity:undefined);
+    if(!extra&&ind.name==='MACD'&&label==='macd'&&target>0&&chanParams!==undefined){
+     const settings=editableParameters(chanParams);
+     if(editableParameters(ind.params).chanComparison===true){
+      const primitive=chanComparison(()=>chanData.current,settings);
+      s.attachPrimitive(primitive);sessionPrimitives.push({series:s,primitive});
+     }
+    }
     if(plot.volume)volumeSeries.current.push({series:s,colors:ind.colors});
     if(target>0&&idx===order.find(j=>!hidden.has(keys[j]))&&(plan.sessions||dividers)){
      const primitive=dividers&&marks?dayDividers(filtered,marks.separators,theme==='light'):sessionBackground(filtered);
@@ -855,7 +864,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(data.length&&fittedKey.current!==key){historyInteraction.current=false;chartGroup.defer(index);resetChartViewport(chart,data.length,geometry,tile.period);fittedKey.current=key}
   if(pendingHistoryJump.current){historyInteraction.current=false;chartGroup.defer(index);resetPriceScales(chart);const jump=pendingHistoryJump.current;pendingHistoryJump.current=null;chart.timeScale().setVisibleRange({from:toTime(jump.from),to:toTime(jump.to)})}
   return()=>{if(chartRef.current!==chart)return;volumeSeries.current=[];signalPlugin?.detach();for(const plugin of macdMarkers)plugin.detach();for(const cleanup of tdxCleanup)cleanup();for(const primitive of msigPrimitives)candle.detachPrimitive(primitive);for(const primitive of levelPrimitives)candle.detachPrimitive(primitive);for(const {series,primitive} of sixPrimitives)series.detachPrimitive(primitive);for(const {series,primitive} of sessionPrimitives)series.detachPrimitive(primitive);for(const primitive of primitives)candle.detachPrimitive(primitive);trendVisuals.current.clear();for(const line of lines)candle.removePriceLine(line);for(const s of series)chart.removeSeries(s)}
- },[executions,showDays,filtered,panePlan,periodUrls,independentData,dailyUrl,dailySeed,closedTick,pythonResults,drawings,trends,fibos,drawingsHidden,selectedDrawing,key,loadedKey,resonanceName,resonanceValues,theme,appearance.showWicks]);
+ },[chanParams,executions,showDays,filtered,panePlan,periodUrls,independentData,dailyUrl,dailySeed,closedTick,pythonResults,drawings,trends,fibos,drawingsHidden,selectedDrawing,key,loadedKey,resonanceName,resonanceValues,theme,appearance.showWicks]);
  useEffect(()=>{
   if(loadedKey!==key)return;
   let issueChanged=false;
