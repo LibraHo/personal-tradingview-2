@@ -12,13 +12,24 @@
 .execution-dot[data-kind=T]{background:#345fc4}
 .execution-dot::after{content:'';position:absolute;inset:-8.5px;border-radius:50%}
 .execution-layer .execution-dot:is(:hover,:focus-visible){outline:2px solid var(--theme-focus,#629de4);z-index:1}
-dialog.execution-details{position:fixed;inset:0;margin:auto;width:min(390px,94vw);max-height:78dvh;border:1px solid var(--theme-border);border-radius:12px;padding:0;color:var(--theme-text);background:var(--theme-surface);overflow:auto}
-.execution-details::backdrop{background:#06122766}
-.execution-details section{padding:14px}
-.execution-details header{display:flex;align-items:center;justify-content:space-between;font-size:16px}
+dialog.execution-details {
+ --detail-bg:var(--theme-surface,#101927);
+ --detail-edge:var(--theme-border,#29384b);
+ --detail-muted:var(--theme-muted,#a6b6cb);
+ position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(440px,94vw);max-height:80dvh;
+ border:1px solid var(--detail-edge);border-radius:12px;padding:0;overflow:auto;
+ color:var(--theme-text,#e1eaf6);background-color:var(--detail-bg);box-shadow:0 18px 56px #03091452;
+}
+dialog.execution-details::backdrop{background:var(--theme-scrim,#03091599)}
+dialog.execution-details>section{display:block;padding:0 16px 16px;background-color:var(--detail-bg)}
+dialog.execution-details header{
+ position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;
+ height:auto;min-height:52px;margin:0 -16px 12px;padding:0 16px;font-size:16px;
+ border-bottom:1px solid var(--detail-edge);background-color:var(--detail-bg);color:inherit;
+}
 .execution-details header button{width:32px;height:32px;font-size:20px;padding:0}
-.execution-details p{color:var(--theme-muted);font-size:12px;margin:4px 0 14px}
-.execution-details table{width:100%;border-collapse:collapse;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}
-.execution-details :is(td,th){text-align:right;border-top:1px solid var(--theme-border);padding:8px 2px}
+.execution-details p{color:var(--detail-muted);font-size:13px;line-height:1.6;margin:4px 0 8px}
+.execution-details table{width:100%;border-collapse:collapse;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums;margin-top:8px}
+.execution-details :is(td,th){text-align:right;border-top:1px solid var(--detail-edge);padding:8px 3px}
 .execution-details :is(td,th):first-child{text-align:left}
-.execution-details th{font-weight:500;color:var(--theme-muted)}
+.execution-details th{font-weight:500;color:var(--detail-muted);background:var(--theme-surface-raised,#192638)}
