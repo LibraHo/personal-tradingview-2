@@ -42,23 +42,9 @@ pub extern "C" fn six_pane_samples(
         for j in 0..ROWS {
             p.fields[j] = center + (2.5 - j as f64) * pitch;
         }
-        let spacing_stride = (7. / spacing).ceil();
-        let stride = if spacing_stride.is_nan() {
-            spacing_stride
-        } else {
-            spacing_stride.max(1.)
-        };
-        let gap = if rows & 3 == 3 {
-            (p.fields[1] - p.fields[0]).abs()
-        } else {
-            12.
-        };
-        let extent = spacing * stride * 0.38;
-        p.radius = if extent.is_nan() || gap.is_nan() {
-            f64::NAN
-        } else {
-            (gap * 0.34).min(extent).clamp(1.5, 4.5)
-        };
+        // A glyph must fit its own candle column and its own indicator row,
+        // including at fractional pixel widths.
+        p.radius = (spacing * 0.42).min(pitch * 0.38).min(4.5).max(0.);
         p.right = width + p.radius;
         p.visible = 0;
         let mut labels = 0_u32;
@@ -83,15 +69,8 @@ pub extern "C" fn six_pane_samples(
         // Float-to-usize saturates negative viewport bounds at the first bar.
         let start = (from.floor() - 1.) as usize;
         let end = ((to.ceil() + 2.) as usize).min(count);
-        if !from.is_nan() && !to.is_nan() {
-            for i in start..end {
-                // Hover selects the score only. Keep the sampling grid stable and
-                // reserve a full glyph interval for the latest candle.
-                let remaining = count - 1 - i;
-                if remaining == 0 || (i as f64 % stride == 0. && remaining as f64 >= stride) {
-                    p.indices.push(i as u32);
-                }
-            }
+        if from.is_finite() && to.is_finite() && p.radius > 0. {
+            p.indices.extend((start..end).map(|i| i as u32));
         }
         p.indices.len()
     })
@@ -123,7 +102,8 @@ pub extern "C" fn six_pane_column(x: f64, present: u32) -> usize {
             let glyph = &mut p.glyphs[n];
             n += 1;
             if present & (1 << j) == 0 {
-                glyph[..5].copy_from_slice(&[0., x - 1., y - 1., 2., 2.]);
+                let half = r.min(1.);
+                *glyph = [0., x - half, y - half, 2. * half, 2. * half];
                 continue;
             }
             let up = p.fields[ROWS + j] == 1.;

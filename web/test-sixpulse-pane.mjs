@@ -41,9 +41,9 @@ function paint(module,{size=20,spacing=2,width=150,height=110,range={from:0,to:s
  return calls;
 }
 const commands=paint(current);
-// The cursor can address an unsampled candle without inserting a seventh column.
+// Every candle retains a column, independent of the cursor.
 assert.deepEqual(commands.filter(([op])=>op==='x').map(([,i])=>i),
- Array(5).fill([0,4,8,12,19]).flat());
+ Array(5).fill(Array.from({length:20},(_,i)=>i)).flat());
 for(const spacing of [0.5,2,4,6,6.9,7,10]){
  const calls=paint(current,{spacing,size:21,width:440});
  const frames=[];
@@ -51,10 +51,11 @@ for(const spacing of [0.5,2,4,6,6.9,7,10]){
   if(op==='update')frames.push([]);
   if(op==='x')frames.at(-1).push(i);
  }
+ for(const [op,, ,r] of calls)if(op==="arc")assert.ok(2*r<=spacing);
  for(const frame of frames){
   assert.deepEqual(frame,frames[0]);
   assert.equal(frame.at(-1),20);
-  assert.ok(frame.slice(1).every((i,n)=>(i-frame[n])*spacing>=7));
+  assert.deepEqual(frame,Array.from({length:21},(_,i)=>i));
  }
 }
 assert.ok(commands.some(([op,t])=>op==='fillText'&&t==='六脉神剑 · 光标共振 数据不足'));
@@ -66,6 +67,9 @@ const centers=boundary.filter(([op,t])=>op==='fillText'&&names.includes(t)).slic
 assert.deepEqual(centers,[90,78,66,54,42,30]);
 assert.ok(boundary.some(([op])=>op==='arc'));
 assert.ok(!boundary.some(([op])=>op==='moveTo'));
+const radii=(height,spacing)=>paint(current,{height,spacing}).filter(c=>c[0]==='arc').map(c=>c[3]);
+assert.ok(Math.max(...radii(98,.5))<Math.max(...radii(98,8)));
+assert.ok(Math.max(...radii(52,8))<Math.max(...radii(98,8)));
 const arrows=paint(current,{options:{motionCircles:false}});
 assert.ok(arrows.some(([op])=>op==='moveTo'));
 assert.ok(!arrows.some(([op])=>op==='arc'));
