@@ -34,7 +34,7 @@ export function chanComparison(get:()=>Evidence|undefined,opts:Settings):ISeries
  return {attached(p){host=p},detached(){host=undefined},paneViews:()=>[view]};
 }
 
-export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={}):ISeriesPrimitive<Time>{
+export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={}):ISeriesPrimitive<Time>&{update:(settings:Settings)=>void}{
  let host:SeriesAttachedParameter<Time>|undefined;
  const view={zOrder:()=>'normal' as const,renderer:()=>({draw(target:CanvasRenderingTarget2D){
   if(!host)return;
@@ -56,10 +56,11 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={}):IS
     c.strokeRect(left,top,right-left,bottom-top);
    }
    if(opts.merged){
-    c.strokeStyle='#139a9b';c.lineWidth=1;
-    for(const [a,b,hi,lo] of data.inclusion?.groups??[]){
+    c.lineWidth=1;
+    for(const [a,b,hi,lo,dir] of data.inclusion?.groups??[]){
      const l=x(a),r=x(b),t=y(hi),u=y(lo);
      if(l===null||r===null||t===null||u===null||r-l<3)continue;
+     c.strokeStyle=dir===1?String(opts.upColor??'#d34b61'):dir===-1?String(opts.downColor??'#13967c'):'#8793a8';
      c.strokeRect(l-1,t-1,r-l+2,u-t+2);
     }
    }
@@ -115,5 +116,5 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={}):IS
    c.restore();
   });
  }})};
- return {attached(p){host=p},detached(){host=undefined},paneViews:()=>[view]};
+ return {update(settings){opts=settings;showFractals=opts.fractals!==false;host?.requestUpdate()},attached(p){host=p},detached(){host=undefined},paneViews:()=>[view]};
 }

@@ -42,11 +42,11 @@ export default function IndicatorParameters({indicator,onChange,period}:{indicat
   return <div className="indicator-parameters">
    <strong>结构与合并</strong>
    <div style={grid}>{option('pens','笔',true)}{option('centers','中枢',true)}
-    {option('segments','线段 · 橙色连线')}{option('merged','合并 K 线 · 青色框')}
+    {option('segments','线段 · 橙色连线')}{option('merged','合并 K 线 · 随涨跌配色')}
     {option('six','六根合并 K 线成笔')}</div>
    <strong>分型</strong>
    <div style={grid}>{option('fractals','成笔端点 · 顶红底绿',true)}{option('topFx','顶分型 · 顶')}{option('bottomFx','底分型 · 底')}</div>
-   <small>分型按合并后的 K 线识别。空心圆表示末端分型待确认，虚线表示未完成的线段。</small>
+   <small>合并框按向上、向下合并分别使用涨色、跌色，方向未定时为灰色。分型按合并后的 K 线识别。空心圆表示末端分型待确认，虚线表示未完成的线段。</small>
    <strong>背驰提示</strong>
    <div style={grid}>{option('trendDiv','趋势背驰',true)}{option('rangeDiv','盘整背驰',true)}
     {option('pendingDiv','等待反向笔 · 待确认')}</div>

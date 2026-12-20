@@ -34,6 +34,24 @@ for(const show of [true,false]){
  assert.deepEqual(rectangles,show?[[20,87,70,4]]:[[10,87,80,4]]);
  assert.equal(dots.length,show?strokes.length:0);
 }
+// Switching fractal labels must keep the very same layer, pen and center.
+{
+ const layer=chanOverlay({strokes:[[1,5],[2,9],[3,6],[4,10]],platforms:[{start:0,end:3,low:6,high:9}],
+   inclusion:{groups:[[1,2,9,5,1],[2,3,8,6,-1],[3,4,9,6,0]],turns:[[2,9,true,false],[3,6,false,false]]}});
+ let updates=0;
+ layer.attached({chart:{timeScale:()=>({timeToCoordinate:t=>20*t})},series:{priceToCoordinate:p=>100-p},requestUpdate(){updates++}});
+ for(const [topFx,bottomFx] of [[true,false],[false,true],[true,true],[false,false]]){
+  layer.update({merged:true,topFx,bottomFx,upColor:'#60a',downColor:'#dc0'});
+  const colors=[],words=[],lines=[];
+  const context={save(){},restore(){},setLineDash(){},fillRect(){},beginPath(){},moveTo(){},stroke(){},arc(){},fill(){},
+    lineTo(...p){lines.push(p)},strokeRect(){colors.push(this.strokeStyle)},fillText(t){words.push(t)}};
+  layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context})});
+  assert.deepEqual(colors,['#9270cf','#60a','#dc0','#8793a8']);
+  assert.deepEqual(words,[topFx&&'顶',bottomFx&&'底'].filter(Boolean));
+  assert.equal(lines.length,3);
+ }
+ assert.equal(updates,4);
+}
 // Shared evidence is read lazily, including after an interval change.
 {
  let data;

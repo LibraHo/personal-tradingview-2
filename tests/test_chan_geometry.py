@@ -37,7 +37,7 @@ class ChanGeometry(unittest.TestCase):
         chart=json.loads(native.chan_report(*args,True))
         detail=chart.pop('inclusion')
         self.assertEqual(basic,chart)
-        self.assertEqual(detail['groups'],[[rows[1][0],rows[2][0],6,4],[rows[4][0],rows[5][0],3,0]])
+        self.assertEqual(detail['groups'],[[rows[1][0],rows[2][0],6,4,1],[rows[4][0],rows[5][0],3,0,-1]])
         self.assertEqual(detail['turns'],[[rows[1][0],6,True,False],[rows[5][0],0,False,True]])
 
     def test_six_candles_after_inclusion(self):

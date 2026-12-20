@@ -50,7 +50,7 @@ function DivergenceReview({facts,date,stale}:{facts:Divergence;date:(t:number)=>
 }
 
 export type Evidence={
-  inclusion?:{groups:[number,number,number,number][];turns:[number,number,boolean,boolean][]};
+  inclusion?:{groups:[number,number,number,number,(-1|0|1)?][];turns:[number,number,boolean,boolean][]};
   trend?:string;six?:boolean;chan_policy?:string;
   segments?:{start:number;end:number;confirmed:number|null;reason:string;up:boolean}[];
   divergence?:Divergence;

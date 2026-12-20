@@ -320,6 +320,11 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const chan=activeIndicators.find(i=>i.name==='CHANLUN');
  const chanParams=chan?.params;
  const chanData=useRef<Parameters<typeof chanOverlay>[0]|undefined>(undefined);
+ const chanPrimitive=useRef<ReturnType<typeof chanOverlay>|undefined>(undefined);
+ const chanOptions=useMemo(()=>({...editableParameters(chanParams??'{}'),upColor:appearance.upColor,downColor:appearance.downColor} as Record<string,any>),[chanParams,appearance.upColor,appearance.downColor]);
+ const chanSettings=useRef(chanOptions);
+ const chanEnabled=chanParams!==undefined;
+ const chanSix=chanOptions.six===true;
  const [chanError,setChanError]=useState('');
  const [executionDetail,showExecution]=useState<ExecutionSelection|null>(null);
  useEffect(()=>showExecution(null),[tile.symbol,tile.period,showFills,showOptions]);
@@ -599,26 +604,48 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   return()=>{releaseReadout();unbindPinch();unbindDrag();unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);if(chartGroup.get(index)?.chart===chart)chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();panePositions.current=[];for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
  const lastChanBar=filtered.at(-1)?.time;
  useEffect(()=>{
+  chanSettings.current=chanOptions;
+  chanPrimitive.current?.update(chanOptions);
+ },[chanOptions]);
+ // Only a change of analysis context invalidates the attached layer.
+ useEffect(()=>()=>{
+  const old=chanPrimitive.current;
+  chanData.current=undefined;chanPrimitive.current=undefined;
+  if(old)candleRef.current?.detachPrimitive(old);
+ },[index,key,loadedKey,chanEnabled,chanSix,history,raw,mode]);
+ useEffect(()=>{
   const candle=candleRef.current;
   setChanError('');
-  if(chanParams===undefined||!candle||!lastChanBar||loadedKey!==key||fillHistory)return;
+  if(!chanEnabled||!candle||!lastChanBar||loadedKey!==key||history)return;
   const controller=new AbortController();
-  let primitive:ReturnType<typeof chanOverlay>|undefined;
   const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:'strict'});
-  const options=editableParameters(chanParams);
-  if(options.six===true)query.set('six','true');
+  if(chanSix)query.set('six','true');
   if(raw)query.set('adjustment','none');
   fetch(chanPath+'/structure?'+query,{signal:controller.signal}).then(async res=>{
    if(!res.ok)throw Error();
    const {structure}=await res.json();
-   if(controller.signal.aborted)return;
-   if(!structure?.strokes?.length){setChanError('缠论 · 暂无成笔');return}
-   chanData.current=structure;
-   primitive=chanOverlay(structure,options.fractals!==false,options);candle.attachPrimitive(primitive);
+   if(controller.signal.aborted||candleRef.current!==candle)return;
+   if(!structure?.strokes?.length){
+    if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
+    chanPrimitive.current=undefined;chanData.current=undefined;
+    setChanError('缠论 · 暂无成笔');return;
+   }
+   const options=chanSettings.current;
+   const next=chanOverlay(structure,options.fractals!==false,options);
+   candle.attachPrimitive(next);
+   if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
+   chanData.current=structure;chanPrimitive.current=next;
    if(structure.stale)setChanError('缠论 · 缓存行情');
-  }).catch(()=>{if(!controller.signal.aborted)setChanError('缠论结构读取失败')});
-  return ()=>{controller.abort();chanData.current=undefined;if(primitive&&candleRef.current===candle)candle.detachPrimitive(primitive)};
- },[index,key,lastChanBar,loadedKey,chanParams,fillHistory,raw,mode]);
+  }).catch(()=>{
+   if(controller.signal.aborted)return;
+   if(chanData.current){
+    chanData.current.stale=true;
+    chanPrimitive.current?.update(chanSettings.current);
+    setChanError('缠论 · 更新失败，显示上次结构');
+   }else setChanError('缠论结构读取失败');
+  });
+  return ()=>controller.abort();
+ },[index,key,lastChanBar,loadedKey,chanEnabled,chanSix,history,raw,mode]);
  useEffect(()=>{
   const light=theme==='light', chart=chartRef.current;
   const entry=chartGroup.get(index);

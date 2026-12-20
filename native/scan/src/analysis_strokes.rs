@@ -57,6 +57,7 @@ impl Price for Bound<'_, PyAny> {
 
 struct Candle {
     start: usize,
+    direction: i8,
     high: usize,
     low: usize,
 }
@@ -100,6 +101,7 @@ fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
                     _ => {
                         *last = Candle {
                             start: last.start,
+                            direction,
                             high: index,
                             low: index,
                         };
@@ -110,6 +112,7 @@ fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
         }
         candles.push(Candle {
             start: index,
+            direction,
             high: index,
             low: index,
         });
@@ -127,7 +130,7 @@ pub(super) fn inclusion_view(rows: &[(f64, f64)], times: &[i64]) -> PyResult<ser
     for (i, b) in candles.iter().enumerate() {
         let end = candles.get(i+1).map_or(rows.len(), |next| next.start) - 1;
         if end > b.start {
-            groups.push((times[b.start], times[end], high(b), low(b)));
+            groups.push((times[b.start], times[end], high(b), low(b), b.direction));
         }
         if i == 0 || i+1 == candles.len() { continue; }
         let (a, c) = (&candles[i-1], &candles[i+1]);
