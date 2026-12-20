@@ -5,7 +5,8 @@
  border-radius:50%;border:1px solid #fff;color:white;background:#c53248;
  font:700 9px/11px system-ui;cursor:pointer;
 }
-.execution-layer .execution-dot[data-contract]{width:19px;border-radius:6px}
+.execution-layer .execution-dot[data-kind=option]{background:#345fc4;font-size:10px;width:15px;height:15px}
+.execution-layer .execution-dot[data-mixed]{box-shadow:0 0 0 2px #7192eb}
 .execution-dot[hidden]{display:none}
 .execution-dot[data-kind=S]{background:#087858}
 .execution-dot[data-kind=T]{background:#345fc4}
