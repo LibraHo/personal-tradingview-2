@@ -5,6 +5,30 @@ import React from 'react';
 import {loadTS} from './test-load-ts.mjs';
 const {noteId,textNote}=await loadTS('drawingNames');
 
+// Shared fetch survives one pane leaving, without late writes into that pane.
+{
+ const {readChan}=await loadTS('chanCache');
+ const original=globalThis.fetch,clock=Date.now;
+ let now=0,calls=0;
+ const shown=[],live=new AbortController(),old=new AbortController();
+ const show=data=>shown.push(data);
+ try{
+  Date.now=()=>now;
+  globalThis.fetch=async()=>{calls++;return {ok:true,json:async()=>({structure:{strokes:[[1,1]],stale:false}})}};
+  const first=readChan('qqq1',1,old.signal,()=>assert.fail('late paint'));
+  old.abort();
+  await Promise.all([first,readChan('qqq1',1,live.signal,show)]);
+  shown[0].stale=true;
+  await readChan('qqq1',1,live.signal,show);
+  assert.equal(calls,1);assert.equal(shown.at(-1).stale,false);
+  await readChan('qqq30',1,live.signal,show);
+  await readChan('qqq1',2,live.signal,show);
+  assert.equal(calls,3);assert.equal(shown.at(-2).stale,true);
+  now+=46000;
+  await readChan('qqq1',2,live.signal,show);
+  assert.equal(calls,4);assert.equal(shown.at(-1).stale,false);
+ }finally{globalThis.fetch=original;Date.now=clock}
+}
 // Exercise the actual TSX preview and saved drawing geometry without mounting a chart or network.
 const file = new URL('./src/AnalysisDrawings.tsx', import.meta.url);
 const source = ts.createSourceFile('AnalysisDrawings.tsx', readFileSync(file,'utf8'), ts.ScriptTarget.Latest, true);

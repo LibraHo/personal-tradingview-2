@@ -145,6 +145,7 @@ function PeriodSwitcher({current,onSelect}:{current:Period;onSelect:(period:Peri
 
 import {executionDots,ExecutionDetails,type ExecutionSelection} from './ExecutionDots';
 import {editableParameters} from './indicatorParameterModel';
+import {readChan} from './chanCache';
 import {chanOverlay,chanComparison} from './chanOverlay';
 import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
@@ -621,9 +622,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:'strict'});
   if(chanSix)query.set('six','true');
   if(raw)query.set('adjustment','none');
-  fetch(chanPath+'/structure?'+query,{signal:controller.signal}).then(async res=>{
-   if(!res.ok)throw Error();
-   const {structure}=await res.json();
+  readChan(chanPath+'/structure?'+query,lastChanBar,controller.signal,structure=>{
    if(controller.signal.aborted||candleRef.current!==candle)return;
    if(!structure?.strokes?.length){
     if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
@@ -635,7 +634,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    candle.attachPrimitive(next);
    if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
    chanData.current=structure;chanPrimitive.current=next;
-   if(structure.stale)setChanError('缠论 · 缓存行情');
+   setChanError(structure.stale?'缠论 · 缓存行情':'');
   }).catch(()=>{
    if(controller.signal.aborted)return;
    if(chanData.current){
