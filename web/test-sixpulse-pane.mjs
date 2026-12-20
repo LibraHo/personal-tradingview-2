@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import {loadTS,loadFrozenTS} from './test-load-ts.mjs';
+import {loadTS} from './test-load-ts.mjs';
 
 const current=await loadTS('sixpulsePanel');
-const reference=process.env.NAS_MARKET_V1_REFERENCE||process.env.NAS_MARKET_V1_TRADE_REFERENCE;
-const old=reference&&await loadFrozenTS(reference,'sixpulsePanel');
+
 const names=['MACD','KDJ','RSI','LWR','BBI','MTM'];
 function paint(module,{size=20,spacing=2,width=150,height=110,range={from:0,to:size-1},
-  ys=[25,37,49,61,73,85],left=56,missing=-1,gradient=false}={}){
+  options={},left=56,missing=-1,gradient=false}={}){
  const bars=Array.from({length:size},(_,i)=>({time:100+i}));
  const values=Object.fromEntries(names.map((name,j)=>[name,bars.map((_,i)=>[null,1,0,2][(i+j)%4])]));
  values.SCORE=bars.map((_,i)=>i===3?null:i%7);
@@ -15,7 +14,7 @@ function paint(module,{size=20,spacing=2,width=150,height=110,range={from:0,to:s
   get:(_,op)=>(...args)=>calls.push([op,...args]),
   set:(_,op,value)=>{calls.push([op,value]);return true},
  });
- const pane=module.sixPulsePanel(bars,values,{up:'#abcdef',down:'invalid'});
+ const pane=module.sixPulsePanel(bars,values,{up:'#abcdef',down:'invalid'},options);
  let cross;
  const scale={
   getVisibleLogicalRange:()=>range,
@@ -28,7 +27,7 @@ function paint(module,{size=20,spacing=2,width=150,height=110,range={from:0,to:s
   subscribeCrosshairMove:fn=>{cross=fn;calls.push(['subscribe'])},
   unsubscribeCrosshairMove:fn=>{assert.equal(fn,cross);calls.push(['unsubscribe'])},
  };
- const series={priceToCoordinate:y=>{calls.push(['y',y]);return ys[y-1]}};
+ const series={};
  const [view]=pane.paneViews();
  assert.equal(view.zOrder(),'top');
  const draw=()=>view.renderer().draw({useMediaCoordinateSpace:fn=>fn({context:ctx,mediaSize:{width,height}})});
@@ -48,17 +47,47 @@ assert.ok(commands.some(([op,t])=>op==='fillText'&&t==='六脉神剑 · 光标�
 assert.ok(commands.some(([op,t])=>op==='fillStyle'&&t==='#abcdef'));
 assert.ok(commands.some(([op,t])=>op==='fillStyle'&&t==='#26a69a'));
 assert.ok(commands.some(([op,t])=>op==='fillStyle'&&t==='#66758a'));
-const boundary=paint(current,{height:88});
-assert.ok(!boundary.some(([op,t])=>op==='fillText'&&t==='MTM'));
-assert.ok(boundary.some(([op,x,y])=>op==='moveTo'&&x===56&&y<85&&y>81));
+const boundary=paint(current,{height:98});
+const centers=boundary.filter(([op,t])=>op==='fillText'&&names.includes(t)).slice(0,6).map(c=>c[3]);
+assert.deepEqual(centers,[90,78,66,54,42,30]);
+assert.ok(boundary.some(([op])=>op==='arc'));
+assert.ok(!boundary.some(([op])=>op==='moveTo'));
+const arrows=paint(current,{options:{motionCircles:false}});
+assert.ok(arrows.some(([op])=>op==='moveTo'));
+assert.ok(!arrows.some(([op])=>op==='arc'));
+const inverse=paint(current,{options:{approachSolid:true}});
+assert.ok(inverse.some(([op])=>op==='stroke'));
+assert.ok(!boundary.some(([op])=>op==='stroke'));
+// Six underlying pairs, including proportional BBI distance and negative LWR values.
+const data=[3,2,1.99,-2,-1,0,1,null,0.1];
+const bars=data.map((v,i)=>({close:v==null?NaN:(100+v)*(i===1?2:1)}));
+const lines={BBI_VALUE:bars.map((_,i)=>i===1?200:100)};
+for(const [x,y] of [['DIFF','DEA'],['K','D'],['RSI1','RSI2'],['LWR1','LWR2'],['MMS','MMM']]){
+ lines[x]=data.map(v=>v===null?null:v-5);lines[y]=data.map(()=>-5);
+}
+assert.deepEqual([...current.sixMotion(bars,lines)],[0,63,0,0,63,63,0,0,0]);
+const {sizeStrips}=await loadTS('macdExtension');
+const panes=[2,1,1].map(weight=>({getStretchFactor:()=>weight,setStretchFactor:v=>{weight=v}}));
+const layout=[{id:'six',compact:true,target:1,strip:false},{id:'other',target:2,strip:false}];
+sizeStrips(panes,[],layout,800);
+assert.equal(panes[1].getStretchFactor()*200,98);
+assert.equal(panes[2].getStretchFactor(),1);
+assert.equal(panes[0].getStretchFactor(),2.51);
+panes[1].setStretchFactor(.7);
+sizeStrips(panes,layout,layout,800);
+assert.equal(panes[1].getStretchFactor(),.7);
+sizeStrips(panes,layout,[{id:'other',target:1,strip:false}],800);
+assert.ok(Math.abs(panes[0].getStretchFactor()-2)<1e-9);
 for(const spacing of [0.5,2,7,11.25,22]){
  for(const sample of [{},{size:0},{size:1},{range:null},{range:{from:4.6,to:12.2},missing:9},
    {range:{from:-30,to:-2}},{range:{from:16.9,to:72}},{left:55,width:83.25},
-   {height:20},{height:88},{gradient:true,ys:[null,24.9,25,35.75,107,108]},
-   {ys:[30,31.5,58,86,null,83]},{ys:[90,70,50,30,10,0]}]){
+   {height:20},{height:88},{gradient:true},
+   {height:98},{height:180}]){
   const options={spacing,...sample};
   const actual=paint(current,options);
-  if(old)assert.deepEqual(actual,paint(old,options),JSON.stringify(options));
+  for(const [op,x,y,r] of actual)if(op==='arc'){
+   assert.ok([x,y,r].every(Number.isFinite)&&r>0);
+  }
  }
 }
 console.log('Six-pulse pane visibility, sampling, cursor and Canvas commands passed.');

@@ -4,6 +4,7 @@
 .chart-workspace .chart-card>.chart-head,.chart-workspace .chart-card>.candle-readout,.chart-workspace .chart-card>.chart-foot{flex-shrink:0}
 .indicator-pane-readout{position:absolute;inset:4px 72px auto 6px;z-index:4;pointer-events:none}
 .indicator-readout{width:fit-content;max-width:100%;display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;max-height:48px;overflow-y:auto;scrollbar-width:thin;pointer-events:auto;white-space:nowrap;padding:2px 4px;font-size:11px;line-height:1.45;font-variant-numeric:tabular-nums;background:var(--theme-chart,#0e1624);color:var(--theme-text-secondary,#b0bfd3)}
+.indicator-readout[data-indicator="SIXPULSE"]{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;line-height:16px;padding-block:1px}
 .indicator-readout>*{flex:none}
 .indicator-readout[data-indicator="MACD"] span b{min-width:10ch;text-align:right}
 .indicator-readout span{display:inline-flex;align-items:center;gap:4px}

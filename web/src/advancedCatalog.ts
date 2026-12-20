@@ -5,7 +5,7 @@ type Entry={label:string;pane:'main'|'separate';description:string;fields:Field[
 export const advancedCatalog:Record<string,Entry>={
  NINE:{label:'神奇九转 · NINE',pane:'main',description:'将收盘价与前 4 根 K 线比较，连续高于时在主图上方计数，连续低于时在下方计数。第 6 根开始显示 1–6，第 9 根完成一组。中断时撤去未完成的一组；完成后若同向延续，从 1 重新计数。',fields:[]},
  MSIGM8:{label:'MACD突破',pane:'main',description:'MACD 柱拐点后的价位突破。默认用绿箭头标突破、红箭头标跌破，连线从前一根拐点 K 线到信号当根；未收线时会变化。默认有效 8 根（含拐点确认当根），缓冲比例 0.0003 = 0.03%。BUY/SELL 输出是原始突破触发，箭头另经有效期、扩张及重复过滤。',fields:advancedFields.MSIGM8},
- SIXPULSE:{label:'六脉神剑 · 六项共振',pane:'separate',description:'按 Mai 版本计算：MACD、KDJ、RSI、LWR、BBI、MTM 六排箭头。红色向上、绿色向下，可改颜色；相等归下，算不出的值显示灰点。递推平滑从首个有效值初始化，窗口不足不出信号。分数不是胜率，未收线时会变化。可在下方选择显示周期。',fields:advancedFields.SIXPULSE},
+ SIXPULSE:{label:'六脉神剑 · 六项共振',pane:'separate',description:'按 Mai 版本计算：MACD、KDJ、RSI、LWR、BBI、MTM 六排圆点或箭头。红色表示满足条件，绿色表示未满足，可改颜色。相等归绿，算不出的值显示灰点。递推平滑从首个有效值初始化，窗口不足不出信号。分数不是胜率，未收线时会变化。可在下方选择显示周期。',fields:advancedFields.SIXPULSE},
  KDJ:{label:'KDJ · 随机指标',pane:'separate',description:'K、D 按 1/N 递归平滑，初值 50；J=3K−2D，可超过 0–100。',fields:advancedFields.KDJ},
  MFI:{label:'MFI · 资金流量指标',pane:'separate',description:'典型价涨跌结合成交量，范围 0–100；不是账户资金净流入。',fields:advancedFields.MFI},
  KC:{label:'KC · Keltner 通道',pane:'main',description:'收盘价 EMA ± Wilder ATR 倍数，可分别调整均线与 ATR 周期。',fields:advancedFields.KC},

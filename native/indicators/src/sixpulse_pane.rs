@@ -3,15 +3,15 @@
 use std::cell::RefCell;
 
 const ROWS: usize = 6;
-const TOP: f64 = 25.;
+const TOP: f64 = 24.;
 
 #[derive(Default)]
 struct Pane {
     // Row y positions, current column votes, label mask, score index, gutter height.
     fields: [f64; 15],
     indices: Vec<u32>,
-    // Each glyph is [palette index, x0,y0, ... x6,y6] or [0, x,y,width,height].
-    glyphs: [[f64; 15]; ROWS],
+    // Palette, center, radius, row index. Missing data uses a small square.
+    glyphs: [[f64; 5]; ROWS],
     visible: u32,
     radius: f64,
     right: f64,
@@ -36,6 +36,12 @@ pub extern "C" fn six_pane_samples(
     rows: u32,
 ) -> usize {
     PANE.with_borrow_mut(|p| {
+        // Reserve the caption and center the six rows independently of the price scale.
+        let pitch = ((height - TOP - 2.) / ROWS as f64).clamp(0., 12.);
+        let center = (height + TOP - 2.) / 2.;
+        for j in 0..ROWS {
+            p.fields[j] = center + (2.5 - j as f64) * pitch;
+        }
         let spacing_stride = (7. / spacing).ceil();
         let stride = if spacing_stride.is_nan() {
             spacing_stride
@@ -51,14 +57,14 @@ pub extern "C" fn six_pane_samples(
         p.radius = if extent.is_nan() || gap.is_nan() {
             f64::NAN
         } else {
-            (gap * 0.28).min(extent).clamp(1.5, 4.5)
+            (gap * 0.34).min(extent).clamp(1.5, 4.5)
         };
         p.right = width + p.radius;
         p.visible = 0;
         let mut labels = 0_u32;
         for j in 0..ROWS {
             let y = p.fields[j];
-            // At exactly h-3 the arrow is painted but the row label is not.
+
             if rows & (1 << j) != 0 && !(y < TOP || y > height - 3.) {
                 p.visible |= 1 << j;
             }
@@ -118,28 +124,56 @@ pub extern "C" fn six_pane_column(x: f64, present: u32) -> usize {
                 continue;
             }
             let up = p.fields[ROWS + j] == 1.;
-            let dy = if up { -r } else { r };
-            let shoulder = y - dy * 0.35;
-            let left = x - r * 0.35;
-            let right = x + r * 0.35;
-            *glyph = [
-                if up { 1. } else { 2. },
-                x,
-                y + dy,
-                x - r,
-                shoulder,
-                left,
-                shoulder,
-                left,
-                y - dy,
-                right,
-                y - dy,
-                right,
-                shoulder,
-                x + r,
-                shoulder,
-            ];
+            *glyph = [if up { 1. } else { 2. }, x, y, r, j as f64];
         }
         n
+    })
+}
+
+// Reuse one input row at a time. The caller copies the flags before the next row.
+thread_local! { static MOTION: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) }; }
+
+#[no_mangle]
+pub extern "C" fn six_motion_buffer(count: usize) -> *mut f64 {
+    MOTION.with_borrow_mut(|v| {
+        v.resize(2 * count, f64::NAN);
+        v.as_mut_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn six_motion(relative: bool) {
+    MOTION.with_borrow_mut(|v| {
+        let mut history = [0_f64; 60];
+        let (mut sum, mut valid, mut prev) = (0., 0usize, f64::NAN);
+        for (i, pair) in v.chunks_exact_mut(2).enumerate() {
+            let gap = if relative {
+                if pair[1] > 0. {
+                    (pair[0] - pair[1]) / pair[1]
+                } else {
+                    f64::NAN
+                }
+            } else {
+                pair[0] - pair[1]
+            };
+            // Never treat a cross as weakening the new color.
+            let shrinking = gap.is_finite()
+                && prev.is_finite()
+                && (gap > 0.) == (prev > 0.)
+                && valid > 0
+                && prev.abs() - gap.abs() > 0.1 * sum / valid as f64;
+            pair[0] = if shrinking { 1. } else { 0. };
+            let slot = &mut history[i % 60];
+            if i >= 60 && slot.is_finite() {
+                sum -= *slot;
+                valid -= 1;
+            }
+            *slot = gap.abs();
+            if gap.is_finite() {
+                sum += *slot;
+                valid += 1;
+            }
+            prev = gap;
+        }
     })
 }
