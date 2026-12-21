@@ -25,6 +25,7 @@ export function paneSurface(chart:Host,model:Host,kernel:Kernel,dev:boolean){
   for(const td of cells)td.style.padding='0';
   cells[1].style.position='relative';
   const container=document.createElement('div');
+  container.className='market-pane-plot';
   Object.assign(container.style,{width:'100%',height:'100%',position:'relative',overflow:'hidden'});
   cells[1].append(container);
   const click:Host=chartDelegate(kernel,dev),double:Host=chartDelegate(kernel,dev);
@@ -106,7 +107,7 @@ export function paneSurface(chart:Host,model:Host,kernel:Kernel,dev:boolean){
   widget[mouse]=chartInput(layers.overlay.canvasElement,widget,{
    [key('treatVertTouchDragAsPageScroll','Pp')]:()=>!widget[anchor]&&!config.handleScroll.vertTouchDrag,
    [key('treatHorzTouchDragAsPageScroll','kp')]:()=>!widget[anchor]&&!config.handleScroll.horzTouchDrag,
-  },kernel,dev);
+  },kernel,dev,container);
   widget[destroy]=()=>{
    release();
    widget[mouse][destroy]();

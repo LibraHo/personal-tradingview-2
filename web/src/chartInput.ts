@@ -11,7 +11,7 @@ const prevent=(e:Event)=>{if(e.cancelable)e.preventDefault()};
 
 // Each canvas has a single input owner. Capture outside the canvas only for
 // the duration of a mouse drag. Touch events stay on the original target.
-export function chartInput(target:HTMLElement,events:Host,scroll:Host,kernel:Kernel,dev:boolean):Host{
+export function chartInput(target:HTMLElement,events:Host,scroll:Host,kernel:Kernel,dev:boolean,hoverTarget:HTMLElement=target):Host{
  const key=(name:string,min:string)=>dev?'_internal_'+name:min;
  const doc=target.ownerDocument,root=doc.documentElement;
  const lifetime=new AbortController(),signal=lifetime.signal;
@@ -67,18 +67,19 @@ export function chartInput(target:HTMLElement,events:Host,scroll:Host,kernel:Ker
   lastMouse=click(start,lastMouse,e,e);
  }
  // Mouse capture during dragging belongs to the document. Ordinary
- // hover events only belong to the canvas between enter and leave.
+ // hover belongs to the entire plot, including interactive fill markers.
+ // Click, drag and touch remain canvas-only so marker clicks never start a pan.
  let inside=false;
- target.addEventListener('mouseenter',e=>{
+ hoverTarget.addEventListener('mouseenter',e=>{
   inside=true;
   if(!simulated(e))emit('mouseEnterEvent','bp',data(e,e));
  },{signal});
- target.addEventListener('mouseleave',e=>{
+ hoverTarget.addEventListener('mouseleave',e=>{
   const entered=inside;
   inside=false;
   if(entered&&!simulated(e))emit('mouseLeaveEvent','Zp',data(e,e));
  },{signal});
- target.addEventListener('mousemove',e=>{
+ hoverTarget.addEventListener('mousemove',e=>{
   if(inside&&!mouse&&!finger&&!simulated(e))emit('mouseMoveEvent','Sp',data(e,e));
  },{signal});
  target.addEventListener('mousedown',e=>{

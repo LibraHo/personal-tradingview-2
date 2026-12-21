@@ -18,7 +18,7 @@ export function executionDots(root:HTMLElement,bars:Bar[],groups:TradePoint[],fi
  const layer=document.createElement('div');
  layer.className='execution-layer';
  // One interactive target per candle. Never mix premiums into the stock average.
- const points=groups.map(([time,,indices])=>{
+ const points=groups.map(([time,groupKind,indices])=>{
    const index=byTime.get(time)!,bar=bars[index];
    const button=document.createElement('button');
    button.type='button';button.className='execution-dot';
@@ -26,21 +26,34 @@ export function executionDots(root:HTMLElement,bars:Bar[],groups:TradePoint[],fi
    const options=stock.length!==rows.length;
    const buy=stock.some(r=>['BUY','BUY_BACK'].includes(r[1]));
    const sell=stock.some(r=>['SELL','SELL_SHORT'].includes(r[1]));
-   const kind:TradePoint[1]=buy&&sell?'T':buy?'B':sell?'S':'T';
+   const kind:TradePoint[1]=stock.length?(buy&&sell?'T':buy?'B':'S'):groupKind;
+   // Rust already grouped the fills by candle and determined the side.
+   // Mixed rights have no single call/put direction; retain one target.
+   const rights=new Set(rows.flatMap(r=>r[6]?[r[6].right]:[]));
+   const right=rights.size===2?'CP':rights.has('C')?'C':'P';
+   const optionLabel=right==='CP'?'CP':right+kind;
+   const optionTitle=right==='CP'?'看涨及看跌期权':(right==='C'?'看涨':'看跌')+'期权'+(kind==='T'?'双向成交':names[kind]);
    const qty=stock.reduce((sum,r)=>sum+Math.abs(r[3]),0);
    const anchor=qty?stock.reduce((sum,r)=>sum+r[4]*Math.abs(r[3]),0)/qty:bar.close;
    const caption=!stock.length?'正股当根收盘参考价':kind==='T'?'正股双边成交量加权均价':stock.length>1?'正股成交量加权均价':'正股成交价';
-   button.dataset.kind=stock.length?kind:'option';
+   const markerKind=!stock.length&&right==='CP'?'T':kind;
+   button.dataset.kind=markerKind;
+   if(!stock.length)button.dataset.contract=right;
    if(options&&stock.length)button.dataset.mixed='true';
-   button.textContent=stock.length?kind:'期';button.hidden=true;
-   button.title=caption+' '+Number(anchor.toFixed(6))+' · '+(stock.length?names[kind]+(options?'及期权':''):'期权')+' · '+indices.length+' 笔成交';
+   button.textContent=stock.length?kind:optionLabel;button.hidden=true;
+   button.title=caption+' '+Number(anchor.toFixed(6))+' · '+(stock.length?names[kind]+(options?'及期权':''):optionTitle)+' · '+indices.length+' 笔成交';
    button.setAttribute('aria-label',bar.trade_date+' '+button.title);
    button.onclick=e=>{e.stopPropagation();open({kind,rows,anchor,caption})};
    layer.append(button);
-   return {button,bar,kind,time,index,anchor};
+   return {button,bar,kind:markerKind,time,index,anchor};
  });
  const view={zOrder:()=>'top' as const,renderer:()=>({draw(target:any){
    const current=host;if(!current)return;
+   // The pane widget may be created after attachment or replaced during layout.
+   if(!layer.parentElement?.isConnected){
+     const plot=current.series.getPane().getHTMLElement()?.querySelector('.market-pane-plot');
+     if(plot)plot.append(layer);
+   }
    const scale=current.chart.timeScale();
    target.useMediaCoordinateSpace(({context,mediaSize:{width,height}}:{context:CanvasRenderingContext2D;mediaSize:{width:number;height:number}})=>{
      const occupied:{x:number;y:number}[]=[];
@@ -101,7 +114,7 @@ export function executionDots(root:HTMLElement,bars:Bar[],groups:TradePoint[],fi
      }
    });
  }})};
- return {attached(p){host=p;root.append(layer)},detached(){host=undefined;layer.remove()},paneViews:()=>[view]};
+ return {attached(p){host=p},detached(){host=undefined;layer.remove()},paneViews:()=>[view]};
 }
 
 export function executionSections(rows:Execution[]){
