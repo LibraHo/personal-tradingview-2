@@ -29,6 +29,40 @@ const {noteId,textNote}=await loadTS('drawingNames');
   assert.equal(calls,4);assert.equal(shown.at(-1).stale,false);
  }finally{globalThis.fetch=original;Date.now=clock}
 }
+// A chart can arrive after the structure. Join only the matching snapshot.
+{
+ const {prepareChan,readChan}=await loadTS('chanCache');
+ const original=globalThis.fetch,timer=globalThis.setTimeout;
+ const signal=new AbortController().signal;
+ const shown=[],show=data=>shown.push(data);
+ let calls=0,bar=30,rev='a';
+ try{
+  globalThis.setTimeout=(fn,ms)=>{const t=timer(fn,ms);if(ms===20000)t.unref();return t};
+  globalThis.fetch=async()=>{
+   calls++;
+   return Response.json({structure:{strokes:[[bar,calls]],stale:false},source_bar:bar,series_revision:rev});
+  };
+  prepareChan('cancel')();
+  prepareChan('fast');prepareChan('fast');
+  await new Promise(r=>timer(r,95));
+  assert.equal(calls,1);
+  await readChan('fast',bar,signal,show,rev);
+  assert.equal(calls,1);
+  rev='b';
+  await readChan('fast',bar,signal,show,rev);
+  assert.equal(calls,2);
+  assert.equal(shown.length,2);
+  prepareChan('next');
+  await new Promise(r=>timer(r,95));
+  bar++;
+  await readChan('next',bar,signal,show,rev);
+  assert.equal(calls,4);
+  assert.deepEqual(shown.at(-1).strokes,[[31,4]]);
+  await readChan('late',bar+1,signal,show,rev);
+  assert.equal(shown.at(-1).stale,true);
+  await assert.rejects(readChan('changed',bar,signal,show,'other'),/revision changed/);
+ }finally{globalThis.fetch=original;globalThis.setTimeout=timer}
+}
 // Exercise the actual TSX preview and saved drawing geometry without mounting a chart or network.
 const file = new URL('./src/AnalysisDrawings.tsx', import.meta.url);
 const source = ts.createSourceFile('AnalysisDrawings.tsx', readFileSync(file,'utf8'), ts.ScriptTarget.Latest, true);

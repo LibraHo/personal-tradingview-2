@@ -314,12 +314,15 @@
     "path": "/api/trade/market-analysis/structure",
     "category": "交易与安全入口",
     "auth": "HTTPS 登录会话",
-    "summary": "查看已收盘 K 线的缠论参考结构",
+    "summary": "缠论 · 笔、中枢、分型、背驰与买卖点候选。主图使用 chan_policy=strict，overlay=true 只返回结构和行情标识。",
     "parameters": [
       "symbol *",
       "period *",
       "mode",
-      "adjustment"
+      "adjustment",
+      "six",
+      "chan_policy",
+      "overlay"
     ],
     "body": false
   },
@@ -1184,12 +1187,15 @@
     "path": "/api/market-analysis/structure",
     "category": "行情与浏览器工作区",
     "auth": "可信内网浏览器接口；HTTPS 入口需登录",
-    "summary": "查看已收盘 K 线的缠论参考结构",
+    "summary": "缠论 · 笔、中枢、分型、背驰与买卖点候选。主图使用 chan_policy=strict，overlay=true 只返回结构和行情标识。",
     "parameters": [
       "symbol *",
       "period *",
       "mode",
-      "adjustment"
+      "adjustment",
+      "six",
+      "chan_policy",
+      "overlay"
     ],
     "body": false
   },

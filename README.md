@@ -1,4 +1,4 @@
-# NAS Market V2 · v2.14.31
+# NAS Market V2 · v2.14.32
 
 - 行业资金优先分批读取当日主力净额并落库，再尝试补齐 20 个交易日。历史接口失败时，保留当天和以往已取得的记录，状态栏标明覆盖范围。首次启动后按交易时段检查，读取外部数据需已启用对应来源。
 - 画线拖动、区间校验、走势路径与行业涨跌分布使用 Rust/WASM。服务端的笔、中枢、买卖候选、影线失效检查和分时段量能统一由 Rust 计算。测试用旧算法只保留在 tests/chan_reference.py，生产不再回退。
@@ -40,7 +40,7 @@
 
 ### 版本约定
 
-以 [web/package.json](web/package.json) 的 `version` 为准。页面、Git 标签与镜像统一使用 `v2.14.31` 这样的版本号，已发布的标签不覆盖。
+以 [web/package.json](web/package.json) 的 `version` 为准。页面、Git 标签与镜像统一使用 `v2.14.32` 这样的版本号，已发布的标签不覆盖。
 
 - 统一使用 `v主版本.次版本.修订号`，不附加环境或界面后缀。后续修复问题用 `v2.4.5`，增加兼容功能用 `v2.5.0`，引入不兼容改动时再升级主版本。
 - 发布时在 `web/` 执行 `npm version <版本号> --no-git-tag-version` 同步包文件和锁文件，然后执行 `npm run build:static`。核对本页版本、构建产物和测试结果后，给同一提交和对应镜像打标签。
@@ -215,6 +215,7 @@ K 线、历史抓取状态和分页覆盖范围按来源、复权口径隔离。
 | `GET /api/bars?symbol=US.SNDK&period=5m&mode=all&days=5` | 历史数据与缓存状态。日线使用 `period=1d&mode=regular`，省略 `days` 时默认 730 天 |
 | `GET /api/bars?symbol=SH.600519&period=5m&mode=regular` | A 股历史 K 线。深市使用 `SZ.000001` 格式 |
 | `GET /api/indicators?symbol=US.SNDK&period=5m&mode=all&name=MACD&params={...}` | 服务端指标计算 |
+| `GET /api/market-analysis/structure?symbol=US.QQQ&period=1m&mode=regular&chan_policy=strict` | 缠论完整报告。加 `&overlay=true` 只取 `structure`、行情末根时间 `source_bar` 和序列版本 `series_revision`。主图勾选六根成笔时加 `&six=true`，不复权时加 `&adjustment=none`。 |
 | `WS /api/stream?symbol=US.SNDK&period=5m&mode=all` | 实时 K 线与连接心跳 |
 | `GET /api/status` | OpenD 状态、订阅数量 |
 | `POST /api/python-indicator/validate` | 检查自定义 Python 指标语法及可用函数 |

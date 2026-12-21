@@ -146,7 +146,7 @@ function PeriodSwitcher({current,onSelect}:{current:Period;onSelect:(period:Peri
 
 import {executionDots,ExecutionDetails,type ExecutionSelection} from './ExecutionDots';
 import {editableParameters} from './indicatorParameterModel';
-import {readChan} from './chanCache';
+import {prepareChan,readChan} from './chanCache';
 import {chanOverlay,chanComparison} from './chanOverlay';
 import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
@@ -330,6 +330,14 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  const chanEnabled=chanParams!==undefined;
  const chanSix=chanOptions.six===true;
  const [chanError,setChanError]=useState('');
+ const [chanRevision,setChanRevision]=useState('');
+ const chanUrl=useMemo(()=>{
+  if(!chanEnabled||history)return '';
+  const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:'strict',overlay:'true'});
+  if(chanSix)query.set('six','true');
+  if(raw)query.set('adjustment','none');
+  return chanPath+'/structure?'+query;
+ },[chanEnabled,history,tile.symbol,tile.period,mode,chanSix,raw]);
  const [executionDetail,showExecution]=useState<ExecutionSelection|null>(null);
  useEffect(()=>showExecution(null),[tile.symbol,tile.period,showFills,showOptions]);
  const {rows:executions,error:fillError}=useExecutions(tile.symbol,(showFills||showOptions)&&!fillHistory?.contract&&(tile.period.endsWith('m')||tile.period==='1d'),showOptions,showFills)??{};
@@ -394,7 +402,10 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     setFeed(next.feed);
     const incoming=pushes.size?mergeBars(rows,[...pushes.values()]):rows;
     setBars(old=>next.first?incoming:mergeBars(old,incoming));
-    if(next.first)setHistoryCursor(rows[0]?.time||null);
+    if(next.first){
+     setChanRevision(String(meta.series_revision??''));
+     setHistoryCursor(rows[0]?.time||null);
+    }
     retryBars.current=null;setLoadedKey(key);setStale(next.stale);setError(next.warning);
     if(next.sync!==null)setCacheSyncTime(next.sync);
     return next.revalidate;
@@ -617,6 +628,9 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   return()=>{releaseReadout();unbindPinch();unbindDrag();unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);if(chartGroup.get(index)?.chart===chart)chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();panePositions.current=[];for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
  const lastChanBar=filtered.at(-1)?.time;
  useEffect(()=>{
+  if(chanUrl&&loadedKey!==key)return prepareChan(chanUrl);
+ },[chanUrl,key,loadedKey]);
+ useEffect(()=>{
   chanSettings.current=chanOptions;
   chanPrimitive.current?.update(chanOptions);
  },[chanOptions]);
@@ -625,16 +639,13 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   const old=chanPrimitive.current;
   chanData.current=undefined;chanPrimitive.current=undefined;
   if(old)candleRef.current?.detachPrimitive(old);
- },[index,key,loadedKey,chanEnabled,chanSix,history,raw,mode]);
+ },[index,key,loadedKey,chanUrl,chanRevision]);
  useEffect(()=>{
   const candle=candleRef.current;
   setChanError('');
-  if(!chanEnabled||!candle||!lastChanBar||loadedKey!==key||history)return;
+  if(!chanUrl||!candle||!lastChanBar||loadedKey!==key)return;
   const controller=new AbortController();
-  const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:'strict'});
-  if(chanSix)query.set('six','true');
-  if(raw)query.set('adjustment','none');
-  readChan(chanPath+'/structure?'+query,lastChanBar,controller.signal,structure=>{
+  readChan(chanUrl,lastChanBar,controller.signal,structure=>{
    if(controller.signal.aborted||candleRef.current!==candle)return;
    if(!structure?.strokes?.length){
     if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
@@ -647,7 +658,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
    chanData.current=structure;chanPrimitive.current=next;
    setChanError(structure.stale?'缠论 · 缓存行情':'');
-  }).catch(()=>{
+  },chanRevision).catch(()=>{
    if(controller.signal.aborted)return;
    if(chanData.current){
     chanData.current.stale=true;
@@ -656,7 +667,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    }else setChanError('缠论结构读取失败');
   });
   return ()=>controller.abort();
- },[index,key,lastChanBar,loadedKey,chanEnabled,chanSix,history,raw,mode]);
+ },[index,key,lastChanBar,loadedKey,chanUrl,chanRevision]);
  useEffect(()=>{
   const light=theme==='light', chart=chartRef.current;
   const entry=chartGroup.get(index);
