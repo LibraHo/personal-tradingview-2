@@ -19,6 +19,21 @@ function check(name,...args){
  hash.update(JSON.stringify(actual));count++;
 }
 for(const source of Object.keys(current.planSources)){
+ if(source==='CHANLUN'){
+  const {createScanner}=await loadTS('scanPanelModel');
+  for(const exit of [false,true]){
+   const c=current.newPlanCondition(source,'30m',exit,[]);
+   assert.equal(c.signal,exit?'S2':'B2');
+   assert.deepEqual(c.params,{});
+   assert.match(current.conditionLabel(c),/缠论/);
+   for(const signal of ['B1','B2','B2S','B3','S1','S2','S2S','S3']){
+    const watch=createScanner().tradeWatch({conditions:{join:'all',items:[{...c,signal}]}});
+    assert.equal(watch.rules[0].left.line,signal);
+    assert.equal(watch.rules[0].op,'gte');assert.equal(watch.rules[0].right.value,1);
+   }
+  }
+  continue;
+ }
  for(const period of ['1m','120m','1d','1mo']){
   for(const exit of [true,false]){
    for(const raw of ['{}','bad','null','[]','{"period":0,"stddev":0,"slow":27,"reset":""}','{"periods":[3,20,50]}',

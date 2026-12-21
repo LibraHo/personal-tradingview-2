@@ -257,6 +257,12 @@ pub fn chan_signals(
                     out.push((k, format!("一{label}"), Some(b / a), None));
                     if k + 2 < prices.len() && p(k) < p(k + 2) && p(k + 2) < p(k + 1) {
                         out.push((k + 2, format!("二{label}"), None, Some(prices[k])));
+                        // Local B2S/S2S convention: only the next pullback after a
+                        // strict second point, with an impulse past the prior swing.
+                        if k + 4 < prices.len() && p(k+3) > p(k+1)
+                            && p(k+4) > p(k+2) && p(k+4) < p(k+3) {
+                            out.push((k+4, format!("类二{label}"), None, Some(prices[k+2])));
+                        }
                     }
                 }
             }

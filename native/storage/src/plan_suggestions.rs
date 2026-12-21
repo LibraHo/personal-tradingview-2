@@ -45,6 +45,7 @@ fn summary(group: &Value) -> Option<String> {
             continue;
         }
         let text = match source {
+            "CHANLUN" => format!("{signal} 结构候选"),
             "SIXPULSE" => format!(
                 "至少 {} {}",
                 label(item["threshold"].as_f64()?),
@@ -82,6 +83,7 @@ fn summary(group: &Value) -> Option<String> {
         let name = match source {
             "SIXPULSE" => "六脉",
             "PRICE" => "价格",
+            "CHANLUN" => "缠论",
             other => other,
         };
         labels.push(format!("{period} {name} {text}"));

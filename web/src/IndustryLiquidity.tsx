@@ -71,7 +71,7 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
  const coverage=trend?.columns.at(-1)?.size??0;
  return <section className="liquidity-report">
    <div className="radar-toolbar">
-     <h3>{flow?'行业主力净流入':'行业流动性'}</h3>
+     <h3>{flow?'主力净流入 · 资金方向':'成交额排名 · 交易活跃度'}</h3>
      {!flow&&cn&&<select aria-label="成交额来源" value={daily?'bars':'snapshot'} onChange={e=>{setDaily(e.target.value==='bars');setDate('');setMetric('turnover')}}>
        <option value="bars">OpenD 日线历史</option><option value="snapshot">实时与收盘快照</option>
      </select>}

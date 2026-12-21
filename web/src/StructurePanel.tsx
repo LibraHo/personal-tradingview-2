@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {workspaceView} from './workspaceModel';
 type PointFact={
-  method?:'minute_retest'|'early';previous_extreme?:number;first_time?:number;compared_from?:number;index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
+  method?:'minute_retest'|'early';previous_extreme?:number;second_time?:number;first_time?:number;compared_from?:number;index:number;kind:string;area_ratio?:number;boundary?:number;source_start?:number;source_end?:number;departure?:number;
   state?:'candidate'|'pending'|'invalid'|'stale'|'unverified';invalidation?:number;invalid_at?:number;opposite_time?:number;
   basis?:{start:number;end:number;low:number;high:number};exit_price?:number;
 };
@@ -65,7 +65,7 @@ export type Evidence={
   paths?:{name:string;trigger:string;invalid:string}[];
 };
 
-export const pointLabel=(kind:string)=>(kind.endsWith('买')?'B':'S')+('一二三'.indexOf(kind[0])+1);
+export const pointLabel=(kind:string)=>kind.startsWith('类二')?(kind.endsWith('买')?'B2S':'S2S'):(kind.endsWith('买')?'B':'S')+('一二三'.indexOf(kind[0])+1);
 const colors=['#e66b65','#c49b38','#29ab8b'];
 const price=(n:number)=>Number(n.toPrecision(6));
 
@@ -159,12 +159,13 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
         <summary><b>{pointLabel(p.kind)}</b> · {p.state==='pending'?'待确认':'候选'}　{date(d.strokes[p.index][0])}</summary>
         {basis(p)}
         {p.previous_extreme!=null&&<div>创新极值，同向 MACD 面积缩小。</div>}
-        {p.first_time&&<div>首次回试守住一类点。</div>}
+        {p.first_time&&<div>首次回试守住一类点 · 本周期笔级近似，未复核次级别。</div>}
+        {p.second_time&&<div>类二 · 再越过前一波极值后，首次回试守住二类点。</div>}
         {p.method==='early'?<div>早期回试 · 尚未通过次级别复核</div>:p.method==='minute_retest'?<div>1 分钟笔级复核{p.state==='pending'?' · 结构未完整':' · 转折回试'}</div>:p.state==='pending'&&<div>等待反向笔。</div>}
         {p.invalidation!=null&&<div>失效参考 {price(p.invalidation)}</div>}
       </details>)}
     <details><summary>判定依据与历史状态</summary>
-      <p>一类看趋势背驰，二类看转折后的回试，5 分钟图也复核 1 分钟结构，三类看离开后首次回试是否触及中枢。候选仍可能修订。</p>
+      <p>一类看趋势背驰，二类看转折后的回试，5 分钟图仅对部分额外回试做 1 分钟复核，三类看离开后首次回试是否触及中枢。候选仍可能修订。</p>
       {d.retests?.map(r=><div key={r.time}>{r.side} · 回试依据不足</div>)}
       {d.observations?.filter(p=>p.state!=='pending').map(p=><div key={p.kind+p.index}>
         {pointLabel(p.kind)} · {p.state==='invalid'?'已失效':p.state==='stale'?'行情过期':'依据不足'}　{date(p.invalid_at??d.strokes[p.index][0])}

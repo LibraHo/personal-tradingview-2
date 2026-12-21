@@ -36,7 +36,7 @@ pub fn defaults(source: &str) -> Option<&'static [(&'static str, DefaultParam)]>
         "VWAP" => &[("reset", Session)],
         "MACD" => &[("fast", N(12)), ("slow", N(26)), ("signal", N(9))],
         "RSI" => &[("period", N(14))],
-        "PRICE" => &[],
+        "PRICE" | "CHANLUN" => &[],
         _ => return None,
     })
 }
@@ -48,6 +48,10 @@ pub fn signal_error(
     threshold: f64,
     unknown_param: bool,
 ) -> Option<&'static str> {
+    if source == "CHANLUN" {
+        return (!matches!(signal,"B1"|"B2"|"B2S"|"B3"|"S1"|"S2"|"S2S"|"S3") || line!="main" || unknown_param)
+            .then_some("请选择有效的缠论结构信号");
+    }
     let allowed = match source {
         "SIXPULSE" => ["reds", "greens"],
         "MACD" => ["bullish", "bearish"],

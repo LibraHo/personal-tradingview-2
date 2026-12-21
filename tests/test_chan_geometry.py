@@ -132,6 +132,46 @@ class ChanGeometry(unittest.TestCase):
             self.assertFalse(evaluate(8,8,low=96))
             self.assertFalse(evaluate(8,8,extreme=119))
 
+    def test_watch_plan_uses_observable_pivots_only(self):
+        from app.scan_engine import series, evaluate
+        from app.ledger import PlanCondition
+        # The last low is above the completed overlap. Only the following
+        # opposite stroke allows it into the live candidate set.
+        turns = [10, 0, 8, 3, 7, 4, 12, 9, 15, 13]
+        bars = []
+        for a,b in zip(turns, turns[1:]):
+            for k in range(14):
+                t = len(bars)+1
+                v = 100+a+(b-a)*k/14
+                bars.append(dict(time=t, close_time=t, open=v, high=v+.01,
+                                 low=v-.01, close=v, volume=1, confirmed=True))
+        for code in ('B1','B2','B2S','B3','S1','S2','S2S','S3'):
+            item = PlanCondition(id='entry',period='5m',source='CHANLUN',signal=code)
+            left = dict(name=item.source,line=item.signal,params=item.params)
+            rule = dict(left=left,op='gte',right=dict(name='NUMBER',value=1))
+            plan = dict(periods=['5m'],rules=[rule],live=False,lookback=5)
+            values = series(bars,left)
+            self.assertEqual(values[:79],[None]*79)
+            self.assertEqual(values[:107],series(bars[:107],left))
+            if code == 'B3':
+                self.assertNotIn(1,values[:113])
+                self.assertIn(1,values[113:])
+            actual = evaluate({'5m':bars},plan,'5m',strict=True)
+            self.assertEqual([v['match'] for v in actual],values[-5:])
+
+    def test_second_continuation_requires_impulse_and_hold(self):
+        for sign, side in [(1, '卖'), (-1, '买')]:
+            def run(extreme, pullback):
+                v = [90,96,92,95,93,120,105,115,108,121,110,118,extreme,pullback]
+                px = [200+sign*n for n in v]
+                hist = [0.] * 60
+                hist[45], hist[49] = sign*8, sign*4
+                return [(i,k,level) for i,k,_,level in native.chan_signals(
+                    px,native.chan_zones(px),list(range(40,54)),hist) if k.startswith('类二')]
+            self.assertEqual(run(109,116), [(13,'类二'+side,200+sign*118)])
+            self.assertFalse(run(110,116))
+            self.assertFalse(run(109,118))
+
     def test_departure_requires_completed_center_and_first_retest(self):
         for sign, label in [(1, '三买'), (-1, '三卖')]:
             def signals(values):

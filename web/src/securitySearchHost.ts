@@ -1,11 +1,27 @@
 import {securitySearch} from './securitySearchModel';
 
-type Result={symbol:string;name:string;kind?:'stock'|'index'|'etf'|'us_equity'};
+type Result={symbol:string;name:string;kind?:'stock'|'index'|'etf'|'us_equity'|'industry'|'concept'|'other'};
 export type SearchProps={
  market:'US'|'CN';knownNames:Record<string,string>;query:string;onQuery:(value:string)=>void;
  onView:(symbol?:string,name?:string)=>void;onAdd:(symbol?:string,name?:string)=>void;
 };
 
+// One inflight catalog request per market/category, independent of keystrokes.
+const directories=new Map<string,{expires:number;rows:Promise<Result[]>}>();
+function boardDirectory(market:string,kind:'industry'|'concept'|'other'){
+ const url='/api/radar/catalog?market='+market+'&kind='+kind;
+ const hit=directories.get(url);
+ if(hit&&hit.expires>Date.now())return hit.rows;
+ const rows=fetch(url,{signal:AbortSignal.timeout(10000)}).then(async response=>{
+  if(!response.ok)throw Error();
+  const data=await response.json();
+  return data.rows.filter((r:Result)=>typeof r.symbol==='string'&&typeof r.name==='string')
+    .map(({symbol,name}:Result)=>({symbol,name,kind})) as Result[];
+ }).catch(()=>[] as Result[]);
+ directories.set(url,{expires:Date.now()+600000,rows});
+ void rows.then(items=>{const entry=directories.get(url);if(!items.length&&entry?.rows===rows)entry.expires=Date.now()+30000});
+ return rows;
+}
 export function mountSecuritySearch(root:HTMLDivElement,id:string,initial:SearchProps){
  const model=securitySearch<Result>();
  let props=initial,query=initial.query,results:Result[]=[],message='',disposed=false;
@@ -28,7 +44,7 @@ export function mountSecuritySearch(root:HTMLDivElement,id:string,initial:Search
  function render(){
   if(disposed)return;
   const {open,selected,loading}=model.state(),expanded=open&&!!query.trim();
-  input.placeholder=props.market==='CN'?'股票、指数或 ETF 名称 / 代码':'美股名称或代码，如 AAPL';
+  input.placeholder=props.market==='CN'?'股票、指数、ETF 或板块':'美股、板块名称或代码';
   if(input.value!==query)input.value=query;
   input.setAttribute('aria-expanded',String(expanded));
   if(expanded&&results[selected])input.setAttribute('aria-activedescendant',id+'-'+selected);
@@ -49,7 +65,7 @@ export function mountSecuritySearch(root:HTMLDivElement,id:string,initial:Search
     }
     button.id=id+'-'+i;button.dataset.symbol=row.symbol;
     button.children[0].textContent=row.name;
-    button.children[1].textContent=row.symbol+' · '+(row.kind==='etf'?'ETF':row.kind==='index'?'指数':row.kind?'股票':'本地记录');
+    button.children[1].textContent=row.symbol+' · '+(row.kind==='industry'?'行业板块':row.kind==='concept'?'概念板块':row.kind==='other'?'板块':row.kind==='etf'?'ETF':row.kind==='index'?'指数':row.kind?'股票':'本地记录');
     button.onmouseenter=()=>{model.hover(i);render()};
     button.onclick=()=>{props.onView(row.symbol,row.name);setOpen(false)};
     return button;
@@ -76,10 +92,26 @@ export function mountSecuritySearch(root:HTMLDivElement,id:string,initial:Search
   const ticket=model.begin(!!keyword,!!hit);
   if(!enabled){render();return}
   message='';
-  if(hit){results=hit;render();return}
-  results=model.local(props.market,props.knownNames);render();
+  if(hit){results=hit;render()}
+  if(!hit){results=model.local(props.market,props.knownNames);render()}
   const request=new AbortController();controller=request;
   const params=new URLSearchParams({market:props.market,q:keyword});
+  let boards:Result[]=[],securities:Result[]=[];
+  function display(){
+   if(request.signal.aborted)return;
+   const combined=model.withBoards(keyword,securities,boards);
+   if(!model.receive(ticket,combined.length,true))return;
+   results=combined;render();
+  }
+  function loadDirectories(){
+   for(const kind of ['industry','concept','other'] as const){
+    void boardDirectory(props.market,kind).then(items=>{
+     if(request.signal.aborted||!items.length)return;
+     boards.push(...items);
+     if(securities.length||!model.state().loading)display();
+    });
+   }
+  }
   async function search(){
    try{
     const response=await fetch('/api/symbols/search?'+params,{signal:request.signal});
@@ -87,15 +119,15 @@ export function mountSecuritySearch(root:HTMLDivElement,id:string,initial:Search
     const data=await response.json(),rows:Result[]=Array.isArray(data.results)?data.results:[];
     if(request.signal.aborted||!model.receive(ticket,rows.length,true))return;
     const delay=model.received(key,rows,Date.now(),!!data.stale,!!data.refreshing);
-    results=rows;message=data.message||'';
+    securities=rows;message=data.message||'';display();
     if(delay)timer=setTimeout(search,delay);
    }catch{
     if(request.signal.aborted||!model.receive(ticket,0,false))return;
-    message='名称搜索暂不可用，可直接输入完整代码。';
+    message='证券搜索暂不可用，可直接输入完整代码。';if(boards.length)display();
    }
    render();
   }
-  timer=setTimeout(search,50);
+  timer=setTimeout(()=>{if(hit)securities=hit;loadDirectories();if(!hit)void search()},100);
  }
  function setOpen(open:boolean){
   if(disposed)return;

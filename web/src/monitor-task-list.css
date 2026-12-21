@@ -37,7 +37,7 @@
 .daily-review .mt-table th button,.daily-review .mt-name button,.daily-review .mt-result button {
   min-height:0;border:none;background:transparent;color:inherit;padding:0;text-align:left;white-space:normal;
 }
-.daily-review .mt-name button {font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.daily-review .mt-name button {font-size:14px;font-weight:650;overflow-wrap:anywhere;display:block;max-width:100%;height:auto;line-height:1.55}
 .daily-review .mt-result button:hover,.daily-review .mt-name button:hover,.daily-review .mt-table th button:hover {color:var(--theme-link);text-decoration:underline}
 .mt-table small {display:block;margin-top:5px;font-size:11px;line-height:1.5;color:var(--review-muted);overflow-wrap:anywhere}
 .mt-table .mt-name small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -89,7 +89,7 @@
 @container(max-width:760px) {
   .mt-table,.mt-table tbody{display:block}
   .mt-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  .mt-table tr {display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;border-top:1px solid var(--review-line);padding:12px 0}
+  .mt-table tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;border-top:1px solid var(--review-line);padding:12px 0}
   .mt-table td {display:block;min-width:0;border:none;padding:0}
   .mt-table .mt-name,.mt-table .mt-actions {grid-column:1/-1}
   .mt-table [data-label]::before {display:block;content:attr(data-label);color:var(--review-muted);font-size:11px;margin-bottom:2px}

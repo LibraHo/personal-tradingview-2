@@ -204,6 +204,52 @@ pub(crate) fn signature(bars: &Bound<'_, PyAny>,six:bool) -> PyResult<Option<Val
     Ok(Some(json!([cores,points])))
 }
 
+// Each decision uses only the prefix available at that bar. A signal is active
+// while it belongs to the latest pivot with an opposite stroke and remains valid.
+// Reuse the chart's wick invalidation and trend checks, never backfill a pivot.
+pub(super) fn scan_series(bars: &Bound<'_, PyAny>, line: &str, first: usize) -> PyResult<Vec<Option<u8>>> {
+    let kind = match line {
+        "B1"=>"一买", "B2"=>"二买", "B2S"=>"类二买", "B3"=>"三买",
+        "S1"=>"一卖", "S2"=>"二卖", "S2S"=>"类二卖", "S3"=>"三卖",
+        _=>return Err(PyValueError::new_err("未知缠论信号")),
+    };
+    let mut rows: Vec<Row> = Vec::with_capacity(bars.len()?);
+    for item in bars.try_iter()? {
+        let item=item?;
+        let price=|key:&str| item.get_item(key)?.extract::<f64>();
+        let (h,l,c)=(price("high")?,price("low")?,price("close")?);
+        if !h.is_finite() || !l.is_finite() || !c.is_finite() || h<l {
+            return Err(PyValueError::new_err("缠论价格无效"));
+        }
+        // Time only orders the observations; the signal has no clock or volume input.
+        rows.push((rows.len() as i64,c,h,l,c,None));
+    }
+    bars.py().allow_threads(|| {
+        let wicks: Vec<_>=rows.iter().map(|r|(r.2,r.3)).collect();
+        let mut out=vec![None;rows.len()];
+        for end in (first+1).max(80)..=rows.len() {
+            let start=end.saturating_sub(639);
+            let anchors=crate::analysis_strokes::local_path(&wicks[start..end])?;
+            let n=anchors.len();
+            let mut active=false;
+            if n>=6 {
+                let sample=&rows[start..end];
+                let prices:Vec<_>=anchors.iter().map(|&(i,c)|if c==2 {sample[i].2}else{sample[i].3}).collect();
+                let zones=chan_zones(prices.clone());
+                let hist=chan_momentum(sample.iter().map(|r|r.4).collect());
+                if chan_signals(prices,zones,anchors.iter().map(|a|a.0).collect(),hist)
+                    .iter().any(|s| s.0==n-2 && s.1==kind) {
+                    let evidence=report(sample,&anchors,"1d",false,false,n)?;
+                    active=evidence["candidates"].as_array().is_some_and(|v| v.iter()
+                        .any(|p|p["index"]==n-2 && p["kind"]==kind));
+                }
+            }
+            out[end-1]=Some(u8::from(active));
+        }
+        Ok(out)
+    })
+}
+
 fn report(
     rows: &[Row],
     anchors: &[Anchor],
@@ -270,6 +316,10 @@ fn report(
                 p["previous_extreme"] = json!(prices[a..i].iter().copied().reduce(
                     |x,y| if buy {x.min(y)} else {x.max(y)}).unwrap());
             }
+        } else if kind.starts_with("类二") {
+            p["second_time"] = json!(time(i-2));
+            valid &= rows[ix[i-4]+1..=ix[i-2]].iter().all(|r|
+                if buy { r.3>prices[i-4] } else { r.2<prices[i-4] });
         } else if kind.starts_with('二') {
             p["first_time"] = json!(time(i-2));
         }
@@ -289,7 +339,7 @@ fn report(
             } else {
                 valid = false
             }
-        } else if kind.starts_with('二') {
+        } else if kind.contains('二') {
             valid &= !rows[ix[i - 2] + 1..=ix[i]].iter().any(crossed);
         }
         let opposite = i + 1 < prices.len();

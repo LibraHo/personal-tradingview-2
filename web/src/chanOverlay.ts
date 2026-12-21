@@ -57,11 +57,13 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={}):IS
    }
    if(opts.merged){
     c.lineWidth=1;
+    // Media pixels, like timeToCoordinate. Re-read after every zoom.
+    const half=(chart.timeScale().options?.().barSpacing??2)/2;
     for(const [a,b,hi,lo,dir] of data.inclusion?.groups??[]){
      const l=x(a),r=x(b),t=y(hi),u=y(lo);
-     if(l===null||r===null||t===null||u===null||r-l<3)continue;
+     if(l===null||r===null||t===null||u===null||r<=l)continue;
      c.strokeStyle=dir===1?String(opts.upColor??'#d34b61'):dir===-1?String(opts.downColor??'#13967c'):'#8793a8';
-     c.strokeRect(l-1,t-1,r-l+2,u-t+2);
+     c.strokeRect(l-half,Math.min(t,u)-1,r-l+2*half,Math.abs(u-t)+2);
     }
    }
    c.strokeStyle='#638ac3';c.lineWidth=1.25;

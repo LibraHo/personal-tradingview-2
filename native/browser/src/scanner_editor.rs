@@ -98,6 +98,16 @@ const WATCH_GROUPS: &[(&str, &[Signal])] = &[
         ("上穿零轴", "动量柱由负转正或由零转正", operand("AO", "hist"), "cross_above", number(0)),
         ("下穿零轴", "动量柱由正转负或由零转负", operand("AO", "hist"), "cross_below", number(0)),
     ]),
+    ("缠论", &[
+        ("一买 · B1", "最近反向笔已形成 · 一买候选有效", operand("CHANLUN", "B1"), "gte", number(1)),
+        ("二买 · B2", "最近反向笔已形成 · 二买候选有效", operand("CHANLUN", "B2"), "gte", number(1)),
+        ("类二买 · B2S", "最近反向笔已形成 · 类二买候选有效", operand("CHANLUN", "B2S"), "gte", number(1)),
+        ("三买 · B3", "最近反向笔已形成 · 三买候选有效", operand("CHANLUN", "B3"), "gte", number(1)),
+        ("一卖 · S1", "最近反向笔已形成 · 一卖候选有效", operand("CHANLUN", "S1"), "gte", number(1)),
+        ("二卖 · S2", "最近反向笔已形成 · 二卖候选有效", operand("CHANLUN", "S2"), "gte", number(1)),
+        ("类二卖 · S2S", "最近反向笔已形成 · 类二卖候选有效", operand("CHANLUN", "S2S"), "gte", number(1)),
+        ("三卖 · S3", "最近反向笔已形成 · 三卖候选有效", operand("CHANLUN", "S3"), "gte", number(1)),
+    ]),
     ("六脉", &[
         ("刚变六红", "红灯数达到 6", operand("SIXPULSE", "REDS"), "reach", number(6)),
         ("刚变六绿", "绿灯数达到 6", operand("SIXPULSE", "GREENS"), "reach", number(6)),
@@ -126,6 +136,7 @@ pub(super) fn view(d: &Value) -> Value {
             &[],
         ),
         entry("NUMBER", "固定数值", &[], &[]),
+        entry("CHANLUN", "缠论 · 有效候选为 1", &["B1","B2","B2S","B3","S1","S2","S2S","S3"], &[]),
         basic_entry("SMA", "MA 均线", &["main"]),
         basic_entry("EMA", "EMA 指数均线", &["main"]),
         entry(

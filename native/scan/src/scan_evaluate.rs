@@ -131,6 +131,7 @@ fn prepare<'py>(
     rule: &Bound<'py, PyAny>,
     data: &Bound<'py, PyAny>,
     period: &Bound<'py, PyAny>,
+    first_decision: usize,
 ) -> PyResult<bool> {
     let py = rule.py();
     let chosen = get(rule, "period")?;
@@ -140,9 +141,22 @@ fn prepare<'py>(
         period.clone()
     };
     let rows = data.get_item(&rp)?;
-    let left = crate::scan_operand::scan_operand(py, &rows, &rule.get_item("left")?, bindings)?;
-    let right = crate::scan_operand::scan_operand(py, &rows, &rule.get_item("right")?, bindings)?;
     let cross = rp.ne(period)?;
+    // For a simple current-bar alert, only evaluate requested prefixes. Never
+    // truncate the underlying history, or skip a cross-period or streak input.
+    let side = |key: &str| {
+        let operand=rule.get_item(key)?;
+        let start=if !cross && first_decision>0 && operand.get_item("name")?.eq("CHANLUN")?
+            && rule.get_item("op")?.eq("gte")?
+            && rule.call_method1("get",("temporal","current"))?.eq("current")?
+            && rule.call_method1("get",("offset",0))?.eq(0)?
+            && operand.call_method1("get",("offset",0))?.eq(0)? {
+            first_decision
+        } else { 0 };
+        crate::scan_operand::series_from(py,&rows,&operand,bindings,start)
+    };
+    let left = side("left")?;
+    let right = side("right")?;
     let ends = PyList::empty(py);
     let starts = PyList::empty(py);
     // One clock per source row; same-period rules only require validation.
@@ -324,10 +338,6 @@ pub fn scan_evaluate<'py>(
         plan.call_method1("get", ("join", "all"))?.eq("all")?,
         shortage,
     ))?;
-    let mut cross = false;
-    for rule in plan.get_item("rules")?.try_iter()? {
-        cross |= prepare(bindings, &compiled, &rule?, data, period)?;
-    }
     let limit = if history_limit.is_truthy()? {
         history_limit.clone()
     } else {
@@ -336,8 +346,14 @@ pub fn scan_evaluate<'py>(
     let slice = py
         .get_type::<PySlice>()
         .call1((limit.call_method0("__neg__")?, py.None()))?;
+    let selected = decisions.as_any().get_item(slice)?;
+    let start=if selected.len()?>0 {selected.get_item(0)?.extract()?} else {0};
+    let mut cross = false;
+    for rule in plan.get_item("rules")?.try_iter()? {
+        cross |= prepare(bindings, &compiled, &rule?, data, period,start)?;
+    }
     let results = PyList::empty(py);
-    for i in decisions.as_any().get_item(slice)?.try_iter()? {
+    for i in selected.try_iter()? {
         let idx = i?.extract::<usize>()?;
         let row = base.get_item(idx)?;
         let decision = row.get_item("close_time")?;

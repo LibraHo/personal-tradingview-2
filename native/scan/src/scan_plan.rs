@@ -292,6 +292,7 @@ pub fn scan_operand_history<'py>(
             .call_method1("get", (output, 1))?
     } else {
         match name.extract::<String>()?.as_str() {
+            "CHANLUN" => 80.into_bound_py_any(py)?,
             "MACD" | "PPO" => int(largest(param("fast", MACD[0])?, param("slow", MACD[1])?)?
                 .add(param("signal", MACD[2])?)?)?,
             "TRIX" => {

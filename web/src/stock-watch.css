@@ -41,7 +41,10 @@
 .watch-add,.watch-item-actions button{display:inline-flex;align-items:center;gap:4px}
 .watch-feedback{margin:0;padding:8px 10px;border-inline-start:3px solid var(--theme-link,#8cbaff);font-size:13px}
 .watch-item{min-width:0;display:grid;gap:10px;padding:14px 0;border-top:1px solid var(--theme-border,#314157)}
-.watch-item-title h4{overflow-wrap:anywhere;font-size:15px}
+.watch-item-title h4{overflow-wrap:anywhere;font-size:15px;min-width:0;line-height:1.55}
+.stock-watch-dialog .watch-choices button,.stock-watch-dialog .watch-item-actions button{min-width:0;white-space:normal;height:auto;overflow-wrap:anywhere;line-height:1.45}
+.watch-item-actions{flex-wrap:wrap}
+.watch-item-title{align-items:baseline}
 .watch-state{white-space:nowrap;border:1px solid var(--theme-border,#314157);border-radius:4px;padding:3px 7px;font-size:12px}
 .watch-state.active,.watch-outcome.success{color:var(--theme-link,#8cbaff)}.watch-state.paused{color:var(--theme-muted,#9baabc)}
 .watch-outcome.warning{color:var(--theme-warning,#d8a44f)}.watch-outcome.error,.watch-item-actions .watch-delete{color:var(--theme-danger,#d86565)}

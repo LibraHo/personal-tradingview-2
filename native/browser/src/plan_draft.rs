@@ -4,6 +4,7 @@ use std::cell::RefCell;
 
 fn defaults(source:&str,exit:bool)->Value {
     let (signal,threshold)=match source{
+        "CHANLUN"=>if exit {("S2",1)} else {("B2",1)},
         "SIXPULSE"=>if exit {("greens",3)} else {("reds",6)},
         "MACD"=>if exit {("bearish",0)}else{("bullish",0)},
         "RSI"=>(if exit{"below"}else{"above"},50),
@@ -29,6 +30,7 @@ fn label(args:&Value)->String{
     let direction=if above{"≥"}else{"≤"};
     let name=s("source");
     let text=match name{
+        "CHANLUN"=>format!("缠论 {} 候选",s("signal")),
         "TREND"=>{
             let mut t=if above{"突破趋势线"}else{"跌破趋势线"}.to_owned();
             if args["anchors"]==true{t.push_str(&format!("（{} → {}）",s("price1"),s("price2")));}

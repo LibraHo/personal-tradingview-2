@@ -81,6 +81,21 @@ export function securitySearch<T extends Row = Row>(){
   hits.sort((a,b)=>b.rank-a.rank||a.row.symbol.localeCompare(b.row.symbol));
   return hits.slice(0,12).map(hit=>hit.row);
  }
+ // Preserve provider ranking among securities. Reserve room for matching
+ // boards even when the security endpoint already returned twelve hits.
+ function withBoards(query:string,rows:T[],boards:T[]){
+  keyword(query);
+  const rank=(row:T)=>{input(row.symbol,row.name);return engine.search_rank(row.symbol.length)};
+  const matches=boards.map(row=>({row,score:rank(row)})).filter(v=>v.score)
+    .sort((a,b)=>b.score-a.score).map(v=>v.row);
+  if(!matches.length)return rows;
+  const pool=new Map<string,T>();
+  for(const row of [...rows.filter(r=>rank(r)===2),...matches.slice(0,3),...rows,...matches]){
+   if(!pool.has(row.symbol))pool.set(row.symbol,row);
+   if(pool.size===12)break;
+  }
+  return [...pool.values()];
+ }
  function submit(query:string,market:Market,row:Row|undefined,navigated:boolean){
   const symbol=row?.symbol??'';
   input(query,symbol,row?.name??'');
@@ -90,7 +105,7 @@ export function securitySearch<T extends Row = Row>(){
   const flags=engine.search_view_flags();
   return {open:!!(flags&1),composing:!!(flags&2),loading:!!(flags&4),navigated:!!(flags&8),selected:engine.search_view_selected()};
  }
- return {keyword,local,submit,lookup,received,state,open:engine.search_view_open,compose:engine.search_view_compose,
+ return {keyword,local,withBoards,submit,lookup,received,state,open:engine.search_view_open,compose:engine.search_view_compose,
   input:engine.search_view_input,move:engine.search_view_move,hover:engine.search_view_hover,
   begin:engine.search_view_begin,receive:(ticket:number,count:number,ok:boolean)=>!!engine.search_view_receive(ticket,count,ok)};
 }

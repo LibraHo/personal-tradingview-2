@@ -8,6 +8,11 @@ import {loadTS} from './test-load-ts.mjs';
 const reference=process.env.NAS_MARKET_V1_REFERENCE;
 const {securitySearch}=await loadTS('securitySearchModel');
 const model=securitySearch();
+const board={name:'半导体',symbol:'SH.LIST0002',kind:'industry'};
+const stocks=Array.from({length:12},(_,i)=>({name:'半导体'+i,symbol:'SZ.'+i}));
+assert.deepEqual(model.withBoards('半导体',stocks,[board,board]),[board,...stocks.slice(0,11)]);
+assert.deepEqual(model.withBoards('list0002',[],[board]),[board]);
+assert.deepEqual(model.withBoards('银行',[],[board]),[]);
 function bind(path){
  const source=readFileSync(path,'utf8');
  function section(a,b){

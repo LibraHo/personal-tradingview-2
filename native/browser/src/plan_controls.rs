@@ -15,15 +15,18 @@ fn controls(d: &Value) -> Value {
     let rows=conditions.iter().enumerate().map(|(i,c)|{
         let source=string(&c["source"]);
         let trend=source=="TREND";
-        let signals=match source{
+        let signals=if source=="CHANLUN" {
+            json!([["B1","一买"],["B2","二买"],["B2S","类二买"],["B3","三买"],
+                   ["S1","一卖"],["S2","二卖"],["S2S","类二卖"],["S3","三卖"]])
+        } else { json!(match source{
             "SIXPULSE"=>[("reds","红数至少"),("greens","绿数至少")],
             "MACD"=>[("bullish","DIF ≥ DEA"),("bearish","DIF ≤ DEA")],
             "TREND"=>[("above","突破趋势线"),("below","跌破趋势线")],
             "RSI"|"PRICE"=>[("above","大于等于"),("below","小于等于")],
             _=>[("above","站上"),("below","跌破")],
-        };
+        }) };
         let parameters=match source{
-            "PRICE"|"TREND"=>"none",
+            "PRICE"|"TREND"|"CHANLUN"=>"none",
             "SIXPULSE"=>"pulse",
             "BBI"=>"periods",
             "VWAP"=>"reset",

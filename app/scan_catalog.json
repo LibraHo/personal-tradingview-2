@@ -4,6 +4,7 @@
   "lines": {
     "PRICE": ["close", "open", "high", "low", "volume"],
     "NUMBER": [],
+    "CHANLUN": ["B1", "B2", "B2S", "B3", "S1", "S2", "S2S", "S3"],
     "SMA": ["main"],
     "EMA": ["main"],
     "SIXPULSE": ["REDS", "GREENS", "MACD", "KDJ", "RSI", "LWR", "BBI", "MTM"],

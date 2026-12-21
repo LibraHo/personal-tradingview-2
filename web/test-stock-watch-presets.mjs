@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {loadTS,loadFrozenTS} from './test-load-ts.mjs';
 
-const {signalGroups}=await loadTS('stockWatchSignals');
+const {signalGroups:{缠论:chan,...signalGroups}}=await loadTS('stockWatchSignals');
 const {catalog,operators,operand}=await loadTS('scannerEditor');
 const reference=process.env.NAS_MARKET_V1_REFERENCE;
 if(reference){
@@ -14,10 +14,14 @@ if(reference){
 const hash=createHash('sha256').update(JSON.stringify(signalGroups)).digest('hex');
 assert.equal(hash,'b454e6e63869f5e44f7aacb134103a6b699febee053bb621d1b470ee332b37f9');
 assert.equal(Object.keys(signalGroups).length,16);
+assert.deepEqual(chan.map(s=>s.rule.left.line),catalog.CHANLUN.lines);
+for(const {rule} of chan) {
+ assert.equal(rule.left.name,'CHANLUN');assert.equal(rule.op,'gte');assert.equal(rule.right.value,1);
+}
 const signals=Object.values(signalGroups).flat();
 assert.equal(signals.length,42);
 const parameters=new Set();
-for(const {rule:{left,op,right}} of signals){
+for(const {rule:{left,op,right}} of [...signals,...chan]){
   assert.ok(Object.hasOwn(operators,op));
   for(const item of [left,right]){
     const standard=operand(item.name);

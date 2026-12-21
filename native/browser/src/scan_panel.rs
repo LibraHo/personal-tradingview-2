@@ -69,6 +69,7 @@ fn trade_watch(d: &Value) -> Value {
             let value = number(&row["threshold"]);
             let (left,right) = match source {
                 "PRICE" => (price.clone(),value),
+                "CHANLUN" => (indicator(signal),number(&json!(1))),
                 "MACD" => (indicator("macd"),indicator("signal")),
                 "RSI" => (indicator("main"),value),
                 "SIXPULSE" => (indicator(if signal=="reds" {"REDS"} else {"GREENS"}),value),

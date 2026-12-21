@@ -30,8 +30,8 @@ async function inbox(signal?:AbortSignal,field?:'clear'|'read',cursor?:number){
 export function EventRow({hit:h,open,name}:{hit:Hit;open:()=>void;name?:string}){
  const time=new Date(h.detected_at*1000).toLocaleString('zh-CN',{timeZone:h.market==='US'?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
  return <button className="event-row" onClick={open}>
-  <strong>{h.name||h.symbol} · {h.period}</strong><time>{time} {h.market==='US'?'美东':'北京'}</time>
-  <span>{h.monitor_name||name||h.symbol}</span><small>{h.confirmed?'已确认':'预警'}{h.delivery_kind==='delayed'?' · 延迟':''}</small>
+  <strong>{h.name||h.symbol} · {h.period}</strong><small><time>{time} {h.market==='US'?'美东':'北京'}</time>{h.confirmed?'已确认':'预警'}{h.delivery_kind==='delayed'?' · 延迟':''}</small>
+  <span>{h.monitor_name||name||h.symbol}</span>
  </button>
 }
 export default function MonitorInbox({chart,monitors}:{chart:(h:Hit)=>void;monitors:()=>void}){

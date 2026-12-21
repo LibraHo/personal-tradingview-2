@@ -18,6 +18,7 @@ export const planSources = {
   RSI: 'RSI',
   PRICE: '指定价格',
   TREND: '趋势线',
+  CHANLUN: '缠论结构',
 };
 export type PlanSource = keyof typeof planSources;
 type TrendAnchors = {time1:number; price1:number; time2:number; price2:number};
@@ -28,7 +29,7 @@ export type PlanCondition = {
   id: string;
   source: PlanSource;
   period: PlanPeriod;
-  signal: 'reds' | 'greens' | 'above' | 'below' | 'bullish' | 'bearish';
+  signal: 'reds' | 'greens' | 'above' | 'below' | 'bullish' | 'bearish' | 'B1' | 'B2' | 'B2S' | 'B3' | 'S1' | 'S2' | 'S2S' | 'S3';
   threshold: number;
   line: 'main' | 'upper' | 'mid' | 'lower';
   params: Record<string, unknown>;
@@ -192,6 +193,7 @@ function planEstimate(time:number,state='empty',price=NaN,value=NaN,met=0,status
 export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tick = 0.01): PlanEstimate {
   const last = bars.at(-1);
   if (!last) return planEstimate(0);
+  if(condition.source==='CHANLUN')return {met:null,price:null,value:null,bar_time:last.time,note:'启用计划监控后按本周期笔判断，最近反向笔形成后检查候选，暂不推算触发价。'};
   const formula = estimateFormula(condition,tick);
   if (!formula) return planEstimate(last.time);
   if (formula.kind === 'anchors') return planEstimate(last.time,'anchors');
