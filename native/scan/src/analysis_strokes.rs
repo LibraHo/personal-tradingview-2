@@ -69,7 +69,15 @@ struct Path<N> {
     parent: Option<usize>,
 }
 
+pub(super) fn audit_blocks(rows: &[(f64,f64)]) -> PyResult<Vec<(usize,usize,usize)>> {
+    Ok(merge_with_seed(rows, true)?.iter().map(|c|(c.start,c.high,c.low)).collect())
+}
+
 fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
+    merge_with_seed(rows, false)
+}
+
+fn merge_with_seed<N: Price>(rows: &[(N, N)], envelope: bool) -> PyResult<Vec<Candle>> {
     let mut candles: Vec<Candle> = Vec::new();
     let mut direction = 0;
     for (index, (high, low)) in rows.iter().enumerate() {
@@ -97,6 +105,11 @@ fn merge<N: Price>(rows: &[(N, N)]) -> PyResult<Vec<Candle>> {
                         if low.lt(prev_low)? {
                             last.low = index;
                         }
+                    }
+                    _ if envelope => {
+                        // Until direction is known, the audit keeps the first range's envelope.
+                        if high.gt(prev_high)? { last.high = index; }
+                        if low.lt(prev_low)? { last.low = index; }
                     }
                     _ => {
                         *last = Candle {

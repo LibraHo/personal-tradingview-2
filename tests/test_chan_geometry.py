@@ -7,6 +7,31 @@ from replay_chan import window, check_geometry
 
 
 class ChanGeometry(unittest.TestCase):
+    def test_agent_evidence_never_uses_the_unlocked_endpoint(self):
+        # A reversal four bars after the extreme needs two more bars
+        # to stabilize the right neighbour. No access to future bars.
+        values = [10]
+        for a, b in zip([12,6,11,7,10,8,14,12,16], [6,11,7,10,8,14,12,16,11]):
+            values.extend(a + (b-a)*step/4 for step in range(4))
+        rows = [[1700000000+60*i,v,v,v,v,1] for i,v in enumerate(values)]
+        def read(n):
+            r = rows[:n]
+            anchors = native.history_anchors(r)
+            plain = json.loads(native.chan_report(r,anchors,'1m',True,False,len(anchors),True))
+            checked = json.loads(native.chan_report(r,anchors,'1m',True,False,len(anchors),True,True))
+            audit = checked.pop('audit')
+            self.assertEqual(checked,plain)
+            return audit
+        self.assertEqual(read(11)['pens'],[])
+        first = read(12)['pens'][0]
+        self.assertEqual((first['to'],first['known_bar'],first['lag_bars']),(rows[5][0],rows[11][0],6))
+        self.assertEqual(read(19)['centers'],[])
+        zone = read(20)['centers'][0]
+        self.assertEqual((zone['low'],zone['high'],zone['known_bar']),(7,11,rows[19][0]))
+        self.assertIsNone(read(35)['centers'][0]['exit'])
+        self.assertEqual(read(36)['centers'][0]['exit']['known_bar'],rows[35][0])
+        self.assertEqual(read(36)['pens'][0],first)
+
     def test_band_begins_at_first_touch_without_moving_strokes(self):
         for sign in (1,-1):
             values=[664.45,670,672.3,674.17,672.472,675.09]

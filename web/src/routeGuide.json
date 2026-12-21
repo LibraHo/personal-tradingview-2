@@ -2498,6 +2498,16 @@
   {
     "source": "market",
     "method": "GET",
+    "path": "/api/v1/chan",
+    "category": "OpenClaw / 数据与扫描",
+    "auth": "Bearer · read",
+    "summary": "缠论主图结构、逐笔证据与延后确认复核。structure 与主图一致，audit 独立复核，known_bar 为证据所在 K 线时间戳。",
+    "parameters": ["symbol *", "period *", "mode", "adjustment", "six"],
+    "body": false
+  },
+  {
+    "source": "market",
+    "method": "GET",
     "path": "/api/v1/bars",
     "category": "OpenClaw / 数据与扫描",
     "auth": "Bearer · read",

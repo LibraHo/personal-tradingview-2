@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 
 #[path = "chan_paths.rs"]
 mod chan_paths;
+#[path = "chan_audit.rs"]
+mod chan_audit;
 
 type Row = (i64, f64, f64, f64, f64, Option<f64>);
 type Anchor = (usize, usize);
@@ -460,7 +462,7 @@ fn report(
     Ok(out)
 }
 
-#[pyfunction(signature=(bars, anchors, period, us, stale, visible, visual=false))]
+#[pyfunction(signature=(bars, anchors, period, us, stale, visible, visual=false, audit=false))]
 pub fn chan_report(
     py: Python<'_>,
     bars: &Bound<'_, PyAny>,
@@ -470,10 +472,14 @@ pub fn chan_report(
     stale: bool,
     visible: usize,
     visual: bool,
+    audit: bool,
 ) -> PyResult<String> {
     let rows = read_rows(bars)?;
     py.allow_threads(|| {
         let mut result = report(&rows, &anchors, period, us, stale, visible)?;
+        if audit {
+            result["audit"] = chan_audit::audit(&rows, &anchors, &result)?;
+        }
         if visual {
             let ranges: Vec<_> = rows.iter().map(|r| (r.2, r.3)).collect();
             let times: Vec<_> = rows.iter().map(|r| r.0).collect();

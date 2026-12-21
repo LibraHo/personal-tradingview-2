@@ -297,6 +297,19 @@ def install(app, service):
     def health():
         return scan_health(service)
 
+    from .market_analysis import Chart, PlanPeriod, SYMBOL, stroke_analysis
+
+    @api.get('/chan', summary='缠论主图结构、逐笔证据与延后确认复核')
+    def chan(symbol: str = Query(pattern=SYMBOL.pattern, max_length=32),
+             period: PlanPeriod = Query(), mode: Literal['regular','extended','all'] = 'regular',
+             adjustment: Literal['none'] | None = None, six: bool = False):
+        from fastapi.responses import JSONResponse
+        chart = Chart(symbol=symbol, period=period, mode=mode, adjustment=adjustment,
+                      six=six, chan_policy='strict')
+        report = stroke_analysis(chart, visual=True, audit=True)
+        return JSONResponse({k: report[k] for k in ('source', 'structure', 'audit', 'lookback')},
+                            headers={'Cache-Control': 'private, no-store'})
+
     @api.get('/markets')
     def markets():
         return scan_market_menu(service.market_sources())

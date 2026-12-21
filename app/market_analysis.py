@@ -163,7 +163,7 @@ def closed_tail(chart, period, rows):
     return last.date() < now.date() or (last <= now and last.hour == close_hour and last.minute == 0)
 
 
-def stroke_analysis(chart, frame=None, *, visual=False):
+def stroke_analysis(chart, frame=None, *, visual=False, audit=False):
     from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
     frame = dict(frame) if frame is not None else sample(chart, chart.period, 80)
     frame['six'] = six = getattr(chart, 'six', False)
@@ -204,7 +204,8 @@ def stroke_analysis(chart, frame=None, *, visual=False):
         anchors = chain
     frame['stale'] = result['stale']
     zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
-    evidence = structure_evidence(bars, anchors, frame, zone, len(ends), visual=visual)
+    evidence = structure_evidence(bars, anchors, frame, zone, len(ends), visual=visual, audit=audit)
+    crosscheck = evidence.pop('audit', None)
     evidence.update(six=six, chan_policy=policy)
     if policy != 'strict' and chart.period == '5m' and evidence.get('retests') and not evidence.get('stale'):
         from nasmarket_scan_native import chan_retest_checks
@@ -238,6 +239,12 @@ def stroke_analysis(chart, frame=None, *, visual=False):
         raise HTTPException(409, '行情已变化，请重新计算参考笔后再解读。')
     result['histogram'] = evidence.pop('histogram', [])
     result['structure'] = evidence
+    if audit:
+        result['audit'] = crosscheck
+        result['source'] = dict(symbol=chart.symbol, period=chart.period, mode=frame['mode'],
+                                provider=frame.get('provider'), adjustment=frame.get('adjustment'),
+                                series_revision=frame.get('series_revision'), count=len(bars),
+                                first_bar=bars[0][0], last_bar=bars[-1][0])
     if evidence['platforms']:
         z = evidence['platforms'][-1]
         start = evidence['strokes'][z['start']][0]

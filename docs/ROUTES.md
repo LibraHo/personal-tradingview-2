@@ -144,6 +144,7 @@
 | 看盘 | GET | `/api/v1/emotion` | `app.scan_api.emotion` |
 | 看盘 | GET | `/api/v1/limit-up` | `app.scan_api.limit_board` |
 | 看盘 | GET | `/api/v1/emotion/analytics` | `app.scan_api.emotion_analytics` |
+| 看盘 | GET | `/api/v1/chan` | `app.scan_api.chan` |
 | 看盘 | GET | `/api/v1/bars` | `app.scan_api.bars` |
 | 看盘 | GET | `/api/v1/quotes` | `app.scan_api.quotes` |
 | 看盘 | GET | `/api/v1/tokens` | `app.scan_api.tokens` |
