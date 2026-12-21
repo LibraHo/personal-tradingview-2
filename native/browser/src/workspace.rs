@@ -167,7 +167,7 @@ fn entry(d: &Value) -> Value {
         Value::Null
     };
     let view = match string(&d["view"]) {
-        v @ ("review" | "api" | "scanner" | "desk") => v,
+        v @ ("review" | "api" | "scanner" | "desk" | "paper") => v,
         _ => "chart",
     };
     let settings = match string(&d["settings"]) {
@@ -237,6 +237,7 @@ pub extern "C" fn workspace_view() -> *const u8 {
         let d:Value=serde_json::from_slice(&w.input).unwrap_or_default();
         let result=match string(&d["event"]){
             "entry"=>entry(&d),
+            "paper"=>crate::paper::view(&d),
             "defaults"=>crate::workspace_defaults::market(d["market"]=="US"),
             "quote_symbols"=>crate::workspace_quotes::symbols(&d),
             "quote_requests"=>crate::workspace_quotes::requests(&d),

@@ -2,7 +2,7 @@ import {workspaceView} from './workspaceModel';
 
 type Market='US'|'CN';
 type Group={id:string;name:string;symbols:string[];origin?:Market};
-export type Page='desk'|'chart'|'radar'|'emotion'|'scanner'|'api'|'review'|'flow';
+export type Page='desk'|'paper'|'chart'|'radar'|'emotion'|'scanner'|'api'|'review'|'flow';
 type Recovery={activeMarket:Market;US:number;CN:number;remote:Market[]};
 type Transition={page:Page;changeMarket:boolean;clearScan:boolean;clearBoard:boolean};
 type Panel={showReview:boolean;showApi:boolean;showScanner:boolean;showRadar:boolean;showFlow:boolean;

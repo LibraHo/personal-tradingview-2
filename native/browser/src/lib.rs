@@ -212,5 +212,6 @@ mod main_marks;
 #[path = "../../storage/src/review_tokens.rs"]
 mod review_tokens;
 mod review;
+mod paper;
 mod review_dashboard;
 mod trade_book;

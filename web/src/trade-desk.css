@@ -33,6 +33,12 @@
 .strategy-preview{margin-bottom:12px;background:#4888d510;padding:12px;border-left:3px solid #418ad6}
 .strategy-preview p{white-space:pre-wrap;line-height:1.7;margin:6px 0}
 .desk-tabs{display:none}
+.paper-account{margin-bottom:16px}
+.paper-account input{width:110px}
+.paper-stats,.paper-columns{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}
+.paper-stats b{display:block;margin-top:5px;font-size:18px;font-variant-numeric:tabular-nums}
+.paper-columns{grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))}
+.paper-columns>div{max-height:320px;overflow:auto}
 @media(max-width:1130px){.trade-desk .desk-grid{display:block}.desk-tabs{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:12px;gap:6px}
 .desk-grid[data-tab="0"]>:not(:first-child),.desk-grid[data-tab="1"]>:not(:nth-child(2)),.desk-grid[data-tab="2"]>:not(:last-child){display:none}
 .trade-desk .desk-scroll,.trade-desk .desk-track .desk-scroll{max-height:none}
@@ -47,3 +53,20 @@
 .trade-desk .desk-title input[type=date]{width:144px;max-width:100%;min-width:0;height:34px;font-size:13px;box-sizing:border-box}
 .trade-desk .desk-scroll{scrollbar-width:thin}
 @media(max-width:1130px){.trade-desk .desk-scroll,.trade-desk .desk-track .desk-scroll{max-height:calc(100dvh - 285px);min-height:240px;overscroll-behavior:auto}}
+.paper-page .paper-account{margin-top:12px}
+.paper-page .paper-setup{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0;padding:0;border:0;min-width:0}
+.paper-page .paper-setup input[type=number],.paper-page .paper-account input{width:90px}
+.paper-page summary{cursor:pointer}
+.paper-page .paper-stats{margin:14px 0}
+.shell.chart-workspace .paper-page .paper-chart{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:clamp(470px,64dvh,960px);margin-bottom:10px;position:relative}
+.paper-page .paper-chart .chart-card{min-width:0;min-height:0}
+.paper-page .paper-setup progress{accent-color:#3982d3;max-width:100%}
+:root[data-theme="dark"] .paper-page{
+ --theme-border:#26374d;--theme-surface:#101a28;--theme-page:#09121e;
+ --theme-text:#e0ebf9;--theme-muted:#9eafc3
+}
+.paper-page .paper-setup input[aria-label="模拟证券代码"]{width:210px}
+.paper-page .paper-stats{padding:10px 12px;border-radius:6px;background:var(--theme-page)}
+.paper-page .paper-setup button[aria-pressed=true]:disabled{opacity:1;border-color:#468dde}
+.paper-page [role=alert]{color:var(--theme-danger,#ef8469)}
+.app-body:has(.paper-page:not([data-practice=live])) aside :is(.watch-price,.watch-change,.watch-hours){visibility:hidden}

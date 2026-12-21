@@ -31,7 +31,7 @@ fn navigate(d: &Value) -> Value {
         "scan" => "scanner",
         "board" => "emotion",
         "tab" => match next {
-            "chart" | "radar" | "emotion" | "scanner" | "api" | "review" | "desk" => next,
+            "chart" | "radar" | "emotion" | "scanner" | "api" | "review" | "desk" | "paper" => next,
             "flow" if d["market"] == "US" => "flow",
             _ => current,
         },

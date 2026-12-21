@@ -32,7 +32,7 @@ export function workspaceEntry<P extends string>(search:string,secure:boolean,pe
   const query=new URLSearchParams(search);
   const fields=Object.fromEntries(['symbol','period','mode','view','settings','strategy','intent','analysis'].map(key=>[key,query.get(key)]));
   const entry=workspaceView<{
-    view:'chart'|'desk'|'review'|'api'|'scanner';strategies:boolean;
+    view:'chart'|'desk'|'paper'|'review'|'api'|'scanner';strategies:boolean;
     settings:'appearance'|'indicators'|'cache'|'connection'|'agents'|'notifications'|null;
     dock:boolean;symbol:string;product:'stocks'|'options';
     link:null|{symbol:string;period:P;mode:Mode;analysis:boolean};
