@@ -70,3 +70,14 @@
 .paper-page .paper-setup button[aria-pressed=true]:disabled{opacity:1;border-color:#468dde}
 .paper-page [role=alert]{color:var(--theme-danger,#ef8469)}
 .app-body:has(.paper-page:not([data-practice=live])) aside :is(.watch-price,.watch-change,.watch-hours){visibility:hidden}
+.paper-options{flex:1 0 100%;min-width:0;padding:0 12px 10px;background:var(--theme-surface);border:1px solid var(--theme-border);border-radius:8px}
+.paper-options .paper-setup input{width:155px}
+.paper-chain{position:relative;max-height:285px;overflow:auto;scrollbar-width:thin;border:1px solid var(--theme-border);border-radius:6px}
+.paper-chain>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(64px,16%) minmax(0,1fr);align-items:center;text-align:center;gap:5px;padding:4px;border-bottom:1px solid var(--theme-border);font-variant-numeric:tabular-nums}
+.paper-chain>div:first-child{position:sticky;top:0;background:var(--theme-page);padding-block:9px;font-size:13px}
+.paper-chain [data-nearest=true]{background:#3982d322}
+.paper-chain span{display:grid;gap:4px;min-width:0}
+.paper-chain button{white-space:normal;overflow-wrap:anywhere;font-size:13px;min-width:0;height:auto}
+.paper-chain b{color:var(--theme-text)}
+.paper-chain button:hover{border-color:#3982d3}
+@media(max-width:650px){.paper-chain button{font-size:11px;padding:7px 2px}.paper-options{padding:0 6px 8px}}

@@ -5,9 +5,10 @@ import {macdCross} from './macdStructure';
 
 type Values=Record<string,(number|null)[]>;
 export type PaneReadout={detail?:(index:number)=>string;indicator:Indicator;columns:ReadoutColumn[];values:Values;element:HTMLDivElement;signals:Map<number,string[]>};
+const paperNumber=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
 const number=new Intl.NumberFormat('zh-CN',{maximumSignificantDigits:6});
 
-export default function IndicatorReadout({readout,index,title}:{readout:PaneReadout;index:number;title:string}){
+export default function IndicatorReadout({readout,index,title,simulation}:{simulation?:boolean;readout:PaneReadout;index:number;title:string}){
  const {indicator,values,signals,columns}=readout;
  const six=indicator.name==='SIXPULSE'?editableParameters(indicator.params):null;
  const cross=!readout.detail&&indicator.name==='MACD'?macdCross(values.hist,index):'';
@@ -17,7 +18,7 @@ export default function IndicatorReadout({readout,index,title}:{readout:PaneRead
   {columns.map(({key,label,color:fallback,histogram})=>{
    const value=values[key]?.[index];
    const color=histogram&&value!=null?macdHistogramColor(value,values[key][index-1],indicator.colors):fallback;
-   return <span key={key}><i style={{background:color}}/>{label} <b>{value==null||!Number.isFinite(value)?'—':number.format(value)}</b></span>;
+   return <span key={key}><i style={{background:color}}/>{label} <b>{value==null||!Number.isFinite(value)?'—':(simulation?paperNumber:number).format(value)}</b></span>;
   })}
   {readout.detail&&<span>{readout.detail(index)}</span>}
   {cross&&<strong>{cross}</strong>}{signals.get(index)?.map(signal=><strong key={signal}>{signal}</strong>)}

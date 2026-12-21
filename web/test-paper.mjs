@@ -32,4 +32,18 @@ for(const [market,symbol,multiplier] of [['US','US.AAPL270115C200000',100],['CN'
  assert.equal(closed.realized,multiplier);
  assert.equal(closed.equity,50000+multiplier);
 }
+const chain={chain:true,market:'US',reference:200,contracts:[
+ {code:'US.AAPL270115P200125',side:'PUT',strike:200.125},
+ {code:'US.AAPL270115C200125',side:'CALL',strike:200.125},
+ {code:'US.AAPL1270115C200125',side:'CALL',strike:200.125},
+ {code:'US.AAPL270115C195000',side:'CALL',strike:195},
+ {code:'SH.10000001',side:'CALL',strike:3},
+]};
+const {rows}=paper(chain);
+assert.deepEqual(rows.map(row=>row.strike),[195,200.125]);
+assert.equal(rows[1].nearest,true);
+assert.deepEqual(rows[1].calls,['US.AAPL270115C200125','US.AAPL1270115C200125']);
+assert.deepEqual(rows[1].puts,['US.AAPL270115P200125']);
+assert.deepEqual(paper({...chain,search:'200.13'}).rows,[rows[1]]);
+assert.deepEqual(paper({...chain,market:'CN'}).rows[0].calls,['SH.10000001']);
 console.log('Paper trading WASM checks passed');

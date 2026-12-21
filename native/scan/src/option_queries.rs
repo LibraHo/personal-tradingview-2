@@ -180,9 +180,33 @@ pub(crate) fn panel<'py>(
     expiry: &Obj<'py>,
     rate_limit: &Obj<'py>,
     module: &Obj<'py>,
+    chain: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let result = PyDict::new(ctx.py());
-    if expiry.is_truthy()? {
+    if chain && expiry.is_truthy()? {
+        // Keep exact vendor codes. Adjusted contracts may share a strike and side.
+        rate_limit.call0()?;
+        let rows = metadata(ctx, symbol, Query::Contracts(expiry.clone()), None)?;
+        let contracts = PyList::empty(ctx.py());
+        for row in rows.try_iter()? {
+            let row = row?;
+            let strike = crate::market_data::number(&row.get_item("strike_price")?)?;
+            let side = row
+                .get_item("option_type")?
+                .str()?
+                .to_string()
+                .to_ascii_uppercase();
+            if !strike.is_finite() || strike <= 0. || !matches!(side.as_str(), "CALL" | "PUT") {
+                continue;
+            }
+            let item = PyDict::new(ctx.py());
+            item.set_item("code", row.get_item("code")?)?;
+            item.set_item("strike", strike)?;
+            item.set_item("side", side)?;
+            contracts.append(item)?;
+        }
+        result.set_item("contracts", contracts)?;
+    } else if expiry.is_truthy()? {
         result.set_item(
             "rows",
             market_option_profile(ctx, symbol, expiry, rate_limit)?,
@@ -190,9 +214,14 @@ pub(crate) fn panel<'py>(
     } else {
         rate_limit.call0()?;
         let dates = metadata(ctx, symbol, Query::Expirations, None)?;
+        let zone = if chain && !symbol.extract::<String>()?.starts_with("US.") {
+            "CN_TZ"
+        } else {
+            "ET"
+        };
         let today = module
             .getattr("datetime")?
-            .call_method1("now", (module.getattr("ET")?,))?
+            .call_method1("now", (module.getattr(zone)?,))?
             .call_method0("date")?
             .call_method0("isoformat")?;
         result.set_item("expirations", unique_dates(&dates, Some(today))?)?;

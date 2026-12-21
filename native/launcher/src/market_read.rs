@@ -89,6 +89,9 @@ impl Query {
                     get("direction").unwrap_or("all")
                 ]
             ]),
+            "option-profile" if boolean(get("chain").unwrap_or("false"))? => json!([
+                "option_volume_profile", [symbol?, get("expiry").unwrap_or(""), true]
+            ]),
             "option-profile" => json!([
                 "option_volume_profile",
                 [symbol?, get("expiry").unwrap_or("")]

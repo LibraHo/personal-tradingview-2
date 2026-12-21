@@ -193,10 +193,12 @@ impl OpenDQuoteSession {
             )
         })
     }
+    #[pyo3(signature=(symbol, expiry, chain=false))]
     fn option_profile<'py>(
         slf: &Bound<'py, Self>,
         symbol: &Obj<'py>,
         expiry: &Obj<'py>,
+        chain: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         with_manager(&slf.getattr("lock")?, |_| {
             let ctx = slf.call_method0("ensure")?;
@@ -206,6 +208,7 @@ impl OpenDQuoteSession {
                 expiry,
                 &slf.getattr("rate_limit")?,
                 market(slf.py())?.as_any(),
+                chain,
             )
         })
     }

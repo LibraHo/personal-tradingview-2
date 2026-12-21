@@ -323,8 +323,8 @@ def classified_vwap(symbol: str, small: float | None = None, medium: float | Non
 
 
 @app.get('/api/option-profile')
-def option_volume_profile(symbol: str, expiry: str = ''):
-    return quote_feature(sys.modules[__name__], 'option_profile', symbol, (expiry,))
+def option_volume_profile(symbol: str, expiry: str = '', chain: bool = False):
+    return quote_feature(sys.modules[__name__], 'option_profile', symbol, (expiry, True) if chain else (expiry,))
 
 
 @app.get('/api/symbols/search')

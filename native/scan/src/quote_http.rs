@@ -43,7 +43,15 @@ pub fn quote_feature<'py>(
                 && s.bytes()
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'.')
         });
-        if !valid {
+        let cn_chain = name == "option_profile"
+            && args.len() == 2
+            && args.get_item(1)?.is_truthy()?
+            && text.split_once('.').is_some_and(|(venue, code)| {
+                matches!(venue, "SH" | "SZ")
+                    && code.len() == 6
+                    && code.bytes().all(|b| b.is_ascii_digit())
+            });
+        if !valid && !cn_chain {
             return Err(failure(py, 400, validation));
         }
         upper

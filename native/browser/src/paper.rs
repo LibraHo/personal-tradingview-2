@@ -26,11 +26,8 @@ fn instrument(symbol: &str, cn: bool) -> Result<bool, &'static str> {
             (1..=16).contains(&v.len())
                 && v.as_bytes()[0].is_ascii_uppercase()
                 && v.bytes()
-                    .all(|b| b.is_ascii_uppercase() || b == b'.' || b == b'-')
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
         };
-        if stock(code) {
-            return Ok(false);
-        }
         if code.rfind(['C', 'P']).is_some_and(|i| {
             i >= 7
                 && stock(&code[..i - 6])
@@ -40,8 +37,60 @@ fn instrument(symbol: &str, cn: bool) -> Result<bool, &'static str> {
         }) {
             return Ok(true);
         }
+        if stock(code) {
+            return Ok(false);
+        }
     }
     Err("证券代码与账户市场不匹配，期权请填写完整合约代码")
+}
+
+fn chain(d: &Value) -> Result<Value, &'static str> {
+    let cn = d["market"] == "CN";
+    let search = d["search"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    let reference = d["reference"].as_f64().filter(|v| v.is_finite() && *v > 0.);
+    let mut levels: BTreeMap<u64, [Vec<&str>; 2]> = BTreeMap::new();
+    for item in d["contracts"].as_array().ok_or("未读取到期权合约列表")? {
+        let Some(code) = item["code"].as_str() else {
+            continue;
+        };
+        let Some(strike) = item["strike"].as_f64().filter(|n| n.is_finite() && *n > 0.) else {
+            continue;
+        };
+        let side = match item["side"].as_str() {
+            Some("CALL") => 0,
+            Some("PUT") => 1,
+            _ => continue,
+        };
+        if instrument(code, cn) != Ok(true)
+            || (!code.contains(&search)
+                && !strike.to_string().contains(&search)
+                && !format!("{:.2}", (strike * 100.).round() / 100.).contains(&search))
+        {
+            continue;
+        }
+        let group = &mut levels.entry(strike.to_bits()).or_default()[side];
+        if !group.contains(&code) {
+            group.push(code);
+        }
+    }
+    let nearest = reference.and_then(|price| {
+        levels
+            .keys()
+            .min_by(|a, b| {
+                (f64::from_bits(**a) - price)
+                    .abs()
+                    .total_cmp(&(f64::from_bits(**b) - price).abs())
+            })
+            .copied()
+    });
+    let rows=levels.into_iter().map(|(key,[calls,puts])|
+        json!({"strike":f64::from_bits(key),"calls":calls,"puts":puts,"nearest":Some(key)==nearest})
+    ).collect::<Vec<_>>();
+    Ok(json!({"rows":rows}))
 }
 
 fn plan(d: &Value) -> Result<Value, &'static str> {
@@ -83,12 +132,12 @@ fn plan(d: &Value) -> Result<Value, &'static str> {
     let indices = times.into_values().collect::<Vec<_>>();
     let n = indices.len();
     if n == 0 {
-        return Err("所选日期没有可用的一分钟行情，请换日期或检查数据权限");
+        return Err("所选周期没有可用的 K 线，请换周期、日期或检查行情权限");
     }
     let quiz = d["quiz"] == true;
     let start = if quiz {
         if n < 40 {
-            return Err("随机测验至少需要 40 根有效分钟线");
+            return Err("随机测验至少需要 40 根 K 线，请缩短周期或扩大日期范围");
         }
         30 + d["seed"].as_u64().unwrap_or(0) as usize % (n - 39)
     } else {
@@ -238,8 +287,14 @@ fn run(d: &Value) -> Result<Value, &'static str> {
     )
 }
 pub(super) fn view(d: &Value) -> Value {
-    (if d["plan"] == true { plan(d) } else { run(d) })
-        .unwrap_or_else(|error| json!({"error":error}))
+    (if d["chain"] == true {
+        chain(d)
+    } else if d["plan"] == true {
+        plan(d)
+    } else {
+        run(d)
+    })
+    .unwrap_or_else(|error| json!({"error":error}))
 }
 
 #[cfg(test)]
