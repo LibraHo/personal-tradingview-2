@@ -45,6 +45,7 @@ import{createPortal}from'react-dom';
 import{trendExtension,drawingTimeCoordinate}from'./TrendExtensions';
 import{drawingTimeAtX,moveTrendEndpoint,hitTestTrendEndpoint,type TimeSample}from'./trendGeometry';
 import type{PointerEvent as ReactPointerEvent}from'react';
+import {BarConnectionError,readBarSnapshot} from './readBarSnapshot';
 import {createChartFeed,mergeBars,sessionBars,chartPlan,openingUpdate,alignFormula} from './chartFeed';
 import{marketDateWindow}from'./historyTools';
 import{type SeriesMarker,type TickMarkType,type IChartApi,type ISeriesApi,type MouseEventParams,type Time,type UTCTimestamp}from'lightweight-charts';
@@ -348,6 +349,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
  },[openingEnabled,loadedKey,key]);
  const chartName=!isUS&&stockName&&/[\u3400-\u9fff]/.test(stockName)?stockName:tile.symbol.replace('US.','');
  const displayTime=isUS?{clock:etClock,day:etDay,full:etFull}:{clock:cnClock,day:cnDay,full:cnFull};
+ const retryBars=useRef<null|(()=>void)>(null);
  const previousRefresh=useRef(version);
  const feedModel=useMemo(createChartFeed,[key,version]);
  const priceBasis=bars[0]?.adjustment;
@@ -357,6 +359,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
   if(loadedKey!==key)chartGroup.ready(index,false);pendingHistoryJump.current=null;
   historyInteraction.current=false;setLoadingOlder(false);setHistoryCursor(null);setHasMore(true);setHistoryError('');
   const controller=new AbortController();
+  retryBars.current=null;setError('');
   feedModel.reset(tile.symbol,tile.period,mode,raw,secureChart);
   setFeed({description:'',basis:'',notice:''});setLive(false);
   if(fillHistory){
@@ -374,10 +377,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    const pushes=new Map<number,Bar>();
    pushedDuringLoad=pushes;
    const read=async(cache:boolean)=>{
-    const response=await fetch(cache?request.cached:request.url,{signal:controller.signal});
-    const {bars:rows,...meta}=await response.json();
-    if(stopped())return false;
-    if(!response.ok)throw Error(meta.detail||'读取 K 线失败');
+    const {ok,payload}=await readBarSnapshot(cache?request.cached:request.url,controller.signal,
+      ()=>!stopped()&&pushedDuringLoad===pushes);
+    if(stopped()||pushedDuringLoad!==pushes)return false;
+    const {bars:rows,...meta}=payload??{};
+    if(!ok)throw Error(meta.detail||'读取 K 线失败');
+    if(!Array.isArray(rows))throw Error('行情返回格式有误，请刷新重试');
     const next=feedModel.snapshot(request.id,cache,meta);
     if(!next)return false;
     if('error' in next)throw Error(next.error);
@@ -390,7 +395,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     const incoming=pushes.size?mergeBars(rows,[...pushes.values()]):rows;
     setBars(old=>next.first?incoming:mergeBars(old,incoming));
     if(next.first)setHistoryCursor(rows[0]?.time||null);
-    setLoadedKey(key);setStale(next.stale);setError(next.warning);
+    retryBars.current=null;setLoadedKey(key);setStale(next.stale);setError(next.warning);
     if(next.sync!==null)setCacheSyncTime(next.sync);
     return next.revalidate;
    };
@@ -398,7 +403,12 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
     const revalidate=await read(preferCache);
     if(!stopped()&&!ws)open();
     if(revalidate&&!stopped()&&pushedDuringLoad===pushes)await read(false);
-   }catch(e){failure=String(e)}
+   }catch(e){
+    if(e instanceof BarConnectionError&&!stopped()&&pushedDuringLoad===pushes){
+     failure=(needsRaw&&raw?'主力共振所需的不复权行情':'K 线行情')+'读取中断，请检查连接。';
+     retryBars.current=()=>{if(!stopped()&&!pushedDuringLoad){retryBars.current=null;setError('');void load(false,true)}};
+    }else failure=String(e);
+   }
    finally{
     if(pushedDuringLoad===pushes){
      pushedDuringLoad=null;
@@ -1168,7 +1178,7 @@ function LoadedChartPane({chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFil
    {feed.notice&&<small className="instrument-notice">{feed.notice}</small>}
    {stale&&<span className="warning">NAS 缓存 · 未同步最新行情{cacheSyncTime>0?' · 上次同步 '+new Date(cacheSyncTime*1000).toLocaleString('zh-CN'):''}</span>}
   </div><div className="quote" aria-label={cachedQuote?'缓存报价':'最新报价'} title={snapshot?.update_time}>{cachedQuote&&<small>缓存报价</small>}<strong className={change===null?'':change>=0?'up':'down'}>{priceText(snapshot?.price??null,isUS?'US':'CN',digits)}</strong><span className={change===null?'':change>=0?'up':'down'}>{percent(change)}</span></div></div>{active&&tools}</div>{active&&dateHost&&createPortal(dateControl,dateHost)}{active&&streamHost&&createPortal(<span id="active-chart-stream" className="stream-link" role="img" aria-label={live?'图表行情已连接':'图表行情未实时连接'} title={live?'实时订阅成功':'实时行情未连接；可能正在重试或等待权限'}>{live?<Wifi size={14} className="up"/>:<WifiOff size={14} className="down"/>}</span>,streamHost)}{isUS&&priceBasis==='hfq'&&depthLines.length>0&&<span className="warning">盘口使用实际报价，后复权图隐藏盘口价格线</span>}{isUS&&!fillHistory?.contract&&<DepthPanel symbol={tile.symbol} onLines={setDepthLines} settingsHost={depthHost}/>}
-{showPlan&&<Suspense fallback={<p role="status">正在打开交易计划…</p>}><ChartPlanDialog market={isUS?'US':'CN'} symbol={tile.symbol} period={tile.period} mode={mode} indicators={activeIndicators} bars={filtered} stockName={stockName} onClose={()=>setShowPlan(false)}/></Suspense>}{resonanceInfo}{paneReadouts.map(readout=>createPortal(<>{grip(readout.indicator.id)}<IndicatorReadout readout={readout} index={quoteIndex} title={readout.indicator.title||indicatorLabels[readout.indicator.name]||readout.indicator.name}/></>,readout.element,readout.indicator.id))}{capitalHosts.map(host=>{const ind=capitalIndicators.find(ind=>ind.id===host.id);return ind?createPortal(<>{grip(host.id)}<CapitalReadout indicator={ind} result={capitalResults[ind.id]} symbol={tile.symbol} bars={filtered} period={tile.period} hoverIndex={hoverTime===null?null:hoverIndex} issue={host.issue}/></>,host.element,host.id):null})}{(drawingIssue||error||formulaError||pythonError||(openingEnabled&&(openingStyleError||(opening.key===key&&opening.error))))&&<div className="chart-error">{[drawingIssue,error,formulaError,pythonError,openingEnabled&&(openingStyleError||opening.error)].filter(Boolean).join('；')}</div>}{executionDetail&&(showFills||showOptions)&&<ExecutionDetails value={executionDetail} symbol={tile.symbol} onClose={()=>showExecution(null)}/>}<div className="chart-pane-scroll" tabIndex={separateCount?0:undefined} aria-label={separateCount?'行情图与指标副图，可上下滚动':undefined}>{candleReadout}<div title={hint?`${toolsList[draw]} · ${hint} · Esc 取消`:selectedDrawing?`已选 ${drawingLabel(selectedDrawing)}`:undefined} className={`chart-canvas ${draw!=='off'?'drawing-mode':hoveredDrawing?'drawing-hit':''} ${draggingTrend?'trend-dragging':hoveredHandle?'trend-handle-hover':''}`} ref={box} style={separateCount?{minHeight:minChartHeight}:undefined} onClickCapture={createDrawingFromClick} onPointerDownCapture={startTrendDrag} onPointerMoveCapture={moveTrendDrag} onPointerUpCapture={e=>endTrendDrag(e,true)} onPointerCancelCapture={e=>endTrendDrag(e,false)} onLostPointerCapture={()=>{if(dragState.current)cancelDrag.current()}} onPointerLeave={()=>{setHoverTime(null);setHoveredDrawing(null);setHoveredHandle(false)}} onPointerDown={()=>{historyInteraction.current=true}} onWheel={()=>{historyInteraction.current=true}}/></div><div className="chart-foot"><span>NAS 缓存 · {filtered.length} 根 K 线{live?' · 实时更新中':''}</span><button className="older-button" disabled={!hasMore||loadingOlder||historyCursor===null} onClick={()=>void readHistory(true)}>{loadingOlder?'加载中…':hasMore?'← 更早 K 线':'已到历史保留范围'}</button><span>{historyError||historyNotice||(openingEnabled&&opening.key===key&&opening.data?.message)}</span></div></div>
+{showPlan&&<Suspense fallback={<p role="status">正在打开交易计划…</p>}><ChartPlanDialog market={isUS?'US':'CN'} symbol={tile.symbol} period={tile.period} mode={mode} indicators={activeIndicators} bars={filtered} stockName={stockName} onClose={()=>setShowPlan(false)}/></Suspense>}{resonanceInfo}{paneReadouts.map(readout=>createPortal(<>{grip(readout.indicator.id)}<IndicatorReadout readout={readout} index={quoteIndex} title={readout.indicator.title||indicatorLabels[readout.indicator.name]||readout.indicator.name}/></>,readout.element,readout.indicator.id))}{capitalHosts.map(host=>{const ind=capitalIndicators.find(ind=>ind.id===host.id);return ind?createPortal(<>{grip(host.id)}<CapitalReadout indicator={ind} result={capitalResults[ind.id]} symbol={tile.symbol} bars={filtered} period={tile.period} hoverIndex={hoverTime===null?null:hoverIndex} issue={host.issue}/></>,host.element,host.id):null})}{(drawingIssue||error||formulaError||pythonError||(openingEnabled&&(openingStyleError||(opening.key===key&&opening.error))))&&<div className="chart-error">{[drawingIssue,error,formulaError,pythonError,openingEnabled&&(openingStyleError||opening.error)].filter(Boolean).join('；')}{error&&retryBars.current&&<button type="button" onClick={()=>retryBars.current?.()}>重试行情</button>}</div>}{executionDetail&&(showFills||showOptions)&&<ExecutionDetails value={executionDetail} symbol={tile.symbol} onClose={()=>showExecution(null)}/>}<div className="chart-pane-scroll" tabIndex={separateCount?0:undefined} aria-label={separateCount?'行情图与指标副图，可上下滚动':undefined}>{candleReadout}<div title={hint?`${toolsList[draw]} · ${hint} · Esc 取消`:selectedDrawing?`已选 ${drawingLabel(selectedDrawing)}`:undefined} className={`chart-canvas ${draw!=='off'?'drawing-mode':hoveredDrawing?'drawing-hit':''} ${draggingTrend?'trend-dragging':hoveredHandle?'trend-handle-hover':''}`} ref={box} style={separateCount?{minHeight:minChartHeight}:undefined} onClickCapture={createDrawingFromClick} onPointerDownCapture={startTrendDrag} onPointerMoveCapture={moveTrendDrag} onPointerUpCapture={e=>endTrendDrag(e,true)} onPointerCancelCapture={e=>endTrendDrag(e,false)} onLostPointerCapture={()=>{if(dragState.current)cancelDrag.current()}} onPointerLeave={()=>{setHoverTime(null);setHoveredDrawing(null);setHoveredHandle(false)}} onPointerDown={()=>{historyInteraction.current=true}} onWheel={()=>{historyInteraction.current=true}}/></div><div className="chart-foot"><span>NAS 缓存 · {filtered.length} 根 K 线{live?' · 实时更新中':''}</span><button className="older-button" disabled={!hasMore||loadingOlder||historyCursor===null} onClick={()=>void readHistory(true)}>{loadingOlder?'加载中…':hasMore?'← 更早 K 线':'已到历史保留范围'}</button><span>{historyError||historyNotice||(openingEnabled&&opening.key===key&&opening.data?.message)}</span></div></div>
 }
 type Market = 'US' | 'CN';
 type WatchGroup = {id:string; name:string; symbols:string[]};
@@ -1474,7 +1484,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
         }catch(e){
           const retry=sync.failed();
           if(!syncMounted.current)return;
-          setDrawingSyncNotice(String(e));
+          setDrawingSyncNotice(e instanceof TypeError?'工作区设置保存时连接中断，修改尚未确认保存。':String(e));
           clearTimeout(saveRetryTimer.current);
           if(retry)saveRetryTimer.current=window.setTimeout(()=>setWorkspaceRetry(v=>v+1),retry);
         }
