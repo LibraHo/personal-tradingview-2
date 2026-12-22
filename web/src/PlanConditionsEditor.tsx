@@ -71,6 +71,7 @@ export default function PlanConditionsEditor({
         const estimate = estimates[condition.id];
         const row=controls.rows[index];
         const {name}=row;
+        const locked=condition.source==='CHANLUN'&&condition.signal.endsWith('_LOCKED');
         return (
           <div className="plan-condition-row" key={condition.id}>
             <div className="plan-condition-fields">
@@ -109,7 +110,10 @@ export default function PlanConditionsEditor({
                 <select
                   aria-label={name + '判断'}
                   value={condition.signal}
-                  onChange={(e) => patch(condition.id, { signal: e.target.value as PlanCondition['signal'] })}
+                  onChange={(e) => patch(condition.id, {
+                    signal: e.target.value as PlanCondition['signal'],
+                    confirmation: e.target.value.endsWith('_LOCKED') ? 'close' : condition.confirmation,
+                  })}
                 >
                   {row.signals.map(([value,title])=><option key={value} value={value}>{title}</option>)}
                 </select>
@@ -172,7 +176,8 @@ export default function PlanConditionsEditor({
                 确认
                 <select
                   aria-label={name + '确认方式'}
-                  value={condition.confirmation}
+                  disabled={locked}
+                  value={locked?'close':condition.confirmation}
                   onChange={(e) => patch(condition.id, { confirmation: e.target.value as 'close' | 'live' })}
                 >
                   <option value="close">收线确认</option>

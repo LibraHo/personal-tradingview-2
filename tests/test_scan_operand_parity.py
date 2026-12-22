@@ -30,7 +30,7 @@ class OperandReplay(unittest.TestCase):
         # the additional V2 lines and warm-up independently.
         expected = list(self.old.LINES.items())
         codes = ['B1','B2','B2S','B3','S1','S2','S2S','S3']
-        expected.insert(2, ('CHANLUN', codes + [code+'_LOCKED' for code in codes]))
+        expected.insert(2, ('CHANLUN', codes + [code+'_LOCKED' for code in codes] + ['DIV_TOP_LOCKED', 'DIV_BOTTOM_LOCKED', 'TREND_TOP_LOCKED', 'TREND_BOTTOM_LOCKED', 'RANGE_TOP_LOCKED', 'RANGE_BOTTOM_LOCKED']))
         self.assertEqual(list(engine.LINES.items()), expected)
         self.assertEqual(list(engine.DEFAULT_PERIODS.items()), list(self.old.DEFAULT_PERIODS.items()))
         self.assertEqual(engine.GRAPH_HISTORY,self.old.GRAPH_HISTORY)

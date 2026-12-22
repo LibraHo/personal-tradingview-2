@@ -26,10 +26,14 @@ for(const source of Object.keys(current.planSources)){
    assert.equal(c.signal,exit?'S2':'B2');
    assert.deepEqual(c.params,{});
    assert.match(current.conditionLabel(c),/缠论/);
-   for(const signal of ['B1','B2','B2S','B3','S1','S2','S2S','S3','B1_LOCKED','B2_LOCKED','B2S_LOCKED','B3_LOCKED','S1_LOCKED','S2_LOCKED','S2S_LOCKED','S3_LOCKED']){
+   for(const signal of ['B1','B2','B2S','B3','S1','S2','S2S','S3','B1_LOCKED','B2_LOCKED','B2S_LOCKED','B3_LOCKED','S1_LOCKED','S2_LOCKED','S2S_LOCKED','S3_LOCKED','DIV_TOP_LOCKED','DIV_BOTTOM_LOCKED','TREND_TOP_LOCKED','TREND_BOTTOM_LOCKED','RANGE_TOP_LOCKED','RANGE_BOTTOM_LOCKED']){
     assert.match(current.conditionLabel({...c,signal}),signal.endsWith('_LOCKED')?/锁定/:/候选/);
     const watch=createScanner().tradeWatch({conditions:{join:'all',items:[{...c,signal}]}});
     assert.equal(watch.rules[0].left.line,signal);
+    if(signal.endsWith('_LOCKED')){
+     const liveWatch=createScanner().tradeWatch({conditions:{join:'all',items:[{...c,signal,confirmation:'live'}]}});
+     assert.equal(liveWatch.live,false);
+    }
     assert.equal(watch.rules[0].op,'gte');assert.equal(watch.rules[0].right.value,1);
    }
   }

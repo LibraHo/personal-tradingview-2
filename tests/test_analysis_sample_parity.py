@@ -145,10 +145,10 @@ class AnalysisSampleParity(unittest.TestCase):
                     lines=events[-1][-1]['lines']
                     self.assertIn('快线',lines.pop('SUPER_CHIEF'))
                     codes = ['B1','B2','B2S','B3','S1','S2','S2S','S3']
-                    self.assertEqual(lines.pop('CHANLUN'), codes + [key+'_LOCKED' for key in codes])
+                    self.assertEqual(lines.pop('CHANLUN'), codes + [key+'_LOCKED' for key in codes] + ['DIV_TOP_LOCKED', 'DIV_BOTTOM_LOCKED', 'TREND_TOP_LOCKED', 'TREND_BOTTOM_LOCKED', 'RANGE_TOP_LOCKED', 'RANGE_BOTTOM_LOCKED'])
                     ask, agent, prompt, facts = events[-1]
                     original_prompt = prior[-1][2]
-                    self.assertEqual(prompt, original_prompt + '缠论条件 CHANLUN 原代码代表有效候选。用户明确要求结构锁定时才使用目录中带 _LOCKED 后缀的线，值为 1 只在首次确认的收盘 K 线出现。')
+                    self.assertEqual(prompt, original_prompt + '缠论条件 CHANLUN 原代码代表有效候选。用户明确要求结构锁定时才使用目录中带 _LOCKED 后缀的线，值为 1 只在首次确认的收盘 K 线出现。缠论顶背驰、底背驰分别用 DIV_TOP_LOCKED、DIV_BOTTOM_LOCKED，限定趋势或盘整时将 DIV 换成 TREND 或 RANGE。缠论背驰不等于 MACD 背离，仅收盘锁定，live=false，使用 gte 和常数 1。')
                     events[-1] = (ask, agent, original_prompt, facts)
                 elif scenario in ('default','custom','none','cn'):
                     self.assertEqual(events.pop(2),('frame','5m',77,111))

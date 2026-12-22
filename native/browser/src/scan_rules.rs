@@ -32,6 +32,11 @@ pub(super) fn line(key: &str) -> &str {
         "upper" => "上轨",
         "mid" => "中轨",
         "lower" => "下轨",
+        "B1_LOCKED" => "一买锁定", "B2_LOCKED" => "二买锁定",
+        "B2S_LOCKED" => "类二买锁定", "B3_LOCKED" => "三买锁定",
+        "S1_LOCKED" => "一卖锁定", "S2_LOCKED" => "二卖锁定",
+        "S2S_LOCKED" => "类二卖锁定", "S3_LOCKED" => "三卖锁定",
+        _ if crate::scanner_editor::CHAN_LINES.contains(&key) => crate::scanner_editor::chan_label(key),
         _ => key,
     }
 }

@@ -217,7 +217,17 @@ pub(super) fn scan_series(
     us: bool,
 ) -> PyResult<Vec<Option<u8>>> {
     let locked = line.strip_suffix("_LOCKED");
+    let divergence = match locked {
+        Some("DIV_TOP") => Some(("top", None)),
+        Some("DIV_BOTTOM") => Some(("bottom", None)),
+        Some("TREND_TOP") => Some(("top", Some(true))),
+        Some("TREND_BOTTOM") => Some(("bottom", Some(true))),
+        Some("RANGE_TOP") => Some(("top", Some(false))),
+        Some("RANGE_BOTTOM") => Some(("bottom", Some(false))),
+        _ => None,
+    };
     let kind = match locked.unwrap_or(line) {
+        _ if divergence.is_some() => "",
         "B1" => "一买", "B2" => "二买", "B2S" => "类二买", "B3" => "三买",
         "S1" => "一卖", "S2" => "二卖", "S2S" => "类二卖", "S3" => "三卖",
         _ => return Err(PyValueError::new_err("未知缠论信号")),
@@ -264,9 +274,16 @@ pub(super) fn scan_series(
                 // Emit once at the proof bar, never at the retrospective pivot.
                 // Replaying the same bar is deduplicated by scan_record_signals.
                 let known = rows[end - 1].0;
-                let active = session.signals(sample).iter().any(|point|
-                    point["kind"] == kind && point["known_bar"] == known
-                    && point["state"] == "confirmed");
+                let (signals, divergences) = session.watch_events(sample);
+                let active = if let Some((side, trend)) = divergence {
+                    divergences.iter().any(|point|
+                        point["known_bar"] == known && point["side"] == side
+                        && trend.is_none_or(|t| point["trend"] == t))
+                } else {
+                    signals.iter().any(|point|
+                        point["kind"] == kind && point["known_bar"] == known
+                        && point["state"] == "confirmed")
+                };
                 let verified = active && (period.is_empty()
                     || !crate::chan_service::has_gap(sample, period, us));
                 out[end - 1] = Some(u8::from(verified));

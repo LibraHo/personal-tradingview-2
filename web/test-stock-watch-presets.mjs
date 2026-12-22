@@ -18,6 +18,14 @@ assert.deepEqual(chan.map(s=>s.rule.left.line),catalog.CHANLUN.lines);
 for(const {rule} of chan) {
  assert.equal(rule.left.name,'CHANLUN');assert.equal(rule.op,'gte');assert.equal(rule.right.value,1);
 }
+const {createScanner}=await loadTS('scanPanelModel');
+const panel=createScanner();
+for(const signal of chan){
+ const draft=panel.watchPlan({tab:'signals',group:'缠论',signal,period:'5m',live:true});
+ assert.equal(draft.live,!signal.rule.left.line.endsWith('_LOCKED'));
+ assert.equal(draft.rules[0].left.line,signal.rule.left.line);
+}
+assert.deepEqual(chan.slice(-6).map(s=>s.label),['顶背驰','底背驰','趋势顶背驰','趋势底背驰','盘整顶背驰','盘整底背驰']);
 const signals=Object.values(signalGroups).flat();
 assert.equal(signals.length,42);
 const parameters=new Set();

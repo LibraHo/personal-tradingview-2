@@ -31,7 +31,7 @@ fn label(args:&Value)->String{
     let name=s("source");
     let text=match name{
         "CHANLUN"=>match s("signal").strip_suffix("_LOCKED") {
-            Some(code) => format!("缠论 {code} 收盘锁定"),
+            Some(_) => format!("缠论 {} 收盘锁定", crate::scanner_editor::chan_label(s("signal"))),
             None => format!("缠论 {} 候选",s("signal")),
         },
         "TREND"=>{

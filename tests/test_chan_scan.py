@@ -1,5 +1,6 @@
 """Public Rust scanner/ledger boundary. Synthetic OHLCV only."""
 import json
+import random
 import unittest
 
 import nasmarket_scan_native as native
@@ -67,6 +68,52 @@ class ChanLockedScan(unittest.TestCase):
                 self.assertEqual(point['match'],active)
             self.assertTrue(any(p['kind']==kind and p['state']=='invalid' for p in evidence['signals']))
 
+    def test_divergence_matches_chart_on_closed_prefixes(self):
+        # Mirrored paths exercise both sides without relying on a future pivot.
+        for sign in (1, -1):
+            rng = random.Random(17)
+            rows, tuples, expected = [], [], {}
+            price = 100.
+            for i in range(260):
+                price += sign * rng.uniform(-1, 1)
+                t = 1704205800 + 60*i
+                rows.append(dict(time=t,close_time=t+60,open=price,high=price,low=price,
+                                 close=price,volume=1,confirmed=True))
+                tuples.append([t,price,price,price,price,1])
+                if i < 79:
+                    continue
+                h = native.history_anchors(tuples)
+                report = json.loads(native.chan_report(tuples,h,'1m',True,False,len(h)))
+                for point in report['analysis']['divergences']:
+                    if point['known_bar'] != t:
+                        continue
+                    self.assertLess(point['time'], t)
+                    side = point['side'].upper()
+                    for kind in ('DIV', 'TREND' if point['trend'] else 'RANGE'):
+                        expected.setdefault(f'{kind}_{side}_LOCKED',set()).add(i)
+            trend_side = 'BOTTOM' if sign == 1 else 'TOP'
+            self.assertIn(252, expected[f'TREND_{trend_side}_LOCKED'])
+            for side in ('TOP','BOTTOM'):
+                self.assertTrue(expected[f'RANGE_{side}_LOCKED'])
+                for kind in ('DIV','TREND','RANGE'):
+                    code = f'{kind}_{side}_LOCKED'
+                    watch = plan(code)
+                    validate_plan(watch)
+                    seq = series(rows,watch['rules'][0]['left'])
+                    self.assertEqual({i for i,v in enumerate(seq) if v},expected.get(code,set()),code)
+                    for i in expected.get(code,()):
+                        prefix = rows[:i+1]
+                        result = evaluate({'1m':prefix},watch,'1m',strict=True)[0]
+                        self.assertTrue(result['match'])
+                        check = result['checks'][0]
+                        self.assertEqual(check['locked_signal'],code.removesuffix('_LOCKED'))
+                        self.assertEqual(check['known_bar'],rows[i]['time'])
+                        self.assertEqual(check['known_close'],rows[i]['close_time'])
+                        prefix[-1] = dict(prefix[-1],confirmed=False)
+                        self.assertFalse(evaluate({'1m':prefix},watch,'1m',strict=True)[0]['match'])
+            with self.assertRaises(ValueError):
+                plan('DIV_BOTTOM')
+
     def test_live_and_incomplete_inputs_do_not_confirm(self):
         rows = fixture()[:99]
         watch = plan('B3_LOCKED')
@@ -95,15 +142,27 @@ class ChanLockedScan(unittest.TestCase):
         self.assertTrue(evaluate(data,watch,'5m',strict=True)[0]['match'])
 
     def test_one_monitor_event_for_one_proof_across_decision_bars(self):
+        self.check_single_event(fixture(minutes=5)[:99], 'B3_LOCKED')
+        rng = random.Random(17)
+        source = []
+        price = 100.
+        for i in range(96):
+            price += rng.uniform(-1, 1)
+            t = 1704205800 + 300*i
+            source.append(dict(time=t,close_time=t+300,open=price,high=price,low=price,
+                               close=price,volume=1,confirmed=True))
+        self.check_single_event(source, 'DIV_BOTTOM_LOCKED')
+        self.check_single_event(source, 'RANGE_BOTTOM_LOCKED')
+
+    def check_single_event(self, source, code):
         import sqlite3
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
         from app.scan_service import ScanService
-        source = fixture(minutes=5)[:99]
         base = [dict(source[-1],time=source[-1]['time']+240+60*i,
                      close_time=source[-1]['close_time']+60*i) for i in range(2)]
-        watch = dict(plan('B3_LOCKED'),id='p',version=1,name='三买锁定',lookback=2)
+        watch = dict(plan(code),id='p',version=1,name=code,lookback=2)
         watch['rules'][0]['period'] = '5m'
         decisions = evaluate({'1m':base,'5m':source},watch,'1m',strict=True)
         for point in decisions:
@@ -124,7 +183,7 @@ class ChanLockedScan(unittest.TestCase):
                 events = db.execute('SELECT payload FROM scan_events').fetchall()
                 self.assertEqual(len(events),1)
                 proof = json.loads(events[0][0])['checks'][0]
-                self.assertEqual(proof['locked_signal'],'B3')
+                self.assertEqual(proof['locked_signal'],code.removesuffix('_LOCKED'))
                 self.assertEqual(proof['known_bar'],source[-1]['time'])
 
     def test_preferred_history_is_not_a_warmup_requirement(self):

@@ -29,7 +29,7 @@ export type PlanCondition = {
   id: string;
   source: PlanSource;
   period: PlanPeriod;
-  signal: 'reds' | 'greens' | 'above' | 'below' | 'bullish' | 'bearish' | 'B1' | 'B2' | 'B2S' | 'B3' | 'S1' | 'S2' | 'S2S' | 'S3' | 'B1_LOCKED' | 'B2_LOCKED' | 'B2S_LOCKED' | 'B3_LOCKED' | 'S1_LOCKED' | 'S2_LOCKED' | 'S2S_LOCKED' | 'S3_LOCKED';
+  signal: 'reds' | 'greens' | 'above' | 'below' | 'bullish' | 'bearish' | 'B1' | 'B2' | 'B2S' | 'B3' | 'S1' | 'S2' | 'S2S' | 'S3' | 'B1_LOCKED' | 'B2_LOCKED' | 'B2S_LOCKED' | 'B3_LOCKED' | 'S1_LOCKED' | 'S2_LOCKED' | 'S2S_LOCKED' | 'S3_LOCKED' | 'DIV_TOP_LOCKED' | 'DIV_BOTTOM_LOCKED' | 'TREND_TOP_LOCKED' | 'TREND_BOTTOM_LOCKED' | 'RANGE_TOP_LOCKED' | 'RANGE_BOTTOM_LOCKED';
   threshold: number;
   line: 'main' | 'upper' | 'mid' | 'lower';
   params: Record<string, unknown>;

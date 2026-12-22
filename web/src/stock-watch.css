@@ -61,3 +61,7 @@
 
 
 .watch-state.ended{color:var(--theme-muted,#9eb0c6)}
+
+.watch-chan>div{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.stock-watch-dialog .watch-chan button{justify-content:center;padding:6px 2px;font-size:13px}
+@media(max-width:450px){.watch-chan>div{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -74,11 +74,16 @@ impl Session {
 
     /// Scanner path without chart or higher-level serialization.
     pub fn signals(&mut self, rows: &[Row]) -> Vec<Value> {
+        self.watch_events(rows).0
+    }
+
+    /// Structural signals and divergences from the same locked pens as the chart.
+    pub fn watch_events(&mut self, rows: &[Row]) -> (Vec<Value>, Vec<Value>) {
         if !self.sync(rows) {
-            return vec![];
+            return (vec![], vec![]);
         }
         let legs = &self.pens.legs;
-        self.momentum.signals(rows, legs, &centers::find(legs)).0
+        self.momentum.signals(rows, legs, &centers::find(legs))
     }
 
     pub fn update(&mut self, rows: &[Row]) -> Value {

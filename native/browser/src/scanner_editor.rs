@@ -11,6 +11,8 @@ pub(super) const CHAN_LINES: &[&str] = &[
     "B1", "B2", "B2S", "B3", "S1", "S2", "S2S", "S3",
     "B1_LOCKED", "B2_LOCKED", "B2S_LOCKED", "B3_LOCKED",
     "S1_LOCKED", "S2_LOCKED", "S2S_LOCKED", "S3_LOCKED",
+    "DIV_TOP_LOCKED", "DIV_BOTTOM_LOCKED", "TREND_TOP_LOCKED", "TREND_BOTTOM_LOCKED",
+    "RANGE_TOP_LOCKED", "RANGE_BOTTOM_LOCKED",
 ];
 type Operand<'a> = (&'a str, &'a str, u16);
 type Signal = (
@@ -105,7 +107,7 @@ const WATCH_GROUPS: &[(&str, &[Signal])] = &[
     ]),
     ("缠论", &[
         ("一买 · B1", "最近反向笔已形成 · 一买候选有效", operand("CHANLUN", "B1"), "gte", number(1)),
-        ("二买 · B2", "最近反向笔已形成 · 二买候选有效", operand("CHANLUN", "B2"), "gte", number(1)),
+        ("二买候选 · B2", "一买后首次回调守住低点，反向笔形成后，候选有效期间可连续满足", operand("CHANLUN", "B2"), "gte", number(1)),
         ("类二买 · B2S", "最近反向笔已形成 · 类二买候选有效", operand("CHANLUN", "B2S"), "gte", number(1)),
         ("三买 · B3", "最近反向笔已形成 · 三买候选有效", operand("CHANLUN", "B3"), "gte", number(1)),
         ("一卖 · S1", "最近反向笔已形成 · 一卖候选有效", operand("CHANLUN", "S1"), "gte", number(1)),
@@ -113,19 +115,36 @@ const WATCH_GROUPS: &[(&str, &[Signal])] = &[
         ("类二卖 · S2S", "最近反向笔已形成 · 类二卖候选有效", operand("CHANLUN", "S2S"), "gte", number(1)),
         ("三卖 · S3", "最近反向笔已形成 · 三卖候选有效", operand("CHANLUN", "S3"), "gte", number(1)),
         ("一买锁定 · B1_LOCKED", "收盘确认 · 仅在一买首次锁定时触发", operand("CHANLUN", "B1_LOCKED"), "gte", number(1)),
-        ("二买锁定 · B2_LOCKED", "收盘确认 · 仅在二买首次锁定时触发", operand("CHANLUN", "B2_LOCKED"), "gte", number(1)),
+        ("二买锁定 · B2_LOCKED", "反向笔锁定二买，仅在首次确认的收盘 K 线上触发", operand("CHANLUN", "B2_LOCKED"), "gte", number(1)),
         ("类二买锁定 · B2S_LOCKED", "收盘确认 · 仅在类二买首次锁定时触发", operand("CHANLUN", "B2S_LOCKED"), "gte", number(1)),
         ("三买锁定 · B3_LOCKED", "收盘确认 · 仅在三买首次锁定时触发", operand("CHANLUN", "B3_LOCKED"), "gte", number(1)),
         ("一卖锁定 · S1_LOCKED", "收盘确认 · 仅在一卖首次锁定时触发", operand("CHANLUN", "S1_LOCKED"), "gte", number(1)),
         ("二卖锁定 · S2_LOCKED", "收盘确认 · 仅在二卖首次锁定时触发", operand("CHANLUN", "S2_LOCKED"), "gte", number(1)),
         ("类二卖锁定 · S2S_LOCKED", "收盘确认 · 仅在类二卖首次锁定时触发", operand("CHANLUN", "S2S_LOCKED"), "gte", number(1)),
         ("三卖锁定 · S3_LOCKED", "收盘确认 · 仅在三卖首次锁定时触发", operand("CHANLUN", "S3_LOCKED"), "gte", number(1)),
+        ("顶背驰", "趋势或盘整 · 价格创新高，同向 MACD 柱面积缩小，仅在锁定时提醒", operand("CHANLUN", "DIV_TOP_LOCKED"), "gte", number(1)),
+        ("底背驰", "趋势或盘整 · 价格创新低，同向 MACD 柱面积缩小，仅在锁定时提醒", operand("CHANLUN", "DIV_BOTTOM_LOCKED"), "gte", number(1)),
+        ("趋势顶背驰", "趋势 · 价格创新高，同向 MACD 柱面积缩小，仅在锁定时提醒", operand("CHANLUN", "TREND_TOP_LOCKED"), "gte", number(1)),
+        ("趋势底背驰", "趋势 · 价格创新低，同向 MACD 柱面积缩小，仅在锁定时提醒", operand("CHANLUN", "TREND_BOTTOM_LOCKED"), "gte", number(1)),
+        ("盘整顶背驰", "盘整 · 价格创新高，同向 MACD 柱面积缩小，仅在锁定时提醒", operand("CHANLUN", "RANGE_TOP_LOCKED"), "gte", number(1)),
+        ("盘整底背驰", "盘整 · 价格创新低，同向 MACD 柱面积缩小，仅在锁定时提醒", operand("CHANLUN", "RANGE_BOTTOM_LOCKED"), "gte", number(1)),
     ]),
     ("六脉", &[
         ("刚变六红", "红灯数达到 6", operand("SIXPULSE", "REDS"), "reach", number(6)),
         ("刚变六绿", "绿灯数达到 6", operand("SIXPULSE", "GREENS"), "reach", number(6)),
     ]),
 ];
+
+pub(super) fn chan_label(code: &str) -> &str {
+    match code.strip_suffix("_LOCKED").unwrap_or(code) {
+        "B1" => "一买", "B2" => "二买", "B2S" => "类二买", "B3" => "三买",
+        "S1" => "一卖", "S2" => "二卖", "S2S" => "类二卖", "S3" => "三卖",
+        "DIV_TOP" => "顶背驰", "DIV_BOTTOM" => "底背驰",
+        "TREND_TOP" => "趋势顶背驰", "TREND_BOTTOM" => "趋势底背驰",
+        "RANGE_TOP" => "盘整顶背驰", "RANGE_BOTTOM" => "盘整底背驰",
+        _ => code,
+    }
+}
 
 fn entry(name: &str, label: &str, lines: &[&str], params: &[(&str, u16)]) -> Value {
     let default = operand(name, lines.first().copied().unwrap_or_default());

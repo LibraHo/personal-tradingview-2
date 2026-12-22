@@ -1,4 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {closeOnlyRule} from './stockWatchSignals';
 import {ruleText,ruleHint,checkText,periodName,lineName} from './scanRuleModel';
 export {ruleText} from './scanRuleModel';
 import {createScanner} from './scanPanelModel';
@@ -47,7 +48,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  const groups=useMemo(()=>panel.groups(inputGroups,market),[panel,inputGroups,market]);
  const [rules,setRules]=useState<Rule[]>([defaultRule()]),[join,setJoin]=useState('all'),[selected,setSelected]=useState<string[]>(['1d']);
  const [scope,setScope]=useState(initialScope?'groups':'all'),[chosen,setChosen]=useState<string[]>(initialScope?[initialScope]:[]),[explicit,setExplicit]=useState('');
- const [lookback,setLookback]=useState(1),[live,setLive]=useState(true),[name,setName]=useState('刚变六红'),[id,setId]=useState('');
+ const [lookback,setLookback]=useState(1),[previewRequested,setLive]=useState(true),[name,setName]=useState('刚变六红'),[id,setId]=useState('');
  const [plans,setPlans]=useState<any[]>([]),[monitors,setMonitors]=useState<any[]>([]),[job,setJob]=useState<any>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const [historyMonitor,setHistoryMonitor]=useState<{id:string;name:string}|null>(null);
  const [history,setHistory]=useState<any[]>([]);
@@ -160,6 +161,8 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  }
 
  const selection=useMemo(()=>panel.selection({market,scope,chosen,explicit,groups}),[panel,market,scope,chosen,explicit,groups]);
+ const closeOnly=rules.some(closeOnlyRule);
+ const live=previewRequested&&!closeOnly;
  const draft=useMemo(()=>({name,rules,join,periods:selected,lookback,live,scope:selection.target}),[name,rules,join,selected,lookback,live,selection]);
  async function save(copy=false){
   const request=panel.save(id,draft.name,copy,copyName);
@@ -277,7 +280,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  <div className="scan-summary"><strong>当前条件{rules.length>1?` · ${join==='all'?'全部满足':'任一满足'}`:''}</strong><ul>{rules.map((r,i)=><li key={i}>{r.name&&<strong>{r.name}： </strong>}{ruleText(r)}<small>{ruleHint(r)}</small></li>)}</ul><small>{selected.map(periodName).join('、')||'尚未选择周期'} · {live?'盘中预览':'收盘确认'} · {lookback===1?'只看最新一根':`最近 ${lookback} 根内命中`}</small></div>
  <details className="scan-fold scan-custom" open={advanced} onToggle={e=>setAdvanced(e.currentTarget.open)}><summary>编辑条件与更多设置 <span>指标、参数、历史组合、多周期</span></summary><div onChange={()=>setPreset('custom')}>
  <p>每个条件都能改。日线的一根代表一个交易日；“刚达到”看变化，“等于”可持续满足。</p>
- <div className="scan-controls"><label>条件组合<select value={join} onChange={e=>setJoin(e.target.value)}><option value="all">全部满足</option><option value="any">任一满足</option></select></label><label>最近几根内命中<input type="number" min="1" max={limits.lookback} value={lookback} onChange={e=>setLookback(Number(e.target.value))}/></label><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>包含盘中预览</label></div>
+ <div className="scan-controls"><label>条件组合<select value={join} onChange={e=>setJoin(e.target.value)}><option value="all">全部满足</option><option value="any">任一满足</option></select></label><label>最近几根内命中<input type="number" min="1" max={limits.lookback} value={lookback} onChange={e=>setLookback(Number(e.target.value))}/></label><label><input type="checkbox" checked={live} disabled={closeOnly} onChange={e=>setLive(e.target.checked)}/>包含盘中预览</label></div>
  <div className="scan-periods">{periods.map(p=><label key={p}><input type="checkbox" checked={selected.includes(p)} onChange={e=>setSelected(v=>e.target.checked?[...v,p]:v.filter(x=>x!==p))}/>{periodName(p)}</label>)}</div>
  {rules.map((r,i)=><div className="scan-rule" key={i}>
   <label className="scan-rule-name">条件 {i+1} 名称<input aria-label="条件名称" maxLength={100} placeholder="例如：绿灯刚降到三以下" value={r.name||''} onChange={e=>setRules(v=>v.map((x,j)=>j===i?{...x,name:e.target.value}:x))}/></label>

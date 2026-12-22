@@ -69,7 +69,10 @@ fn trade_watch(d: &Value) -> Value {
             let value = number(&row["threshold"]);
             let (left,right) = match source {
                 "PRICE" => (price.clone(),value),
-                "CHANLUN" => (indicator(signal),number(&json!(1))),
+                "CHANLUN" => {
+                    if signal.ends_with("_LOCKED") { live = false; }
+                    (indicator(signal),number(&json!(1)))
+                },
                 "MACD" => (indicator("macd"),indicator("signal")),
                 "RSI" => (indicator("main"),value),
                 "SIXPULSE" => (indicator(if signal=="reds" {"REDS"} else {"GREENS"}),value),
@@ -654,7 +657,9 @@ impl Panel {
                         &signal["rule"],
                     )
                 };
-                json!({"name":name,"rules":[rule],"periods":[d["period"]],"live":d["live"],"lookback":1,"join":"all"})
+                let locked = ["left", "right"].iter().any(|&key|
+                    rule[key]["name"] == "CHANLUN" && string(&rule[key]["line"]).ends_with("_LOCKED"));
+                json!({"name":name,"rules":[rule],"periods":[d["period"]],"live":!locked && truth(&d["live"]),"lookback":1,"join":"all"})
             }
             "watch" => {
                 if d["plan"].is_null() || truth(&d["issue"]) {
