@@ -1,0 +1,78 @@
+name: nas-market-v2-review
+services:
+  quotes:
+    image: python:3.11-slim
+    pull_policy: never
+    command: ["python3", "-B", "/quote_relay.py"]
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - ./scripts/quote_relay.py:/quote_relay.py:ro
+    # Expose only chart HTTP to the designated LAN workstation. The market
+    # container stays internal, without its own external network or ports.
+    environment:
+      REVIEW_CLIENT: ${REVIEW_CLIENT:?Set the authorized workstation IPv4 address}
+    ports:
+      - "${REVIEW_LAN_IP:?Set the NAS LAN IPv4 address}:28088:28088"
+    networks:
+      review:
+        aliases: [review-quote-link]
+      opend: {}
+    mem_limit: 96m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; ip=socket.gethostbyname('review-quote-link'); assert any(bytes.fromhex(r.split()[1].split(':')[0])[::-1]==socket.inet_aton(ip) and r.split()[3]=='0A' and r.split()[1].endswith(':2B67') for r in open('/proc/net/tcp').readlines()[1:])"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+  market:
+    image: ${REVIEW_IMAGE:?Select the V2 build with NAS_MARKET_QUOTE_TRIAL support}
+    pull_policy: never
+    container_name: nas-market-v2-review
+    entrypoint: ["nas-market-run", "combined"]
+    command: []
+    depends_on:
+      quotes:
+        condition: service_healthy
+    init: true
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    environment:
+      NAS_MARKET_QUOTE_TRIAL: "1"
+      DB_PATH: /data/market.sqlite3
+      HOME: /tmp
+      OPENBLAS_NUM_THREADS: "1"
+      OPEND_HOST: review-quote-link
+      OPEND_PORT: "11111"
+      OPEND_RSA_FILE: /run/secrets/opend_rsa.pem
+      MAX_ACTIVE_STREAMS: "4"
+      MARKET_DATA_PROVIDER: opend
+      MARKET_DATA_ROUTES: '{"CN":{"limit_pool":"disabled"}}'
+      BROKER_PROVIDER: disabled
+      TRADING_URL: https://127.0.0.1:28443
+      TRADING_DATA_DIR: /trade-data
+      MARKET_INTERNAL_URL: http://127.0.0.1:8000
+    volumes:
+      - ./review/data:/data
+      - ./review/trade:/trade-data
+      - ./review/tls:/tls:ro
+      - ${OPEND_RSA_SOURCE:?Missing read-only quote key}:/run/secrets/opend_rsa.pem:ro
+    networks: [review]
+    mem_limit: 896m
+    cpus: 1.5
+    pids_limit: 192
+    stop_grace_period: 35s
+    healthcheck:
+      test: ["CMD","nas-market-run","health-combined"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+networks:
+  review:
+    internal: true
+  opend:
+    external: true
+    name: moomoo-opend_default

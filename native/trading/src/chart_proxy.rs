@@ -111,6 +111,7 @@ fn market(method: &str, path: &str, parts: &[&str]) -> bool {
                 | "symbols/search"
                 | "quotes"
                 | "chips/summary"
+                | "active-pressure"
                 | "order-flow"
                 | "capital-flow"
                 | "classified-vwap"

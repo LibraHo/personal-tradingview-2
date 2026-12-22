@@ -74,6 +74,7 @@ impl Query {
             ]]),
             "quotes" | "v1/quotes" => json!(["quotes", [get("symbols")?]]),
             "depth" => json!(["depth", [symbol?]]),
+            "active-pressure" => json!(["active_pressure", [symbol?, integer("minutes",1)?]]),
             "order-flow" => json!(["order_flow", [symbol?]]),
             "capital-flow" => json!([
                 "capital_flow",

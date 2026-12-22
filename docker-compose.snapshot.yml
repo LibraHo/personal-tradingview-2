@@ -1,0 +1,48 @@
+# Standalone project. Never layer this file over either production compose file.
+name: nas-market-v2-trial
+services:
+  chart:
+    image: ${SNAPSHOT_IMAGE:?Set SNAPSHOT_IMAGE to a locally built V2 image}
+    pull_policy: never
+    container_name: nas-market-v2-trial
+    entrypoint: ["nas-market-run", "chart"]
+    command: []
+    init: true
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=96m,mode=1777
+    environment:
+      HOME: /tmp
+      DB_PATH: /data/market.sqlite3
+      NAS_MARKET_SNAPSHOT_DATE: ${SNAPSHOT_DATE:?Select the qfq revision of the copied database}
+      BROKER_PROVIDER: disabled
+      OPEND_HOST: 127.0.0.1
+      MAX_ACTIVE_STREAMS: "0"
+      MARKET_DATA_PROVIDER: opend
+      MARKET_DATA_ADJUSTMENT: qfq
+      MARKET_DATA_ROUTES: '{"*":{"live":"disabled","depth":"disabled","ticks":"disabled","limit_pool":"disabled"}}'
+      TRADING_URL: https://127.0.0.1:18443
+      OPENBLAS_NUM_THREADS: "1"
+    networks: [offline]
+    ports: ["127.0.0.1:18088:8000"]
+    volumes:
+      - type: bind
+        source: ./snapshot-work
+        target: /data
+        bind:
+          create_host_path: false
+    mem_limit: 640m
+    cpus: 1.0
+    pids_limit: 128
+    stop_grace_period: 35s
+    healthcheck:
+      test: ["CMD", "nas-market-run", "health-chart"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+networks:
+  offline:
+    internal: true

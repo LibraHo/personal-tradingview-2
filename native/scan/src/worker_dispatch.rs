@@ -31,6 +31,7 @@ pub fn market_dispatch<'py>(
         "status"
         | "retry_quote"
         | "depth"
+        | "active_pressure"
         | "order_flow"
         | "capital_flow"
         | "classified_vwap"

@@ -104,6 +104,7 @@ mod opend_lifecycle;
 mod opend_names;
 mod opend_options;
 mod opend_order_flow;
+mod active_pressure;
 mod opend_orders;
 mod opend_packet;
 mod opend_portfolio;
@@ -469,6 +470,7 @@ fn compare_series(
 
 #[pymodule]
 fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<active_pressure::PressureTape>()?;
     module.add_function(wrap_pyfunction!(
         analysis_price_tests::analysis_price_ranges,
         module

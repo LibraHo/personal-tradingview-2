@@ -306,6 +306,12 @@ def depth(symbol: str):
     return quote_feature(sys.modules[__name__], 'depth', symbol, ())
 
 
+@app.get('/api/active-pressure')
+def active_pressure(symbol: str, minutes: int = 1):
+    from .active_pressure import read
+    return read(symbol, minutes)
+
+
 @app.get('/api/order-flow')
 def order_flow(symbol: str):
     return quote_feature(sys.modules[__name__], 'ticks', symbol, ())
