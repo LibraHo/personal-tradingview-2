@@ -662,7 +662,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
     setChanError('缠论 · 暂无成笔');return;
    }
    const options=chanSettings.current;
-   const next=chanOverlay(structure,options.fractals!==false,options);
+   const next=chanOverlay(structure,options.fractals!==false,options,tile.symbol.startsWith('US.'));
    candle.attachPrimitive(next);
    if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
    chanData.current=structure;chanPrimitive.current=next;

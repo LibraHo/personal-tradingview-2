@@ -28,7 +28,9 @@ export type ChanAnalysis={
  signals:{fractal_first_seen_at?:number;first_seen_at:number;center:number;invalidation:number;time:number;price:number;kind:string;state:'confirmed'|'invalid'|'stale'|'unverified';known_bar:number;invalidated_at:number|null}[];
 };
 export function selectedLevels(analysis:ChanAnalysis,level:unknown){
- return analysis.levels.filter(l=>l.level>=1&&(!level||l.level===level));
+ const higher=analysis.levels.filter(l=>l.level>=1);
+ if(!level)return [{level:0,centers:analysis.centers},...higher];
+ return level===-1?higher:higher.filter(l=>l.level===level);
 }
 export function chanCaption(opts:ChanOptions,data:{analysis?:ChanAnalysis;strokes:unknown[];stale:boolean}){
  const mode=chanMode(opts);
@@ -37,9 +39,12 @@ export function chanCaption(opts:ChanOptions,data:{analysis?:ChanAnalysis;stroke
  if(!a)return '缠论 · 服务未返回确认结构';
  const prefix='缠论 · '+modeLabels[mode];
  if(data.stale||a.data_quality?.stale)return prefix+' · 缓存行情';
- if(mode==='recursive'&&!selectedLevels(a,opts.centerLevel).some(x=>x.centers.length))return prefix+' · 所选层级暂无中枢';
+ const layers=mode==='recursive'&&opts.centers!==false?selectedLevels(a,opts.centerLevel):[];
+ const counts=layers.map(l=>(l.level?'L'+l.level:'笔')+'中枢 '+l.centers.length);
+ if(mode==='recursive'&&opts.centers!==false&&!layers.some(l=>l.level>0&&l.centers.length))
+  counts.push((Number(opts.centerLevel)>0?'L'+opts.centerLevel:'高层')+' 暂无确认中枢');
  const note=opts.chanContext&&a.multi_timeframe?.length?' · 区间内 '+a.multi_timeframe.map(frameSummary).join(' / '):'';
- return prefix+(a.pens.length?' · '+a.pens.length+' 笔':' · 等待锁笔')+note;
+ return prefix+(a.pens.length?' · '+a.pens.length+' 笔':' · 等待锁笔')+(counts.length?' · '+counts.join(' / '):'')+note;
 }
 
 export type ComparisonFrame={

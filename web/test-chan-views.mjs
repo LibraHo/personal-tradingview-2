@@ -37,7 +37,7 @@ assert.equal(raw,'{}');
 assert.deepEqual(chanRequest({}),{six:false,policy:'strict'});
 const leg={from:2,to:5,p0:10,p1:7,known_bar:9};
 const center={origin_time:2,last_bar:8,low:7,high:10};
-const signal={kind:'三买',time:5,price:7,known_bar:9,state:'confirmed'};
+const signal={kind:'三买',invalidation:6.5,time:5,price:7,known_bar:9,state:'confirmed'};
 const frame={period:'30m',status:'observed',inside_pens:[leg]};
 const data={strokes:[[1,1],[2,2]],platforms:[],candidates:[{index:0,kind:'一卖'}],stale:false,
  analysis:{engine_version:'test',data_quality:{count:17,issues:[],stale:false},pens:[leg],segments:[],fractals:[],centers:[center],
@@ -45,22 +45,54 @@ const data={strokes:[[1,1],[2,2]],platforms:[],candidates:[{index:0,kind:'一卖
   signals:[signal,{...signal,kind:'二买',state:'invalid'},{...signal,kind:'一买',state:'unverified'}],divergences:[],multi_timeframe:[frame]}};
 const locked={structureMode:'confirmed',signals:true,chanContext:true};
 const primitive=chanOverlay(data,false,locked);
-function paint(p){
+function paint(p,point){
+ let cross;
  const lines=[],boxes=[],words=[];
  const coord=t=>t*10;
- p.attached({chart:{timeScale:()=>({timeToCoordinate:coord})},series:{priceToCoordinate:y=>100-y},requestUpdate(){}});
- const context={save(){},restore(){},setLineDash(){},beginPath(){},stroke(){},arc(){},fill(){},strokeRect(){},
+ p.attached({chart:{subscribeCrosshairMove:f=>cross=f,unsubscribeCrosshairMove:f=>assert.equal(f,cross),timeScale:()=>({timeToCoordinate:coord})},series:{priceToCoordinate:y=>100-y},requestUpdate(){}});
+ const context={measureText:t=>({width:t.length*6}),save(){},restore(){},setLineDash(){},beginPath(){},stroke(){},arc(){},fill(){},strokeRect(){},
   lineTo(...point){lines.push(point)},moveTo(...point){lines.push(point)},fillRect(...box){boxes.push(box)},fillText(...msg){words.push(msg)}};
- p.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{height:120}})});
+ const drawFrame=()=>p.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{width:500,height:240}})});
+ drawFrame();
+ if(point){cross({point,paneIndex:0});lines.length=boxes.length=words.length=0;drawFrame()}
+ p.detached();
  return {lines,boxes,words};
 }
-assert.deepEqual(paint(primitive),{lines:[[20,90],[50,93]],boxes:[[20,90,60,3]],words:[['三买·确认',90,121]]});
+const marked=paint(primitive);
+assert.deepEqual(marked.lines.slice(0,3),[[20,90],[50,93],[50,93]]);
+assert.deepEqual(marked.boxes[0],[20,90,60,3]);
+assert.deepEqual(marked.words.map(w=>w[0]),['三买']);
+assert.equal(marked.boxes.length,1);
+const detail=paint(primitive,{x:50,y:93});
+assert.deepEqual(detail.words.slice(1,3).map(w=>w[0]),['三买·锁笔 7.00','上沿 6.50']);
+assert.ok(marked.words[0][2]>93);
+assert.match(detail.words[3][0],/^确认 /);
+const both=paint(chanOverlay({...data,analysis:{...data.analysis,signals:[
+ {...signal,kind:'二买',invalidation:5},signal]}},false,locked));
+assert.deepEqual(both.words.slice(0,2).map(w=>w[0]),['二买/三买']);
+primitive.update({structureMode:'recursive'});
+assert.deepEqual(paint(primitive).boxes.map(b=>b[0]),[20,30,40]);
+assert.deepEqual(paint(primitive).words.map(w=>w[0]),['笔','L1','L2']);
+primitive.update({structureMode:'recursive',centerLevel:-1});
+assert.deepEqual(paint(primitive).boxes.map(b=>b[0]),[30,40]);
+const noHigher={...data,analysis:{...data.analysis,levels:[]}};
+assert.match(chanCaption({structureMode:'recursive'},noHigher),/笔中枢 1.*高层 暂无确认中枢/);
+assert.match(chanCaption({structureMode:'recursive',centerLevel:2},noHigher),/L2 暂无确认中枢/);
+assert.equal(paint(chanOverlay(noHigher,false,{structureMode:'recursive',centerLevel:2})).boxes.length,0);
 assert.match(chanCaption(locked,data),/30m 1 笔 ↓/);
 primitive.update({structureMode:'recursive',centerLevel:2,invalidSignals:true});
-assert.deepEqual(paint(primitive).boxes,[[40,90,40,3]]);
-assert.deepEqual(paint(primitive).words.map(w=>w[0]),['L2','二买·失效']);
+assert.deepEqual(paint(primitive).boxes[0],[40,90,40,3]);
+assert.deepEqual(paint(primitive).words.slice(0,2).map(w=>w[0]),['L2','二买×']);
 primitive.update({signals:true});
-assert.deepEqual(paint(primitive).words.map(w=>w[0]),['一卖·候选']);
+assert.deepEqual(paint(primitive).words.map(w=>w[0]),['一卖?']);
+const sellLayer=chanOverlay({...data,strokes:[[12,5],[20,9.126],[32,4]],
+ candidates:[{index:1,kind:'三卖',state:'candidate',boundary:10.987}]},false,{signals:true,pens:false});
+const sell=paint(sellLayer);
+assert.deepEqual(sell.words.map(w=>w[0]),['三卖?']);
+assert.equal(sell.boxes.length,0);
+assert.deepEqual(paint(sellLayer,{x:200,y:72}).words.slice(1).map(w=>w[0]),['三卖·候选 9.13','下沿 10.99']);
+assert.ok(sell.words[0][2]<100-9.126);
+assert.deepEqual(sell.lines[0],[200,100-9.126]);
 primitive.update(locked);
 data.stale=true;
 assert.equal(paint(primitive).words.length,0);

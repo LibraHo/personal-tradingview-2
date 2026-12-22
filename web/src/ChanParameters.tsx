@@ -19,17 +19,17 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
     <option value="strict">严格</option><option value="balanced">均衡</option><option value="early">提前</option>
    </select></label>}
    {mode==='recursive'&&<label>中枢层级<select value={Number(params.centerLevel)||0} onChange={e=>patch('centerLevel',Number(e.target.value))}>
-    <option value={0}>全部递归层</option><option value={1}>L1 · 线段中枢</option>
+    <option value={0}>全部 · 笔 + 递归层</option><option value={-1}>仅递归层</option><option value={1}>L1 · 线段中枢</option>
     <option value={2}>L2</option><option value={3}>L3</option>
    </select></label>}
   </div>
   <small>{reference?'参考笔随行情重选。口径仅影响主图参考信号，不改变监控条件。':
    '采用锁定新笔，仅显示已确认结构。六根合并 K 线和信号口径仅用于参考模式。'}
-   {mode==='recursive'&&' 递归层级从线段开始，和图表周期分开。'}</small>
+   {mode==='recursive'&&' 紫色为笔中枢，L1 由确认线段构成，L2 及以上逐层递归。层级与 K 线周期独立。'}</small>
   <strong>结构图层</strong>
   <div style={grid}>
    {option('pens','笔',true)}
-   {option('centers',mode==='recursive'?'递归中枢':'笔中枢',true)}
+   {option('centers',mode==='recursive'?'所选层级中枢':'笔中枢',true)}
    {option('segments','线段 · 橙色连线')}
    {reference&&option('merged','合并 K 线 · 随涨跌配色')}
    {reference&&option('six','六根合并 K 线成笔')}
@@ -45,7 +45,9 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
    {reference?<>{option('trendDiv','趋势背驰',true)}{option('rangeDiv','盘整背驰',true)}
     {option('pendingDiv','等待反向笔 · 待确认')}</>:option('lockedDiv','锁笔背驰',true)}
   </div>
-  <small>{reference?'主图按历史拐点标注。MACD 对照使用固定参数 12、26、9。':'信号标在确认 K 线，必须等这根线收盘。锁笔信号只反映笔级结构。'}</small>
+  <small>{reference?'主图按历史拐点标注。MACD 对照使用固定参数 12、26、9。':'箭头指向笔端极值，标注的确认 K 线收盘后才可知。递归模式也只显示笔级信号。'}</small>
+  <small>问号表示候选或待确认，× 表示失效。悬停箭头或文字查看详情。</small>
+  <small>笔级三买看向上离开后首次回试的低点，三卖看向下离开后首次反抽的高点。还需复核次级别走势。</small>
   <button type="button" onClick={()=>onChange('{}')}>恢复缠论默认参数</button>
  </div>;
 }
