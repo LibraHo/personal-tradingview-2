@@ -34,6 +34,9 @@ export default function IndicatorParameters({indicator,onChange,period}:{indicat
   onChange(result.params);setIssue('');
  };
  if(indicator.name==='CHANLUN')return <ChanParameters params={parsed} onChange={onChange}/>;
+ if(indicator.name==='DER')return <div className="indicator-parameters">
+  <small>计算最近 60 分钟的方向效率，支持 1 分钟与 5 分钟图。仅使用常规时段已收盘的连续 K 线，每个交易日重新累计。</small>
+ </div>;
  if(indicator.name==='PRICE_GAP')return <div className="indicator-parameters">
   <div className="parameter-grid">
     <label>最小缺口（占前收 %）<input type="number" min="0" max="100" step="0.01" defaultValue={p.minPercent??0}

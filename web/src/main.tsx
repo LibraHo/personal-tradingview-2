@@ -70,6 +70,7 @@ import StockSearch from './StockSearch';
 import {createMarketChart} from './timeAxis';
 import {linkedCharts} from './chartLinks';
 import {addIndicatorPlot,addPackedPlot} from './indicatorPlot';
+import {barCloseTime,hourlyEfficiency} from './directedEfficiency';
 import {bindCandleReadout,bindViewportDrag,bindViewportPinch,bindViewportWheel,createViewport,indexAtX,timeAtX,resetChartViewport,resetPriceScales} from './chartViewport';
 import SettingsPanel,{type SettingsTab} from './SettingsPanel';
 import AgentSettings from './AgentSettings';
@@ -154,7 +155,7 @@ import {chanOverlay,chanComparison} from './chanOverlay';
 import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
 import {gapOverlay} from './priceGaps';
-const names=['CHANLUN','PRICE_GAP',...catalog.names,...Object.keys(advancedCatalog)];
+const names=['CHANLUN','PRICE_GAP','DER',...catalog.names,...Object.keys(advancedCatalog)];
 
 function IndicatorScope({indicator,onChange}:{indicator:Indicator;onChange:(patch:Partial<Indicator>)=>void}){
   const charts=Array.isArray(indicator.charts)?indicator.charts:chartSlots;
@@ -295,7 +296,10 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
  const fillHistory=fillHistoryFor(tile);
  const history=!!fillHistory||!!replay;
  const route=useMemo(()=>routeIndicators(indicators,index,tile.period,history,tile.adjustment,ind=>({
-   fixed:tdxCatalog[ind.name]?.period,pane:indicatorPane(ind),available:(!replay||!['PYTHON','CLASSIFIED_VWAP','CAPITAL_FLOW','ORB5','CHAN'].includes(ind.name))&&tdxAvailable(ind.name,tile.symbol),
+   fixed:tdxCatalog[ind.name]?.period,pane:indicatorPane(ind),
+   available:(ind.name!=='DER'||tile.period==='1m'||tile.period==='5m')
+    &&(!replay||!['PYTHON','CLASSIFIED_VWAP','CAPITAL_FLOW','ORB5','CHAN'].includes(ind.name))
+    &&tdxAvailable(ind.name,tile.symbol),
  })),[indicators,index,tile.period,tile.symbol,history,tile.adjustment]);
  const {active:activeIndicators,capital:capitalIndicators,python:pythonIndicators,opening:openingIndicators,
    needsRaw,raw,resonanceName,resonanceUnavailable,separateCount}=route;
@@ -553,12 +557,15 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
  },[dailyUrl]);
  useEffect(()=>{
   const second=panePlan.find(item=>item.extra)?.extra;
-  if(!second||!latestBar||loadedKey!==key)return;
-  const wait=timing(latestBar,second.options,tile.symbol.startsWith('US.')).end*1000-Date.now();
-  if(wait<=0||wait>86400000)return;
-  const timer=window.setTimeout(()=>setClosedTick(t=>t+1),wait+25);
-  return ()=>clearTimeout(timer);
- },[latestBar?.time,latestBar?.bar_label,panePlan,key,loadedKey]);
+  if(!latestBar||loadedKey!==key)return;
+  const closes=new Set<number>();
+  if(second)closes.add(timing(latestBar,second.options,tile.symbol.startsWith('US.')).end);
+  if(panePlan.some(({ind})=>ind.name==='DER'))closes.add(barCloseTime(latestBar,parseInt(tile.period)));
+  const now=Date.now();
+  const timers=[...closes].map(end=>end*1000-now).filter(wait=>wait>0&&wait<=86400000)
+   .map(wait=>window.setTimeout(()=>setClosedTick(t=>t+1),wait+25));
+  return ()=>timers.forEach(clearTimeout);
+ },[latestBar?.time,latestBar?.bar_label,panePlan,key,loadedKey,tile.period,tile.symbol]);
 
  const resonanceValues=useMemo(()=>resonanceName&&loadedKey===key&&!inputIssue(filtered,resonanceName,'{}')?compute(filtered,resonanceName,'{}'):null,[resonanceName,loadedKey,key,filtered]);
  const resonanceIndex=resonanceValues?.['共振'].lastIndexOf(1)??-1;
@@ -766,7 +773,9 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
    }
    const issue=inputIssue(filtered,ind.name,ind.params);
    if(issue)throw Error(issue);
-   if(extra){
+   if(ind.name==='DER'){
+    values={hist:hourlyEfficiency(filtered,parseInt(tile.period),Date.now()/1000)};
+   }else if(extra){
     if(extra.independent){
      const frame=independentData[independentUrl(extra.options.large)];if(!frame)continue;
      if(frame.failed)indicatorIssue+='第二周期行情读取失败，正在重试。';
@@ -849,6 +858,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
      ...(extra&&!plot.histogram?secondLineStyle(extra.params):{}),
      ...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),
     },target,plot.histogram?second?.opacity:undefined);
+    if(ind.name==='DER')s.priceScale().applyOptions({scaleMargins:{top:0,bottom:0}});
     if(!extra&&ind.name==='MACD'&&label==='macd'&&target>0&&chanParams!==undefined){
      const settings=editableParameters(chanParams);
      if(editableParameters(ind.params).chanComparison===true){

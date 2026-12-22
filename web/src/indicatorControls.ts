@@ -25,6 +25,7 @@ export const togglePeriodScope=(selected:string[],target:Period)=>control<string
 const policies=new Map<string,Policy>();
 export function panePolicy(name:string,pane?:Pane,tdx?:Pane,advanced?:Pane){
  if(name==='PRICE_GAP'||name==='CHANLUN')return {pane:'main' as const,locked:true,bounds:null};
+ if(name==='DER')return {pane:'separate' as const,locked:true,bounds:{minValue:-1,maxValue:1}};
  const key=[name,pane,tdx,advanced].join('|');
  let policy=policies.get(key);
  if(!policy){

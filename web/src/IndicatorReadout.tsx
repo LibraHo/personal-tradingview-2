@@ -17,8 +17,10 @@ export default function IndicatorReadout({readout,index,title,simulation}:{simul
   {six&&six.motionCircles!==false&&<span>{six.approachSolid?'●':'○'} 靠近变色线</span>}
   {columns.map(({key,label,color:fallback,histogram})=>{
    const value=values[key]?.[index];
-   const color=histogram&&value!=null?macdHistogramColor(value,values[key][index-1],indicator.colors):fallback;
-   return <span key={key}><i style={{background:color}}/>{label} <b>{value==null||!Number.isFinite(value)?'—':(simulation?paperNumber:number).format(value)}</b></span>;
+   const der=indicator.name==='DER';
+   const color=value==null?fallback:der?(value<0?'#ef5350':'#26a69a')
+    :histogram?macdHistogramColor(value,values[key][index-1],indicator.colors):fallback;
+   return <span key={key}><i style={{background:color}}/>{der?'柱值':label} <b>{value==null||!Number.isFinite(value)?'—':(simulation?paperNumber:number).format(value)}</b></span>;
   })}
   {readout.detail&&<span>{readout.detail(index)}</span>}
   {cross&&<strong>{cross}</strong>}{signals.get(index)?.map(signal=><strong key={signal}>{signal}</strong>)}

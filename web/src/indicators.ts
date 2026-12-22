@@ -17,6 +17,7 @@ export const indicatorPane=(indicator:Pick<Indicator,'name'|'pane'>)=>indicatorP
 export function compute(b:Bar[],name:string,params:string):Record<string,(number|null)[]>{
   let p:Record<string,any>={};try{p=JSON.parse(params);if(!p||typeof p!=='object'||Array.isArray(p))throw Error()}catch{throw Error('指标参数 JSON 无效')}
   if(isCapitalIndicator(name))return Object.fromEntries(capitalLines(name).map(line=>[line,[]]));
+  if(name==='DER')return {hist:[]};
   const tdx=computeTdx(b,name);if(tdx)return tdx;
   const advanced=computeAdvanced(b,name,p);if(advanced)return advanced;
   const extra=computeExtra(b,name,p);if(extra)return extra;

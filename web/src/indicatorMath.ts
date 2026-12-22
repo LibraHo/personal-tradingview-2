@@ -114,6 +114,7 @@ export const sma = (values: Series, period: number) => calculate(values, period,
 
 export const rollingSum = (values: Series, period: number) => calculate(values, period, 7);
 export const rollingAverage = (values: Series, period: number) => calculate(values, period, 8);
+export const directedEfficiency = (values: Series, period: number) => calculate(values, period, 12);
 export const rollingExtreme = (values: number[], period: number, high: boolean) =>
   calculate(values, period, high ? 9 : 10);
 

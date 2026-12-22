@@ -46,6 +46,10 @@ export function seriesPlan(ind:Pick<Indicator,'name'|'colors'>,keys:string[],plo
 export function plotSettings(ind:Pick<Indicator,'name'|'title'|'colors'|'params'>,label:string,index:number,
  appearance:CandleAppearance,separate:boolean,structure:boolean){
  const {name,title,colors,params}=ind;
+ if(name==='DER'){
+  const plot=settings<Plot>({name:'MACD',label:'hist',index,appearance,separate,structure:false,title,colors,params});
+  return {...plot,palette:['#26a69a','#26a69a','#ef5350','#ef5350']};
+ }
  return settings<Plot>({name,label,index,appearance,separate,structure,title,colors,params});
 }
 

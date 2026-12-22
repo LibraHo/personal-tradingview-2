@@ -32,6 +32,71 @@ pub mod sixpulse_price;
 pub mod swings;
 pub mod tdx;
 
+pub fn directed_efficiency(closes: &[Option<f64>], period: usize) -> Vec<Option<f64>> {
+    let mut output = vec![None; closes.len()];
+    if period == 0 || period >= closes.len() {
+        return output;
+    }
+    for (i, window) in closes.windows(period + 1).enumerate() {
+        let mut distance = 0.0;
+        let mut prices = window.iter().map(|v| v.filter(|x| x.is_finite()));
+        let Some(first) = prices.next().flatten() else {
+            continue;
+        };
+        let mut last = first;
+        for price in prices {
+            let Some(price) = price else {
+                distance = f64::NAN;
+                break;
+            };
+            distance += (price - last).abs();
+            last = price;
+        }
+        if distance.is_finite() {
+            output[i + period] = Some(if distance == 0.0 {
+                0.0
+            } else {
+                ((last - first) / distance).clamp(-1.0, 1.0)
+            });
+        }
+    }
+    output
+}
+
+#[cfg(test)]
+#[test]
+fn directed_efficiency_retains_sign_and_skips_missing_windows() {
+    let prices = [
+        Some(10.0),
+        Some(11.0),
+        Some(12.0),
+        Some(11.0),
+        Some(10.0),
+        Some(10.0),
+        Some(10.0),
+        None,
+        Some(11.0),
+        Some(12.0),
+        Some(13.0),
+    ];
+    assert_eq!(
+        directed_efficiency(&prices, 2),
+        vec![
+            None,
+            None,
+            Some(1.0),
+            Some(0.0),
+            Some(-1.0),
+            Some(-1.0),
+            Some(0.0),
+            None,
+            None,
+            None,
+            Some(1.0),
+        ]
+    );
+}
+
 #[derive(Clone, Copy)]
 pub enum EmaFormula {
     Weighted,
@@ -428,6 +493,7 @@ mod browser {
                 // Only the chart and crosshair display twice the MACD difference.
                 // The scanner, structure detection and near-cross use raw values.
                 11 => values.iter_mut().flatten().for_each(|v| *v *= 2.),
+                12 => values = super::directed_efficiency(&values, period as usize),
                 _ => unreachable!(),
             }
             for (p, value) in points.iter_mut().zip(values) {
