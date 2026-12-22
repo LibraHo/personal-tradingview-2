@@ -158,14 +158,15 @@ pub fn scan_monitor_views<'py>(
 #[pyfunction]
 pub fn scan_cached_days<'py>(
     service: &Bound<'py, PyAny>,
-    keys: Vec<(String, String)>,
+    // The listener sends JSON pairs. PyO3 tuple extraction rejects decoded lists.
+    keys: Vec<[String; 2]>,
     now: f64,
 ) -> PyResult<Bound<'py, PyList>> {
     let py = service.py();
     let cache = service.getattr("session_calendars")?;
     let feed = service.call_method0("feed_identity")?;
     let result = PyList::empty(py);
-    for (market, day) in keys {
+    for [market, day] in keys {
         let entry = cache.call_method1("get", ((market, &feed, &day),))?;
         if entry.is_none() || entry.get_item(0)?.le(now)? || entry.get_item(1)?.is_none() {
             result.append(py.None())?;

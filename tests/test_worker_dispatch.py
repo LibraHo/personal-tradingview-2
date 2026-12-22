@@ -9,6 +9,20 @@ from nasmarket_scan_native import broker_read_dispatch, broker_write_dispatch, m
 
 
 class WorkerDispatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_monitor_calendar_accepts_json_pairs(self):
+        from app.scan_io import drive
+        from nasmarket_scan_native import scanner_dispatch
+
+        service = SimpleNamespace(feed_identity=lambda: 'test', session_calendars={
+            ('US','test','2025-01-02'): (120, {'2025-01-02':'WHOLE'}, None),
+            ('US','test','2025-01-03'): (100, {'2025-01-03':'WHOLE'}, None),
+        })
+        # JSON decodes the nested day keys as lists, including on the socket path.
+        keys = [['US','2025-01-02'],['US','2025-01-03'],['CN','2025-01-02']]
+        request = scanner_dispatch(service,None,None,None,None,None,
+                                   'monitor_calendar',(keys,100.))
+        self.assertEqual(await drive(request), ['WHOLE',None,None])
+
     async def test_broker_channels(self):
         calls = []
 
