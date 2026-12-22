@@ -1724,12 +1724,12 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
       {panel.showFlow&&<MarketFlowPanel symbol={current.symbol} onBack={()=>openTab('chart')}/>}
       {desk&&ready&&<Suspense fallback={<p role="status">正在打开交易台…</p>}><TradeDesk key={market} market={market} symbol={current.symbol} monitors={()=>openTab('scanner')} chart={(symbol,period)=>openRadar({symbol,name:stockNames[symbol]||symbol},period as Period)} ledger={target=>{openTab('review');setArchive({target})}}/></Suspense>}
       {workspaceView==='paper'&&<Suspense fallback={<p>正在打开模拟交易…</p>}>
-       <PaperDesk key={market} market={market} symbol={current.symbol} settings={()=>openSettings('indicators')}
-        chart={(symbol,replay,session,period,quote)=><div className="charts-grid cols-1 paper-chart">
+       <PaperDesk key={market} market={market} symbol={current.symbol} defaults={ws.indicators} names={names}
+        chart={(symbol,replay,session,period,index,active,activate,plots,quote)=><div className="charts-grid cols-1 paper-chart">
          <ChartPane key={session+symbol} simulation replay={replay} tile={{symbol,period,adjustment:'none'}} snapshot={quote} cachedQuote={false}
-          mode="regular" index={0} version={refresh} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime}
-          indicators={ws.indicators} active onActivate={ignorePaperAction} onLines={(id,hiddenLines)=>patchIndicator(id,{hiddenLines})}
-          onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} onPaneMove={(ids,from,to)=>updateMarket(w=>({...w,indicators:movePane(w.indicators,ids,from,to)}))}
+          mode="regular" index={index} version={refresh} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime}
+          {...plots} active={active} onActivate={activate}
+
           groupView={groupView({drawings:{},trends:{},fibos:{},measures:{}},symbol,period)} onGroup={ignorePaperAction}
           drawings={[]} trends={[]} fibos={[]} measures={[]} drawingsHidden onDraw={ignorePaperAction} onTrend={ignorePaperAction}
           onFibos={ignorePaperAction} onMeasures={ignorePaperAction} onClearLines={ignorePaperAction} onDrawingsHidden={ignorePaperAction}

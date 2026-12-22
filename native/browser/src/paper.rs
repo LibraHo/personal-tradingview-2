@@ -98,7 +98,8 @@ fn plan(d: &Value) -> Result<Value, &'static str> {
     if d["account"] == true {
         return Ok(json!({}));
     }
-    let option = instrument(d["symbol"].as_str().unwrap_or(""), d["market"] == "CN")?;
+    let symbol = d["symbol"].as_str().unwrap_or("");
+    let option = instrument(symbol, d["market"] == "CN")?;
     if option != (d["option"] == true) {
         return Err("请核对正股或期权类型及代码");
     }
@@ -108,6 +109,22 @@ fn plan(d: &Value) -> Result<Value, &'static str> {
             .is_some_and(|v| (1..=1_000_000).contains(&v))
     {
         return Err("请核对合约乘数");
+    }
+    if option && symbol.starts_with("US.") {
+        // US codes end in YYMMDD, the right and a strike in thousandths.
+        let right = symbol.rfind(['C', 'P']).ok_or("缺少期权方向")?;
+        if d["owner"]
+            .as_str()
+            .is_some_and(|s| s != &symbol[..right - 6])
+        {
+            return Err("期权与正股代码不匹配");
+        }
+        if d["side"]
+            .as_str()
+            .is_some_and(|s| s != &symbol[right..right + 1])
+        {
+            return Err("请核对 Call 和 Put 的方向");
+        }
     }
     let Some(rows) = d["bars"].as_array() else {
         return Ok(json!({"option":option}));
@@ -128,6 +145,24 @@ fn plan(d: &Value) -> Result<Value, &'static str> {
         {
             times.insert(t as i64, i);
         }
+    }
+    if let Some(clock) = d["clock"].as_array() {
+        // Preserve gaps. A previous close can remain on the chart, but only
+        // a bar at this exact instant is eligible for a simulated fill.
+        let (ticks, indices): (Vec<_>, Vec<_>) = times.into_iter().unzip();
+        let mut frames = Vec::with_capacity(clock.len());
+        let mut matched = false;
+        for value in clock {
+            let t = value.as_i64().ok_or("回放时间无效")?;
+            let count = ticks.partition_point(|x| *x <= t);
+            let exact = count > 0 && ticks[count - 1] == t;
+            matched |= exact;
+            frames.push((count, exact));
+        }
+        if !matched {
+            return Err("合约与正股没有重叠行情，请检查日期和周期");
+        }
+        return Ok(json!({"indices":indices,"frames":frames}));
     }
     let indices = times.into_values().collect::<Vec<_>>();
     let n = indices.len();
@@ -286,8 +321,40 @@ fn run(d: &Value) -> Result<Value, &'static str> {
         json!({"stocks":stocks,"contracts":contracts,"ledger":ledger,"cash":usd(book.cash),"equity":equity,"realized":realized,"profit":equity.map(|e|e-usd(capital)),"positions":rows,"price":ticks.map(usd),"recent":recent}),
     )
 }
+// Only possible standard contract codes. The host verifies each against real bars.
+fn candidates(d: &Value) -> Result<Value, &'static str> {
+    let owner = d["owner"].as_str().unwrap_or("");
+    if instrument(owner, false)? || !owner.starts_with("US.") {
+        return Err("请输入美股标的");
+    }
+    let day = chrono::NaiveDate::parse_from_str(d["expiry"].as_str().unwrap_or(""), "%Y-%m-%d")
+        .map_err(|_| "请填写到期日")?;
+    let raw = d["strike"].as_str().unwrap_or("").trim();
+    let (whole, part) = raw.split_once('.').unwrap_or((raw, ""));
+    if whole.is_empty()
+        || part.len() > 3
+        || !whole
+            .bytes()
+            .chain(part.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return Err("请核对行权价");
+    }
+    let units = format!("{whole}{part:0<3}")
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (1..=9_999_999_999).contains(n))
+        .ok_or("请输入正数行权价")?;
+    let prefix = format!("{owner}{}", day.format("%y%m%d"));
+    Ok(json!({"items":[
+        {"code":format!("{prefix}C{units}"),"side":"CALL","strike":units as f64/1000.},
+        {"code":format!("{prefix}P{units}"),"side":"PUT","strike":units as f64/1000.}
+    ]}))
+}
 pub(super) fn view(d: &Value) -> Value {
-    (if d["chain"] == true {
+    (if d["candidates"] == true {
+        candidates(d)
+    } else if d["chain"] == true {
         chain(d)
     } else if d["plan"] == true {
         plan(d)

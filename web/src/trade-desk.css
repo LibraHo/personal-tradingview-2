@@ -81,3 +81,30 @@
 .paper-chain b{color:var(--theme-text)}
 .paper-chain button:hover{border-color:#3982d3}
 @media(max-width:650px){.paper-chain button{font-size:11px;padding:7px 2px}.paper-options{padding:0 6px 8px}}
+.paper-charts{display:grid;gap:10px;margin-top:10px;grid-template-columns:minmax(0,1fr)}
+.paper-charts[data-count="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.paper-charts[data-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.paper-pane{min-width:0}
+.paper-page .paper-quick,.paper-page .paper-select{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.paper-page .paper-select{width:100%;height:auto;justify-content:space-between;padding:9px;margin-bottom:5px;white-space:normal;overflow-wrap:anywhere}
+.paper-page .paper-select small{flex-basis:100%;text-align:left}
+.paper-page .paper-quick{padding:10px;background:var(--theme-page);border-radius:8px;margin-bottom:12px}
+.paper-page .paper-quick button{flex:1 1 190px;display:grid;height:auto;gap:3px;padding:9px 12px;border-left:3px solid #408de6;text-align:left;white-space:normal}
+.paper-page .paper-quick button+button{border-left-color:#c88842}
+.paper-page .paper-quick button:not(:disabled):hover{background:var(--control-selected-background)}
+.paper-page .paper-quick strong{font-size:15px}
+.paper-page .paper-quick input{width:76px}
+.paper-page .paper-setup input[aria-label$="合约"]{width:210px}
+@media(max-width:1180px){
+ .paper-charts[data-count="3"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .paper-charts[data-count="3"]>.paper-pane:first-child{grid-column:1/-1}
+}
+@media(max-width:840px){.paper-charts[data-count]{grid-template-columns:minmax(0,1fr)}}
+.paper-studies{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:7px 0;position:relative}
+.paper-studies>button{font-size:12px}
+.paper-study-picker{position:absolute;top:calc(100% + 4px);left:0;z-index:30;background:var(--theme-surface);border:1px solid var(--theme-border);box-shadow:0 12px 25px #0004;padding:12px;border-radius:8px;width:min(100%,360px)}
+.paper-study-picker>div{display:grid;max-height:250px;overflow:auto;margin:8px 0}
+.paper-study-picker>div label{display:flex;gap:8px;align-items:center;color:var(--theme-text);font-size:13px;padding:6px;cursor:pointer}
+.paper-study-picker>div label:hover{background:var(--theme-page)}
+.paper-page .paper-study-picker input[type=checkbox]{width:16px;height:16px;flex:none}
+.paper-page .paper-study-picker input[type=search]{width:100%}

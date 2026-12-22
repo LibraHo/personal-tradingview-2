@@ -46,4 +46,15 @@ assert.deepEqual(rows[1].calls,['US.AAPL270115C200125','US.AAPL1270115C200125'])
 assert.deepEqual(rows[1].puts,['US.AAPL270115P200125']);
 assert.deepEqual(paper({...chain,search:'200.13'}).rows,[rows[1]]);
 assert.deepEqual(paper({...chain,market:'CN'}).rows[0].calls,['SH.10000001']);
+const lookup={candidates:true,owner:'US.AAPL',expiry:'2026-12-18',strike:'340'};
+assert.deepEqual(paper(lookup).items.map(i=>i.code),['US.AAPL261218C340000','US.AAPL261218P340000']);
+assert.equal(paper({...lookup,strike:'12.5'}).items[0].code,'US.AAPL261218C12500');
+assert(paper({...lookup,expiry:'2026-02-30'}).error);
+assert(paper({...lookup,strike:'0'}).error);
+const leg={plan:true,market:'US',symbol:'US.AAPL261218C340000',owner:'US.AAPL',
+ side:'C',option:true,multiplier:100,clock:[60,120,180,240],bars:[bars[3],bars[1],bars[4]]};
+assert.deepEqual(paper(leg).frames,[[0,false],[1,true],[1,false],[2,true]]);
+assert(paper({...leg,side:'P'}).error);
+assert(paper({...leg,owner:'US.SPY'}).error);
+assert(paper({...leg,clock:[600]}).error);
 console.log('Paper trading WASM checks passed');
