@@ -147,6 +147,16 @@ class MarketAnalysisTests(unittest.TestCase):
         self.assertEqual(len(report['coverage']),4)
         self.assertEqual(len(report['gap_evidence']),4)
         self.assertEqual([x['query_kind'] for x in report['drawings']],['strokes','patterns','levels','range','fibonacci'])
+        compact = self.agent.call_args.args[-1]['frames'][0]['structure']['analysis']
+        full = report['drawings'][0]['structure']['analysis']
+        self.assertEqual(compact['profile'], 'locked-new-pen-v2')
+        self.assertEqual(compact['profile'], full['profile'])
+        self.assertEqual(compact['engine_version'], full['engine_version'])
+        for key, limit in [('pens',6), ('segments',3), ('centers',3), ('divergences',3), ('signals',5)]:
+            self.assertEqual(compact[key], full[key][-limit:])
+            self.assertEqual(compact['offsets'][key], max(0,len(full[key])-limit))
+        self.assertIn('fractals',full)
+        self.assertNotIn('fractals',compact)
         stored=self.client.get(self.path+'/archive/'+job,headers=headers).json()
         self.assertEqual(stored['drawings'],report['drawings'])
         self.assertEqual(stored['methods'],body['methods'])

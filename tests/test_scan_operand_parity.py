@@ -26,7 +26,12 @@ class OperandReplay(unittest.TestCase):
         return b
 
     def test_catalog_validation_warmup_and_offsets(self):
-        self.assertEqual(list(engine.LINES.items()), list(self.old.LINES.items()))
+        # V1 predates the Chan scanner. Keep its exact catalog/order and check
+        # the additional V2 lines and warm-up independently.
+        expected = list(self.old.LINES.items())
+        codes = ['B1','B2','B2S','B3','S1','S2','S2S','S3']
+        expected.insert(2, ('CHANLUN', codes + [code+'_LOCKED' for code in codes]))
+        self.assertEqual(list(engine.LINES.items()), expected)
         self.assertEqual(list(engine.DEFAULT_PERIODS.items()), list(self.old.DEFAULT_PERIODS.items()))
         self.assertEqual(engine.GRAPH_HISTORY,self.old.GRAPH_HISTORY)
         bar=dict(name='PRICE',line='close')
@@ -37,6 +42,11 @@ class OperandReplay(unittest.TestCase):
                 for offset in (0,1,250):
                     left=dict(name=name,line=line,offset=offset,value=5)
                     rule={**simple,'left':left,'temporal':'count','window':18,'min_count':3}
+                    if name == 'CHANLUN':
+                        engine.validate_plan({**base,'rules':[rule]})
+                        self.assertEqual(engine.operand_history(left),80+offset)
+                        self.assertEqual(engine.rule_history(rule),80+offset+17)
+                        continue
                     self.same('validate_plan',{**base,'rules':[rule]})
                     self.same('operand_history',left)
                     self.same('rule_history',rule)

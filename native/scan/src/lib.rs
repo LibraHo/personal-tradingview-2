@@ -20,6 +20,7 @@ mod analysis_windows;
 mod chan_segments;
 mod market_v2;
 mod chan_report;
+mod chan_service;
 mod analytics_task;
 mod archive_sync;
 mod basic_indicators;
@@ -483,6 +484,9 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(market_v2::flow_merge, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::flow_directory, module)?)?;
     module.add_function(wrap_pyfunction!(chan_report::chan_report, module)?)?;
+    module.add_function(wrap_pyfunction!(chan_service::chan_policy, module)?)?;
+    module.add_function(wrap_pyfunction!(chan_service::chan_context, module)?)?;
+    module.add_function(wrap_pyfunction!(chan_service::chan_tail_closed, module)?)?;
     module.add_function(wrap_pyfunction!(chan_report::chan_retest_checks, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::volume_signal, module)?)?;
     module.add_function(wrap_pyfunction!(market_v2::relative_flow, module)?)?;

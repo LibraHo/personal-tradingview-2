@@ -7,6 +7,11 @@ use crate::{
 use serde_json::{json, Value};
 
 const DEFAULT_VALUE: u16 = 6;
+pub(super) const CHAN_LINES: &[&str] = &[
+    "B1", "B2", "B2S", "B3", "S1", "S2", "S2S", "S3",
+    "B1_LOCKED", "B2_LOCKED", "B2S_LOCKED", "B3_LOCKED",
+    "S1_LOCKED", "S2_LOCKED", "S2S_LOCKED", "S3_LOCKED",
+];
 type Operand<'a> = (&'a str, &'a str, u16);
 type Signal = (
     &'static str,
@@ -107,6 +112,14 @@ const WATCH_GROUPS: &[(&str, &[Signal])] = &[
         ("二卖 · S2", "最近反向笔已形成 · 二卖候选有效", operand("CHANLUN", "S2"), "gte", number(1)),
         ("类二卖 · S2S", "最近反向笔已形成 · 类二卖候选有效", operand("CHANLUN", "S2S"), "gte", number(1)),
         ("三卖 · S3", "最近反向笔已形成 · 三卖候选有效", operand("CHANLUN", "S3"), "gte", number(1)),
+        ("一买锁定 · B1_LOCKED", "收盘确认 · 仅在一买首次锁定时触发", operand("CHANLUN", "B1_LOCKED"), "gte", number(1)),
+        ("二买锁定 · B2_LOCKED", "收盘确认 · 仅在二买首次锁定时触发", operand("CHANLUN", "B2_LOCKED"), "gte", number(1)),
+        ("类二买锁定 · B2S_LOCKED", "收盘确认 · 仅在类二买首次锁定时触发", operand("CHANLUN", "B2S_LOCKED"), "gte", number(1)),
+        ("三买锁定 · B3_LOCKED", "收盘确认 · 仅在三买首次锁定时触发", operand("CHANLUN", "B3_LOCKED"), "gte", number(1)),
+        ("一卖锁定 · S1_LOCKED", "收盘确认 · 仅在一卖首次锁定时触发", operand("CHANLUN", "S1_LOCKED"), "gte", number(1)),
+        ("二卖锁定 · S2_LOCKED", "收盘确认 · 仅在二卖首次锁定时触发", operand("CHANLUN", "S2_LOCKED"), "gte", number(1)),
+        ("类二卖锁定 · S2S_LOCKED", "收盘确认 · 仅在类二卖首次锁定时触发", operand("CHANLUN", "S2S_LOCKED"), "gte", number(1)),
+        ("三卖锁定 · S3_LOCKED", "收盘确认 · 仅在三卖首次锁定时触发", operand("CHANLUN", "S3_LOCKED"), "gte", number(1)),
     ]),
     ("六脉", &[
         ("刚变六红", "红灯数达到 6", operand("SIXPULSE", "REDS"), "reach", number(6)),
@@ -136,7 +149,7 @@ pub(super) fn view(d: &Value) -> Value {
             &[],
         ),
         entry("NUMBER", "固定数值", &[], &[]),
-        entry("CHANLUN", "缠论 · 有效候选为 1", &["B1","B2","B2S","B3","S1","S2","S2S","S3"], &[]),
+        entry("CHANLUN", "缠论 · 有效候选或收盘锁定事件为 1", CHAN_LINES, &[]),
         basic_entry("SMA", "MA 均线", &["main"]),
         basic_entry("EMA", "EMA 指数均线", &["main"]),
         entry(

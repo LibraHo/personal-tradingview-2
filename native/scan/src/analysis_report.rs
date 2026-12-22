@@ -296,6 +296,9 @@ pub fn analysis_report<'py>(
     };
     let gap_evidence = PyList::empty(py);
     for frame in frames.iter() {
+        // Keep full geometry for drawings and archives. AI receives a bounded
+        // evidence window, so a 639-bar chart cannot exhaust its token budget.
+        crate::chan_service::compact_for_ai(&frame)?;
         let bars = app.call_method1("confirmed_bars", (&frame,))?;
         if enabled("patterns")? {
             frame.set_item("patterns", app.call_method1("pattern_proposals", (&bars,))?)?;
@@ -316,7 +319,7 @@ pub fn analysis_report<'py>(
         let overlays = PyDict::new(py);
         let mut prompt = String::from("你是技术分析助手。只依据给出的已收盘行情、selected_methods 与所选指标，用简短中文写一份综合结论。先说主周期状态，再结合大小周期交叉验证，突出支持证据、冲突、下一步观察条件与失效条件。不要逐项罗列，不编造点位，不给交易指令。缺失或过期需说明。禁止调用工具。overlays 是主周期候选坐标，不代表已确认。");
         if methods.contains("strokes")? {
-            prompt.push_str("缠论 structure 仅 candidates 可称候选，observations 中 pending 待确认，invalid 已失效，tail 未确认。背驰只表示动力变化。");
+            prompt.push_str("缠论 structure 仅 candidates 可称候选，observations 中 pending 待确认，invalid 已失效，tail 未确认。背驰只表示动力变化。analysis 是锁笔证据，独立于参考路径。锁笔须等后继反向端点的右翼首根收盘，信号只用已确认数据。known_bar 为确认K线标签，time 为历史极值。signals 只采信 confirmed，过期、缺口和失效须说明。");
             let snapshot = app.getattr("snapshot")?;
             if !snapshot.is_none() {
                 snapshot.set_item("query_kind","strokes")?;

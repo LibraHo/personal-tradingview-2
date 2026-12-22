@@ -19,6 +19,7 @@ ENV CARGO_HTTP_CAINFO=/etc/ssl/certs/ca-certificates.crt
 RUN --mount=type=secret,id=build_ca,target=/etc/ssl/certs/ca-certificates.crt \
     --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=bind,source=native/scan,target=/src/native/scan \
+    --mount=type=bind,source=native/chan,target=/src/native/chan \
     --mount=type=bind,source=native/trading,target=/src/native/trading \
     --mount=type=bind,source=native/opend,target=/src/native/opend \
     --mount=type=bind,source=native/indicators,target=/src/native/indicators \

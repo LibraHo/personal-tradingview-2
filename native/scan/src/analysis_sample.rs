@@ -250,6 +250,15 @@ pub fn analysis_sample<'py>(
             }
             if valid {
                 bars.append(row)?;
+                // Preserve upstream session/calendar evidence through OHLC conversion.
+                for (field, key) in [("confirmed","tail_confirmed"),("bar_label","tail_label")] {
+                    let value = bar.call_method1("get",(field,))?;
+                    if !value.is_none() {
+                        item.set_item(key,value)?;
+                    } else if item.contains(key)? {
+                        item.del_item(key)?;
+                    }
+                }
                 if names.is_truthy()? {
                     let copy = PyDict::new(py);
                     for key in bar.call_method0("keys")?.try_iter()? {
@@ -271,7 +280,7 @@ pub fn analysis_sample<'py>(
         }
         if names.is_truthy()? {
             if before.is_none() && chart.getattr("methods").is_ok_and(|m| !m.is_none())
-                && !accepted.is_empty() && !app.call_method1("closed_tail", (chart, period, &bars))?.is_truthy()? {
+                && !accepted.is_empty() && !app.call_method1("closed_tail", (chart, period, &bars, &item))?.is_truthy()? {
                 accepted.call_method0("pop")?;
             }
             item.set_item(

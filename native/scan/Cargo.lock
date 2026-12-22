@@ -410,6 +410,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nas-market-chan"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "nas-market-history"
 version = "0.1.0"
 dependencies = [
@@ -483,6 +490,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "libc",
+ "nas-market-chan",
  "nas-market-history",
  "nas-market-indicators",
  "nas-market-opend",

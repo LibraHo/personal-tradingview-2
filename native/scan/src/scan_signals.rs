@@ -30,6 +30,29 @@ fn same_plan(record: &Bound<'_, PyAny>, plan: &Bound<'_, PyAny>) -> PyResult<boo
     Ok(true)
 }
 
+// A higher-period proof can align to multiple smaller decision bars.
+// Deduplicate by the source proof when all matching rules are locked events.
+// Mixed non-event matches retain their configured per-decision behavior.
+fn proof_key(point: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    let checks = get(point, "checks")?;
+    if checks.is_none() {
+        return Ok(None);
+    }
+    let mut keys = Vec::new();
+    for check in checks.try_iter()? {
+        let check = check?;
+        if !get(&check, "ok")?.is_truthy()? {
+            continue;
+        }
+        let code = get(&check, "locked_signal")?;
+        if code.is_none() {
+            return Ok(None);
+        }
+        keys.push(format!("{}:{}:{}", check.get_item("period")?, code, check.get_item("known_bar")?));
+    }
+    Ok((!keys.is_empty()).then(|| keys.join("/")))
+}
+
 struct SignalWriter<'a, 'py> {
     db: &'a Bound<'py, PyAny>,
     clock: &'a Bound<'py, PyAny>,
@@ -55,10 +78,12 @@ impl<'py> SignalWriter<'_, 'py> {
         let symbol = row.get_item("symbol")?;
         let period = row.get_item("period")?;
         let confirmed = point.get_item("confirmed")?;
-        let identity = format!(
-            "{monitor_id}:{plan_id}:{version}:{symbol}:{period}:{}:{confirmed}",
-            point.get_item("time")?
-        );
+        let identity = if let Some(proof) = proof_key(point)? {
+            format!("{monitor_id}:{plan_id}:{version}:{symbol}:{period}:locked:{proof}")
+        } else {
+            format!("{monitor_id}:{plan_id}:{version}:{symbol}:{period}:{}:{confirmed}",
+                point.get_item("time")?)
+        };
         let event_id = py
             .import("hashlib")?
             .call_method1("sha256", (identity.as_bytes(),))?

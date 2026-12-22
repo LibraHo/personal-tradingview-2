@@ -160,6 +160,7 @@ pub fn analysis_adaptive_strokes<'py>(
     let mut previous = py.None().into_bound(py);
     let mut counts = Vec::new();
     let mut result = None;
+    let full = frame.call_method1("get",("chan_full",false))?.is_truthy()?;
     let targets = if bars.len()>79 {vec![bars.len(),319,639]} else {vec![79usize,159,319,639]};
     for target in targets {
         while bars.len() < target && more {
@@ -224,11 +225,21 @@ pub fn analysis_adaptive_strokes<'py>(
             }
             cursor = next;
         }
+        // Full-history charts can only stop for stability at 639, with
+        // 319 as the comparison window. Keep page counts, but avoid the
+        // two discarded previews. A failed next page still needs a preview
+        // of the last available window, even if its length did not change.
         if counts.last() == Some(&bars.len()) {
-            break;
+            if result.is_some() {
+                break;
+            }
+        } else {
+            counts.push(bars.len());
+        }
+        if full && more && bars.len() < 319 {
+            continue;
         }
         let preview = analysis_stroke_preview(bars.as_any(), &stale, candidates)?;
-        counts.push(bars.len());
         let proposals = preview.as_any().get_item("proposals")?;
         let lines = if proposals.is_truthy()? {
             proposals.get_item(0)?.get_item("lines")?
@@ -242,7 +253,9 @@ pub fn analysis_adaptive_strokes<'py>(
         let structure = if n>=6 && bars.len()>=159 {
             crate::chan_report::signature(bars.as_any(),six)?
         } else { None };
-        if bars.len()>=319 && structure.is_some() && structure==prior_structure && recent.eq(&previous)?
+        // A stable visual suffix alone cannot guarantee a stable first locked
+        // pivot. Reports consumed alongside scanners request the same 639 bars.
+        if (!full || bars.len()>=639) && bars.len()>=319 && structure.is_some() && structure==prior_structure && recent.eq(&previous)?
             && matches!(status, "limit" | "exhausted") {
             status = "stable";
             break;

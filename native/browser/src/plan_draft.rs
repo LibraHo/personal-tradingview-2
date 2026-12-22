@@ -30,7 +30,10 @@ fn label(args:&Value)->String{
     let direction=if above{"≥"}else{"≤"};
     let name=s("source");
     let text=match name{
-        "CHANLUN"=>format!("缠论 {} 候选",s("signal")),
+        "CHANLUN"=>match s("signal").strip_suffix("_LOCKED") {
+            Some(code) => format!("缠论 {code} 收盘锁定"),
+            None => format!("缠论 {} 候选",s("signal")),
+        },
         "TREND"=>{
             let mut t=if above{"突破趋势线"}else{"跌破趋势线"}.to_owned();
             if args["anchors"]==true{t.push_str(&format!("（{} → {}）",s("price1"),s("price2")));}

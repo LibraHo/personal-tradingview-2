@@ -1,0 +1,55 @@
+// Display state only. The server owns every structural decision and timestamp.
+export type ChanMode='reference'|'confirmed'|'recursive';
+export type ChanOptions=Record<string,unknown>;
+export const modeLabels={reference:'参考',confirmed:'确认',recursive:'递归'};
+export function chanMode(options:ChanOptions):ChanMode {
+ const m=options.structureMode;
+ return m==='confirmed'||m==='recursive'?m:'reference';
+}
+export function chanRequest(options:ChanOptions){
+ const reference=chanMode(options)==='reference';
+ const p=options.chanPolicy;
+ return {six:reference&&options.six===true,policy:reference&&(p==='balanced'||p==='early')?p:'strict'};
+}
+export type LockedLeg={from:number;to:number;p0:number;p1:number;known_bar:number;outside_bar?:number|null;first_seen_at?:number};
+export type LockedCenter={
+ low:number;high:number;origin_time:number;formed_bar:number;known_bar:number;
+ relation:"first"|"higher"|"lower"|"expansion"|"overlapping";dd:number;gg:number;nine_leg_watch:boolean;
+ last_leg:number;last_bar:number;exit?:{side:string;known_bar:number;retest_bar:number}|null;
+};
+export type ChanAnalysis={
+ engine_version:string;multi_timeframe?:ComparisonFrame[];
+ data_quality:{stale:boolean;count:number;issues:string[]};
+ capabilities:Record<string,boolean>;
+ pens:LockedLeg[];segments:LockedLeg[];centers:LockedCenter[];
+ levels:{level:number;centers:LockedCenter[]}[];
+ fractals:{time:number;price:number;top:boolean;first_seen_at:number;known_bar:number}[];
+ divergences:{auxiliary?:{sma5_10_area:number;base_sma5_10_area:number;dif_zero_bar:number|null;hist_zero_bar:number|null;dea_zero_bar:number|null};dif:number;base_dif:number;time:number;price:number;known_bar:number;trend:boolean;side:'top'|'bottom';area:number;base:number;ratio:number;from:number;to:number;start:number}[];
+ signals:{fractal_first_seen_at?:number;first_seen_at:number;center:number;invalidation:number;time:number;price:number;kind:string;state:'confirmed'|'invalid'|'stale'|'unverified';known_bar:number;invalidated_at:number|null}[];
+};
+export function selectedLevels(analysis:ChanAnalysis,level:unknown){
+ return analysis.levels.filter(l=>l.level>=1&&(!level||l.level===level));
+}
+export function chanCaption(opts:ChanOptions,data:{analysis?:ChanAnalysis;strokes:unknown[];stale:boolean}){
+ const mode=chanMode(opts);
+ if(mode==='reference')return data.stale?'缠论 · 缓存行情':data.strokes.length?'':'缠论 · 暂无成笔';
+ const a=data.analysis;
+ if(!a)return '缠论 · 服务未返回确认结构';
+ const prefix='缠论 · '+modeLabels[mode];
+ if(data.stale||a.data_quality?.stale)return prefix+' · 缓存行情';
+ if(mode==='recursive'&&!selectedLevels(a,opts.centerLevel).some(x=>x.centers.length))return prefix+' · 所选层级暂无中枢';
+ const note=opts.chanContext&&a.multi_timeframe?.length?' · 区间内 '+a.multi_timeframe.map(frameSummary).join(' / '):'';
+ return prefix+(a.pens.length?' · '+a.pens.length+' 笔':' · 等待锁笔')+note;
+}
+
+export type ComparisonFrame={
+ period:string;status:'observed'|'insufficient'|'unavailable'|'incompatible';as_of?:number;
+ interval?:[number,number];inside_pens?:LockedLeg[];inside_signals?:ChanAnalysis['signals'];
+ last_pen?:LockedLeg;last_center?:LockedCenter;last_segment?:LockedLeg;
+};
+export function frameSummary(frame:ComparisonFrame){
+ const prefix=frame.period+' ';
+ if(frame.status!=='observed')return prefix+({insufficient:'证据不足',unavailable:'行情不可用',incompatible:'口径不同'})[frame.status];
+ const strokes=frame.inside_pens??[],last=strokes.at(-1);
+ return prefix+strokes.length+' 笔'+(last?(last.p1>last.p0?' ↑':' ↓'):'');
+}

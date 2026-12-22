@@ -27,6 +27,7 @@ assert monitor_sessions.session_fixed is native.session_fixed
 assert monitor_sessions.session_windows is native.session_windows
 
 assert all((
+    native.chan_context, native.chan_policy, native.chan_tail_closed, native.chan_report,
     native.ChartForward, native.GatewayStream, native.scoped_token_read, native.scoped_token_issue,
     native.scoped_token_list, native.scoped_token_revoke, native.scoped_inventory, native.scoped_require,
     a._native_archive,

@@ -9,7 +9,7 @@ mod chan_paths;
 #[path = "chan_audit.rs"]
 mod chan_audit;
 
-type Row = (i64, f64, f64, f64, f64, Option<f64>);
+use nas_market_chan::Row;
 type Anchor = (usize, usize);
 fn volume(rows: &[Row], period: &str, us: bool) -> Vec<Value> {
     let session = |r: &Row| {
@@ -209,44 +209,85 @@ pub(crate) fn signature(bars: &Bound<'_, PyAny>,six:bool) -> PyResult<Option<Val
 // Each decision uses only the prefix available at that bar. A signal is active
 // while it belongs to the latest pivot with an opposite stroke and remains valid.
 // Reuse the chart's wick invalidation and trend checks, never backfill a pivot.
-pub(super) fn scan_series(bars: &Bound<'_, PyAny>, line: &str, first: usize) -> PyResult<Vec<Option<u8>>> {
-    let kind = match line {
-        "B1"=>"一买", "B2"=>"二买", "B2S"=>"类二买", "B3"=>"三买",
-        "S1"=>"一卖", "S2"=>"二卖", "S2S"=>"类二卖", "S3"=>"三卖",
-        _=>return Err(PyValueError::new_err("未知缠论信号")),
+pub(super) fn scan_series(
+    bars: &Bound<'_, PyAny>,
+    line: &str,
+    first: usize,
+    period: &str,
+    us: bool,
+) -> PyResult<Vec<Option<u8>>> {
+    let locked = line.strip_suffix("_LOCKED");
+    let kind = match locked.unwrap_or(line) {
+        "B1" => "一买", "B2" => "二买", "B2S" => "类二买", "B3" => "三买",
+        "S1" => "一卖", "S2" => "二卖", "S2S" => "类二卖", "S3" => "三卖",
+        _ => return Err(PyValueError::new_err("未知缠论信号")),
     };
-    let mut rows: Vec<Row> = Vec::with_capacity(bars.len()?);
+    let count = bars.len()?;
+    let mut rows: Vec<Row> = Vec::with_capacity(count);
+    let mut open_tail = false;
     for item in bars.try_iter()? {
-        let item=item?;
-        let price=|key:&str| item.get_item(key)?.extract::<f64>();
-        let (h,l,c)=(price("high")?,price("low")?,price("close")?);
-        if !h.is_finite() || !l.is_finite() || !c.is_finite() || h<l {
-            return Err(PyValueError::new_err("缠论价格无效"));
+        let item = item?;
+        if locked.is_some() {
+            if !item.call_method1("get", ("confirmed", false))?.is_truthy()? {
+                open_tail = true;
+                continue;
+            }
+            if open_tail {
+                return Err(PyValueError::new_err("已收盘缠论样本中存在未收盘数据"));
+            }
         }
-        // Time only orders the observations; the signal has no clock or volume input.
-        rows.push((rows.len() as i64,c,h,l,c,None));
+        let price = |key: &str| item.get_item(key)?.extract::<f64>();
+        let (h,l,c) = (price("high")?, price("low")?, price("close")?);
+        // Keep the original three-price series API for legacy operands only.
+        let (time, o) = if locked.is_some() {
+            (item.get_item("time")?.extract::<i64>()?, price("open")?)
+        } else {
+            (item.call_method1("get", ("time", rows.len()))?.extract::<i64>()?,
+             item.call_method1("get", ("open", c))?.extract::<f64>()?)
+        };
+        if ![h,l,o,c].iter().all(|v| v.is_finite()) || h < o.max(c) || l > o.min(c)
+            || rows.last().is_some_and(|prev| prev.0 >= time) {
+            return Err(PyValueError::new_err("缠论时间顺序或价格无效"));
+        }
+        let volume = item.call_method1("get", ("volume",))?.extract::<Option<f64>>()?;
+        if locked.is_some() && volume.is_some_and(|v| !v.is_finite() || v < 0.) {
+            return Err(PyValueError::new_err("缠论成交量无效"));
+        }
+        rows.push((time,o,h,l,c,volume));
     }
     bars.py().allow_threads(|| {
-        let wicks: Vec<_>=rows.iter().map(|r|(r.2,r.3)).collect();
-        let mut out=vec![None;rows.len()];
-        for end in (first+1).max(80)..=rows.len() {
-            let start=end.saturating_sub(639);
-            let anchors=crate::analysis_strokes::local_path(&wicks[start..end])?;
-            let n=anchors.len();
-            let mut active=false;
-            if n>=6 {
-                let sample=&rows[start..end];
-                let prices:Vec<_>=anchors.iter().map(|&(i,c)|if c==2 {sample[i].2}else{sample[i].3}).collect();
-                let zones=chan_zones(prices.clone());
-                let hist=chan_momentum(sample.iter().map(|r|r.4).collect());
-                if chan_signals(prices,zones,anchors.iter().map(|a|a.0).collect(),hist)
-                    .iter().any(|s| s.0==n-2 && s.1==kind) {
-                    let evidence=report(sample,&anchors,"1d",false,false,n)?;
-                    active=evidence["candidates"].as_array().is_some_and(|v| v.iter()
-                        .any(|p|p["index"]==n-2 && p["kind"]==kind));
+        let mut out = vec![None; count];
+        let mut session = nas_market_chan::Session::default();
+        for end in (first + 1).max(80)..=rows.len() {
+            let sample = &rows[end.saturating_sub(639)..end];
+            if locked.is_some() {
+                // Emit once at the proof bar, never at the retrospective pivot.
+                // Replaying the same bar is deduplicated by scan_record_signals.
+                let known = rows[end - 1].0;
+                let active = session.signals(sample).iter().any(|point|
+                    point["kind"] == kind && point["known_bar"] == known
+                    && point["state"] == "confirmed");
+                let verified = active && (period.is_empty()
+                    || !crate::chan_service::has_gap(sample, period, us));
+                out[end - 1] = Some(u8::from(verified));
+                continue;
+            }
+            let wicks: Vec<_> = sample.iter().map(|r| (r.2, r.3)).collect();
+            let anchors = crate::analysis_strokes::local_path(&wicks)?;
+            let n = anchors.len();
+            let mut active = false;
+            if n >= 6 {
+                let prices: Vec<_> = anchors.iter().map(|&(i,c)| if c == 2 {sample[i].2} else {sample[i].3}).collect();
+                let zones = chan_zones(prices.clone());
+                let hist = chan_momentum(sample.iter().map(|r| r.4).collect());
+                if chan_signals(prices, zones, anchors.iter().map(|a| a.0).collect(), hist)
+                    .iter().any(|s| s.0 == n - 2 && s.1 == kind) {
+                    let evidence = report(sample, &anchors, period, us, false, n)?;
+                    active = evidence["candidates"].as_array().is_some_and(|v| v.iter()
+                        .any(|p| p["index"] == n - 2 && p["kind"] == kind));
                 }
             }
-            out[end-1]=Some(u8::from(active));
+            out[end - 1] = Some(u8::from(active));
         }
         Ok(out)
     })
@@ -271,7 +312,9 @@ fn report(
         || rows.windows(2).any(|r| r[0].0 >= r[1].0)
         || rows
             .iter()
-            .any(|r| r.2 < r.3 || ![r.1, r.2, r.3, r.4].iter().all(|n| n.is_finite()))
+            .any(|r| r.2 < r.1.max(r.4) || r.3 > r.1.min(r.4)
+                || ![r.1, r.2, r.3, r.4].iter().all(|n| n.is_finite())
+                || r.5.is_some_and(|v| !v.is_finite() || v < 0.))
     {
         return Err(PyValueError::new_err("缠论样本顺序、价格或笔端点异常"));
     }
@@ -386,6 +429,7 @@ fn report(
     }
     let mut platforms = vec![];
     let mut paths = vec![];
+    let mut latest_relation = "first";
     for (zone_index, &(a, b, lo, hi)) in zones.iter().enumerate() {
         if b < offset {
             continue;
@@ -413,6 +457,7 @@ fn report(
                 "lower"
             }
         };
+        latest_relation = relation;
         // Preserve the structural anchor for signal calculations. Draw the band
         // from the first wick touching it on the incoming leg. If a gap skips
         // the entire band, start at the first turn instead of inventing a bar.
@@ -443,11 +488,12 @@ fn report(
         if !zones.is_empty() && visible>0 {
             out["histogram"]=json!(rows.iter().zip(&hist).skip(ix[offset]).map(|(r,h)|(r.0,h)).collect::<Vec<_>>());
         }
-        out["trend"]=json!(match zones.as_slice() {
-            []=>"未成形",
-            [..,(_,_,_,ph),(_,_,lo,_)] if lo>ph=>"上升趋势",
-            [..,(_,_,pl,_),(_,_,_,hi)] if hi<pl=>"下降趋势",
-            _=>"盘整"
+        out["trend"] = json!(match latest_relation {
+            _ if zones.is_empty() => "未成形",
+            "higher" => "上升趋势",
+            "lower" => "下降趋势",
+            "expansion" => "核心区分离，外围重叠，可能扩张",
+            _ => "盘整"
         });
     }
     out["divergence"] = divergence(rows, anchors, &prices, &hist, &zones, offset, stale, disconnected);
@@ -477,8 +523,11 @@ pub fn chan_report(
     let rows = read_rows(bars)?;
     py.allow_threads(|| {
         let mut result = report(&rows, &anchors, period, us, stale, visible)?;
+        if !rows.is_empty() {
+            result["analysis"] = crate::chan_service::analysis(&rows, period, us, stale);
+        }
         if audit {
-            result["audit"] = chan_audit::audit(&rows, &anchors, &result)?;
+            result["audit"] = chan_audit::audit(&rows, &anchors, &result);
         }
         if visual {
             let ranges: Vec<_> = rows.iter().map(|r| (r.2, r.3)).collect();
@@ -489,7 +538,7 @@ pub fn chan_report(
     })
 }
 
-fn read_rows(bars: &Bound<'_, PyAny>) -> PyResult<Vec<Row>> {
+pub(crate) fn read_rows(bars: &Bound<'_, PyAny>) -> PyResult<Vec<Row>> {
     let mut rows = Vec::with_capacity(bars.len()?);
     for r in bars.try_iter()? {
         let r = r?;

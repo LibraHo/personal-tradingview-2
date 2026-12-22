@@ -45,7 +45,10 @@ fn summary(group: &Value) -> Option<String> {
             continue;
         }
         let text = match source {
-            "CHANLUN" => format!("{signal} 结构候选"),
+            "CHANLUN" => match signal.strip_suffix("_LOCKED") {
+                Some(code) => format!("{code} 收盘锁定"),
+                None => format!("{signal} 结构候选"),
+            },
             "SIXPULSE" => format!(
                 "至少 {} {}",
                 label(item["threshold"].as_f64()?),

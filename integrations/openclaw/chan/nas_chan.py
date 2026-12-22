@@ -61,7 +61,7 @@ def summary(report, all_legs=False):
         centers.append(center)
     return dict(source=report['source'], lookback=report['lookback'], as_of=s['as_of'],
                 stale=s['stale'], close=s['close'], trend=s.get('trend'), centers=centers,
-                audit_profile=audit['profile'], tail_unconfirmed=s.get('tail', []),
+                analysis=s.get('analysis'), audit_profile=audit['profile'], tail_unconfirmed=s.get('tail', []),
                 candidates=[] if s['stale'] else s['candidates'],
                 divergence={} if s['stale'] else s['divergence'])
 
@@ -73,10 +73,13 @@ def main():
     parser.add_argument('--mode', choices=('regular', 'extended', 'all'), default='regular')
     parser.add_argument('--six', action='store_true')
     parser.add_argument('--unadjusted', action='store_true')
+    parser.add_argument('--context', action='store_true', help='核对最近锁定笔区间内的下级周期')
     parser.add_argument('--all-legs', action='store_true')
     parser.add_argument('--full', action='store_true')
     args = parser.parse_args()
     query = dict(symbol=args.symbol.upper(), period=args.period, mode=args.mode)
+    if args.context:
+        query['context'] = 'true'
     if args.six:
         query['six'] = 'true'
     if args.unadjusted:

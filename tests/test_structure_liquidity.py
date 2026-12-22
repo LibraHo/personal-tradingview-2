@@ -27,8 +27,10 @@ class Structure(unittest.TestCase):
             hist = [-sign*(2 if i <= 75 else 1) for i in range(110)]
             zones = centers(p)
             signals = candidates(p, zones, list(range(40, 110, 5)), hist)
+            # The retest stays outside the center and also holds above/below
+            # the second point after an impulse. Both designations apply.
             self.assertEqual([(s['index'], s['kind']) for s in signals if label in s['kind']],
-                             [(9, '一'+label), (11, '二'+label), (13, '三'+label)])
+                             [(9, '一'+label), (11, '二'+label), (13, '三'+label), (13, '类二'+label)])
             self.assertFalse(any(s['kind']=='一'+label for s in candidates(p,zones,list(range(14)),hist)))
 
     def test_rust_crop_preserves_original_basis_and_rejects_touch(self):
@@ -40,7 +42,10 @@ class Structure(unittest.TestCase):
                 return structure_evidence(rows, anchors, dict(period='30m'), 'Asia/Shanghai', count)
             self.assertEqual(view(7)['candidates'][0]['kind'],label)
             self.assertEqual(view(3)['candidates'][0]['basis'],view(7)['candidates'][0]['basis'])
-            rows.append([17,prices[-1],305,95,prices[-1],1])
+            # Reach the exact invalidation boundary without putting open or
+            # close outside the candle's high/low range.
+            last, touch = prices[-1], prices[2]
+            rows.append([17,last,max(last,touch),min(last,touch),last,1])
             self.assertFalse(view(7)['candidates'])
             self.assertEqual(view(7)['observations'][0]['state'],'invalid')
 

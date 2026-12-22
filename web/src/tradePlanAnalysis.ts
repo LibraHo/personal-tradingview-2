@@ -29,7 +29,7 @@ export type PlanCondition = {
   id: string;
   source: PlanSource;
   period: PlanPeriod;
-  signal: 'reds' | 'greens' | 'above' | 'below' | 'bullish' | 'bearish' | 'B1' | 'B2' | 'B2S' | 'B3' | 'S1' | 'S2' | 'S2S' | 'S3';
+  signal: 'reds' | 'greens' | 'above' | 'below' | 'bullish' | 'bearish' | 'B1' | 'B2' | 'B2S' | 'B3' | 'S1' | 'S2' | 'S2S' | 'S3' | 'B1_LOCKED' | 'B2_LOCKED' | 'B2S_LOCKED' | 'B3_LOCKED' | 'S1_LOCKED' | 'S2_LOCKED' | 'S2S_LOCKED' | 'S3_LOCKED';
   threshold: number;
   line: 'main' | 'upper' | 'mid' | 'lower';
   params: Record<string, unknown>;
@@ -193,7 +193,7 @@ function planEstimate(time:number,state='empty',price=NaN,value=NaN,met=0,status
 export function estimatePlanCondition(bars: Bar[], condition: PlanCondition, tick = 0.01): PlanEstimate {
   const last = bars.at(-1);
   if (!last) return planEstimate(0);
-  if(condition.source==='CHANLUN')return {met:null,price:null,value:null,bar_time:last.time,note:'启用计划监控后按本周期笔判断，最近反向笔形成后检查候选，暂不推算触发价。'};
+  if(condition.source==='CHANLUN')return {met:null,price:null,value:null,bar_time:last.time,note:condition.signal.endsWith('_LOCKED')?'按本周期收盘判断，仅在信号首次锁定的 K 线触发，暂不推算触发价。':'启用计划监控后按本周期笔判断，最近反向笔形成后检查候选，暂不推算触发价。'};
   const formula = estimateFormula(condition,tick);
   if (!formula) return planEstimate(last.time);
   if (formula.kind === 'anchors') return planEstimate(last.time,'anchors');

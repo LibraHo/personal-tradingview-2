@@ -29,7 +29,7 @@ pub fn scan_operand<'py>(
     operand: &Bound<'py, PyAny>,
     bindings: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    series_from(py,bars,operand,bindings,0)
+    series_from(py,bars,operand,bindings,0,"",false)
 }
 
 pub(super) fn series_from<'py>(
@@ -38,6 +38,8 @@ pub(super) fn series_from<'py>(
     operand: &Bound<'py, PyAny>,
     bindings: &Bound<'py, PyAny>,
     start: usize,
+    period: &str,
+    us: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let name = operand.get_item("name")?;
     let line = operand.call_method1("get", ("line",))?;
@@ -89,7 +91,7 @@ pub(super) fn series_from<'py>(
         }
     }
     let result = if name.eq("CHANLUN")? {
-        PyList::new(py, crate::chan_report::scan_series(bars, &line.extract::<String>()?,start)?)?.into_any()
+        PyList::new(py, crate::chan_report::scan_series(bars, &line.extract::<String>()?,start,period,us)?)?.into_any()
     } else if price {
         let values = PyList::empty(py);
         for row in bars.try_iter()? {

@@ -144,10 +144,27 @@ class AnalysisSampleParity(unittest.TestCase):
                 if scenario.startswith('watch'):
                     lines=events[-1][-1]['lines']
                     self.assertIn('快线',lines.pop('SUPER_CHIEF'))
+                    codes = ['B1','B2','B2S','B3','S1','S2','S2S','S3']
+                    self.assertEqual(lines.pop('CHANLUN'), codes + [key+'_LOCKED' for key in codes])
+                    ask, agent, prompt, facts = events[-1]
+                    original_prompt = prior[-1][2]
+                    self.assertEqual(prompt, original_prompt + '缠论条件 CHANLUN 原代码代表有效候选。用户明确要求结构锁定时才使用目录中带 _LOCKED 后缀的线，值为 1 只在首次确认的收盘 K 线出现。')
+                    events[-1] = (ask, agent, original_prompt, facts)
                 elif scenario in ('default','custom','none','cn'):
                     self.assertEqual(events.pop(2),('frame','5m',77,111))
                     frames=events[-1][-1]['frames']
-                    self.assertEqual(result.pop('structure'),frames[0]['structure'])
+                    full = result.pop('structure')
+                    summary = frames[0]['structure']
+                    # Preserve every legacy field. The model receives a bounded
+                    # view, while the report retains the original chart evidence.
+                    analysis = full.pop('analysis')
+                    compact = summary.pop('analysis')
+                    self.assertEqual(full, summary)
+                    self.assertEqual(analysis['fractals'], [])
+                    self.assertEqual(analysis['levels'], [])
+                    self.assertEqual(compact.pop('last_center_by_level'), {})
+                    self.assertEqual(compact.pop('offsets'), dict(pens=0,segments=0,centers=0,divergences=0,signals=0))
+                    self.assertEqual(compact, {k:v for k,v in analysis.items() if k not in ('fractals','levels','suggested_periods')})
                     self.assertEqual(result.pop('gap_evidence'),[
                         {'period':f['period'],'count':2,'gaps':[]} for f in frames])
                     for frame in frames:

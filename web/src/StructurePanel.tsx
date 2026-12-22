@@ -1,3 +1,4 @@
+import LockedStructure from './LockedStructure';
 import {useState} from 'react';
 import {workspaceView} from './workspaceModel';
 type PointFact={
@@ -51,6 +52,7 @@ function DivergenceReview({facts,date,stale}:{facts:Divergence;date:(t:number)=>
 }
 
 export type Evidence={
+  analysis?:import('./chanView').ChanAnalysis;
   inclusion?:{groups:[number,number,number,number,(-1|0|1)?][];turns:[number,number,boolean,boolean][]};
   trend?:string;six?:boolean;chan_policy?:string;
   segments?:{start:number;end:number;confirmed:number|null;reason:string;up:boolean}[];
@@ -177,7 +179,7 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
     <div>量价变化　{d.volume.map(v=>v.state+(v.multiple===undefined?'':' '+v.multiple+'×')).join(' → ')}</div>
     <small>时间标在历史拐点，须等后续反向笔才列为候选。笔级近似，不代表确认交易信号。倍数按同类交易时段前 5–20 根成交量中位数计算。</small>
   </>;
-  if(compact)return <>
+  const reference=compact?<>
     <div className="structure-brief">
       <span>{d.period} · {d.trend??trend}</span>
       {zone&&<span>{d.close>zone.high?'中枢上方':d.close<zone.low?'中枢下方':'中枢内'}</span>}
@@ -187,6 +189,11 @@ export default function StructurePanel({data:d,us,compact=false}:{data:Evidence;
     {divergence&&<details><summary>背驰与潜在背驰</summary>{divergence}</details>}
     <details><summary>买卖点 · {d.candidates.length} 个候选 · {pending.length} 个待确认</summary>{points}</details>
     <details><summary>走势推演与量价变化</summary>{scenarios}</details>
-  </>;
-  return <section className="structure-panel">{overview}{divergence}{points}{scenarios}</section>
+  </>:<>{overview}{divergence}{points}{scenarios}</>;
+  const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',
+   year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+  const body=d.analysis?<LockedStructure analysis={d.analysis} stale={d.stale} date={t=>clock.format(t*1000)}>
+   {reference}
+  </LockedStructure>:reference;
+  return compact?body:<section className="structure-panel">{body}</section>;
 }

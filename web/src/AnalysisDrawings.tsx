@@ -1,3 +1,4 @@
+import ChanContext from './ChanContext';
 import ChanLevels from './ChanLevels';
 
 import {Check, Plus, Sparkles} from 'lucide-react';
@@ -245,6 +246,7 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
   const [six,setSix]=useState(!!archived?.structure?.six);
   const [policy,setPolicy]=useState(archived?.structure?.chan_policy??'balanced');
   const [segments,setSegments]=useState(false),[macd,setMacd]=useState(false),[invalid,setInvalid]=useState(false),[levels,setLevels]=useState(false);
+  const [context,showContext]=useState(false);
   const [extensions,setExtensions]=useState('auto');
   const [focus,setFocus]=useState<Focus>(()=>archived?.query_kind&&Object.hasOwn(focusNames,archived.query_kind)?archived.query_kind as Focus:'strokes')
   const [scope,setScope]=useState<Scope>({timeframeScope:'current'});
@@ -393,6 +395,10 @@ export default function AnalysisDrawings({chart,onApply,localOnly=false,archived
       </div>
       {interpretError&&<p role="alert">{interpretError}</p>}
       {reading&&<section className="analysis-text" aria-label="AI 解读">{reading}</section>}
+      {!archived&&result.structure.analysis&&chart.period!=='1m'&&<>
+        <div className="chan-controls"><button type="button" aria-pressed={context} onClick={()=>showContext(!context)}>区间套 · 核对次级别</button></div>
+        {context&&<ChanContext chart={chart} current={result.structure}/>}
+      </>}
       <StructurePanel compact data={result.structure} us={chart.symbol.startsWith('US.')}/>
       {swing&&<StrokeDetails lines={swing.lines} symbol={chart.symbol}/>}
       <details><summary>图例与计算依据</summary>

@@ -61,7 +61,7 @@ export function readChan(url:string,bar:number,signal:AbortSignal,show:(data:Evi
   request=forChart(url,bar,revision).then(data=>{
    if(latest.get(url)===id){
     cache.delete(url);
-    if(!data.stale&&data.strokes.length)cache.set(url,{at:Date.now(),bar,data,revision});
+    if(!data.stale&&(data.strokes.length||data.analysis?.pens.length))cache.set(url,{at:Date.now(),bar,data,revision});
     if(cache.size>24)cache.delete(cache.keys().next().value!);
    }
    return data;

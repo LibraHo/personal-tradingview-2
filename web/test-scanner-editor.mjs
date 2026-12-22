@@ -5,7 +5,7 @@ const {catalog,operators,editor,operand,defaultRule,presetInput}=await loadTS('s
 const formulas=JSON.parse(readFileSync(new URL('../app/tdx_formulas.json',import.meta.url))).indicators;
 assert.equal(Object.keys(catalog).length,20+Object.keys(formulas).length);
 for(const market of ['CN','US'])assert.ok(editor[market].names.includes('CHANLUN'));
-assert.deepEqual(catalog.CHANLUN.lines,['B1','B2','B2S','B3','S1','S2','S2S','S3']);
+assert.deepEqual(catalog.CHANLUN.lines,['B1','B2','B2S','B3','S1','S2','S2S','S3','B1_LOCKED','B2_LOCKED','B2S_LOCKED','B3_LOCKED','S1_LOCKED','S2_LOCKED','S2S_LOCKED','S3_LOCKED']);
 assert.equal(Object.keys(operators).length,12);
 assert.deepEqual(Object.keys(operand('SIXPULSE').params).slice(0,5),['fast','slow','signal','kdjPeriod','smoothK']);
 assert.deepEqual(defaultRule(),{left:operand('SIXPULSE'),op:'reach',right:operand('NUMBER')});

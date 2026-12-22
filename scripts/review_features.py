@@ -39,12 +39,13 @@ def bundle():
     files['nasmarket_scan_native.abi3.so'] = extension.read_bytes()
     if not files['nasmarket_scan_native.abi3.so'].startswith(b'\x7fELF'):
         raise ValueError('Expected the Linux Rust extension')
-    for name in ('main','market_analysis','radar','structure','industry_liquidity'):
+    for name in ('main','market_analysis','radar','structure','industry_liquidity','ledger','scan_api'):
         path = 'app/'+name+'.py'
         files[path] = (ROOT/path).read_bytes()
+    files['app/scan_catalog.json'] = (ROOT/'app/scan_catalog.json').read_bytes()
     for name in CHECKS:
         files['checks/'+name] = (ROOT/'scripts'/name).read_bytes()
-    for name in ('test_structure_liquidity.py', 'chan_reference.py', 'replay_chan.py', 'test_chan_geometry.py'):
+    for name in ('test_structure_liquidity.py', 'chan_reference.py', 'replay_chan.py', 'test_chan_geometry.py', 'test_chan_scan.py'):
         files['checks/'+name] = (ROOT/'tests'/name).read_bytes()
     static = ROOT/'app/static'
     files['app/static/index.html'] = (static/'index.html').read_bytes()
@@ -98,13 +99,13 @@ def verify_chan_image():
         raise RuntimeError('Invalid image digest')
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w:gz') as tar:
-        for name in ('test_chan_geometry.py', 'replay_chan.py', 'chan_reference.py'):
+        for name in ('test_chan_geometry.py', 'test_chan_scan.py', 'replay_chan.py', 'chan_reference.py'):
             tar.add(ROOT/'tests'/name, arcname=name)
     run = ('docker run --rm -i --network none --read-only --tmpfs /tmp:rw,mode=1777,size=64m '
            '--cap-drop ALL --security-opt no-new-privileges --memory 512m -e PYTHONPATH=/app '
-           '--entrypoint sh '+image_id+" -c 'cd /tmp && tar xzf - && python3 -B -m unittest -f -v test_chan_geometry'")
+           '--entrypoint sh '+image_id+" -c 'cd /tmp && tar xzf - && python3 -B -m unittest -f -v test_chan_geometry test_chan_scan'")
     remote(run, data.getvalue(), timeout=240)
-    print('Chan geometry passed', IMAGE, image_id)
+    print('Chan geometry and scanner passed', IMAGE, image_id)
 
 
 def apply(data):

@@ -8,8 +8,8 @@ from replay_chan import window, check_geometry
 
 class ChanGeometry(unittest.TestCase):
     def test_agent_evidence_never_uses_the_unlocked_endpoint(self):
-        # A reversal four bars after the extreme needs two more bars
-        # to stabilize the right neighbour. No access to future bars.
+        # The first closed right bar witnesses the successor reversal.
+        # The extreme itself is still not the confirmation time.
         values = [10]
         for a, b in zip([12,6,11,7,10,8,14,12,16], [6,11,7,10,8,14,12,16,11]):
             values.extend(a + (b-a)*step/4 for step in range(4))
@@ -22,14 +22,14 @@ class ChanGeometry(unittest.TestCase):
             audit = checked.pop('audit')
             self.assertEqual(checked,plain)
             return audit
-        self.assertEqual(read(11)['pens'],[])
-        first = read(12)['pens'][0]
-        self.assertEqual((first['to'],first['known_bar'],first['lag_bars']),(rows[5][0],rows[11][0],6))
-        self.assertEqual(read(19)['centers'],[])
-        zone = read(20)['centers'][0]
-        self.assertEqual((zone['low'],zone['high'],zone['known_bar']),(7,11,rows[19][0]))
-        self.assertIsNone(read(35)['centers'][0]['exit'])
-        self.assertEqual(read(36)['centers'][0]['exit']['known_bar'],rows[35][0])
+        self.assertEqual(read(10)['pens'],[])
+        first = read(11)['pens'][0]
+        self.assertEqual((first['to'],first['known_bar'],first['lag_bars']),(rows[5][0],rows[10][0],5))
+        self.assertEqual(read(18)['centers'],[])
+        zone = read(19)['centers'][0]
+        self.assertEqual((zone['low'],zone['high'],zone['known_bar']),(7,11,rows[18][0]))
+        self.assertIsNone(read(34)['centers'][0]['exit'])
+        self.assertEqual(read(35)['centers'][0]['exit']['known_bar'],rows[34][0])
         self.assertEqual(read(36)['pens'][0],first)
 
     def test_band_begins_at_first_touch_without_moving_strokes(self):

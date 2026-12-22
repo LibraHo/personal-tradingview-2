@@ -16,8 +16,11 @@ fn controls(d: &Value) -> Value {
         let source=string(&c["source"]);
         let trend=source=="TREND";
         let signals=if source=="CHANLUN" {
-            json!([["B1","一买"],["B2","二买"],["B2S","类二买"],["B3","三买"],
-                   ["S1","一卖"],["S2","二卖"],["S2S","类二卖"],["S3","三卖"]])
+            let labels = ["一买","二买","类二买","三买","一卖","二卖","类二卖","三卖"];
+            json!(crate::scanner_editor::CHAN_LINES.iter().zip(labels.iter().cycle())
+                .map(|(code,label)| (code, if code.ends_with("_LOCKED") {
+                    format!("{label} · 收盘锁定")
+                } else { format!("{label} · 候选") })).collect::<Vec<_>>())
         } else { json!(match source{
             "SIXPULSE"=>[("reds","红数至少"),("greens","绿数至少")],
             "MACD"=>[("bullish","DIF ≥ DEA"),("bearish","DIF ≤ DEA")],

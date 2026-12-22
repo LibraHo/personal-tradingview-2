@@ -57,7 +57,7 @@ class ReportContext:
     def sample(self, body, period, limit):
         frame = self.host.sample(body, period, limit)
         if getattr(body, 'methods', None) is not None:
-            if self.host.closed_tail(body, period, frame['bars']):
+            if self.host.closed_tail(body, period, frame['bars'], frame):
                 frame['bars'] = [*frame['bars'][-(239 if frame.get('expanded') else 79):], None]
             if period == body.period and not self.host.confirmed_bars(frame):
                 from fastapi import HTTPException

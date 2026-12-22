@@ -314,7 +314,7 @@
     "path": "/api/trade/market-analysis/structure",
     "category": "交易与安全入口",
     "auth": "HTTPS 登录会话",
-    "summary": "缠论 · 笔、中枢、分型、背驰与买卖点候选。主图使用 chan_policy=strict，overlay=true 只返回结构和行情标识。",
+    "summary": "缠论 · 笔、中枢、分型、背驰与买卖点候选。主图默认严格。context=true 核对最近锁笔的下级周期，overlay=true 只返回结构和行情标识。",
     "parameters": [
       "symbol *",
       "period *",
@@ -322,6 +322,7 @@
       "adjustment",
       "six",
       "chan_policy",
+      "context",
       "overlay"
     ],
     "body": false
@@ -1187,7 +1188,7 @@
     "path": "/api/market-analysis/structure",
     "category": "行情与浏览器工作区",
     "auth": "可信内网浏览器接口；HTTPS 入口需登录",
-    "summary": "缠论 · 笔、中枢、分型、背驰与买卖点候选。主图使用 chan_policy=strict，overlay=true 只返回结构和行情标识。",
+    "summary": "缠论 · 笔、中枢、分型、背驰与买卖点候选。主图默认严格。context=true 核对最近锁笔的下级周期，overlay=true 只返回结构和行情标识。",
     "parameters": [
       "symbol *",
       "period *",
@@ -1195,6 +1196,7 @@
       "adjustment",
       "six",
       "chan_policy",
+      "context",
       "overlay"
     ],
     "body": false
@@ -2502,7 +2504,7 @@
     "category": "OpenClaw / 数据与扫描",
     "auth": "Bearer · read",
     "summary": "缠论主图结构、逐笔证据与延后确认复核。structure 与主图一致，audit 独立复核，known_bar 为证据所在 K 线时间戳。",
-    "parameters": ["symbol *", "period *", "mode", "adjustment", "six"],
+    "parameters": ["symbol *", "period *", "mode", "adjustment", "six", "context"],
     "body": false
   },
   {

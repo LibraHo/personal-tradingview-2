@@ -1,3 +1,4 @@
+import ChanParameters from './ChanParameters';
 import {editableParameters,fields,lineWidths,lists,numberEdit,periodEdit,presets,standardDefaults} from './indicatorParameterModel';
 import './macd-extension.css';
 import MacdExtensionSettings from './MacdExtensionSettings';
@@ -32,27 +33,7 @@ export default function IndicatorParameters({indicator,onChange,period}:{indicat
   if('error' in result){setIssue(result.error);return}
   onChange(result.params);setIssue('');
  };
- if(indicator.name==='CHANLUN'){
-  const option=(key:string,title:string,initial=false)=>(
-   <label style={{display:'flex',flexDirection:'row',alignItems:'center',gap:8,margin:0}}>
-    <input type="checkbox" style={{width:16,height:16,margin:0,flexShrink:0}} checked={p[key]??initial}
-     onChange={e=>patch(key,e.target.checked)}/>{title}
-   </label>);
-  const grid={display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%, 178px),1fr))',gap:12};
-  return <div className="indicator-parameters">
-   <strong>结构与合并</strong>
-   <div style={grid}>{option('pens','笔',true)}{option('centers','中枢',true)}
-    {option('segments','线段 · 橙色连线')}{option('merged','合并 K 线 · 随涨跌配色')}
-    {option('six','六根合并 K 线成笔')}</div>
-   <strong>分型</strong>
-   <div style={grid}>{option('fractals','成笔端点 · 顶红底绿',true)}{option('topFx','顶分型 · 顶')}{option('bottomFx','底分型 · 底')}</div>
-   <small>合并框按向上、向下合并分别使用涨色、跌色，方向未定时为灰色。分型按合并后的 K 线识别。空心圆表示末端分型待确认，虚线表示未完成的线段。</small>
-   <strong>背驰提示</strong>
-   <div style={grid}>{option('trendDiv','趋势背驰',true)}{option('rangeDiv','盘整背驰',true)}
-    {option('pendingDiv','等待反向笔 · 待确认')}</div>
-   <small>按本周期 MACD（12、26、9）比较同向柱面积，关闭副图仍计算。可在 MACD 设置里开启背驰对照。</small>
-  </div>;
- }
+ if(indicator.name==='CHANLUN')return <ChanParameters params={parsed} onChange={onChange}/>;
  if(indicator.name==='PRICE_GAP')return <div className="indicator-parameters">
   <div className="parameter-grid">
     <label>最小缺口（占前收 %）<input type="number" min="0" max="100" step="0.01" defaultValue={p.minPercent??0}

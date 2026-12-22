@@ -149,6 +149,7 @@ function PeriodSwitcher({current,onSelect}:{current:Period;onSelect:(period:Peri
 import {executionDots,ExecutionDetails,type ExecutionSelection} from './ExecutionDots';
 import {editableParameters} from './indicatorParameterModel';
 import {prepareChan,readChan} from './chanCache';
+import {chanCaption,chanRequest,chanMode} from './chanView';
 import {chanOverlay,chanComparison} from './chanOverlay';
 import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
@@ -331,16 +332,18 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
  const chanOptions=useMemo(()=>({...editableParameters(chanParams??'{}'),upColor:appearance.upColor,downColor:appearance.downColor} as Record<string,any>),[chanParams,appearance.upColor,appearance.downColor]);
  const chanSettings=useRef(chanOptions);
  const chanEnabled=chanParams!==undefined;
- const chanSix=chanOptions.six===true;
+ const {six:chanSix,policy:chanPolicy}=chanRequest(chanOptions);
+ const chanContext=chanOptions.chanContext===true&&chanMode(chanOptions)!=='reference'&&tile.period!=='1m';
  const [chanError,setChanError]=useState('');
  const [chanRevision,setChanRevision]=useState('');
  const chanUrl=useMemo(()=>{
   if(!chanEnabled||history)return '';
-  const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:'strict',overlay:'true'});
+  const query=new URLSearchParams({symbol:tile.symbol,period:tile.period,mode,chan_policy:chanPolicy,overlay:'true'});
   if(chanSix)query.set('six','true');
+  if(chanContext)query.set('context','true');
   if(raw)query.set('adjustment','none');
   return chanPath+'/structure?'+query;
- },[chanEnabled,history,tile.symbol,tile.period,mode,chanSix,raw]);
+ },[chanEnabled,history,tile.symbol,tile.period,mode,chanSix,chanPolicy,chanContext,raw]);
  const [executionDetail,showExecution]=useState<ExecutionSelection|null>(null);
  useEffect(()=>showExecution(null),[tile.symbol,tile.period,showFills,showOptions]);
  const {rows:executions,error:fillError}=useExecutions(tile.symbol,!simulation&&(showFills||showOptions)&&!fillHistory?.contract&&(tile.period.endsWith('m')||tile.period==='1d'),showOptions,showFills)??{};
@@ -638,6 +641,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
  useEffect(()=>{
   chanSettings.current=chanOptions;
   chanPrimitive.current?.update(chanOptions);
+  if(chanData.current)setChanError(chanCaption(chanOptions,chanData.current));
  },[chanOptions]);
  // Only a change of analysis context invalidates the attached layer.
  useEffect(()=>()=>{
@@ -652,7 +656,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
   const controller=new AbortController();
   readChan(chanUrl,lastChanBar,controller.signal,structure=>{
    if(controller.signal.aborted||candleRef.current!==candle)return;
-   if(!structure?.strokes?.length){
+   if(!structure?.strokes?.length&&!structure?.analysis){
     if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
     chanPrimitive.current=undefined;chanData.current=undefined;
     setChanError('缠论 · 暂无成笔');return;
@@ -662,7 +666,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
    candle.attachPrimitive(next);
    if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
    chanData.current=structure;chanPrimitive.current=next;
-   setChanError(structure.stale?'缠论 · 缓存行情':'');
+   setChanError(chanCaption(options,structure));
   },chanRevision).catch(()=>{
    if(controller.signal.aborted)return;
    if(chanData.current){

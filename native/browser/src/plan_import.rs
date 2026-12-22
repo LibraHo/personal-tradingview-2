@@ -57,7 +57,7 @@ fn check_item(item: &Value, input: &Value) -> Check<()> {
     let signal = item["signal"].as_str().unwrap_or("");
     let threshold = item["threshold"].as_f64().unwrap_or(f64::NAN);
     if source=="CHANLUN" {
-        return if matches!(signal,"B1"|"B2"|"B2S"|"B3"|"S1"|"S2"|"S2S"|"S3")
+        return if crate::scanner_editor::CHAN_LINES.contains(&signal)
             && item["line"]=="main" && params.as_object().is_some_and(|p| p.is_empty())
             && matches!(item["confirmation"].as_str(),Some("close"|"live")) && threshold.is_finite() {
             Ok(())

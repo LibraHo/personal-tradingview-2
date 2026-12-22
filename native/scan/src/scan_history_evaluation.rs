@@ -22,6 +22,7 @@ pub struct ScanHistoryEvaluation {
     keys: Vec<Py<PyAny>>,
     revalidated: Py<PySet>,
     cursor: usize,
+    locked_pages: std::collections::BTreeMap<String, u8>,
 }
 
 impl ScanHistoryEvaluation {
@@ -83,8 +84,25 @@ impl ScanHistoryEvaluation {
         requested.set_item("lookback", lookback)?;
         let periods = PySet::empty(py)?;
         periods.add(period)?;
+        let mut locked_pages = std::collections::BTreeMap::new();
         for rule in plan.get_item("rules")?.try_iter()? {
             let rule = rule?;
+            // The same scan can cover multiple markets. Bind the symbol's
+            // calendar only to this request, never mutate the saved plan.
+            for key in ["left", "right"] {
+                let side = rule.call_method1("get", (key,))?;
+                if let Ok(op) = side.downcast::<PyDict>() {
+                    if op.get_item("name")?.is_some_and(|v| v.eq("CHANLUN").unwrap_or(false)) {
+                        requested.set_item("_chan_us", symbol.extract::<String>()?.starts_with("US."))?;
+                        if op.get_item("line")?.and_then(|v| v.extract::<String>().ok())
+                            .is_some_and(|line| line.ends_with("_LOCKED")) {
+                            let selected = rule.call_method1("get", ("period",))?;
+                            let key = if selected.is_truthy()? { &selected } else { period };
+                            locked_pages.insert(key.extract::<String>()?, 12);
+                        }
+                    }
+                }
+            }
             if rule.call_method1("get", ("period",))?.is_truthy()? {
                 periods.add(rule.get_item("period")?)?;
             }
@@ -103,6 +121,7 @@ impl ScanHistoryEvaluation {
             keys: periods.iter().map(Bound::unbind).collect(),
             revalidated: PySet::empty(py)?.unbind(),
             cursor: 0,
+            locked_pages,
         })
     }
 
@@ -146,6 +165,23 @@ impl ScanHistoryEvaluation {
             return Ok(Some((key.clone(), future)));
         }
         self.cursor = 0;
+        Ok(None)
+    }
+
+    // Match the chart's preferred 639 closed bars where available. This
+    // remains a soft target: a listing with only 80 bars can still be scanned.
+    fn prefetch<'py>(&mut self, py: Python<'py>) -> PyResult<Option<(String, Obj<'py>)>> {
+        for (period, budget) in &mut self.locked_pages {
+            if *budget == 0 { continue; }
+            let rows = self.data.bind(py).get_item(period.as_str())?;
+            if !rows.is_instance(&self.app.bind(py).getattr("ScanBars")?)? { continue; }
+            let tail_open = rows.len()? > 0 && !rows.get_item(-1)?.get_item("confirmed")?.is_truthy()?;
+            let target = 639 + usize::from(tail_open);
+            if rows.len()? < target {
+                *budget -= 1;
+                return Ok(Some((period.clone(), rows.call_method1("older", (target,))?)));
+            }
+        }
         Ok(None)
     }
 
@@ -239,6 +275,15 @@ impl ScanHistoryEvaluation {
             })? {
                 let fresh = io.wait(pending).await?;
                 Python::with_gil(|py| self.data.bind(py).set_item(key, fresh))?;
+            }
+            if let Some((key, pending)) = Python::with_gil(|py| {
+                self.prefetch(py).map(|v| v.map(|(k, page)| (k, page.unbind())))
+            })? {
+                let more = io.wait(pending).await?;
+                if !Python::with_gil(|py| more.bind(py).is_truthy())? {
+                    self.locked_pages.remove(&key);
+                }
+                continue;
             }
             // A checkpoint can predate the window before the evaluator even runs.
             let result = match Python::with_gil(|py| self.evaluate(py).map(Bound::unbind)) {

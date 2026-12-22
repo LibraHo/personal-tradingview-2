@@ -31,6 +31,7 @@ impl Operand {
 
 struct Rule {
     period: String,
+    locked_code: Option<String>,
     cross_period: bool,
     offset: usize,
     temporal: String,
@@ -101,8 +102,28 @@ impl ScanRules {
         clocks: Option<(Py<PyAny>, Py<PyAny>, bool)>,
     ) -> PyResult<()> {
         let spec = rule.as_any();
+        // Only the canonical watch predicate represents a single source event.
+        // Custom windows, counts and comparisons retain their own bar semantics.
+        let lhs = spec.get_item("left")?;
+        let rhs = spec.get_item("right")?;
+        let locked_code = if lhs.get_item("name")?.eq("CHANLUN")?
+            && rhs.get_item("name")?.eq("NUMBER")?
+            && spec.get_item("op")?.eq("gte")?
+            && rhs.get_item("value")?.eq(1)?
+            && lhs.call_method1("get", ("scale", 1))?.eq(1)?
+            && rhs.call_method1("get", ("scale", 1))?.eq(1)?
+            && lhs.call_method1("get", ("offset", 0))?.eq(0)?
+            && rhs.call_method1("get", ("offset", 0))?.eq(0)?
+            && spec.call_method1("get", ("offset", 0))?.eq(0)?
+            && spec.call_method1("get", ("temporal", "current"))?.eq("current")?
+        {
+            lhs.get_item("line")?.extract::<String>()?.strip_suffix("_LOCKED").map(str::to_owned)
+        } else {
+            None
+        };
         self.rules.push(Rule {
             period,
+            locked_code,
             cross_period,
             rows,
             needed,
@@ -185,6 +206,14 @@ impl ScanRules {
             check.set_item(pyo3::intern!(py, "period"), &r.period)?;
             let stamp = r.stamp(py, j)?;
             check.set_item(pyo3::intern!(py, "time"), &stamp)?;
+            if let Some(code) = &r.locked_code {
+                check.set_item("engine_version", nas_market_chan::ENGINE_VERSION)?;
+                if ok && valid && j >= 0 {
+                    check.set_item("locked_signal", code)?;
+                    check.set_item("known_bar", &stamp)?;
+                    check.set_item("known_close", r.rows.bind(py).get_item(j)?.get_item("close_time")?)?;
+                }
+            }
             check.set_item(pyo3::intern!(py, "offset"), r.offset)?;
             check.set_item(pyo3::intern!(py, "temporal"), &r.temporal)?;
             check.set_item(pyo3::intern!(py, "name"), r.name.bind(py))?;

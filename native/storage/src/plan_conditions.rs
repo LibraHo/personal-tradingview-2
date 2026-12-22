@@ -49,7 +49,7 @@ pub fn signal_error(
     unknown_param: bool,
 ) -> Option<&'static str> {
     if source == "CHANLUN" {
-        return (!matches!(signal,"B1"|"B2"|"B2S"|"B3"|"S1"|"S2"|"S2S"|"S3") || line!="main" || unknown_param)
+        return (!matches!(signal.strip_suffix("_LOCKED").unwrap_or(signal),"B1"|"B2"|"B2S"|"B3"|"S1"|"S2"|"S2S"|"S3") || line!="main" || unknown_param)
             .then_some("请选择有效的缠论结构信号");
     }
     let allowed = match source {

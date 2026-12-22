@@ -132,6 +132,7 @@ fn prepare<'py>(
     data: &Bound<'py, PyAny>,
     period: &Bound<'py, PyAny>,
     first_decision: usize,
+    us: bool,
 ) -> PyResult<bool> {
     let py = rule.py();
     let chosen = get(rule, "period")?;
@@ -153,7 +154,7 @@ fn prepare<'py>(
             && operand.call_method1("get",("offset",0))?.eq(0)? {
             first_decision
         } else { 0 };
-        crate::scan_operand::series_from(py,&rows,&operand,bindings,start)
+        crate::scan_operand::series_from(py,&rows,&operand,bindings,start,&rp.extract::<String>()?,us)
     };
     let left = side("left")?;
     let right = side("right")?;
@@ -302,7 +303,26 @@ pub fn scan_evaluate<'py>(
     since: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyList>> {
     bindings.getattr("validate_plan")?.call1((plan,))?;
-    let live = plan.call_method1("get", ("live", true))?.is_truthy()?;
+    // Locked events are only observable on a completed candle. In a combined
+    // plan align every operand to that same close, including cross-period rows.
+    let mut live = plan.call_method1("get", ("live", true))?.is_truthy()?;
+    let mut us = false;
+    for rule in plan.get_item("rules")?.try_iter()? {
+        let rule = rule?;
+        for key in ["left","right"] {
+            let side = rule.get_item(key)?;
+            if side.get_item("name")?.eq("CHANLUN")? {
+                us = match plan.call_method1("get", ("_chan_us",))?.extract::<Option<bool>>()? {
+                    Some(v) => v,
+                    None => plan.call_method1("get", ("scope", PyDict::new(py)))?
+                        .call_method1("get", ("market",))?.eq("US")?,
+                };
+                if side.get_item("line")?.extract::<String>()?.ends_with("_LOCKED") {
+                    live = false;
+                }
+            }
+        }
+    }
     let base = data.get_item(period)?;
     let decisions = PyList::empty(py);
     for (i, row) in base.try_iter()?.enumerate() {
@@ -350,7 +370,7 @@ pub fn scan_evaluate<'py>(
     let start=if selected.len()?>0 {selected.get_item(0)?.extract()?} else {0};
     let mut cross = false;
     for rule in plan.get_item("rules")?.try_iter()? {
-        cross |= prepare(bindings, &compiled, &rule?, data, period,start)?;
+        cross |= prepare(bindings, &compiled, &rule?, data, period,start,us)?;
     }
     let results = PyList::empty(py);
     for i in selected.try_iter()? {

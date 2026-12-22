@@ -1,0 +1,51 @@
+import {chanMode,chanRequest,modeLabels,type ChanMode,type ChanOptions} from './chanView';
+
+// Keep these controls on the same JSON persistence path as other chart indicators.
+export default function ChanParameters({params,onChange}:{params:ChanOptions;onChange:(raw:string)=>void}){
+ const mode=chanMode(params),reference=mode==='reference';
+ const patch=(key:string,value:unknown)=>onChange(JSON.stringify({...params,[key]:value}));
+ const option=(key:string,title:string,initial=false)=>(
+  <label style={{display:'flex',flexDirection:'row',alignItems:'center',gap:8,margin:0}}>
+   <input type="checkbox" style={{width:16,height:16,margin:0,flexShrink:0}}
+    checked={typeof params[key]==='boolean'?params[key]:initial} onChange={e=>patch(key,e.target.checked)}/>{title}
+  </label>);
+ const grid={display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%, 178px),1fr))',gap:12};
+ return <div className="indicator-parameters">
+  <div style={grid}>
+   <label>结构模式<select value={mode} onChange={e=>patch('structureMode',e.target.value)}>
+    {(Object.keys(modeLabels) as ChanMode[]).map(m=><option key={m} value={m}>{modeLabels[m]}</option>)}
+   </select></label>
+   {reference&&<label>信号口径<select value={chanRequest(params).policy} onChange={e=>patch('chanPolicy',e.target.value)}>
+    <option value="strict">严格</option><option value="balanced">均衡</option><option value="early">提前</option>
+   </select></label>}
+   {mode==='recursive'&&<label>中枢层级<select value={Number(params.centerLevel)||0} onChange={e=>patch('centerLevel',Number(e.target.value))}>
+    <option value={0}>全部递归层</option><option value={1}>L1 · 线段中枢</option>
+    <option value={2}>L2</option><option value={3}>L3</option>
+   </select></label>}
+  </div>
+  <small>{reference?'参考笔随行情重选。口径仅影响主图参考信号，不改变监控条件。':
+   '采用锁定新笔，仅显示已确认结构。六根合并 K 线和信号口径仅用于参考模式。'}
+   {mode==='recursive'&&' 递归层级从线段开始，和图表周期分开。'}</small>
+  <strong>结构图层</strong>
+  <div style={grid}>
+   {option('pens','笔',true)}
+   {option('centers',mode==='recursive'?'递归中枢':'笔中枢',true)}
+   {option('segments','线段 · 橙色连线')}
+   {reference&&option('merged','合并 K 线 · 随涨跌配色')}
+   {reference&&option('six','六根合并 K 线成笔')}
+   {!reference&&option('chanContext','区间套提示 · 另读次级别')}
+  </div>
+  <strong>分型</strong>
+  <div style={grid}>{option('fractals','成笔端点 · 顶红底绿',true)}{option('topFx','顶分型 · 顶')}{option('bottomFx','底分型 · 底')}</div>
+  {reference&&<small>合并方向未定时为灰色。空心圆表示分型待确认，虚线表示未完成走势。</small>}
+  <strong>买卖点与背驰</strong>
+  <div style={grid}>
+   {option('signals',reference?'参考候选':'锁笔信号')}
+   {option('invalidSignals','已失效信号')}
+   {reference?<>{option('trendDiv','趋势背驰',true)}{option('rangeDiv','盘整背驰',true)}
+    {option('pendingDiv','等待反向笔 · 待确认')}</>:option('lockedDiv','锁笔背驰',true)}
+  </div>
+  <small>{reference?'主图按历史拐点标注。MACD 对照使用固定参数 12、26、9。':'信号标在确认 K 线，必须等这根线收盘。锁笔信号只反映笔级结构。'}</small>
+  <button type="button" onClick={()=>onChange('{}')}>恢复缠论默认参数</button>
+ </div>;
+}

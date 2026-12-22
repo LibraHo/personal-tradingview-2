@@ -1,1 +1,0 @@
-import{k as c,n as w}from"./chartFeed-CSbBfQz9.js";async function l(a,n,e,s,f,o=1){const r=c(n,a.startsWith("US."));if(!r)throw Error("成交日期无效");o>1&&(r.from-=(o-1)*86400);const i=await fetch(w(a,e,s,r),{signal:f}),t=await i.json();if(!i.ok)throw Error(typeof t.detail=="string"?t.detail:"历史行情查询失败");return t.bars}export{l as r};

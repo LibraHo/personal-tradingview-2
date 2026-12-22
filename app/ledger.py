@@ -99,7 +99,7 @@ class PlanCondition(Input):
     id: Key
     source: Literal['SIXPULSE', 'BOLL', 'SMA', 'EMA', 'BBI', 'VWAP', 'MACD', 'RSI', 'PRICE', 'TREND', 'CHANLUN']
     period: PlanPeriod
-    signal: Literal['reds', 'greens', 'above', 'below', 'bullish', 'bearish', 'B1', 'B2', 'B2S', 'B3', 'S1', 'S2', 'S2S', 'S3']
+    signal: Literal['reds', 'greens', 'above', 'below', 'bullish', 'bearish', 'B1', 'B2', 'B2S', 'B3', 'S1', 'S2', 'S2S', 'S3', 'B1_LOCKED', 'B2_LOCKED', 'B2S_LOCKED', 'B3_LOCKED', 'S1_LOCKED', 'S2_LOCKED', 'S2S_LOCKED', 'S3_LOCKED']
     line: Literal['main', 'upper', 'mid', 'lower'] = 'main'
     threshold: float = Field(default=6, ge=0, allow_inf_nan=False)
     params: dict[str, Any] = Field(default_factory=dict, max_length=24)
