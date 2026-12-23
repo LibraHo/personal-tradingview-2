@@ -14,6 +14,7 @@ mod analysis_patterns;
 mod analysis_price_tests;
 mod analysis_ranges;
 mod analysis_report;
+mod analysis_orchestration;
 mod analysis_sample;
 mod analysis_strokes;
 mod analysis_windows;
@@ -1864,6 +1865,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(history_write::write_history, module)?)?;
     module.add_function(wrap_pyfunction!(smooth, module)?)?;
     module.add_function(wrap_pyfunction!(macd, module)?)?;
+    analysis_orchestration::register(module)?;
     module.add_function(wrap_pyfunction!(analysis_sample::analysis_periods, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_sample::analysis_bars, module)?)?;
     module.add_function(wrap_pyfunction!(analysis_sample::analysis_recent, module)?)?;

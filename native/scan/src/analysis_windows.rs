@@ -121,8 +121,15 @@ pub fn analysis_stroke_preview<'py>(
     stale: &Obj<'py>,
     candidates: &Obj<'py>,
 ) -> PyResult<Bound<'py, PyDict>> {
+    stroke_preview_with(bars, stale, |bars| candidates.call1((bars,)))
+}
+
+fn stroke_preview_with<'py>(
+    bars: &Obj<'py>, stale: &Obj<'py>,
+    mut candidates: impl FnMut(&Obj<'py>) -> PyResult<Obj<'py>>,
+) -> PyResult<Bound<'py, PyDict>> {
     let py = bars.py();
-    let proposals = candidates.call1((bars,))?;
+    let proposals = candidates(bars)?;
     let candles = PyList::empty(py);
     let trace = PyList::empty(py);
     let slice = PySlice::new(py, 0, 5, 1);
@@ -146,6 +153,18 @@ pub fn analysis_adaptive_strokes<'py>(
     read_older: &Obj<'py>,
     candidates: &Obj<'py>,
 ) -> PyResult<Bound<'py, PyDict>> {
+    adaptive_strokes_with(frame, |cursor, need| read_older.call1((cursor, need)),
+                          |bars| candidates.call1((bars,))).map(|(preview, _)| preview)
+}
+
+/// The final candidate preview and its exact OHLCV window are inseparable.
+/// Native callers need the original rows, including volume, to build the
+/// review key and check each endpoint against the same snapshot.
+pub(crate) fn adaptive_strokes_with<'py>(
+    frame: &Obj<'py>,
+    mut read_older: impl FnMut(&Obj<'py>, usize) -> PyResult<Obj<'py>>,
+    mut candidates: impl FnMut(&Obj<'py>) -> PyResult<Obj<'py>>,
+) -> PyResult<(Bound<'py, PyDict>, Bound<'py, PyList>)> {
     let py = frame.py();
     let mut bars = analysis_confirmed_bars(frame)?;
     let mut cursor = if bars.is_empty() {
@@ -160,6 +179,7 @@ pub fn analysis_adaptive_strokes<'py>(
     let mut previous = py.None().into_bound(py);
     let mut counts = Vec::new();
     let mut result = None;
+    let mut selected = PyList::empty(py);
     let full = frame.call_method1("get",("chan_full",false))?.is_truthy()?;
     let targets = if bars.len()>79 {vec![bars.len(),319,639]} else {vec![79usize,159,319,639]};
     for target in targets {
@@ -170,7 +190,7 @@ pub fn analysis_adaptive_strokes<'py>(
                 break;
             }
             let need = target - bars.len();
-            let page = read_older.call1((&cursor, need))?;
+            let page = read_older(&cursor, need)?;
             pages += 1;
             if page.call_method1("get", ("issue",))?.is_truthy()? {
                 status = "unavailable";
@@ -239,7 +259,8 @@ pub fn analysis_adaptive_strokes<'py>(
         if full && more && bars.len() < 319 {
             continue;
         }
-        let preview = analysis_stroke_preview(bars.as_any(), &stale, candidates)?;
+        let preview = stroke_preview_with(bars.as_any(), &stale, &mut candidates)?;
+        selected = bars.clone();
         let proposals = preview.as_any().get_item("proposals")?;
         let lines = if proposals.is_truthy()? {
             proposals.get_item(0)?.get_item("lines")?
@@ -271,5 +292,5 @@ pub fn analysis_adaptive_strokes<'py>(
     lookback.set_item("status", status)?;
     lookback.set_item("counts", counts)?;
     result.set_item("lookback", lookback)?;
-    Ok(result)
+    Ok((result, selected))
 }

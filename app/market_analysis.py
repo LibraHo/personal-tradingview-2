@@ -1,11 +1,12 @@
 """On-demand multi-timeframe chart analysis for the authenticated chart."""
-import hashlib
 import json
 from zoneinfo import ZoneInfo
 import sys
 from nasmarket_scan_native import (
     analysis_bars, analysis_enqueue, analysis_fibonacci, analysis_indicator_snapshot, analysis_labels,
     analysis_options, analysis_periods, analysis_recent, analysis_report, analysis_sample, analysis_watch,
+    analysis_comparisons, analysis_references, analysis_view_sample, analysis_data_check,
+    analysis_closed_tail, analysis_lower_context, analysis_structure, analysis_analyze,
 )
 import os
 from datetime import datetime, timezone
@@ -61,6 +62,16 @@ PROMPT = (
 )
 
 
+STRUCTURE_REVIEW_PROMPT = (
+    DIVERGENCE +
+    '只解读主周期 structure。最多三行，每行一句，依次写结构、最近信号状态、下一步确认或失效条件。'
+    '不复述图上的点位、涨跌幅、回调距离、日期或逐笔过程。仅在区分失效条件时可写一个关键边界。'
+    '仅 candidates 可称候选。observations 中 pending 待确认，invalid 已失效，stale 和 unverified 不可用。'
+    'minute_retest 是一分钟笔级近似，不能宣称同级一类点已成立。retests 仅为未成立的回试，tail 为未确认走势，均不作为买卖点。依据当时中枢与背驰证据判断。'
+    '没有候选就说明缺少的条件。不得补造信号、预测价格、给出交易指令或调用工具。'
+)
+
+
 class Chart(Input):
     six: bool = False
     chan_policy: Literal['early', 'balanced', 'strict'] = 'balanced'
@@ -85,15 +96,11 @@ class AnalysisRequest(Chart):
 
 
 def reference_periods(chart):
-    higher, defaults = analysis_periods(chart, PERIODS)
-    if getattr(chart, 'methods', None) is not None:
-        return comparison_periods(chart), defaults
-    return higher, defaults
+    return analysis_references(sys.modules[__name__], chart)
 
 
 def comparison_periods(chart):
-    primary = '1d' if chart.period == '240m' and not chart.symbol.startswith('US.') else chart.period
-    return [p for p in PERIODS if p != primary and (p != '240m' or chart.symbol.startswith('US.'))]
+    return analysis_comparisons(sys.modules[__name__], chart)
 
 
 def recent_bars(symbol, period, mode, limit, adjustment=None):
@@ -114,38 +121,11 @@ def indicator_snapshot(rows, names):
 
 
 def sample(chart, period, limit, before=None):
-    expanded = getattr(chart, 'expanded', False) and before is None
-    count = (240 if period == chart.period else 80) if expanded else limit
-    frame = analysis_sample(sys.modules[__name__], chart, period, count, before)
-    if expanded:
-        frame['expanded'] = True
-    return frame
+    return analysis_view_sample(sys.modules[__name__], chart, period, limit, before)
 
 
 def data_check(body):
-    from nasmarket_scan_native import sample_issues, analysis_valid_bars
-    higher, _ = reference_periods(body)
-    refs = body.references or []
-    issues, counts = [], {}
-    us = body.symbol.startswith('US.')
-    tz = ZoneInfo('America/New_York' if us else 'Asia/Shanghai')
-    for period in [body.period, *refs]:
-        if period != body.period and period not in higher:
-            raise HTTPException(422, '参考周期需高于主周期')
-        frame = sample(body, period, 80 if period == body.period else 40)
-        rows = analysis_valid_bars(frame.get('bars', []))
-        wall = [int(datetime.fromtimestamp(r[0], tz).replace(tzinfo=timezone.utc).timestamp()) for r in rows]
-        counts[period] = len(rows)
-        reasons = sample_issues(wall, period, us, bool(frame.get('stale')), 80 if period == body.period else 40)
-        if frame.get('issue'):
-            reasons.append(str(frame['issue']))
-        # Six strokes are a convergence check in Rust's adaptive lookback.
-        # A shorter initial chain is not evidence of missing market data.
-        issues.extend(f'{period} · {reason}' for reason in reasons)
-    suggested = next((p for p in analysis_periods(body, PERIODS)[0] if p not in refs), None) if len(refs)<3 else None
-    if not refs and suggested and not body.expanded and not body.structure_key:
-        issues.append('尚无更高周期用于交叉核对')
-    return dict(issues=issues, counts=counts, higher=suggested)
+    return analysis_data_check(sys.modules[__name__], body)
 
 
 def watch_draft(body, generate):
@@ -155,126 +135,15 @@ def watch_draft(body, generate):
 
 
 def closed_tail(chart, period, rows, frame=None):
-    if not rows or not rows[-1]:
-        return False
-    from nasmarket_scan_native import chan_tail_closed
-    meta = frame or {}
-    mode = meta.get('mode', chart.mode)
-    return chan_tail_closed(rows[-1][0], int(datetime.now(timezone.utc).timestamp()), period,
-                            chart.symbol.startswith('US.'), mode == 'regular',
-                            meta.get('tail_confirmed'), meta.get('tail_label'), mode == 'all')
+    return analysis_closed_tail(sys.modules[__name__], chart, period, rows, frame)
 
 
 def lower_context(chart, source, structure):
-    """Fetch optional reference series only on request. Rust cuts each prefix before evaluation."""
-    from nasmarket_scan_native import chan_context
-    analysis = structure['analysis']
-    refs = analysis['suggested_periods']
-    if not analysis['pens'] or structure['stale']:
-        return [dict(period=p, status='insufficient') for p in refs]
-    pen = analysis['pens'][-1]
-    result = []
-    for period in refs:
-        lower = sample(chart, period, 640)
-        if lower.get('issue') or lower.get('stale') or not lower.get('bars'):
-            result.append(dict(period=period, status='unavailable'))
-            continue
-        if lower.get('period') != period or any(source.get(k) != lower.get(k)
-                                                 for k in ('mode', 'provider', 'adjustment')):
-            result.append(dict(period=period, status='incompatible'))
-            continue
-        data = lower['bars']
-        closed = data if closed_tail(chart, period, data, lower) else data[:-1]
-        try:
-            result.append(json.loads(chan_context(closed, period, chart.symbol.startswith('US.'),
-                                                   structure['as_of'], pen['from'], pen['to'])))
-        except (ValueError, TypeError, IndexError):
-            result.append(dict(period=period, status='unavailable'))
-    return result
+    return analysis_lower_context(sys.modules[__name__], chart, source, structure)
 
 
 def stroke_analysis(chart, frame=None, *, visual=False, audit=False, context=False):
-    from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
-    frame = dict(frame) if frame is not None else sample(chart, chart.period, 80)
-    frame['chan_full'] = True
-    frame['six'] = six = getattr(chart, 'six', False)
-    policy = getattr(chart, 'chan_policy', 'balanced')
-    rows = frame.get('bars') or []
-    if closed_tail(chart, chart.period, rows, frame):
-        frame['bars'] = [*rows[-(239 if frame.get('expanded') else 79):], None]
-    if not confirmed_bars(frame):
-        raise HTTPException(503, '当前周期暂无可用的已收盘 K 线，请稍后重试。')
-    bars = []
-
-    def build(window):
-        # Keep the exact window chosen by the drawing engine, including volume.
-        bars[:] = window
-        return stroke_candidates(window, True) if six else stroke_candidates(window)
-
-    def older(before, limit):
-        return sample(chart, chart.period, limit, before)
-
-    result = analysis_adaptive_strokes(frame, older, build)
-    if not bars:
-        raise HTTPException(503, '缺少已收盘的有效 K 线，无法计算参考笔。')
-    lines = result['proposals'][0]['lines'] if result['proposals'] else []
-    ends = [lines[0]['points'][0], *(line['points'][1] for line in lines)] if lines else []
-    anchors = []
-    if ends:
-        # A flat candle can be either a high or a low. Retain the column
-        # chosen by the Rust path and verify time AND price on every endpoint.
-        anchors = report_anchors(bars, six)
-        suffix = anchors[-len(ends):]
-        if len(suffix) != len(ends) or any(
-            bars[i][0] != point['time'] or bars[i][column] != point['price']
-            for (i, column), point in zip(suffix, ends)
-        ):
-            raise HTTPException(409, '完整历史与画线端点不一致，暂停标注，请刷新行情。')
-    frame['stale'] = result['stale']
-    zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
-    evidence = structure_evidence(bars, anchors, frame, zone, len(ends), visual=visual, audit=audit)
-    crosscheck = evidence.pop('audit', None)
-    evidence.update(six=six, chan_policy=policy)
-    checks = '[]'
-    if policy != 'strict' and chart.period == '5m' and evidence.get('retests') and not evidence.get('stale'):
-        from nasmarket_scan_native import chan_retest_checks
-        minute = sample(chart, '1m', 1000)
-        if (minute.get('period') == '1m' and not minute.get('issue') and not minute.get('stale')
-                and all(frame.get(k) == minute.get(k) for k in ('mode', 'provider', 'adjustment'))):
-            checks = chan_retest_checks(bars, minute['bars'], zone == 'America/New_York', six)
-    if checks != '[]' or policy == 'early':
-        from nasmarket_scan_native import chan_policy
-        fields = ('retests', 'strokes', 'observations', 'candidates', 'stale')
-        merged = json.loads(chan_policy(json.dumps({k: evidence[k] for k in fields}), checks, policy))
-        evidence.update(merged)
-    # View-only inclusion and optional subperiods do not change the primary review key.
-    snapshot = [chart.symbol, chart.mode, chart.adjustment, {k:v for k,v in evidence.items() if k != 'inclusion'}, bars]
-    evidence['key'] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
-    if getattr(chart, 'structure_key', None) and chart.structure_key != evidence['key']:
-        raise HTTPException(409, '行情已变化，请重新计算参考笔后再解读。')
-    result['histogram'] = evidence.pop('histogram', [])
-    if context:
-        evidence['analysis']['multi_timeframe'] = lower_context(chart, frame, evidence)
-    result['structure'] = evidence
-    if audit:
-        result['audit'] = crosscheck
-        result['source'] = dict(symbol=chart.symbol, period=chart.period, mode=frame['mode'],
-                                provider=frame.get('provider'), adjustment=frame.get('adjustment'),
-                                series_revision=frame.get('series_revision'), count=len(bars),
-                                first_bar=bars[0][0], last_bar=bars[-1][0])
-    if evidence['platforms']:
-        z = evidence['platforms'][-1]
-        start = evidence['strokes'][z['start']][0]
-        for ident, label, keys in [('chan-center', '参考中枢上下沿', ('low', 'high')),
-                                   ('chan-range', '平台震荡区间', ('range_low', 'range_high'))]:
-            line_start = z.get('band_start', start) if ident == 'chan-center' else start
-            values = [z[k] for k in keys]
-            if ident == 'chan-range' and values == [z['low'], z['high']]:
-                continue
-            result['proposals'].append(dict(id=ident, label=label,
-                evidence=f'最近平台 · {values[0]:g} – {values[1]:g}',
-                lines=[analysis_geometry('horizontal', dict(time=line_start, price=v)) for v in values]))
-    return result
+    return analysis_structure(sys.modules[__name__], chart, frame, visual=visual, audit=audit, context=context)
 
 
 def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True, *, archive_path=None, market_db=False):
@@ -315,44 +184,7 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
                             headers={'Cache-Control':'no-store'})
 
     def analyze(body: AnalysisRequest):
-        if body.methods is not None and (body.structure_key or body.drawing_focus or body.watch_instruction
-                or len(set(body.methods)) != len(body.methods)):
-            raise HTTPException(422, '综合分析方法重复或请求冲突')
-        if body.preflight:
-            return data_check(body)
-        if body.drawing_focus == 'strokes':
-            result = stroke_analysis(body)
-            result['references'] = []
-            for period in body.references or []:
-                if period not in reference_periods(body)[0]:
-                    raise HTTPException(422, '请选择更高的参考周期')
-                frame = sample(body, period, 40)
-                bars = confirmed_bars(frame)
-                zone = 'America/New_York' if body.symbol.startswith('US.') else 'Asia/Shanghai'
-                result['references'].append(structure_evidence(bars, report_anchors(bars, body.six), frame, zone))
-            return result
-        if body.drawing_focus or body.watch_instruction:
-            return analysis_report(host, body, config)
-        context = ReportContext(host)
-        if body.chan_review and 'strokes' in (body.methods or []):
-            context.complete = context.review_completion
-        if body.structure_key:
-            context.PROMPT = (
-                DIVERGENCE +
-                '只解读主周期 structure。最多三行，每行一句，依次写结构、最近信号状态、下一步确认或失效条件。'
-                '不复述图上的点位、涨跌幅、回调距离、日期或逐笔过程。仅在区分失效条件时可写一个关键边界。'
-                '仅 candidates 可称候选。observations 中 pending 待确认，invalid 已失效，stale 和 unverified 不可用。'
-                'minute_retest 是一分钟笔级近似，不能宣称同级一类点已成立。retests 仅为未成立的回试，tail 为未确认走势，均不作为买卖点。依据当时中枢与背驰证据判断。'
-                '没有候选就说明缺少的条件。不得补造信号、预测价格、给出交易指令或调用工具。'
-            )
-        report = analysis_report(context, body, config)
-        if body.chan_review and 'strokes' in (body.methods or []):
-            report['chan_review'] = True
-            if context.review and not report.get('supplement'):
-                report['review'] = context.review
-        if context.primary is not None and body.methods is None:
-            report['structure'] = context.primary
-        return report
+        return analysis_analyze(host, body, config)
 
     # Keep the original authenticated API for existing callers. Browser jobs also
     # work through remote-access proxies with short response timeouts.

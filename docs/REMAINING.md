@@ -67,6 +67,8 @@
 
 - 行业流动性与资金流的真实业务逻辑已迁入 Rust 扩展，保留 Python SDK、HTTP 与事务/线程适配；[阶段一离线核对](INDUSTRY_RUST_MIGRATION.md) 记录接口、差异及待现场验收范围。
 
+- 盘面分析的周期、采样、收线、端点/复核 key、中枢提案与请求选择已统一 Rust 编排，[阶段二离线核对](ANALYSIS_RUST_MIGRATION.md) 记录独立旧版对照和待现场验收范围。
+
 ## 入口与回退清单
 
 下表按 [V1 接口清单](ROUTES.md) 中的服务和处理模块归组，包含 WebSocket 及兜底路由。可用 `scripts/check_v1_routes.py` 检查方法、路径与绑定名称。处理入口列出 Rust 模块名，不能据此判断联机行为已经验收。
