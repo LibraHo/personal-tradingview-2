@@ -34,7 +34,9 @@ fn calculate(rows: &mut [Input]) -> Vec<Output> {
             crosses = Some(0);
         }
         if i > 0 && prev_dif <= prev_dea && dif > dea {
-            if dif < -0.1 {
+            // With DIF above DEA, requiring DIF below zero puts both lines
+            // below zero without depending on the instrument's price scale.
+            if dif < 0. {
                 signals |= LOW;
             }
             if let Some(n) = &mut crosses {
@@ -158,7 +160,19 @@ mod tests {
             .filter(|(_, r)| r[2] > 0.)
             .map(|(i, r)| (i, r[2] as u8))
             .collect();
-        assert_eq!(flags, [(1, LOW), (8, SECOND), (14, SECOND)]);
+        assert_eq!(flags, [(1, LOW), (3, LOW), (8, SECOND), (14, SECOND)]);
+    }
+    #[test]
+    fn low_cross_requires_negative_dif_on_the_crossing_bar() {
+        for scale in [0.01, 1., 100.] {
+            for (dif, expected) in [(-0.006, LOW), (0., 0), (0.006, 0)] {
+                let mut rows = [
+                    row(-0.01 * scale, 0.),
+                    [10., 1., dif * scale, -0.01 * scale, 2. * (dif + 0.01) * scale],
+                ];
+                assert_eq!(calculate(&mut rows)[1][2] as u8, expected);
+            }
+        }
     }
     #[test]
     fn filter_skips_ten_following_bars() {

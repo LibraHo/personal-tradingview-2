@@ -3,6 +3,7 @@ import {indicatorLabels} from './indicatorLabels';
 import {tdxAvailable} from './tdxIndicators';
 import {guideBlocks} from './guideContent';
 import {macdFigure} from './macdGuide';
+import {macdSearchTerms} from './macdVisibility';
 import {templateGuides} from './templateGuides';
 import {guideIndex} from './indicatorSearch';
 import {createThemeModel} from './themeModel';
@@ -19,7 +20,7 @@ export function mountGuide(root:HTMLElement){
  const labels={...indicatorLabels};
  const searchLabels={...indicatorLabels};
  labels.MACD='MACD';
- searchLabels.MACD+=' 量能虚线 OBV 零轴黄灯 低位金叉 钱袋 二次金叉 动能转折 笑脸 斐波那契 计数 底部结构 顶部结构 底背离 顶背离 死叉不死 金叉不金 钝化 DIF DEA';
+ searchLabels.MACD+=' '+macdSearchTerms;
  for(const [id,entry] of Object.entries(templateGuides)){
   names.push(id);
   labels[id]=entry.title;

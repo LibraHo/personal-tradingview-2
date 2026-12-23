@@ -19,6 +19,7 @@ import MainMarkSettings from './MainMarkSettings';
 import {timing,DAILY} from './enhancedMacd';
 import {macdPanes,independentLayer,secondLayer,secondLineStyle,sizeStrips} from './macdExtension';
 import {fengyun,fengyunMarks} from './fengyun';
+import {macdDisplayOptions,macdSearchTerms} from './macdVisibility';
 import {macdLayers,adhesionSignals,mainMarks,markDefinitions} from './mainMarks';
 import CapitalReadout from './CapitalReadout';
 import IndicatorReadout,{type PaneReadout} from './IndicatorReadout';
@@ -793,8 +794,8 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
    const original=!extra&&ind.name==='MACD'?macdLayers(ind,filtered,values,JSON.parse(ind.params),theme==='light'):null;
    const macd=second??original;
    const plotted:typeof values=macd?.plotted??values;
-   const params=original&&target>0?editableParameters(ind.params):null;
-   const fy=params?.fengyun===true?fengyun(filtered,plotted,params,theme==='light',ind.colors):null;
+   const options=original&&target>0?macdDisplayOptions(editableParameters(ind.params)):null;
+   const fy=options&&Object.values(options).some(Boolean)?fengyun(filtered,plotted,options,theme==='light',ind.colors):null;
    if(fy?.energy)plotted['量能']=fy.energy;
    const keys=Object.keys(plotted);
    const {columns:allColumns,order}=seriesPlan(ind,keys,tdxCatalog[ind.name]?.plots);
@@ -1680,7 +1681,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   };
 
   const hasDepthIndicator=focus.depth;
-  const matchesInstalled=(ind:Indicator)=>[ind.name,ind.title,indicatorLabels[ind.name],ind.name==='MACD'?'平滑异同移动平均 量能 斐波那契 底背离 底部结构 死叉不死':''].join(' ').toLowerCase().includes(installedFilter.trim().toLowerCase());
+  const matchesInstalled=(ind:Indicator)=>[ind.name,ind.title,indicatorLabels[ind.name],ind.name==='MACD'?macdSearchTerms:''].join(' ').toLowerCase().includes(installedFilter.trim().toLowerCase());
   const paneOrder:PaneOrder={
     ids:ws.indicators.filter(i=>indicatorPane(i)==='separate'&&matchesInstalled(i)).map(i=>i.id),
     move:(from,to)=>updateMarket(w=>({...w,indicators:movePane(w.indicators,paneOrder.ids,from,to)}))

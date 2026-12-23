@@ -52,7 +52,7 @@ export function fengyun(bars:Bar[],values:Values,p:Options,light:boolean,saved?:
  }
  function notes(i:number){
   const text:string[]=[],flags=signal(i);
-  if(flags&1)text.push('低位金叉');
+  if(flags&1)text.push('低位金叉 · 钱袋');
   if(flags&2)text.push('二次金叉');
   if(flags&4)text.push('动能转折');
   if(lamp(i))text.push('量能上升');

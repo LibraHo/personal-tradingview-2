@@ -1,4 +1,4 @@
-import{c as q}from"./createLucideIcon-D9U7vNsw.js";import{b as $}from"./browserModel-BY-lEqRf.js";import{b as oe,c as ae}from"./secureChart-ijeFNOWr.js";import{a as se}from"./chartFeed-Brv0XIX1.js";import{A as re}from"./advancedCatalog-qWjX3wIE.js";/**
+import{c as q}from"./createLucideIcon-D9U7vNsw.js";import{b as $}from"./browserModel-BY-lEqRf.js";import{b as oe,c as ae}from"./secureChart-ijeFNOWr.js";import{a as se}from"./chartFeed-C5bUCtXA.js";import{A as re}from"./advancedCatalog-DEnm7Rlf.js";/**
  * @license lucide-react v0.468.0 - ISC
  *
  * This source code is licensed under the ISC license.

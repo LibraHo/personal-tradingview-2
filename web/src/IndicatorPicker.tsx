@@ -1,4 +1,5 @@
 import IndicatorGuide from './IndicatorGuide';
+import {macdSearchTerms} from './macdVisibility';
 import {fixedPeriodLabel,tdxCatalog} from './tdxIndicators';
 import {useState} from 'react';
 import {Search,Plus} from 'lucide-react';
@@ -10,7 +11,7 @@ import './indicator-picker.css';
 type Pane='main'|'separate';
 type Props={installed:string[];onConfigureDepth?:()=>void;names:string[];value:string;pane:Pane;marketLabel:string;onSelect:(name:string)=>void;onPaneChange:(pane:Pane)=>void;onAdd:(name:string,pane:Pane)=>void};
 const quick=[{name:'MACD',label:'MACD'},{name:'CHANLUN',label:'缠论结构'},{name:'PRICE_GAP',label:'跳空缺口'},{name:'CAPITAL_FLOW',label:'资金流'},{name:'CLASSIFIED_VWAP',label:'分类 VWAP'},{name:'MSIGM8',label:'MACD突破'},{name:'SIXPULSE_SIGNAL',label:'六脉 · 主图上下车'},{name:'SIXPULSE',label:'六脉 · 六项共振'}];
-const searchable={...indicatorLabels,MACD:indicatorLabels.MACD+' 平滑异同移动平均 量能 斐波那契 底背离 底部结构 死叉不死'};
+const searchable={...indicatorLabels,MACD:indicatorLabels.MACD+' '+macdSearchTerms};
 export default function IndicatorPicker({installed,names,value,pane,marketLabel,onSelect,onPaneChange,onAdd,onConfigureDepth}:Props){
  const [query,setQuery]=useState(''),[notice,setNotice]=useState(''),[browse,setBrowse]=useState(false);
  const matches=searchIndicators(names,searchable,query),selected=matches.includes(value)?value:matches[0]||'';
@@ -34,7 +35,6 @@ export default function IndicatorPicker({installed,names,value,pane,marketLabel,
   {matches.length>0&&<div className="add-indicator"><span className="indicator-selected">{selected?`已选：${indicatorLabels[selected]||selected}`:'请选择指标'}</span><select aria-label="新指标绘制位置" disabled={!selected||indicatorPane({name:selected,pane:'main'})===indicatorPane({name:selected,pane:'separate'})} value={pane} onChange={e=>onPaneChange(e.target.value as Pane)}><option value="main">主图叠加</option><option value="separate">独立副图</option></select><button type="button" className="primary" disabled={!selected||installed.includes(selected)} onClick={()=>selected&&add(selected,pane)}>{installed.includes(selected)?'已添加':<><Plus size={14}/>添加指标</>}</button></div>}</>}
   {showResults&&selected&&<IndicatorGuide key={selected} name={selected}/>}
   {!resultCount&&<p className="indicator-search-empty">没有找到“{query}”，试试中文名称或英文简称。</p>}
-  {showResults&&selected==='MACD'&&<small>在 MACD 设置中勾选「启用扩展」可显示量能和计数。</small>}
   {notice&&<p className="indicator-add-notice" role="status">{notice}</p>}
  </section>;
 }

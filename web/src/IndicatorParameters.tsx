@@ -1,4 +1,5 @@
 import MacdSignalSettings from './MacdSignalSettings';
+import {macdEditableParams} from './macdVisibility';
 import ChanParameters from './ChanParameters';
 import {editableParameters,fields,lineWidths,lists,numberEdit,periodEdit,presets,standardDefaults} from './indicatorParameterModel';
 import './macd-extension.css';
@@ -17,7 +18,8 @@ export const indicatorLabels:Record<string,string>={...labels,MACD:'MACD'};
 export const indicatorDefaults:Record<string,Record<string,unknown>>={...extraDefaults,...advancedDefaults,...standardDefaults};
 export default function IndicatorParameters({indicator,onChange,period}:{indicator:Indicator;period?:string;onChange:(params:string)=>void}){
  const [issue,setIssue]=useState('');
- const parsed=editableParameters(indicator.params);
+ const raw=editableParameters(indicator.params);
+ const parsed=indicator.name==='MACD'?macdEditableParams(raw):raw;
  const p:Record<string,any>={period:fields.period.fallback,...indicatorDefaults[indicator.name],...parsed};
  const patch=(key:string,value:unknown)=>{onChange(JSON.stringify({...parsed,[key]:value}));setIssue('')};
  const numeric=(key:string)=>{

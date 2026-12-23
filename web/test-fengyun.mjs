@@ -59,7 +59,30 @@ for(const start of [0,61])assert.deepEqual(histogram.slice(start,start+60)
  .flatMap((_,i)=>run.fib(start+i)?[run.count(start+i)]:[]),[1,2,3,5,8,13,21,34,55]);
 assert.equal(run.count(60),0);
 assert.equal(run.count(121),1);
-assert.equal(test([0,.2],[-.2,-.2]).signal(1),0);
+assert.equal(test([0,.2],[-.2,-.2]).signal(1),1);
+assert.equal(test([0,.2],[-.1,-.1]).signal(1),0);
+assert.equal(test([0,.2],[-.05,-.05]).signal(1),0);
+assert.equal(test([0,.002],[-.007,-.007],{fyLow:false}).signal(1),0);
+const {macdDisplayOptions,macdEditableParams,macdDisplayItems}=await loadTS('macdVisibility');
+const legacy={fengyun:true,fast:12,fyLight:false,fyLow:true,fadeFallingLines:true};
+const migrated=macdEditableParams(legacy);
+assert.equal(migrated.fast,12);
+assert.ok(!Object.hasOwn(migrated,'fengyun'));
+assert.deepEqual(macdDisplayOptions(legacy),macdDisplayOptions(migrated));
+assert.equal(migrated.fyEnergy,true);
+assert.equal(migrated.fyLight,false);
+assert.ok(!Object.values(macdDisplayOptions({})).some(Boolean));
+assert.ok(!Object.values(macdDisplayOptions({...legacy,fengyun:false})).some(Boolean));
+for(const [key] of macdDisplayItems){
+ const enabled=macdDisplayOptions({[key]:true});
+ assert.deepEqual(Object.keys(enabled).filter(k=>enabled[k]),[key]);
+}
+const onlyBag=macdDisplayOptions({fyLow:true});
+const low=test([0,.002],[-.007,-.007],onlyBag);
+assert.deepEqual(low.notes(1),['低位金叉 · 钱袋']);
+assert.equal(low.energy,null);
+assert.equal(low.lamp(1),false);
+assert.equal(low.fib(1),false);
 assert.equal(test([0,.2]).signal(1),1);
 assert.equal(test([-.1,.1,-.1,.1,-.1,.1],[0,1,1,1,1,1]).signal(3),2);
 const hist=Array(31).fill(-1);
