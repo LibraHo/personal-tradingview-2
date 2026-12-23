@@ -31,21 +31,15 @@
 .indicator-card[data-visible=false] .indicator-row strong{color:var(--theme-muted,#889eb6)}
 .settings-panel .indicator-row button.indicator-configure{border-color:transparent;background:transparent;color:var(--accent)}
 .settings-panel .indicator-row button.indicator-configure:hover{border-color:var(--line)}
-.settings-panel .indicator-card .fy-shortcut{
- display:inline-flex;align-items:center;gap:7px;padding:4px 6px;background:transparent;border:0;color:var(--sub);font-size:12px
-}
-.fy-shortcut span{width:29px;height:16px;border-radius:10px;background:#6c7a8b;padding:3px;box-sizing:border-box}
-.fy-shortcut span:before{content:"";display:block;width:10px;height:10px;border-radius:50%;background:white}
-.fy-shortcut[aria-checked=true] span{background:#128475}
-.fy-shortcut[aria-checked=true] span:before{transform:translateX(13px)}
 .settings-panel .indicator-card .indicator-card-options{padding:12px 10px 6px;min-width:0;margin-top:6px}
 .settings-panel .indicator-parameters .fy-options{
  display:grid;gap:12px;margin:6px 0;border:1px solid var(--line);border-radius:8px;padding:13px 15px;
  background:var(--theme-surface,#101b29);font-size:13px
 }
 .fy-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.quick-indicator-panel .quick-lines button.fy-shortcut{gap:9px}
 @media(min-width:721px){.settings-panel .indicator-tools:has(details:not([open])){row-gap:0}}
+.settings-panel .indicator-card .fy-heading label{display:flex;align-items:center;gap:8px;margin:0;font-weight:600;cursor:pointer;white-space:nowrap}
+.settings-panel .indicator-card .fy-heading input[type=checkbox]{width:15px;height:15px;margin:0}
 .settings-panel .fy-heading small{margin:0;font-size:12px;color:var(--sub)}
 .settings-panel .macd-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:6px 14px}
 .settings-panel .indicator-card .macd-checks label,.settings-panel .indicator-card .macd-hints>label{
@@ -71,7 +65,6 @@
  .settings-panel .indicator-card .indicator-card-options{padding-inline:4px}
  .settings-panel .indicator-parameters .fy-options{padding:10px}
  .settings-panel .indicator-card .indicator-row label strong{white-space:normal;line-height:1.4;overflow-wrap:anywhere;text-wrap:balance}
- .settings-panel .indicator-card .indicator-row:has(.fy-shortcut) strong{font-size:12px}
  .fy-heading{gap:3px}
  .settings-panel .indicator-card .macd-checks{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
  .macd-pairs>div{display:contents}

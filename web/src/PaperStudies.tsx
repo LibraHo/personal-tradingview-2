@@ -9,7 +9,6 @@ type Pane='main'|'separate';
 export type PaperPlots={
  indicators:Indicator[];
  onLines:(id:string,hiddenLines:string[])=>void;
- onIndicatorParams:(id:string,params:string)=>void;
  onIndicatorToggle:(id:string,visible:boolean)=>void;
  onPaneMove:(ids:string[],from:string,to:string)=>void;
 };
@@ -70,7 +69,7 @@ export default function PaperStudies({scope,symbol,period,defaults,names,childre
    </div>}
    {warning&&<small>{warning}</small>}
   </div>
-  {children({indicators,onIndicatorParams:(id,params)=>patch(id,{params}),onLines:(id,hiddenLines)=>patch(id,{hiddenLines}),onIndicatorToggle:(id,visible)=>patch(id,{visible}),
+  {children({indicators,onLines:(id,hiddenLines)=>patch(id,{hiddenLines}),onIndicatorToggle:(id,visible)=>patch(id,{visible}),
    onPaneMove:(ids,from,to)=>save(movePane(source,ids,from,to))})}
  </>
 }

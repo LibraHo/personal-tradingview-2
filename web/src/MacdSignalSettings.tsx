@@ -12,9 +12,8 @@ export default function MacdSignalSettings({p,patch,separate,children}:Props){
  return <>
   <section className="fy-options macd-hints">
    <div className="fy-heading">
-    <b>{separate?'副图标记':'结构与交叉标记'}</b>
-    <button type="button" className="fy-shortcut" role="switch" aria-checked={enabled}
-     aria-label="结构、背离与交叉标记" onClick={()=>patch('showPaneSignals',!enabled)}>{enabled?'已开启':'已关闭'}<span/></button>
+    <label><input type="checkbox" aria-label="结构、背离与交叉标记" checked={enabled}
+      onChange={e=>patch('showPaneSignals',e.target.checked)}/>{separate?'副图标记':'结构与交叉标记'}</label>
    </div>
    <div className="macd-checks macd-pairs">
     {macdSignalPairs.map(([state,,bottom,top])=><div key={state}>
@@ -33,8 +32,12 @@ export default function MacdSignalSettings({p,patch,separate,children}:Props){
    </div>
    {children}
   </section>
-  {separate&&p.fengyun===true&&<section className="fy-options">
-   <div className="fy-heading"><b>扩展标记</b><small>本周期</small></div>
+  {separate&&<section className="fy-options">
+   <div className="fy-heading">
+    <label><input type="checkbox" checked={p.fengyun===true} onChange={e=>patch('fengyun',e.target.checked)}/>启用扩展</label>
+    <small>量能、信号与计数</small>
+   </div>
+   {p.fengyun===true&&<>
    <div className="macd-checks">{options.map(([key,label])=><label key={key}>
     <input type="checkbox" checked={p[key]!==false} onChange={e=>patch(key,e.target.checked)}/>{label}
    </label>)}</div>
@@ -49,6 +52,7 @@ export default function MacdSignalSettings({p,patch,separate,children}:Props){
     <p>上一根负柱为最近 20 根中最低、当前柱值回升时标笑脸，随后 10 根内不重复提示。</p>
     <p>同侧连续柱在第 1、2、3、5、8、13、21、34、55 根标数。触零重计。图表密集时省略部分数字，移动光标可查看每根计数。未收线的提示可能变化。</p>
    </details>
+   </>}
   </section>}
  </>;
 }

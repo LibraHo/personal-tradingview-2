@@ -34,7 +34,7 @@ export default function IndicatorPicker({installed,names,value,pane,marketLabel,
   {matches.length>0&&<div className="add-indicator"><span className="indicator-selected">{selected?`已选：${indicatorLabels[selected]||selected}`:'请选择指标'}</span><select aria-label="新指标绘制位置" disabled={!selected||indicatorPane({name:selected,pane:'main'})===indicatorPane({name:selected,pane:'separate'})} value={pane} onChange={e=>onPaneChange(e.target.value as Pane)}><option value="main">主图叠加</option><option value="separate">独立副图</option></select><button type="button" className="primary" disabled={!selected||installed.includes(selected)} onClick={()=>selected&&add(selected,pane)}>{installed.includes(selected)?'已添加':<><Plus size={14}/>添加指标</>}</button></div>}</>}
   {showResults&&selected&&<IndicatorGuide key={selected} name={selected}/>}
   {!resultCount&&<p className="indicator-search-empty">没有找到“{query}”，试试中文名称或英文简称。</p>}
-  {showResults&&selected==='MACD'&&<small>打开 MACD 的「扩展」开关可显示量能和计数。</small>}
+  {showResults&&selected==='MACD'&&<small>在 MACD 设置中勾选「启用扩展」可显示量能和计数。</small>}
   {notice&&<p className="indicator-add-notice" role="status">{notice}</p>}
  </section>;
 }
