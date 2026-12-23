@@ -310,6 +310,8 @@ def install(app, service):
         return JSONResponse({k: report[k] for k in ('source', 'structure', 'audit', 'lookback')},
                             headers={'Cache-Control': 'private, no-store'})
 
+    app.state.chan_read = chan
+
     @api.get('/markets')
     def markets():
         return scan_market_menu(service.market_sources())

@@ -508,7 +508,10 @@ impl Trade {
             let path = req.uri().path().to_owned();
             let headers = req.headers().clone();
             match tokio::task::spawn_blocking(move || trade.admit(&method, &path, &headers)).await {
-                Ok(Ok(Admission::Reply(res))) => return res,
+                Ok(Ok(Admission::Reply(res))) => {
+                    crate::canonical_reads::observe(req.uri().path(), crate::canonical_reads::Outcome::AuthRejected);
+                    return res;
+                },
                 Ok(Ok(Admission::Allowed)) => admitted = true,
                 Ok(Ok(Admission::Drawing(route))) => {
                     if req.body().size_hint().exact().is_some() {
@@ -692,6 +695,7 @@ impl Trade {
         peer: SocketAddr,
         local: SocketAddr,
     ) -> Response<Body> {
+        crate::canonical_reads::compatibility(req.uri().path());
         proxy(&self.socket, &self.peer, req, peer, local)
             .await
             .unwrap_or_else(|_| {

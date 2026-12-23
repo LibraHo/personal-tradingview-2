@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from app import industry_liquidity as m
 from app.radar import Radar, install
 from nasmarket_scan_native import (IndustrySchedule, industry_snapshot, industry_collect,
-                                  industry_world_age, market_dispatch, scanner_dispatch)
+                                  industry_world_age, market_dispatch, scanner_dispatch, worker_reply)
 from app.scan_io import drive
 
 
@@ -237,7 +237,9 @@ class RouteEntry(unittest.TestCase):
                 return await drive(scanner_dispatch(SimpleNamespace(radar=radar),app.state,None,None,None,ValueError,method,tuple(args)))
             app.state.scanner_dispatch=dispatcher
             host=SimpleNamespace(app=app)
-            self.assertEqual(asyncio.run(market_dispatch(host,'radar',['heatmap','CN','liquidity',''])),expected)
+            payload=asyncio.run(market_dispatch(host,'radar',['heatmap','CN','liquidity','']))
+            self.assertEqual(payload,expected)
+            self.assertEqual(worker_reply(payload,False), b'\x00\xc8'+response.content)
 
 
 if __name__=='__main__': unittest.main()

@@ -367,9 +367,10 @@ impl Chart {
                 }
             }
             let path = req.uri().path();
-            if let Some(route) = crate::scanner_worker::Route::parse(
+            let canonical_ok = !crate::canonical_reads::target(path) || crate::canonical_reads::eligible(&req);
+            if let Some(route) = canonical_ok.then(|| crate::scanner_worker::Route::parse(
                 req.method(), path, req.uri().query().unwrap_or(""),
-            ) {
+            )).flatten() {
                 match self.access(&req) {
                     Some(Access::Allow) => {
                         if let Some(res) = route.serve(&self.config.database, &self.socket, &mut req, self.config.scanner.scanner_feed.as_deref()).await {
@@ -377,6 +378,7 @@ impl Chart {
                         }
                     }
                     Some(Access::Denied(code, detail)) => {
+                        crate::canonical_reads::observe(req.uri().path(), crate::canonical_reads::Outcome::AuthRejected);
                         return Ok(response(
                             StatusCode::from_u16(code).unwrap(),
                             "application/json",
@@ -553,6 +555,7 @@ impl Chart {
                 _ => {}
             }
         }
+        crate::canonical_reads::compatibility(req.uri().path());
         Ok(proxy(&self.socket, &self.metadata, req, peer, local)
             .await
             .unwrap_or_else(|_| {

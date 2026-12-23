@@ -14,6 +14,7 @@ pub struct Query {
     pub request: Vec<u8>,
     shape: Shape,
     pub cache: Option<crate::radar_cache::Request>,
+    pub private_no_store: bool,
 }
 enum Shape {
     Direct,
@@ -64,6 +65,14 @@ impl Query {
         let symbol = get("symbol");
         let mut shape = Shape::Direct;
         let command = match name {
+            "v1/chan" if crate::canonical_reads::enabled() =>
+                crate::canonical_reads::structure(args, true)?,
+            "radar/liquidity" if crate::canonical_reads::enabled() => {
+                let p = crate::canonical_reads::params(args, &["market"])?;
+                let market = p.get("market").copied().unwrap_or("CN");
+                if !matches!(market, "CN" | "US") { return None; }
+                json!(["radar", ["heatmap", market, "liquidity", ""]])
+            }
             // The browser inbox is query-only, including POST. Keep the installed
             // ASGI validator for noncanonical or invalid input before dispatch.
             "scanner/inbox" if method == Method::GET => json!(["inbox", [0, 0]]),
@@ -234,6 +243,7 @@ impl Query {
             request: serde_json::to_vec(&command).ok()?,
             cache: crate::radar_cache::Request::parse(&command),
             shape,
+            private_no_store: name == "v1/chan",
         })
     }
 

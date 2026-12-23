@@ -63,6 +63,8 @@ pub fn market_dispatch<'py>(
                 host.call_method1(method, (request,))
             }
         }
+        "chan" if args.len() == 6 => thread(&host.getattr("app")?.getattr("state")?.getattr("chan_read")?, args),
+        "chan" => Err(invalid(py)),
         "archive_wake" if args.is_empty() => host
             .getattr("app")?
             .getattr("state")?
@@ -224,6 +226,7 @@ pub fn analysis_dispatch<'py>(
         "poll" => 1,
         "sync" if handlers.contains("sync")? => 1,
         "fibonacci" if handlers.contains("fibonacci")? => 3,
+        "structure" if handlers.contains("structure")? => 8,
         _ => return Err(invalid(py)),
     };
     let args = validated(values, count)?;

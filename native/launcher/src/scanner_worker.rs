@@ -222,6 +222,14 @@ impl Route {
         Some(Ok(serde_json::to_vec(&message).ok()?))
     }
 
+    fn query_success(read: &crate::market_read::Query, payload: Vec<u8>) -> Response<Body> {
+        let mut res = response(StatusCode::OK, "application/json", payload);
+        if read.private_no_store {
+            res.headers_mut().insert(hyper::header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        }
+        res
+    }
+
     fn reply(&self, code: u16, bytes: Vec<u8>) -> Option<Response<Body>> {
         let mut status = StatusCode::from_u16(code).ok()?;
         let mut retry = None;
@@ -308,6 +316,7 @@ impl Route {
             serde_json::from_slice::<&RawValue>(&bytes).ok()?;
         }
         if let Err(reply) = self.check(db, req.headers()).await? {
+            crate::canonical_reads::observe(req.uri().path(), crate::canonical_reads::Outcome::AuthRejected);
             return Some(reject(reply));
         }
         if let (Action::Query(query), Some(manifest)) = (&self.action, manifest) {
@@ -375,13 +384,20 @@ impl Route {
                     let Action::Query(read) = &self.action else {
                         unreachable!()
                     };
+                    crate::canonical_reads::observe(req.uri().path(), crate::canonical_reads::Outcome::reply(200));
                     match read.project(db, data).await {
-                        Some(payload) => response(StatusCode::OK, "application/json", payload),
+                        Some(payload) => Self::query_success(read, payload),
                         None => failed(),
                     }
                 }
-                Ok((code, data)) => self.reply(code, data).unwrap_or_else(failed),
-                Err(_) => failed(),
+                Ok((code, data)) => {
+                    crate::canonical_reads::observe(req.uri().path(), crate::canonical_reads::Outcome::reply(code));
+                    self.reply(code, data).unwrap_or_else(failed)
+                },
+                Err(_) => {
+                    crate::canonical_reads::observe(req.uri().path(), crate::canonical_reads::Outcome::WorkerError);
+                    failed()
+                },
             },
         )
     }
@@ -417,6 +433,59 @@ mod tests {
         for query in ["field=read&cursor=1.0", "field=clear&cursor=0", "field=clear&cursor=x"] {
             assert!(Route::parse(&Method::POST, "/api/scanner/inbox", query).is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn canonical_scoped_and_liquidity_frames_without_socket() {
+        let chan = Route::parse(&Method::GET, "/api/v1/chan", "symbol=US.QQQ&period=1m");
+        let liquidity = Route::parse(&Method::GET, "/api/radar/liquidity", "market=CN");
+        if !crate::canonical_reads::enabled() {
+            assert!(chan.is_none() && liquidity.is_none());
+            return;
+        }
+        let chan = chan.unwrap();
+        let liquidity = liquidity.unwrap();
+        assert_eq!(chan.scope, Some("read"));
+        assert_eq!(liquidity.scope, None);
+        for (route, expected) in [
+            (&chan, json!(["chan", ["US.QQQ","1m","regular",null,false,false]])),
+            (&liquidity, json!(["radar",["heatmap","CN","liquidity",""]])),
+        ] {
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&route.command(Bytes::new(), None).unwrap().ok().unwrap()).unwrap(), expected);
+            let Action::Query(q) = &route.action else { panic!("not query") };
+            assert!(q.cache.is_none());
+            let reply = Route::query_success(q, b"{}".to_vec());
+            assert_eq!(reply.headers().get(hyper::header::CACHE_CONTROL).map(|v| v.to_str().unwrap()), if route.scope.is_some() { Some("private, no-store") } else { None });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("auth.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE scan_tokens(digest TEXT, scopes TEXT, revoked INTEGER);").unwrap();
+        for (token, grants) in [("fixture-read", r#"["read"]"#), ("fixture-manage", r#"["manage"]"#)] {
+            conn.execute("INSERT INTO scan_tokens VALUES(?1,?2,0)", (nas_market_trading::gateway::owner(token), grants)).unwrap();
+        }
+        conn.execute("INSERT INTO scan_tokens VALUES(?1,?2,1)", (nas_market_trading::gateway::owner("fixture-revoked"), r#"["read"]"#)).unwrap();
+        for (token, code, detail) in [
+            ("Bearer fixture-revoked", 401, "Token 无效或已撤销"),
+            ("", 401, "需要 Bearer API token"),
+            ("Bearer unknown", 401, "Token 无效或已撤销"),
+            ("Bearer fixture-manage", 403, "Token 缺少 read 权限"),
+            ("bEaReR fixture-read", 200, ""),
+        ] {
+            let mut headers = hyper::HeaderMap::new();
+            if !token.is_empty() { headers.insert(AUTHORIZATION, HeaderValue::from_str(token).unwrap()); }
+            match chan.check(&db, &headers).await.unwrap() {
+                Ok(()) => assert_eq!(code, 200),
+                Err(err) => {
+                    let res = reject(err);
+                    assert_eq!(res.status(), code);
+                    assert_eq!(res.headers().contains_key(WWW_AUTHENTICATE), code == 401);
+                    assert_eq!(serde_json::from_slice::<serde_json::Value>(&res.collect().await.unwrap().to_bytes()).unwrap(), json!({"detail":detail}));
+                }
+            }
+        }
+        assert!(Route::parse(&Method::GET, "/api/radar/liquidity", "market=CN&page=flows").is_none());
+        assert!(Route::parse(&Method::GET, "/api/v1/chan", "symbol=US.QQQ&period=1m&overlay=true").is_none());
     }
 
     #[test]

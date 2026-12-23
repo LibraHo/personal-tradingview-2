@@ -222,6 +222,6 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
         return jobs.result(job_id)
 
     # Both transports must see the same bounded queue and completed reports.
-    app.state.analysis_handlers = {'submit': submit, 'poll': poll, 'fibonacci': fibonacci}
+    app.state.analysis_handlers = {'submit': submit, 'poll': poll, 'fibonacci': fibonacci, 'structure': structure}
     if synchronous:
         app.state.analysis_handlers['sync'] = analyze

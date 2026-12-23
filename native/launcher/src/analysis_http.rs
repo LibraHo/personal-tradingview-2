@@ -10,6 +10,13 @@ use serde_json::value::RawValue;
 use std::{collections::HashMap, path::Path};
 
 fn read_request(req: &Request<Body>, suffix: &str) -> Option<(Vec<u8>, bool)> {
+    if suffix == "/structure" {
+        if !crate::canonical_reads::enabled() || !crate::canonical_reads::eligible(req) {
+            return None;
+        }
+        let frame = crate::canonical_reads::structure(req.uri().query().unwrap_or(""), false)?;
+        return Some((serde_json::to_vec(&frame).ok()?, true));
+    }
     if suffix == "/fibonacci" {
         let params: HashMap<_, _> =
             form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes()).collect();
@@ -37,6 +44,19 @@ fn read_request(req: &Request<Body>, suffix: &str) -> Option<(Vec<u8>, bool)> {
     Some((serde_json::to_vec(&("poll", [id])).ok()?, true))
 }
 
+fn worker_response(status: u16, json: Vec<u8>, submit: bool, no_store: bool) -> Response<Body> {
+    let status = if submit && status == 200 {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+    };
+    let mut res = response(status, "application/json", json);
+    if no_store && status == StatusCode::OK {
+        res.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    res
+}
+
 pub async fn serve(req: &mut Request<Body>, socket: &Path, trade: bool) -> Option<Response<Body>> {
     let base = if trade {
         "/api/trade/market-analysis"
@@ -45,7 +65,7 @@ pub async fn serve(req: &mut Request<Body>, socket: &Path, trade: bool) -> Optio
     };
     let suffix = req.uri().path().strip_prefix(base)?;
     let submit = req.method() == Method::POST && suffix == "/jobs";
-    let (request, polling) = if req.method() == Method::GET {
+    let (request, no_store) = if req.method() == Method::GET {
         read_request(req, suffix)?
     } else if req.method() == Method::POST
         && (submit || trade && suffix.is_empty())
@@ -83,19 +103,13 @@ pub async fn serve(req: &mut Request<Body>, socket: &Path, trade: bool) -> Optio
         match crate::broker_read::exchange(&socket.with_extension("analysis.sock"), &request).await
         {
             Ok((status, json)) => {
-                let status = if submit && status == 200 {
-                    StatusCode::ACCEPTED
-                } else {
-                    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
-                };
-                let mut res = response(status, "application/json", json);
-                if polling && status == StatusCode::OK {
-                    res.headers_mut()
-                        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-                }
-                res
+                crate::canonical_reads::observe(req.uri().path(), crate::canonical_reads::Outcome::reply(status));
+                worker_response(status, json, submit, no_store)
             }
-            Err(_) => crate::trade_http::internal_error(),
+            Err(_) => {
+                crate::canonical_reads::observe(req.uri().path(), crate::canonical_reads::Outcome::WorkerError);
+                crate::trade_http::internal_error()
+            },
         };
     if trade {
         crate::trade_http::secure_headers(&mut reply);
@@ -108,6 +122,28 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn canonical_structure_switch_and_header_guard() {
+        let req = Request::get("/api/market-analysis/structure?symbol=US.QQQ&period=1m").body(full("")).unwrap();
+        if crate::canonical_reads::enabled() {
+            let (raw, no_store) = read_request(&req, "/structure").unwrap();
+            assert!(no_store);
+            let success = worker_response(200, b"{}".to_vec(), false, no_store);
+            assert_eq!(success.headers()[CACHE_CONTROL], "no-store");
+            let error = worker_response(409, b"{}".to_vec(), false, no_store);
+            assert_eq!(error.status(), 409);
+            assert!(!error.headers().contains_key(CACHE_CONTROL));
+            assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), json!(["structure",["US.QQQ","1m","regular",null,false,"balanced",false,false]]));
+        } else {
+            assert!(read_request(&req, "/structure").is_none());
+        }
+        let req = Request::get("/api/market-analysis/structure?symbol=US.QQQ&period=1m")
+            .header("authorization","Bearer a").header("authorization","Bearer b").body(full("")).unwrap();
+        assert!(read_request(&req, "/structure").is_none());
+        let req = Request::get("/api/market-analysis/structure?symbol=US.QQQ&period=1m").body(full("unexpected body")).unwrap();
+        assert!(read_request(&req, "/structure").is_none());
+    }
 
     #[tokio::test]
     async fn dispatch_is_role_local_and_never_retries_an_uncertain_submission() {
