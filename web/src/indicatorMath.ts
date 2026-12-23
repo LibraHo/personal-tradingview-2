@@ -36,6 +36,8 @@ interface Engine {
   reserve_points(count: number): number;
   calculate_bollinger(period: number, multiplier: number): number;
   calculate_macd(fast: number, slow: number, signal: number): number;
+  fengyun_input(count:number):number;
+  fengyun_calculate():number;
   reserve_bars(count: number): number;
   six_params():number;
   six_forecast():number;

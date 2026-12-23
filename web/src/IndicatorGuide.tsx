@@ -1,6 +1,8 @@
-import {guideBlocks} from './guideContent';
+import {guideBlocks,macdBasics} from './guideContent';
 
 export function IndicatorGuideContent({name}:{name:string}){
+ if(name==='MACD')return <><a href="?view=indicator-guide#MACD" target="_blank" rel="noreferrer">查看 MACD 截图与逐项图例 ↗</a>
+  {macdBasics.map(({text})=><p key={text}>{text}</p>)}</>;
  return <>{guideBlocks(name).map(({tag:Tag,text,href},i)=>Tag==='a'?
   <a key={i} href={href} target="_blank" rel="noreferrer">{text}</a>:<Tag key={i}>{text}</Tag>)}</>;
 }

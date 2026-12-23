@@ -15,6 +15,8 @@ mod kdj_adhesion;
 #[cfg(target_arch = "wasm32")]
 mod local_scan;
 pub mod macd_events;
+#[cfg(any(target_arch = "wasm32", test))]
+mod fengyun;
 mod main_marks;
 pub mod msigm8;
 #[cfg(target_arch = "wasm32")]

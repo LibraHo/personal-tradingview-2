@@ -10,7 +10,7 @@ export default function IndicatorAppearance({indicator,onChange}:{indicator:Indi
  keys=[...new Set([...keys,...Object.keys(indicator.colors||{})])].filter(k=>!['hist','volume','stop_long','stop_short','positiveStrong','positiveWeak','negativeStrong','negativeWeak','volumeUp','volumeDown',...(['SUPERTREND','SIXPULSE','SIXPULSE_SIGNAL'].includes(indicator.name)?['up','down','entry','exit','main','direction']:[]),...(indicator.name==='AO'?['rising','falling']:[])].includes(k));
  const reserved=new Set(markDefinitions(indicator.name).map(row=>row.key));
  keys=keys.filter(k=>!reserved.has(k)&&!(indicator.name==='KDJ_CANDLE'&&k==='连续极值'));
- const fields=keys.map((key,i)=>({key,label:key==='main'?'主线':key==='average'?'量均线':indicator.name==='ORB5'?(key==='high'?'开盘高点':'开盘低点'):key,color:indicatorDefaultColor(indicator.name,key,i)}));
+ const fields=keys.map((key,i)=>({key,label:indicator.name==='MACD'&&key==='macd'?'DIF':indicator.name==='MACD'&&key==='signal'?'DEA':key==='main'?'主线':key==='average'?'量均线':indicator.name==='ORB5'?(key==='high'?'开盘高点':'开盘低点'):key,color:indicatorDefaultColor(indicator.name,key,i)}));
  if(['MACD','PPO'].includes(indicator.name))fields.push(...[{key:'positiveStrong',label:'正值增强 · 深绿',color:'#26A69A'},{key:'positiveWeak',label:'正值缩小 · 浅绿',color:'#B2DFDB'},{key:'negativeStrong',label:'负值增强 · 深红',color:'#FF5252'},{key:'negativeWeak',label:'负值缩小 · 浅红',color:'#FFCDD2'}]);
  if(indicator.name==='SIXPULSE')fields.push({key:'up',label:'满足条件',color:'#ef5350'},{key:'down',label:'未满足条件',color:'#26a69a'});
  if(indicator.name==='SUPERTREND')fields.push({key:'up',label:'上涨趋势',color:'#26a69a'},{key:'down',label:'下跌趋势',color:'#ef5350'});

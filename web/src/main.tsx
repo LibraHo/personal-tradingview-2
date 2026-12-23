@@ -18,6 +18,7 @@ import {loadEngine} from './rustCandleChart';
 import MainMarkSettings from './MainMarkSettings';
 import {timing,DAILY} from './enhancedMacd';
 import {macdPanes,independentLayer,secondLayer,secondLineStyle,sizeStrips} from './macdExtension';
+import {fengyun,fengyunMarks} from './fengyun';
 import {macdLayers,adhesionSignals,mainMarks,markDefinitions} from './mainMarks';
 import CapitalReadout from './CapitalReadout';
 import IndicatorReadout,{type PaneReadout} from './IndicatorReadout';
@@ -103,6 +104,7 @@ import {flushSync} from 'react-dom';
 import './controls.css';
 import './watchlist-quotes.css';
 import './settings-layout.css';
+import './indicator-manager.css';
 import './marketAccess.css';
 const AllReports=lazy(()=>import('./MarketAnalysis').then(m=>({default:m.AllReports})));
 const MarketAnalysis=lazy(()=>import('./MarketAnalysis'));
@@ -174,6 +176,7 @@ function IndicatorSettings({indicator,onPatch,onDelete,period,order}:{indicator:
   const [newInputName,setNewInputName]=useState(''),[validationError,setValidationError]=useState('');
   const [expanded,setExpanded]=useState(false);
   const displayName=indicator.title||indicatorLabels[indicator.name]||indicator.name;
+  const mode=indicator.name==='MACD'&&order?editableParameters(indicator.params):null;
   let settings:any={code:'',inputs:{}};
   if(indicator.name==='PYTHON')try{settings=JSON.parse(indicator.params)}catch{}
   const pythonCode=String(settings.code||''),pythonInputs:Record<string,number>=settings.inputs&&typeof settings.inputs==='object'?settings.inputs:{};
@@ -201,8 +204,8 @@ function IndicatorSettings({indicator,onPatch,onDelete,period,order}:{indicator:
     if(current.target)delete current.target.dataset.target;
     if(apply&&destination)order?.move(indicator.id,destination);
   }
-  return <div className="indicator-card" data-pane-id={order?indicator.id:undefined}>
-    <div className="indicator-row">{order&&<span className="pane-order">
+  return <div className="indicator-card" data-visible={indicator.visible} data-pane-id={order?indicator.id:undefined}>
+    <div className="indicator-row">{order&&order.ids.length>1&&<span className="pane-order">
       <span className="grip" title="拖动调整副图顺序" onPointerDown={e=>{
         if(e.button!==0||!e.isPrimary)return;
         e.preventDefault();
@@ -222,7 +225,7 @@ function IndicatorSettings({indicator,onPatch,onDelete,period,order}:{indicator:
       }} onPointerUp={()=>finish(true)} onPointerCancel={()=>finish(false)} onLostPointerCapture={()=>finish(false)}><GripVertical size={16}/></span>
       <button type="button" aria-label={'上移 '+displayName} disabled={index<=0} onClick={()=>order.move(indicator.id,order.ids[index-1])}><ArrowUp size={15}/></button>
       <button type="button" aria-label={'下移 '+displayName} disabled={index<0||index>=order.ids.length-1} onClick={()=>order.move(indicator.id,order.ids[index+1])}><ArrowDown size={15}/></button>
-    </span>}<label><input type="checkbox" checked={indicator.visible} onChange={e=>onPatch({visible:e.target.checked})}/><strong>{displayName}</strong></label>{indicator.name==='PYTHON'?<span className="indicator-language">Python</span>:<span className="indicator-language">{indicatorPane(indicator)==='main'?'主图':'副图'}</span>}<button type="button" className="indicator-configure" aria-label={`设置 ${displayName}`} aria-expanded={expanded} aria-controls={`indicator-settings-${indicator.id}`} onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'设置'}</button><button className="icon-button" title={`删除 ${displayName}`} onClick={onDelete}><Trash2 size={15}/></button></div>
+    </span>}<label title={displayName}><input type="checkbox" checked={indicator.visible} onChange={e=>onPatch({visible:e.target.checked})}/><strong>{displayName}</strong></label>{indicator.name==='PYTHON'?<span className="indicator-language">Python</span>:mode?<button type="button" className="fy-shortcut" title="本周期 MACD 的量能、转折信号和斐波那契计数" role="switch" aria-label="MACD 扩展" aria-checked={mode.fengyun===true} onClick={()=>onPatch({params:JSON.stringify({...mode,fengyun:mode.fengyun!==true})})}>扩展<span/></button>:null}<button type="button" className="indicator-configure" aria-label={`设置 ${displayName}`} aria-expanded={expanded} aria-controls={`indicator-settings-${indicator.id}`} onClick={()=>setExpanded(!expanded)}>{expanded?'收起':'设置'}</button><button className="icon-button" title={`删除 ${displayName}`} onClick={onDelete}><Trash2 size={15}/></button></div>
     {expanded&&<div className="indicator-card-options" id={`indicator-settings-${indicator.id}`}>
     {indicator.name==='PYTHON'&&<><textarea className="python-code" aria-label={`${displayName} Python 代码`} value={pythonCode} spellCheck={false} onChange={e=>patchPython({code:e.target.value})}/><div className="python-inputs"><strong>可调参数</strong>{Object.entries(pythonInputs).map(([name,value])=><label key={`${name}:${value}`}>{name}<input aria-label={`${displayName} ${name}`} type="number" step="any" defaultValue={value} onBlur={e=>{const next=Number(e.target.value);if(!e.target.value||!Number.isFinite(next)){e.target.value=String(value);setValidationError(`${name} 须为数字`);return}patchPython({inputs:{...pythonInputs,[name]:next}})}}/><button title={`删除参数 ${name}`} onClick={()=>{const inputs={...pythonInputs};delete inputs[name];patchPython({inputs})}}>×</button></label>)}<div className="python-add-input"><input aria-label="新增参数名" placeholder="新增参数名" value={newInputName} onChange={e=>setNewInputName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addInput()}/><button onClick={addInput}>添加参数</button></div><small>代码中用 PARAMS["fast"] 读取参数；修改数值后离开输入框即生效。</small></div>{validationError&&<div className="side-error">{validationError}</div>}</>}
     {indicator.name!=='PYTHON'&&<IndicatorParameters indicator={indicator} period={period} onChange={params=>onPatch({params})}/>}
@@ -253,7 +256,7 @@ function ChartPane(props:Omit<Parameters<typeof LoadedChartPane>[0],'chartEngine
  return <div role="status">{failed?<><span>K 线引擎加载失败</span> <button onClick={()=>{setFailed(false);retry(n=>n+1)}}>重试</button></>:'正在加载 K 线引擎…'}</div>;
 }
 
-function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,drawingClipboard,setDrawingClipboard,streamHost,onAnalysis,index,tile,mode,appearance,snapCrosshairTime,indicators,onLines,onIndicatorToggle,onPaneMove,active,onActivate,drawings,onDraw:commitHorizontal,trends,onTrend:commitTrends,fibos,onFibos:commitFibos,measures,onMeasures,drawingsHidden,onDrawingsHidden,onClearLines,groupView:folders,onGroup,version,stockName,depthHost}:GroupProps&{replay?:Bar[];simulation?:boolean;chartEngine:WebAssembly.Module;snapshot?:StockQuote;cachedQuote:boolean;onWatch:(tile:Tile)=>void;onBasis:(basis?:'none')=>void;onFillHistory:(target?:FillChartTarget)=>void;dateHost:HTMLDivElement|null;drawingClipboard:DrawingClipboard;setDrawingClipboard:(clip:DrawingClipboard)=>void;streamHost:HTMLSpanElement|null;onAnalysis:(tile:Tile,mode:Mode)=>void;index:number;tile:Tile;mode:Mode;appearance:CandleAppearance;snapCrosshairTime:boolean;indicators:Indicator[];onPaneMove:(ids:string[],from:string,to:string)=>void;onLines:(id:string,hiddenLines:string[])=>void;onIndicatorToggle:(id:string,visible:boolean)=>void;active:boolean;onActivate:()=>void;drawings:HorizontalDrawing[];onDraw:(v:HorizontalDrawing[])=>void;trends:TrendDrawing[];onTrend:(v:TrendDrawing[])=>void;fibos:FibDrawing[];onFibos:(v:FibDrawing[])=>void;measures:MeasureDrawing[];onMeasures:(v:MeasureDrawing[])=>void;drawingsHidden:boolean;onClearLines:()=>void;onDrawingsHidden:(value:boolean)=>void;version:number;stockName?:string;depthHost:HTMLDivElement|null}){
+function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onWatch,onBasis,onFillHistory,dateHost,drawingClipboard,setDrawingClipboard,streamHost,onAnalysis,index,tile,mode,appearance,snapCrosshairTime,indicators,onLines,onIndicatorToggle,onIndicatorParams,onPaneMove,active,onActivate,drawings,onDraw:commitHorizontal,trends,onTrend:commitTrends,fibos,onFibos:commitFibos,measures,onMeasures,drawingsHidden,onDrawingsHidden,onClearLines,groupView:folders,onGroup,version,stockName,depthHost}:GroupProps&{replay?:Bar[];simulation?:boolean;chartEngine:WebAssembly.Module;snapshot?:StockQuote;cachedQuote:boolean;onWatch:(tile:Tile)=>void;onBasis:(basis?:'none')=>void;onFillHistory:(target?:FillChartTarget)=>void;dateHost:HTMLDivElement|null;drawingClipboard:DrawingClipboard;setDrawingClipboard:(clip:DrawingClipboard)=>void;streamHost:HTMLSpanElement|null;onAnalysis:(tile:Tile,mode:Mode)=>void;index:number;tile:Tile;mode:Mode;appearance:CandleAppearance;snapCrosshairTime:boolean;indicators:Indicator[];onPaneMove:(ids:string[],from:string,to:string)=>void;onLines:(id:string,hiddenLines:string[])=>void;onIndicatorToggle:(id:string,visible:boolean)=>void;onIndicatorParams:(id:string,params:string)=>void;active:boolean;onActivate:()=>void;drawings:HorizontalDrawing[];onDraw:(v:HorizontalDrawing[])=>void;trends:TrendDrawing[];onTrend:(v:TrendDrawing[])=>void;fibos:FibDrawing[];onFibos:(v:FibDrawing[])=>void;measures:MeasureDrawing[];onMeasures:(v:MeasureDrawing[])=>void;drawingsHidden:boolean;onClearLines:()=>void;onDrawingsHidden:(value:boolean)=>void;version:number;stockName?:string;depthHost:HTMLDivElement|null}){
  const chartGroup=useMemo(()=>linkedCharts(chartEngine),[chartEngine]);
  const geometry=useMemo(()=>createViewport(chartEngine),[chartEngine]);
  const sessionBackground=useMemo(()=>createSessionBackground(chartEngine),[chartEngine]);
@@ -791,6 +794,9 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
    const original=!extra&&ind.name==='MACD'?macdLayers(ind,filtered,values,JSON.parse(ind.params),theme==='light'):null;
    const macd=second??original;
    const plotted:typeof values=macd?.plotted??values;
+   const params=original&&target>0?editableParameters(ind.params):null;
+   const fy=params?.fengyun===true?fengyun(filtered,plotted,params,theme==='light',ind.colors):null;
+   if(fy?.energy)plotted['量能']=fy.energy;
    const keys=Object.keys(plotted);
    const {columns:allColumns,order}=seriesPlan(ind,keys,tdxCatalog[ind.name]?.plots);
    const average=ind.name==='SMA'||ind.name==='EMA';
@@ -809,7 +815,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
     const current=paneHosts.current.get(ind.id);
     const element=current?.target===target?current.element:document.createElement('div');
     element.className='indicator-pane-readout';
-    paneReadoutPlans.push({target,readout:{indicator:ind,values:plotted,columns,signals:paneSignals,element,detail:second?.detail}});
+    paneReadoutPlans.push({target,readout:{indicator:ind,values:plotted,columns,signals:paneSignals,element,detail:second?.detail,fy}});
    }
    if(!extra&&markDefinitions(ind.name).length){
     const {candles,arrows}=original?.marks??mainMarks(ind,filtered,values,JSON.parse(ind.params));
@@ -854,6 +860,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
     const addPlot=extra?.independent?addPackedPlot:addIndicatorPlot;
     const s:ISeriesApi<any>=addPlot(chart,chartEngine,plot.histogram,{
      ...plot.options,
+     ...(fy?{lastValueVisible:false,...(label==='量能'?{color:fy.colors.energy,lineStyle:2,lineWidth:2}:{} )}:{}),
      ...(overlay&&lines.length>1?{lastValueVisible:false}:{}),
      ...(extra&&!plot.histogram?secondLineStyle(extra.params):{}),
      ...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),
@@ -872,7 +879,12 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
      s.attachPrimitive(primitive);
      sessionPrimitives.push({series:s,primitive});
     }
-    s.setData(second?second.data(plot,arr):plotRows(plot,filtered,arr,values.direction));
+    const customLine=fy&&!plot.histogram&&(fy.fade||label==='量能');
+    s.setData(second?second.data(plot,arr):customLine?fy.data(label):plotRows(plot,filtered,arr,values.direction));
+    if(fy&&label==='macd'){
+     const primitive=fengyunMarks(filtered,plotted,fy,original?.signals??[]);
+     s.attachPrimitive(primitive);sessionPrimitives.push({series:s,primitive});
+    }
     if(ind.name==='KDJ'&&label==='k'&&target>0){
      const params=JSON.parse(ind.params||'{}');
      if(params.showAdhesion!==false){
@@ -890,11 +902,13 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
      }
     }
     if(macd?.signals&&label==='macd'){
-     const markers=macd.signals.map(({index:i,text,marker}):SeriesMarker<Time>=>{
+     for(const {index:i,text} of macd.signals){
       paneSignals.set(i,[...(paneSignals.get(i)||[]),text]);
-      return {time:toTime(filtered[i].time),...marker};
-     });
-     macdMarkers.push(chartSignalMarkers(chart,chartEngine,s,markers));
+     }
+     if(!fy){
+      const markers=macd.signals.map(({index:i,marker}):SeriesMarker<Time>=>({time:toTime(filtered[i].time),...marker}));
+      macdMarkers.push(chartSignalMarkers(chart,chartEngine,s,markers));
+     }
     }
     series.push(s)})
   }
@@ -1186,7 +1200,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
    <button disabled={!drawingUndo} onClick={undoDrawing}>撤销</button>
   </ChartMenu>
   <DrawingsPanel groupView={folders} onGroup={action=>{onGroup(action);if(action.op==='delete'){setDrawingUndo(null);setSelectedDrawing(null)}}} onClear={()=>{onClearLines();setDrawingUndo(null);setSelectedDrawing(null);setHoveredDrawing(null)}} period={tile.period} hidden={drawingsHidden} onHidden={toggleAllDrawings} selected={selectedDrawing} onSelect={setSelectedDrawing} editorRequest={editorRequest} measures={measures} onMeasures={saveMeasures} barTimes={gridTimes} formatTime={formatGridTime} horizontal={drawings} trends={trends} fibos={fibos} onHorizontal={saveHorizontal} onTrends={saveTrends} onFibos={saveFibos}/>
-  <QuickIndicators onLines={onLines} lineSets={lineSets} move={onPaneMove} indicators={indicators} index={index} period={tile.period} symbol={tile.symbol} onToggle={onIndicatorToggle}/>
+  <QuickIndicators onLines={onLines} lineSets={lineSets} move={onPaneMove} indicators={indicators} index={index} period={tile.period} symbol={tile.symbol} onToggle={onIndicatorToggle} onParams={onIndicatorParams}/>
   <ChartMenu icon={<PanelsTopLeft/>} label="视图">
    <button disabled={!!fillHistory} aria-pressed={!fillHistory&&!tile.adjustment} onClick={()=>onBasis(undefined)}>价格口径 · 自动{needsRaw?'（主力共振使用不复权）':''}</button>
    <button disabled={!!fillHistory} aria-pressed={!!fillHistory||tile.adjustment==='none'} onClick={()=>onBasis('none')}>价格口径 · 固定不复权</button>
@@ -1272,6 +1286,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   useEffect(()=>{if(tradeDock)tradeDockRef.current?.scrollIntoView({block:'start'})},[tradeDock,dockRequest]);
   const [appearanceMarket,setAppearanceMarket]=useState<Market>('US');
   const [installedFilter,setInstalledFilter]=useState('');
+  const [paneFilter,setPaneFilter]=useState<'all'|'main'|'separate'>('all');
   const [authenticated,setAuthenticated]=useState(secureSettings);
   const [settingsTab,setSettingsTab]=useState<SettingsTab|null>(entry.settings),[depthHost,setDepthHost]=useState<HTMLDivElement|null>(null);
  const [drawingClipboard,setDrawingClipboard]=useState<DrawingClipboard>(null);
@@ -1666,19 +1681,33 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
   };
 
   const hasDepthIndicator=focus.depth;
-  const matchesInstalled=(ind:Indicator)=>[ind.name,ind.title,indicatorLabels[ind.name]].join(' ').toLowerCase().includes(installedFilter.trim().toLowerCase());
+  const matchesInstalled=(ind:Indicator)=>[ind.name,ind.title,indicatorLabels[ind.name],ind.name==='MACD'?'平滑异同移动平均 量能 斐波那契 底背离 底部结构 死叉不死':''].join(' ').toLowerCase().includes(installedFilter.trim().toLowerCase());
   const paneOrder:PaneOrder={
     ids:ws.indicators.filter(i=>indicatorPane(i)==='separate'&&matchesInstalled(i)).map(i=>i.id),
     move:(from,to)=>updateMarket(w=>({...w,indicators:movePane(w.indicators,paneOrder.ids,from,to)}))
   };
-  const indicatorSettings=<div className="indicator-panel"><div className="settings-section-heading"><div className="settings-indicator-title"><h3>{market==='CN'?'A 股':'美股'} · 已添加 {ws.indicators.length+Number(hasDepthIndicator)} 项</h3><a className="guide-library-link" href="?view=indicator-guide" target="_blank" rel="noopener" aria-label="指标说明" title="指标说明"><BookOpen size={15} aria-hidden="true"/><span>指标说明</span></a></div><input type="search" value={installedFilter} aria-label="查找已添加指标" placeholder="查找已添加指标" onChange={e=>setInstalledFilter(e.target.value)}/></div>
+  const groups=(['main','separate'] as const).map(pane=>{
+    const items=ws.indicators.filter(ind=>indicatorPane(ind)===pane&&matchesInstalled(ind));
+    const depth=pane==='main'&&hasDepthIndicator&&'盘口密集线'.includes(installedFilter.trim());
+    return {pane,items,depth,total:items.length+Number(depth)};
+  });
+  const total=groups[0].total+groups[1].total;
+  const shownGroups=groups.filter(g=>paneFilter==='all'||g.pane===paneFilter);
+  const indicatorSettings=<div className="indicator-panel"><div className="settings-section-heading"><div className="settings-indicator-title"><h3>{market==='CN'?'A 股':'美股'} · 已添加 {ws.indicators.length+Number(hasDepthIndicator)} 项</h3><a className="guide-library-link" href="?view=indicator-guide" target="_blank" rel="noopener" aria-label="指标说明" title="指标说明"><BookOpen size={15} aria-hidden="true"/><span>指标说明</span></a></div></div>
+  <div className="indicator-tools"><div className="indicator-tabs" role="group" aria-label="按绘制位置筛选">
+   {(['all','main','separate'] as const).map((id,i)=><button key={id} aria-pressed={paneFilter===id} onClick={()=>setPaneFilter(id)}>{['全部','主图','副图'][i]} <b>{i?groups[i-1].total:total}</b></button>)}
+  </div><input type="search" value={installedFilter} aria-label="查找已添加指标" placeholder="查找指标，如 MACD" onChange={e=>{setInstalledFilter(e.target.value);setPaneFilter('all')}}/>
   <details className="add-indicator-panel"><summary>＋ 添加指标</summary><IndicatorPicker installed={ws.indicators.map(ind=>ind.name)} onConfigureDepth={hasDepthIndicator?()=>{
-    setInstalledFilter('');
+    setInstalledFilter('');setPaneFilter('main');
     const options=depthHost?.querySelector('details');
     if(options){options.open=true;options.querySelector('summary')?.focus()}
-  }:undefined} marketLabel={market==='CN'?'A 股':'美股'} names={names.filter(name=>tdxAvailable(name,market)&&(name!=='INSTITUTION_TREND'||status.historical_chips===true))} value={newIndicator} pane={newIndicatorPane} onSelect={name=>{setNewIndicator(name);setNewIndicatorPane(indicatorPane({name}))}} onPaneChange={setNewIndicatorPane} onAdd={(name,pane)=>{setInstalledFilter('');updateMarket(w=>({...w,indicators:appendIndicator(w.indicators,{id:`i-${Date.now()}-${Math.random().toString(36).slice(2)}`,name,title:name==='MSIGM8'?'MACD突破':undefined,pane,params:JSON.stringify(isCapitalIndicator(name)?capitalDefaults(name,market==='US'?'US.AAPL':'SH.600519'):indicatorDefaults[name]||{}),visible:true})}))}}/></details><div className="indicator-list">{(['main','separate'] as const).map(pane=><section className="indicator-pane-group" key={pane}><h3>{pane==='main'?'主图叠加指标':'独立副图指标'} <small>{ws.indicators.filter(ind=>indicatorPane(ind)===pane).length+Number(pane==='main'&&hasDepthIndicator)}</small></h3>
-  {pane==='main'&&hasDepthIndicator&&<div ref={setDepthHost} hidden={!!installedFilter.trim()&&!'盘口密集线'.includes(installedFilter.trim())}/>}
-  {ws.indicators.filter(ind=>indicatorPane(ind)===pane&&matchesInstalled(ind)).map(ind=><IndicatorSettings key={ind.id} order={pane==='separate'?paneOrder:undefined} indicator={ind} period={current?.period} onPatch={patch=>patchIndicator(ind.id,patch)} onDelete={()=>updateMarket(w=>({...w,indicators:w.indicators.filter(x=>x.id!==ind.id)}))}/>)}{!(pane==='main'&&hasDepthIndicator)&&!ws.indicators.some(ind=>indicatorPane(ind)===pane)&&<p className="settings-empty">暂无此类指标，可从上方添加。</p>}</section>)}{installedFilter.trim()&&!ws.indicators.some(matchesInstalled)&&!(hasDepthIndicator&&'盘口密集线'.includes(installedFilter.trim()))&&<p>未找到匹配的指标</p>}</div><details className="indicator-advanced-tools" ><summary>自定义指标与模板</summary><div className="custom-editor"><h3>新建自定义指标</h3>
+  }:undefined} marketLabel={market==='CN'?'A 股':'美股'} names={names.filter(name=>tdxAvailable(name,market)&&(name!=='INSTITUTION_TREND'||status.historical_chips===true))} value={newIndicator} pane={newIndicatorPane} onSelect={name=>{setNewIndicator(name);setNewIndicatorPane(indicatorPane({name}))}} onPaneChange={setNewIndicatorPane} onAdd={(name,pane)=>{setInstalledFilter('');setPaneFilter(pane);updateMarket(w=>({...w,indicators:appendIndicator(w.indicators,{id:`i-${Date.now()}-${Math.random().toString(36).slice(2)}`,name,title:name==='MSIGM8'?'MACD突破':undefined,pane,params:JSON.stringify(isCapitalIndicator(name)?capitalDefaults(name,market==='US'?'US.AAPL':'SH.600519'):indicatorDefaults[name]||{}),visible:true})}))}}/></details></div>
+  <div className="indicator-list">{groups.map(({pane,items,depth,total})=><section className="indicator-pane-group" key={pane} hidden={!total||(paneFilter!=='all'&&paneFilter!==pane)}>
+   <h3>{pane==='main'?'主图叠加':'独立副图'} <small>{total}</small>{pane==='separate'&&items.length>1&&<small>拖动手柄调整顺序</small>}</h3>
+   {pane==='main'&&hasDepthIndicator&&<div ref={setDepthHost} hidden={!depth}/>}
+   {items.map(ind=><IndicatorSettings key={ind.id} order={pane==='separate'?paneOrder:undefined} indicator={ind} period={current?.period} onPatch={patch=>patchIndicator(ind.id,patch)} onDelete={()=>updateMarket(w=>({...w,indicators:w.indicators.filter(x=>x.id!==ind.id)}))}/>)}</section>)}
+   {!shownGroups.some(g=>g.total>0)&&<p className="settings-empty">{installedFilter.trim()?'未找到匹配的指标':'暂无此类指标，可从上方添加。'}</p>}
+  </div><details className="indicator-advanced-tools" ><summary>自定义指标与模板</summary><div className="custom-editor"><h3>新建自定义指标</h3>
   <div className="custom-language" role="tablist" aria-label="自定义指标语言"><button role="tab" aria-selected={customLanguage==='formula'} className={customLanguage==='formula'?'chosen':''} onClick={()=>selectCustomLanguage('formula')}>简易公式</button><button role="tab" aria-selected={customLanguage==='python'} className={customLanguage==='python'?'chosen':''} onClick={()=>selectCustomLanguage('python')}>Python</button></div>
   <input placeholder="名称，如双均线差" value={customName} onChange={e=>setCustomName(e.target.value)}/>
   <textarea aria-label={customLanguage==='python'?'Python 指标代码':'指标公式'} value={customFormula} onChange={e=>setCustomFormula(e.target.value)} spellCheck={false}/>
@@ -1766,7 +1795,7 @@ function App({onSessionEnd}:{onSessionEnd?:()=>void}={}){
         <option value="all">24H 全时段</option><option value="extended">盘前盘后</option><option value="regular">常规时段</option>
        </select>:<small title="沪深常规交易时段">北京时间</small>}</div>
       </div>
-      {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{sync.retry();setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(focus.hasCharts?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment},i)} onFillHistory={fillHistory=>setTile({fillHistory},i)} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onPaneMove={(ids,from,to)=>updateMarket(w=>({...w,indicators:movePane(w.indicators,ids,from,to)}))} onLines={(id,hiddenLines)=>patchIndicator(id,{hiddenLines})} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} active={active===i} onActivate={()=>setActive(i)} groupView={drawingViews[i].groups} onGroup={action=>updateMarket(w=>changeGroup(w,tile.symbol,action))} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>syncGroups(w,tile.symbol,{drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>syncGroups(w,tile.symbol,{trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>syncGroups(w,tile.symbol,{fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>syncGroups(w,tile.symbol,{measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onClearLines={()=>updateMarket(w=>clearSymbolDrawings(w,tile.symbol))} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
+      {drawingSyncNotice&&<div className="drawing-sync-notice" role="status">{drawingSyncNotice}<button onClick={()=>{sync.retry();setWorkspaceRetry(v=>v+1)}}>重试保存</button><button onClick={()=>setDrawingSyncNotice('')}>知道了</button></div>}{workspaceView==='chart'&&(focus.hasCharts?<div className={`charts-grid cols-${ws.layout}`}>{ws.tiles.slice(0,ws.layout).map((tile,i)=><ChartPane snapshot={quotes[tile.symbol]} cachedQuote={quotesStale||!!quoteError} onBasis={adjustment=>setTile({adjustment},i)} onFillHistory={fillHistory=>setTile({fillHistory},i)} onWatch={setWatchTile} dateHost={dateHost} drawingClipboard={drawingClipboard} setDrawingClipboard={setDrawingClipboard} streamHost={streamHost} onAnalysis={openAnalysis} key={`${market}-${i}-${tile.symbol}`} index={i} tile={tile} mode={fillHistoryFor(tile)?.contract?'regular':ws.mode} appearance={ws.chartAppearance} snapCrosshairTime={snapCrosshairTime} indicators={ws.indicators} onPaneMove={(ids,from,to)=>updateMarket(w=>({...w,indicators:movePane(w.indicators,ids,from,to)}))} onLines={(id,hiddenLines)=>patchIndicator(id,{hiddenLines})} onIndicatorToggle={(id,visible)=>patchIndicator(id,{visible})} onIndicatorParams={(id,params)=>patchIndicator(id,{params})} active={active===i} onActivate={()=>setActive(i)} groupView={drawingViews[i].groups} onGroup={action=>updateMarket(w=>changeGroup(w,tile.symbol,action))} drawings={drawingViews[i].horizontal} onDraw={v=>updateMarket(w=>syncGroups(w,tile.symbol,{drawings:updateDrawingRecords(w.drawings,tile.symbol,tile.period,v)}))} trends={drawingViews[i].trends} onTrend={v=>updateMarket(w=>syncGroups(w,tile.symbol,{trends:updateDrawingRecords(w.trends,tile.symbol,tile.period,v)}))} fibos={drawingViews[i].fibos} onFibos={v=>updateMarket(w=>syncGroups(w,tile.symbol,{fibos:updateDrawingRecords(w.fibos,tile.symbol,tile.period,v)}))} measures={drawingViews[i].measures} onMeasures={v=>updateMarket(w=>syncGroups(w,tile.symbol,{measures:updateDrawingRecords(w.measures,tile.symbol,tile.period,v)}))} drawingsHidden={ws.drawingsHidden[`${tile.symbol}:${tile.period}`]===true} onClearLines={()=>updateMarket(w=>clearSymbolDrawings(w,tile.symbol))} onDrawingsHidden={value=>updateMarket(w=>({...w,drawingsHidden:{...w.drawingsHidden,[`${tile.symbol}:${tile.period}`]:value}}))} version={refresh} stockName={stockNames[tile.symbol]||quotes[tile.symbol]?.name} depthHost={active===i?depthHost:null}/>)}</div>:
         <div className="empty-watchlist"><strong>{selectedGroup.name}还是空的</strong><p>在左侧输入股票代码，就能开始看盘。</p><small>{market==='US'?'示例：AAPL、US.SNDK':'示例：SH.600519、SZ.000001'}</small></div>)}
       {focus.quick&&<div className="market-trade-strip"><div><strong>{current?.symbol||'US.SNDK'}</strong><span>当前图表 · 快捷交易</span></div><div className="market-trade-buttons"><button className="buy" onClick={()=>openTrading(current?.symbol||'US.SNDK','buy')}>买入</button><button className="close" onClick={()=>openTrading(current?.symbol||'US.SNDK','close')}>平仓</button><button className="stop" onClick={()=>openTrading(current?.symbol||'US.SNDK','stop')}>设置止损</button><button onClick={()=>openTrading(current?.symbol||'US.SNDK','options')}>期权</button><button className="strategy-entry" onClick={()=>openTrading(current?.symbol||'US.SNDK','strategy')}>自定义策略</button><button aria-label="订单流与期权成交量" title="订单流与期权成交量" onClick={()=>openTab('flow')}>订单流<span className="flow-entry-detail">与期权成交量</span></button></div><small>图内交易面板 · 自定义快捷方案 · 实盘需解锁</small></div>}
       {focus.dock&&showStrategies&&<Suspense fallback={<p>正在打开策略编辑器…</p>}><StrategyPanel symbol={current?.symbol||'US.SNDK'} period={current?.period||'5m'} mode={ws.mode} indicators={ws.indicators} onClose={()=>setShowStrategies(false)} onOpenTrading={()=>openTrading(current?.symbol||'US.SNDK','overview')}/></Suspense>}

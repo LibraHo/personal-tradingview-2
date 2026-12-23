@@ -1,0 +1,78 @@
+.settings-panel .indicator-panel {
+ --line:var(--theme-border,#304156);
+ --soft:var(--theme-surface-raised,#192736);
+ --accent:var(--theme-link,#87beed);
+ --sub:var(--theme-text-secondary,#aac0d4);
+}
+.settings-panel .indicator-tools {
+ display:grid;grid-template-columns:auto minmax(110px,1fr) auto;gap:12px;align-items:center
+}
+.indicator-tools .add-indicator-panel{display:contents}
+.indicator-tools .indicator-picker{grid-column:1/-1;margin:0}
+.settings-panel .indicator-tools input[type=search]{height:34px;min-width:0;width:100%;padding-inline:12px;border-radius:7px}
+.indicator-tabs{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:8px}
+.settings-panel .indicator-tabs button {
+ background:transparent;color:var(--sub);border:none;padding:6px 12px;font-size:12px;border-radius:5px
+}
+.indicator-tabs button b{font-size:11px;font-weight:500;margin-left:4px;font-variant-numeric:tabular-nums}
+.settings-panel .indicator-tabs button[aria-pressed=true]{background:var(--control-selected-background);color:var(--accent)}
+.settings-panel .indicator-pane-group>h3{
+ display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.03em;
+ margin:20px 0 0;color:var(--sub);padding-bottom:9px;border-color:var(--line)
+}
+.indicator-pane-group>h3 small{font-weight:400}
+.indicator-pane-group>h3 small+small{margin-left:auto}
+.settings-panel .indicator-pane-group>.indicator-card{
+ border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;margin:0;padding:7px 8px
+}
+.settings-panel .indicator-card:is(:hover,:focus-within,:has(.indicator-card-options)){background:var(--soft)}
+.settings-panel .indicator-pane-group .indicator-row label{display:flex;align-items:center;gap:10px;cursor:pointer;margin:0}
+.settings-panel .indicator-pane-group .indicator-row label strong{font-size:13px}
+.indicator-card[data-visible=false] .indicator-row strong{color:var(--theme-muted,#889eb6)}
+.settings-panel .indicator-row button.indicator-configure{border-color:transparent;background:transparent;color:var(--accent)}
+.settings-panel .indicator-row button.indicator-configure:hover{border-color:var(--line)}
+.settings-panel .indicator-card .fy-shortcut{
+ display:inline-flex;align-items:center;gap:7px;padding:4px 6px;background:transparent;border:0;color:var(--sub);font-size:12px
+}
+.fy-shortcut span{width:29px;height:16px;border-radius:10px;background:#6c7a8b;padding:3px;box-sizing:border-box}
+.fy-shortcut span:before{content:"";display:block;width:10px;height:10px;border-radius:50%;background:white}
+.fy-shortcut[aria-checked=true] span{background:#128475}
+.fy-shortcut[aria-checked=true] span:before{transform:translateX(13px)}
+.settings-panel .indicator-card .indicator-card-options{padding:12px 10px 6px;min-width:0;margin-top:6px}
+.settings-panel .indicator-parameters .fy-options{
+ display:grid;gap:12px;margin:6px 0;border:1px solid var(--line);border-radius:8px;padding:13px 15px;
+ background:var(--theme-surface,#101b29);font-size:13px
+}
+.fy-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.quick-indicator-panel .quick-lines button.fy-shortcut{gap:9px}
+@media(min-width:721px){.settings-panel .indicator-tools:has(details:not([open])){row-gap:0}}
+.settings-panel .fy-heading small{margin:0;font-size:12px;color:var(--sub)}
+.settings-panel .macd-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:6px 14px}
+.settings-panel .indicator-card .macd-checks label,.settings-panel .indicator-card .macd-hints>label{
+ display:flex;align-items:center;gap:8px;margin:0;min-width:0;min-height:26px;font-size:12px;cursor:pointer
+}
+.settings-panel .indicator-card :is(.macd-checks,.macd-hints) input[type=checkbox]{width:15px;height:15px;margin:0;flex:none}
+.macd-line-shade{display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding-block:10px;border-block:1px solid var(--line)}
+.settings-panel .indicator-card .macd-line-shade label{display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;font-size:12px}
+.settings-panel .indicator-card .macd-line-shade input[type=checkbox]{width:15px;height:15px;margin:0}
+.settings-panel .macd-line-shade small{margin:0;color:var(--sub);font-size:12px}
+.fy-options p,.macd-hints small{display:block;font-size:12px;line-height:1.7;color:var(--sub);margin:8px 0 0}
+.settings-panel .indicator-card .fy-options summary,.macd-hints details summary{font-size:12px;color:var(--accent)}
+.macd-checks.macd-pairs,.settings-panel .fy-options .macd-checks{grid-template-columns:repeat(3,minmax(0,1fr))}
+.macd-pairs>div{display:grid;gap:5px;align-content:start}
+.macd-pairs label:has(:disabled){opacity:.55;cursor:default}
+.macd-hints details{border-top:1px solid var(--line);padding-top:9px}
+@media(max-width:720px){
+ .settings-panel .indicator-tools{grid-template-columns:1fr auto;gap:8px}
+ .indicator-tools .indicator-tabs{grid-column:1/-1}
+ .indicator-tabs button{flex:1}
+ .settings-panel .indicator-pane-group>.indicator-card{padding-inline:0}
+ .settings-panel .indicator-pane-group .indicator-row label{gap:6px}
+ .settings-panel .indicator-card .indicator-card-options{padding-inline:4px}
+ .settings-panel .indicator-parameters .fy-options{padding:10px}
+ .settings-panel .indicator-card .indicator-row label strong{white-space:normal;line-height:1.4;overflow-wrap:anywhere;text-wrap:balance}
+ .settings-panel .indicator-card .indicator-row:has(.fy-shortcut) strong{font-size:12px}
+ .fy-heading{gap:3px}
+ .settings-panel .indicator-card .macd-checks{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .macd-pairs>div{display:contents}
+}

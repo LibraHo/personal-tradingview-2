@@ -20,6 +20,29 @@ REPLAY = """(async()=>{
    picked:document.querySelector('select')?.value??null,selected:nav.querySelector('[aria-current=page]')?.textContent,
    title:article().querySelector('h2').textContent,hash:location.hash,theme:document.documentElement.dataset.theme});
  const initial=state(),answers={},searches=[];
+ const figure=article().querySelector('.macd-figure');
+ if(figure){
+   const image=figure.querySelector('img'), viewport=figure.querySelector('.macd-viewport');
+   const images=new Set(),notes=new Set();
+   const checkTarget=async()=>{
+     await image.decode();await frame();
+     const box=viewport.getBoundingClientRect(),target=figure.querySelector('i').getBoundingClientRect();
+     if(image.naturalWidth!==1174||image.naturalHeight!==267||target.width<10||
+        target.left<box.left||target.right>box.right||target.top<box.top||target.bottom>box.bottom)
+       throw Error('Screenshot or highlight out of bounds: '+image.alt);
+     images.add(image.src);
+   };
+   if(document.querySelector('aside').getBoundingClientRect().bottom>article().querySelector('h2').getBoundingClientRect().top && innerWidth<=680)
+     throw Error('Guide controls overlap heading');
+   for(const button of figure.querySelectorAll('.macd-keys button')){
+     button.click();await checkTarget();
+     if(button.getAttribute('aria-pressed')!=='true')throw Error('Legend selection failed');
+     notes.add(figure.querySelector('p').textContent);
+   }
+   if(images.size!==2||notes.size!==15)throw Error('Missing MACD examples');
+   const zoom=figure.querySelector('figcaption button');
+   zoom.click();await checkTarget();zoom.click();await checkTarget();
+ }
  const names=initial.options.map(pair=>pair[0]);
  for(const name of names){
    const select=document.querySelector('select');
@@ -122,12 +145,17 @@ def main():
                 raise AssertionError((key,expected,new[key]))
         additions={'PRICE_GAP','YAOQI_CHANNEL','YAOQI_SIGNAL','YAOQI_VOLUME','FS_AMOUNT','FS_BURST','FS_ENERGY','FS_EYE','FS_MACD','FS_STRENGTH','SUPER_CHIEF'}
         assert additions <= new['answers'].keys()
-        assert hashlib.sha256(json.dumps(new['answers'],sort_keys=True).encode()).hexdigest()=='dd1f9766afd8b98d38e9ec514203e771f1983e15d671f86e3b9d30f13ba6b332'
-        legacy={k:v for k,v in new['answers'].items() if k not in additions}
+        macd=' '.join(row[1] for row in new['answers']['MACD'])
+        for term in ['点图例看标记','2 × (DIF − DEA)','OBV','0.001','低位金叉','二次金叉','动能转折','斐波那契','底背离','底钝化','死叉不死','金叉不金','下行时变浅']:
+            assert term in macd,term
+        # Freeze the other guides as shipped in v2.17.5, including DER and CHANLUN.
+        others={k:v for k,v in new['answers'].items() if k!='MACD'}
+        assert hashlib.sha256(json.dumps(others,sort_keys=True).encode()).hexdigest()=='494d8b8e8867f2143b29f54d4667249c207e00e00dd1c89c78ae0b68dbde62e9'
+        legacy={k:v for k,v in others.items() if k not in additions}
         digest=hashlib.sha256(json.dumps(legacy,sort_keys=True).encode()).hexdigest()
-        assert digest=='bad37db03efc97603112f4e1891f2e24b8253622484ccb047a85115be8500b34',digest
+        assert digest=='1315e0c57701a808277c166f0fc8b54f306b06ca4fc9f33601697230c6725c10',digest
         assert new['searches'][5]['picked'] is None and new['cleared']['query']==''
-        assert len(new['cleared']['options'])==len(new['answers'])==73
+        assert len(new['cleared']['options'])==len(new['answers'])==75
         print(f'{width}px {route} {theme}: {len(new["answers"])} guides and navigation verified')
 
 

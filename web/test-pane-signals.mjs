@@ -25,6 +25,32 @@ for(const mainMarkModes of [{},{topDull:'candle',topFormed:'arrow',topDivergence
  }
 }
 assert.deepEqual(macdLayers(ind,bars,values,{},false).signals,macdPaneSignals([...near,...structure,...divergence],false,true));
+
+// Hiding any one marker must not change its counterpart, main-chart arrows,
+// or default visibility in an existing workspace.
+const {macdVisibility,macdSignalPairs,macdSides}=await loadTS('macdVisibility');
+const keys=macdSignalPairs.flatMap(([state])=>macdSides.map(side=>side+'.'+state));
+assert.equal(keys.length,10);
+for(const key of keys){
+ const p={paneSignals:{[key]:false},fengyun:true};
+ assert.deepEqual(macdVisibility(p).shown,new Set(keys.filter(k=>k!==key)));
+}
+const mainMarkModes={topDull:'arrow',topFormed:'arrow',topDivergence:'arrow'};
+const normal=macdLayers(ind,bars,values,{mainMarkModes},false);
+assert.ok(normal.marks.arrows.length);
+assert.deepEqual(macdLayers(ind,bars,values,{mainMarkModes,fengyun:true},false),normal);
+const hidden=macdLayers(ind,bars,values,{mainMarkModes,showPaneSignals:false},false);
+assert.equal(hidden.signals,null);
+assert.deepEqual(hidden.marks,normal.marks);
+const selected=macdLayers(ind,bars,values,{mainMarkModes,structureHints:false,divergences:false,nearCross:false,
+ paneSignals:{'top.formed':true}},false);
+assert.deepEqual(selected.marks,normal.marks);
+assert.deepEqual(selected.signals,macdPaneSignals(structure.filter(e=>e.side==='top'&&e.state==='formed'),false,true));
+assert.ok(selected.signals.length);
+const turns=[1,.2,.6,.7,-1,-.2,-.7,-.8];
+const onlyBottom=macdLayers(ind,bars,{...values,hist:turns},{structureHints:false,divergences:false,
+ paneSignals:{'top.nearCross':false}},false);
+assert.deepEqual(onlyBottom.signals.map(s=>s.text),['死叉不死']);
 for(const [a,b,expected] of [[0,1,'金叉'],[-0,-1,'死叉'],[null,1,''],[NaN,-1,''],[-1,0,''],[1,null,'']])
  assert.equal(macdCross([a,b],1),expected);
 const plan=seriesPlan(ind,Object.keys(values));

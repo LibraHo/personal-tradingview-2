@@ -2,6 +2,7 @@ import './secureChart';
 import {indicatorLabels} from './indicatorLabels';
 import {tdxAvailable} from './tdxIndicators';
 import {guideBlocks} from './guideContent';
+import {macdFigure} from './macdGuide';
 import {templateGuides} from './templateGuides';
 import {guideIndex} from './indicatorSearch';
 import {createThemeModel} from './themeModel';
@@ -17,6 +18,8 @@ export function mountGuide(root:HTMLElement){
  const names=Object.keys(indicatorLabels).filter(n=>tdxAvailable(n,'CN')||tdxAvailable(n,'US'));
  const labels={...indicatorLabels};
  const searchLabels={...indicatorLabels};
+ labels.MACD='MACD';
+ searchLabels.MACD+=' 量能虚线 OBV 零轴黄灯 低位金叉 钱袋 二次金叉 动能转折 笑脸 斐波那契 计数 底部结构 顶部结构 底背离 顶背离 死叉不死 金叉不金 钝化 DIF DEA';
  for(const [id,entry] of Object.entries(templateGuides)){
   names.push(id);
   labels[id]=entry.title;
@@ -58,11 +61,13 @@ export function mountGuide(root:HTMLElement){
   active=current;
   if(matches.length){
    buttons[current].setAttribute('aria-current','page');
+   buttons[current].scrollIntoView({block:'nearest'});
    if(!mobile.isConnected)nav.after(mobile);
   }else{mobile.remove()}
   const title=document.createElement('h2');
   title.textContent=current>=0?labels[names[current]]:'没有找到匹配的指标';
   article.replaceChildren(title);
+  if(names[current]==='MACD')article.append(macdFigure());
   if(current>=0){
    for(const block of templateGuides[names[current]]?.blocks??guideBlocks(names[current])){
     const node=document.createElement(block.tag);

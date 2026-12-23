@@ -2,6 +2,7 @@ import {markPanel,markThreshold,markEvent,type MarkMode} from './mainMarkModel';
 import type {Bar,Indicator} from './indicators';
 import type {SeriesMarkerBar,Time} from 'lightweight-charts';
 import {macdDisplay} from './indicatorMath';
+import {macdVisibility} from './macdVisibility';
 import {macdDivergences,macdStructure,macdNearCross} from './macdStructure';
 import {chartPulseVotes} from './sixpulseSignals';
 import {sixPulseRows} from './sixpulse';
@@ -85,9 +86,9 @@ type Wave='structure'|'divergence'|'nearCross';
 type Layers={main:Wave[];pane:Wave[];labels:boolean;structure:boolean};
 export function macdLayers(ind:Indicator,bars:Bar[],values:Values,p:Params,light:boolean){
  const plan=markPlan(ind,p);
+ const {families,shown}=macdVisibility(p);
  const layers=markEvent<Layers>({action:'macd_layers',structure:plan.structure,
-  divergence:plan.divergence,params:{structureHints:p.structureHints,divergences:p.divergences,
-   nearCross:p.nearCross,structureLabels:p.structureLabels}});
+  divergence:plan.divergence,params:{...families,structureLabels:p.structureLabels}});
  // Both layers can use the same events. Keep the cache local to one render
  // so corrections to an older candle cannot reuse the previous waves.
  const cache:Partial<Record<Wave,Event[]>>={};
@@ -99,7 +100,7 @@ export function macdLayers(ind:Indicator,bars:Bar[],values:Values,p:Params,light
  const collect=(names:Wave[])=>names.flatMap(name=>cache[name]??=load[name]());
  return {
   marks:plan.active?projectMarks(ind,bars,values,p,plan,collect(layers.main)):{candles:new Map<number,{rank:number;color:string}>(),arrows:[]},
-  signals:layers.pane.length?macdPaneSignals(collect(layers.pane),light,layers.labels):null,
+  signals:layers.pane.length?macdPaneSignals(collect(layers.pane).filter(e=>shown.has(e.side+'.'+e.state)),light,layers.labels):null,
   structure:layers.structure,
   plotted:{...values,hist:macdDisplay(values.hist)} as Values,
  };
