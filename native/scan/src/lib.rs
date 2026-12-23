@@ -19,6 +19,7 @@ mod analysis_strokes;
 mod analysis_windows;
 mod chan_segments;
 mod market_v2;
+mod industry_liquidity;
 mod chan_report;
 mod chan_service;
 mod analytics_task;
@@ -1395,6 +1396,7 @@ fn nasmarket_scan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(radar::radar_rows, module)?)?;
     module.add_function(wrap_pyfunction!(radar::radar_breadth, module)?)?;
     radar_provider::register(module)?;
+    industry_liquidity::register(module)?;
     module.add_function(wrap_pyfunction!(radar::radar_snapshot, module)?)?;
     module.add_function(wrap_pyfunction!(radar::radar_save_labels, module)?)?;
     module.add_function(wrap_pyfunction!(radar::radar_routed, module)?)?;
