@@ -28,10 +28,10 @@ export default function ChanPointDialog({points,symbol,period,close}:Props){
     {head.penKnown!=null&&head.penKnown!==head.known&&<><dt>新笔锁定</dt><dd>{stamp(head.penKnown)}</dd></>}
    </dl>
    {points.map((p,i)=>{
-    const m=p.preview?.metrics??p.swing?.metrics;
+    const m=p.penDiv??p.preview?.metrics??p.swing?.metrics;
     const second=p.name.startsWith('二');
     return <section key={i}>
-     <strong>{p.name}</strong><small>{p.source} · {p.status==='锁笔'?'已确认':p.status==='预警'?'预警 · 未确认':p.status}</small>
+     <strong>{p.name.startsWith('趋')?'趋势'+p.name.slice(1)+'驰':p.name.startsWith('盘')?'盘整'+p.name.slice(1)+'驰':p.name}</strong><small>{p.source} · {p.status==='锁笔'?'已确认':p.status==='预警'?'预警 · 未确认':p.status}</small>
      <dl>
       {second&&p.parentTime!=null&&<><dt>对应一类点</dt><dd>{stamp(p.parentTime)}</dd></>}
       {p.swing&&<><dt>候选可见</dt><dd>{stamp(p.swing.observed_at)}</dd></>}
@@ -41,10 +41,16 @@ export default function ChanPointDialog({points,symbol,period,close}:Props){
       {p.preview&&<><dt>观察截至</dt><dd>{stamp(p.preview.as_of)}</dd></>}
       {p.boundary!=null&&p.boundary!==p.price&&<><dt>{p.name.includes('三买')?'中枢上沿':p.name.includes('三卖')?'中枢下沿':second?'前极值':'参考边界'}</dt><dd>{price(p.boundary)}</dd></>}
       {p.ratio!=null&&<><dt>{p.trend?'趋势':'盘整'} · 柱面积比</dt><dd>{ratio(p.ratio)}</dd></>}
+      {p.penDiv&&<>
+       <dt>前笔{p.top?'高':'低'}点</dt><dd>{price(p.penDiv.prior_price)} · {stamp(p.penDiv.to)}</dd>
+       <dt>前笔起点</dt><dd>{stamp(p.penDiv.from)}</dd>
+       <dt>本笔起点</dt><dd>{stamp(p.penDiv.start)}</dd>
+      </>}
       {m&&<><dt>{p.swing&&second?'一类点动能减弱':'动能减弱'}</dt><dd>{m.votes} / 3 项</dd>
        <dt>柱面积比</dt><dd>{ratio(m.area_ratio)}</dd><dt>柱峰值比</dt><dd>{ratio(m.peak_ratio)}</dd>
        <dt>DIF 前段 → 本段</dt><dd>{price(m.base_dif)} → {price(m.dif)}</dd></>}
      </dl>
+     {p.penDiv&&<p>相邻同向笔比较，价格创{p.top?'新高':'新低'}，MACD 动能减弱。{p.penDiv.pending?'末笔可能延伸，提示可撤销。':''}仅作观察，不触发监控。</p>}
      {p.swing&&<p>{second?'一类候选后的首次回试没有突破前极值。':'相邻中枢核心同向移动，价格创新极值，同向笔动能减弱。'}仅作观察，不触发监控。</p>}
      {p.preview&&<p>{p.preview.reason}，预警可能撤销。</p>}
     </section>

@@ -24,17 +24,26 @@ impl Momentum {
         self.values.push((dif, dif - self.signal));
     }
 
+    // Exclude the shared pivot. A zero current area can still indicate
+    // weakening on the chart, whereas structural evidence needs both areas.
+    pub(super) fn directional_strength(&self, start: usize, end: usize, dir: f64) -> (f64, f64, f64) {
+        let mut area = 0.;
+        let mut peak = 0_f64;
+        let mut dif = f64::NEG_INFINITY;
+        for &(v, h) in &self.values[start + 1..=end] {
+            area += (h * dir).max(0.);
+            peak = peak.max(h * dir);
+            dif = dif.max(v * dir);
+        }
+        (area, peak, dif)
+    }
+
     pub(super) fn strength(&self, p: Leg) -> Option<(f64, f64)> {
         if p.a.bar < 34 {
             return None;
         }
         let dir = if p.b.top { 1. } else { -1. };
-        let path = &self.values[p.a.bar + 1..=p.b.bar];
-        let area = path.iter().map(|(_, h)| (h * dir).max(0.)).sum::<f64>();
-        let peak = path
-            .iter()
-            .map(|(d, _)| d * dir)
-            .fold(f64::NEG_INFINITY, f64::max);
+        let (area, _, peak) = self.directional_strength(p.a.bar, p.b.bar, dir);
         (area > 0. && area.is_finite() && peak.is_finite()).then_some((area, peak * dir))
     }
 

@@ -115,13 +115,13 @@ for(const show of [true,false]){
 // Shared evidence is read lazily, including after an interval change.
 {
  let data;
- const history=[{from:1,to:3,start:5,pivot:8,price:100,side:'top',ratio:.42,trend:true,state:'candidate'}];
+ const history=[{from:1,to:3,start:5,pivot:8,price:65,side:'top',ratio:.42,trend:true,state:'candidate'}];
  const host={chart:{timeScale:()=>({timeToCoordinate:t=>t*20})},series:{priceToCoordinate:p=>p}};
  const paint=layer=>{
   const boxes=[],words=[],outlines=[];
-  const context={save(){},restore(){},setLineDash(){},fillRect(...r){boxes.push(r)},strokeRect(...r){outlines.push(r)},fillText(t){words.push(t)}};
+  const context={measureText:t=>({width:t.length*6}),beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},save(){},restore(){},setLineDash(){},fillRect(...r){boxes.push(r)},strokeRect(...r){outlines.push(r)},fillText(t){words.push(t)}};
   layer.attached(host);
-  layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{height:90}})});
+  layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{width:320,height:90}})});
   return {boxes,words,outlines};
  };
  const pane=chanComparison(()=>data,{});
@@ -130,7 +130,7 @@ for(const show of [true,false]){
  assert.deepEqual(paint(pane).boxes,[[20,0,40,90],[100,0,60,90]]);
  assert.deepEqual(paint(pane).words,['42%']);
  const main=paint(chanOverlay(data,false,{pens:false,merged:true,topFx:true}));
- assert.deepEqual(main.words,['顶','背驰']);
+ assert.deepEqual(main.words,['顶','趋顶背']);
  assert.equal(main.outlines.length,1);
  assert.equal(paint(chanComparison(()=>data,{trendDiv:false})).boxes.length,0);
  history[0].state='pending';

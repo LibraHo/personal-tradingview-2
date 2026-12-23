@@ -1,23 +1,23 @@
 import type {MouseEventParams,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
-import {chanMode,selectedLevels,sensitivity,type ChanPreview,type SwingCandidate} from './chanView';
+import {chanMode,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
 import type {Evidence} from './StructurePanel';
 
 export type ChanPoint={
  name:string;time:number;price:number;top:boolean;status:string;known?:number;boundary?:number;
  invalidAt?:number|null;opposite?:number|null;ratio?:number;trend?:boolean;preview?:ChanPreview;
- swing?:SwingCandidate;parentTime?:number;endpoint?:boolean;penKnown?:number;fractal?:number;firstSeen?:number;source?:string;
+ penDiv?:PenDivergence; swing?:SwingCandidate;parentTime?:number;endpoint?:boolean;penKnown?:number;fractal?:number;firstSeen?:number;source?:string;
 };
 type Settings=Record<string,unknown>;
 function comparisons(data:Evidence,opts:Settings){
  if(chanMode(opts)!=='reference'){
   const a=data.analysis;
-  if(!a||data.stale||a.data_quality?.stale||opts.lockedDiv===false)return [];
-  return a.divergences.map(d=>({...d,pivot:d.time,state:'confirmed' as const}));
+  if(!a||data.stale||a.data_quality?.stale)return [];
+  return a.divergences.filter(d=>showDivergence(opts,d.trend)).map(d=>({...d,pivot:d.time,state:'confirmed' as const}));
  }
  return data.stale?[]:(data.divergence?.history??[]).filter(d=>
   (d.state==='candidate'||(d.state==='pending'&&opts.pendingDiv===true))&&
-  (d.trend?opts.trendDiv:opts.rangeDiv)!==false);
+  showDivergence(opts,d.trend));
 }
 
 export function chanComparison(get:()=>Evidence|undefined,opts:Settings):ISeriesPrimitive<Time>{
@@ -81,7 +81,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
    const occupied:{x:number;y:number;w:number;h:number}[]=[];
    const grouped=new Map<string,ChanPoint[]>();
    function signal(t:number,p:number,name:string,invalid:boolean,tag:string,boundary?:number,known?:number,extra:Partial<ChanPoint>={}){
-    const top=name.endsWith('卖')||name==='顶背';
+    const top=name.endsWith('卖')||name.endsWith('顶背');
     const key=[t,p,top,name.endsWith('背')].join('/');
     const group=grouped.get(key)??[];
     if(extra.preview&&(group.some(v=>v.name===name)||hits.some(h=>h.info.time===t&&h.info.price===p&&h.info.name.startsWith(name))))return;
@@ -90,16 +90,19 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     group.push(info);grouped.set(key,group);
    }
    function drawGroup(group:ChanPoint[]){
-    const order=['一','二','类','三'];
+    const order=['趋','盘','笔','一','二','类','三'];
     group.sort((a,b)=>order.indexOf(a.name[0])-order.indexOf(b.name[0]));
     const {time:t,price:p,top}=group[0];
     const l=x(t),u=y(p);
     if(l===null||u===null||l<0||l>mediaSize.width||u<0||u>mediaSize.height)return;
     const div=group[0].name.endsWith('背'),buy=!top,dir=buy?1:-1;
     const invalid=group.every(v=>v.status==='失效');
-    const color=invalid?'#8793a8':div?'#ae5189':buy?'#ef5366':'#10ab92';
+    const lead=group[0];
+    const color=invalid?'#8793a8':!div?(buy?'#ef5366':'#10ab92'):
+     lead.penDiv?'#ffc247':lead.trend?'#ff646b':'#bd90ff';
     const names=[...new Set(group.map(v=>v.name))];
-    const label=names.map(name=>{
+    const pending=lead.penDiv?.pending||lead.status==='待确认'||lead.status==='预警';
+    const label=div?lead.name+(pending?'?':''):names.map(name=>{
      const states=group.filter(v=>v.name===name).map(v=>v.status);
      return name+(states.includes('锁笔')?'':states.every(s=>s==='失效')?'×':'?');
     }).join('/');
@@ -137,18 +140,19 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     hits.push({left:px-5,right:px+5,top:py-5,bottom:py+5,id:'pivot'+time,
      info:{time,price,top,endpoint:true,name:top?'顶分型':'底分型',source:mode==='reference'?'参考笔':'锁定笔',status:'笔端点'}});
    }
+   const level=sensitivity(opts);
+   const localPens=opts.penDiv===false||(level==='strict'&&opts.penDiv!==true)||data.stale||data.analysis?.data_quality?.stale
+    ?[]:((mode==='reference'?data:data.analysis)?.pen_divergences??[]).filter(d=>
+      d.votes>=(level==='early'?1:2)&&(!d.pending||level!=='strict'));
+   for(const d of localPens){
+    signal(d.time,d.price,d.side==='top'?'笔顶背':'笔底背',false,d.known_bar!=null?'锁笔':d.pending?'待反向笔':'参考笔端',
+     undefined,d.known_bar??undefined,{penDiv:d});
+   }
    function divergence(d:ReturnType<typeof comparisons>[number]){
-    const px=x(d.pivot),py=y(d.price);
-    if(px===null||py===null)return;
-    const top=d.side==='top',mid=py+(top?-8:17);
-    c.fillStyle=d.state==='pending'?'#8793a8':'#ae5189';
-    c.fillText(d.state==='pending'?'背驰?':'背驰',px,mid);
-    occupied.push({x:px,y:mid,w:30,h:15});
-    hits.push({left:px-16,right:px+16,top:mid-12,bottom:mid+5,id:'div'+d.pivot,
-     info:{time:d.pivot,price:d.price,name:top?'顶背驰':'底背驰',top,ratio:d.ratio,trend:d.trend,
-      status:d.state==='confirmed'?'锁笔':d.state==='pending'?'待确认':'参考候选',
-      known:'known_bar' in d?d.known_bar:undefined,opposite:'opposite' in d?d.opposite:undefined,
-      source:mode==='reference'?'参考笔':'锁定笔'}});
+    const name=(d.trend?'趋':'盘')+(d.side==='top'?'顶背':'底背');
+    signal(d.pivot,d.price,name,false,d.state==='confirmed'?'锁笔':d.state==='pending'?'待确认':'参考候选',
+     undefined,'known_bar' in d?d.known_bar:undefined,
+     {ratio:d.ratio,trend:d.trend,opposite:'opposite' in d?d.opposite:undefined});
    }
    // A finer locked path can contain an entire reversal inside one reference pen.
    // Only overlay points whose supporting turn exists on the displayed path.
@@ -170,7 +174,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     return leg?.from===prior[0]&&leg.p0===prior[1];
    }
    function finish(){
-    const a=data.analysis,level=sensitivity(opts);
+    const a=data.analysis;
     if(a&&!data.stale&&!a.data_quality?.stale){
      const supplement=level!=='strict'&&!a.data_quality?.issues?.length;
      for(const p of a.signals){
@@ -195,8 +199,10 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
         const parent=a.signals.find(v=>v.kind==='一'+p.kind.slice(-1)&&v.price===p.boundary&&v.time<p.time&&v.state==='confirmed');
         if(!matchesPath({...p,parent_time:parent?.time},true))continue;
        }else if(p.kind.startsWith('一')&&!matchesPath(p,true))continue;
-       if(div?(mode==='reference'?(p.metrics?.trend?opts.trendDiv:opts.rangeDiv)===false:opts.lockedDiv===false):!showSignals)continue;
-       signal(p.time,p.price,p.kind,false,'预警',p.boundary,undefined,{preview:p,source:'新笔预警'});
+       const trend=p.metrics?.trend===true;
+       if(div?!showDivergence(opts,trend):!showSignals)continue;
+       const name=div?(trend?'趋':'盘')+p.kind:p.kind;
+       signal(p.time,p.price,name,false,'预警',p.boundary,undefined,{preview:p,trend,source:'新笔预警'});
       }
       // A reference chart may use different pens. Add the matching locked
       // third point only when the same side, time and price have a second.
@@ -238,7 +244,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      }
     }
     const labels=comparisons(data,opts);
-    const marked=new Set(labels.map(d=>d.pivot));
+    const marked=new Set([...labels.map(d=>d.pivot),...localPens.map(d=>d.time)]);
     for(const f of a.fractals){
      const px=x(f.time),py=y(f.price);
      if(px===null||py===null)continue;
@@ -307,7 +313,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
    }
    c.font='11px system-ui';c.textAlign='center';
    const labels=comparisons(data,opts);
-   const marked=new Set(labels.map(d=>d.pivot));
+   const marked=new Set([...labels.map(d=>d.pivot),...localPens.map(d=>d.time)]);
    for(const [time,price,peak,pending] of data.inclusion?.turns??[]){
     if(!(peak?opts.topFx:opts.bottomFx)||marked.has(time))continue;
     const px=x(time),py=y(price);

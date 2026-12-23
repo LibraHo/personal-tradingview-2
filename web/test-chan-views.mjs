@@ -59,6 +59,33 @@ function paint(p,point,inspect){
  p.detached();
  return {lines,boxes,words};
 }
+const pen={side:'bottom',time:5,price:7,known_bar:9,votes:2,pending:false};
+const penData={...data,candidates:[],strokes:[[1,8],[2,12],[3,9],[4,13]],
+ pen_divergences:[{...pen,time:4,price:13,side:'top',known_bar:null,pending:true,votes:1}],
+ analysis:{...data.analysis,signals:[],pen_divergences:[pen]}};
+const penWords=(opts,d=penData)=>paint(chanOverlay(d,false,opts)).words.map(w=>w[0]);
+assert.deepEqual(penWords(locked),['笔底背']);
+assert.deepEqual(penWords({...locked,penDiv:false}),[]);
+assert.deepEqual(penWords({...locked,chanPolicy:'strict'}),[]);
+assert.deepEqual(penWords(locked,{...penData,stale:true}),[]);
+assert.deepEqual(penWords({}),[]);
+assert.deepEqual(penWords({chanPolicy:'early'}),['笔顶背?']);
+const overlap={...penData,analysis:{...penData.analysis,divergences:[{...pen,ratio:0.5}]}};
+const merged=paint(chanOverlay(overlap,false,locked),null,p=>{
+ const details=p.inspect({x:50,y:112});
+ assert.deepEqual(details.map(d=>d.name),['盘底背','笔底背']);
+ assert.equal(details[0].known,9);
+});
+assert.deepEqual(merged.words.map(w=>w[0]),['盘底背']);
+const triple={...overlap,analysis:{...overlap.analysis,divergences:[...overlap.analysis.divergences,{...pen,trend:true,ratio:.4}]}};
+for(const structureMode of ['confirmed','recursive']){
+ const cfg={structureMode,centers:false};
+ assert.deepEqual(penWords(cfg,triple),['趋底背']);
+ assert.deepEqual(penWords({...cfg,trendDiv:false},triple),['盘底背']);
+ assert.deepEqual(penWords({...cfg,lockedDiv:false},triple),['笔底背']);
+ assert.deepEqual(penWords({...cfg,trendDiv:false,rangeDiv:false,penDiv:false},triple),[]);
+ assert.deepEqual(penWords({...cfg,lockedDiv:false,rangeDiv:true},triple),['盘底背']);
+}
 const marked=paint(primitive);
 assert.deepEqual(marked.lines.slice(0,3),[[20,90],[50,93],[50,93]]);
 assert.deepEqual(marked.boxes[0],[20,90,60,3]);
@@ -161,7 +188,7 @@ for(const structureMode of ['confirmed','recursive','reference']){
    }
   });
   assert.equal(drawn.words.some(w=>w[0]==='三卖?'),chanPolicy!=='strict');
-  assert.equal(drawn.words.some(w=>w[0]==='底背?'),chanPolicy==='early');
+  assert.equal(drawn.words.some(w=>w[0]==='盘底背?'),chanPolicy==='early');
  }
 }
 assert.equal(paint(chanOverlay({...sample,stale:true},true,{...locked,chanPolicy:'early'})).words.length,0);

@@ -8,6 +8,8 @@ mod pens;
 mod segments;
 mod signals;
 mod previews;
+mod pen_div;
+pub use pen_div::reference_pen_divergences;
 
 pub const ENGINE_VERSION: &str = "nas-chan-2.0.0";
 pub const PROFILE: &str = "locked-new-pen-v2";
@@ -106,6 +108,7 @@ impl Session {
         out["swing_candidates"] = Value::Array(self.swing_candidates(&zones, &signals));
         out["previews"] = Value::Array(self.previews(&zones, &signals));
         out["signals"] = Value::Array(signals);
+        out["pen_divergences"] = Value::Array(self.locked_pen_divergences());
         out["divergences"] = Value::Array(divs);
         let mut levels = vec![];
         let (mut legs, mut detail) = segments::build(rows, pens);

@@ -1,4 +1,4 @@
-import {chanMode,sensitivity,modeLabels,type ChanMode,type ChanOptions} from './chanView';
+import {chanMode,showDivergence,sensitivity,modeLabels,type ChanMode,type ChanOptions} from './chanView';
 
 // Keep these controls on the same JSON persistence path as other chart indicators.
 export default function ChanParameters({params,onChange}:{params:ChanOptions;onChange:(raw:string)=>void}){
@@ -42,11 +42,15 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
   <strong>买卖点与背驰</strong>
   <div style={grid}>
    {option('signals',reference?'参考候选':'锁笔信号',true)}
+   {option('penDiv','笔顶背 / 笔底背',sensitivity(params)!=='strict')}
    {option('invalidSignals','已失效信号')}
-   {reference?<>{option('trendDiv','趋势背驰',true)}{option('rangeDiv','盘整背驰',true)}
-    {option('pendingDiv','等待反向笔 · 待确认')}</>:option('lockedDiv','锁笔背驰',true)}
+   {option('rangeDiv','盘顶背 / 盘底背',showDivergence(params,false))}
+   {option('trendDiv','趋顶背 / 趋底背',showDivergence(params,true))}
+   {reference&&option('pendingDiv','等待反向笔 · 待确认')}
   </div>
   <small>{reference?'主图按历史拐点标注。MACD 对照使用固定参数 12、26、9。':'箭头指向笔端极值，标注的确认 K 线收盘后才可知。递归模式也只显示笔级信号。'}</small>
+  <small>笔、盘、趋分别表示笔背离、盘整背驰和趋势背驰。同点优先显示趋势，其次盘整，再次笔背离。点击可查看所有已开启的类型。</small>
+  <small>笔背离比较相邻同向笔，不要求中枢。价格创新高或新低时，MACD 柱面积、柱峰值、DIF 极值中至少两项减弱才显示，灵敏模式只需一项。</small>
   <small>问号表示候选或待确认，× 表示失效。点击笔端点、箭头或背驰查看时间和依据。</small>
   <small>均衡和灵敏补充一、二类候选。二、三类重合时共用箭头，问号只标记未确认的那一项。</small>
   <small>笔级三买看向上离开后首次回试的低点，三卖看向下离开后首次反抽的高点。还需复核次级别走势。</small>

@@ -546,7 +546,10 @@ pub fn chan_report(
         if audit {
             result["audit"] = chan_audit::audit(&rows, &anchors, &result);
         }
-        if visual {
+        if visual && !rows.is_empty() {
+            result["pen_divergences"] = Value::Array(nas_market_chan::reference_pen_divergences(
+                &rows, &anchors[anchors.len() - visible..],
+            ));
             let ranges: Vec<_> = rows.iter().map(|r| (r.2, r.3)).collect();
             let times: Vec<_> = rows.iter().map(|r| r.0).collect();
             result["inclusion"] = crate::analysis_strokes::inclusion_view(&ranges, &times)?;

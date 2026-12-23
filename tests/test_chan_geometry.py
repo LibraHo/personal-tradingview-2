@@ -64,9 +64,24 @@ class ChanGeometry(unittest.TestCase):
         basic=json.loads(native.chan_report(*args))
         chart=json.loads(native.chan_report(*args,True))
         detail=chart.pop('inclusion')
+        self.assertEqual(chart.pop('pen_divergences'), [])
         self.assertEqual(basic,chart)
         self.assertEqual(detail['groups'],[[rows[1][0],rows[2][0],6,4,1],[rows[4][0],rows[5][0],3,0,-1]])
         self.assertEqual(detail['turns'],[[rows[1][0],6,True,False],[rows[5][0],0,False,True]])
+
+    def test_local_divergence_uses_visible_reference_strokes(self):
+        closes=[100]*35+[104,108,112,116,120,115,110,105,100,101,102,103,104,105,106,107,108]
+        rows=[[1700000000+i*60,v,v,v,v,1] for i,v in enumerate(closes)]
+        rows[-1][2]=121
+        def chart(visible):
+            return json.loads(native.chan_report(rows,[(34,3),(39,2),(44,3),(51,2)],'1m',False,False,visible,True))
+        self.assertEqual(chart(3)['pen_divergences'],[])
+        result=chart(4)
+        point,=result['pen_divergences']
+        self.assertEqual([point['time'],point['price']],result['strokes'][-1])
+        self.assertEqual(point['side'],'top')
+        self.assertTrue(point['pending'])
+        self.assertIsNone(point['known_bar'])
 
     def test_six_candles_after_inclusion(self):
         def anchors(values,six):

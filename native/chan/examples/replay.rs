@@ -148,7 +148,7 @@ fn main() -> Result<(), &'static str> {
                 value["signals"] == Value::Array(scanner.signals(prefix)),
                 "scanner mismatch"
             );
-            for key in ["pens", "segments", "fractals", "divergences"] {
+            for key in ["pens", "segments", "fractals", "divergences", "pen_divergences"] {
                 let at = full[key].as_array().unwrap().iter().filter(|v| known(v, t));
                 assert!(
                     at.eq(value[key].as_array().unwrap()),

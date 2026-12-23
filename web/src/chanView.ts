@@ -6,6 +6,10 @@ export function chanMode(options:ChanOptions):ChanMode {
  const m=options.structureMode;
  return m==='confirmed'||m==='recursive'?m:'reference';
 }
+export function showDivergence(opts:ChanOptions,trend:boolean){
+ const enabled=trend?opts.trendDiv:opts.rangeDiv;
+ return typeof enabled==='boolean'?enabled:chanMode(opts)==='reference'||opts.lockedDiv!==false;
+}
 export function chanRequest(options:ChanOptions){
  const reference=chanMode(options)==='reference';
  return {six:reference&&options.six===true,policy:reference?sensitivity(options):'strict'};
@@ -27,7 +31,11 @@ export function sensitivity(opts:ChanOptions){
 export type SwingCandidate=Pick<ChanPreview,'time'|'price'|'kind'|'boundary'|'sensitivity'|'metrics'>&{
  observed_at:number;parent_time:number;invalid_at:number|null;
 };
+export type PenDivergence=Omit<NonNullable<ChanPreview['metrics']>,'trend'>&{
+ side:'top'|'bottom';time:number;price:number;prior_price:number;known_bar:number|null;pending:boolean;
+};
 export type ChanAnalysis={
+ pen_divergences?:PenDivergence[];
  swing_candidates?:SwingCandidate[];
  previews?:ChanPreview[];
  engine_version:string;multi_timeframe?:ComparisonFrame[];

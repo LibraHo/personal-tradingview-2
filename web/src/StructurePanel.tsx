@@ -56,6 +56,7 @@ export type Evidence={
   inclusion?:{groups:[number,number,number,number,(-1|0|1)?][];turns:[number,number,boolean,boolean][]};
   trend?:string;six?:boolean;chan_policy?:string;
   segments?:{start:number;end:number;confirmed:number|null;reason:string;up:boolean}[];
+  pen_divergences?:import('./chanView').PenDivergence[];
   divergence?:Divergence;
   key?:string;as_of:number;close:number;stale:boolean;period:string;
   strokes:[number,number][];tail?:[number,number][];tail_bars?:number;
