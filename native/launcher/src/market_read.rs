@@ -29,7 +29,11 @@ impl Query {
             "quote/retry" | "watchlists/import" | "watchlists/import-moomoo" => Method::POST,
             _ => Method::GET,
         };
-        if method != expected {
+        if name == "scanner/inbox" {
+            if !matches!(*method, Method::GET | Method::POST) {
+                return None;
+            }
+        } else if method != expected {
             return None;
         }
         let params: HashMap<_, _> = form_urlencoded::parse(args.as_bytes()).collect();
@@ -60,6 +64,25 @@ impl Query {
         let symbol = get("symbol");
         let mut shape = Shape::Direct;
         let command = match name {
+            // The browser inbox is query-only, including POST. Keep the installed
+            // ASGI validator for noncanonical or invalid input before dispatch.
+            "scanner/inbox" if method == Method::GET => json!(["inbox", [0, 0]]),
+            "scanner/inbox" => {
+                let raw = get("cursor")?;
+                if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                let cursor = raw.parse::<i64>().ok()?;
+                let clear = match get("field")? {
+                    "read" => 0,
+                    "clear" => cursor,
+                    _ => return None,
+                };
+                if cursor == 0 || !nas_market_storage::jobs::valid_inbox_request(cursor, clear) {
+                    return None;
+                }
+                json!(["inbox", [cursor, clear]])
+            }
             "scanner/health" | "v1/health" => {
                 shape = Shape::Health;
                 json!(["health", []])
@@ -350,6 +373,46 @@ fn health(db: &Path, raw: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_inbox_uses_exact_cursor_requests_and_schema_fallback() {
+        const PATH: &str = "/api/scanner/inbox";
+        for (method, query, expected) in [
+            (Method::GET, "", json!(["inbox", [0, 0]])),
+            (Method::GET, "field=clear&cursor=2", json!(["inbox", [0, 0]])),
+            (Method::POST, "field=read&cursor=17", json!(["inbox", [17, 0]])),
+            (Method::POST, "field=clear&cursor=9007199254740991",
+                json!(["inbox", [9007199254740991_i64, 9007199254740991_i64]])),
+            (Method::POST, "field=read&field=clear&cursor=2&cursor=3",
+                json!(["inbox", [3, 3]])),
+        ] {
+            let result = Query::parse(&method, PATH, query).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&result.request).unwrap(), expected);
+            assert!(matches!(result.shape, Shape::Direct));
+            assert!(result.cache.is_none());
+        }
+        for query in [
+            "",
+            "cursor=2",
+            "field=read",
+            "field=READ&cursor=2",
+            "field=read&cursor=0",
+            "field=read&cursor=-1",
+            "field=read&cursor=9007199254740992",
+            "field=read&cursor=9223372036854775808",
+            "field=read&cursor=1.0",
+            "field=read&cursor=+1",
+            "field=read&cursor=%2B1",
+            "field=read&cursor=1e0",
+            "field=read&cursor=2&cursor=bad",
+        ] {
+            assert!(Query::parse(&Method::POST, PATH, query).is_none(), "{query}");
+        }
+        assert!(Query::parse(&Method::PUT, PATH, "").is_none());
+        for method in [Method::GET, Method::POST] {
+            assert!(Query::parse(&method, "/api/v1/inbox", "field=read&cursor=1").is_none());
+        }
+    }
 
     #[test]
     fn bars_preserve_prices_and_use_last_adjustment() {

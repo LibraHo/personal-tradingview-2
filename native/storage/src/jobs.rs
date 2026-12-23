@@ -6,6 +6,13 @@ use rusqlite::{
     Connection, OptionalExtension, Result, Row, TransactionBehavior,
 };
 
+/// Browser inbox cursors must round-trip as exact JavaScript integers.
+/// A worker request is either a read, a mark-read, or a mark-read-and-clear.
+pub const INBOX_MAX_CURSOR: i64 = 9_007_199_254_740_991;
+pub fn valid_inbox_request(read: i64, clear: i64) -> bool {
+    (0..=INBOX_MAX_CURSOR).contains(&read) && (clear == 0 || clear == read)
+}
+
 pub const RECEIPT_JOB: &str = "SELECT job_id FROM scan_requests WHERE request_id=?";
 pub const SUMMARY_OMIT: [&str; 4] = ["results", "targets", "monitor_snapshot", "scope_snapshot"];
 pub const EVENT_KEYS: [&str; 6] = [

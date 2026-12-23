@@ -4,7 +4,7 @@ use crate::{monitor_views::scan_cached_days, scan_io::ScanRequest, settings::htt
 use pyo3::{
     exceptions::{PyImportError, PyKeyError, PyOSError, PyRuntimeError, PyTypeError, PyValueError},
     prelude::*,
-    types::{PyDict, PyList, PyTuple},
+    types::{PyDict, PyInt, PyList, PyTuple},
 };
 
 type Obj<'py> = Bound<'py, PyAny>;
@@ -30,7 +30,7 @@ fn start<'py>(
         "health" => args.is_empty(),
         "monitors" => args.len() <= 1,
         "stock" | "create" | "delete" | "limit_board" => args.len() == 1,
-        "edit" | "enabled" | "retry" | "control" | "analytics" | "monitor_calendar" => {
+        "edit" | "enabled" | "retry" | "control" | "analytics" | "monitor_calendar" | "inbox" => {
             args.len() == 2
         }
         "bars" => args.len() == 3,
@@ -50,6 +50,24 @@ fn start<'py>(
     let thread = || py.import("asyncio")?.getattr("to_thread");
     let first = || args.get_item(0);
     Ok(match method {
+        "inbox" => {
+            let invalid = || http_error(py, 422, Some("请求字段或格式不正确"));
+            let cursor = |i| {
+                let v = args.get_item(i)?;
+                if !v.is_exact_instance_of::<PyInt>() {
+                    return Err(invalid());
+                }
+                v.extract::<i64>().map_err(|_| invalid())
+            };
+            let (read, clear) = (cursor(0)?, cursor(1)?);
+            if !nas_market_storage::jobs::valid_inbox_request(read, clear) {
+                return Err(invalid());
+            }
+            // Reuse the exact ASGI handler's Rust SQLite state machine and
+            // connection factory; never block the scheduler with a DB wait.
+            let callback = py.import("nasmarket_scan_native")?.getattr("scan_inbox")?;
+            Wait(thread()?.call1((callback, service.getattr("db")?, read, clear))?)
+        }
         "health" => Wait(thread()?.call1((service.getattr("main")?.getattr("status")?,))?),
         "bars" => Wait(service.call_method1("load", (first()?, args.get_item(1)?))?),
         "analytics" => Ready(analytics.call_method1("get", args)?),

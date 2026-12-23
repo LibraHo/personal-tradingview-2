@@ -1858,6 +1858,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn inbox_uses_one_private_worker_and_only_pre_dispatch_schema_fallback() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = tempfile::tempdir().unwrap();
+        let (mut client, _stop, _) = fixture(root.path()).await;
+        let worker = UnixListener::bind(root.path().join("scanner.sock")).unwrap();
+        let schema = UnixListener::bind(root.path().join("chart.sock")).unwrap();
+        let calls = async {
+            for (expected, reply) in [
+                (serde_json::json!(["inbox", [0, 0]]), Some((200, r#"{"read":0,"clear":0}"#))),
+                (serde_json::json!(["inbox", [2, 2]]), Some((200, r#"{"read":2,"clear":2}"#))),
+                (serde_json::json!(["inbox", [99, 0]]), Some((422, r#"{"detail":"通知位置已变化，请刷新"}"#))),
+                // A lost reply may follow commitment; there must be no ASGI replay.
+                (serde_json::json!(["inbox", [3, 3]]), None),
+            ] {
+                let (mut conn, _) = worker.accept().await.unwrap();
+                let mut bytes = vec![0; conn.read_u32().await.unwrap() as usize];
+                conn.read_exact(&mut bytes).await.unwrap();
+                assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(), expected);
+                if let Some((status, payload)) = reply {
+                    conn.write_u16(status).await.unwrap();
+                    conn.write_all(payload.as_bytes()).await.unwrap();
+                }
+            }
+        };
+        let compatibility = async {
+            let (conn, _) = schema.accept().await.unwrap();
+            let bound = service_fn(|req: Request<Incoming>| async move {
+                assert_eq!(req.method(), Method::POST);
+                assert_eq!(req.uri(), "/api/scanner/inbox?field=read&cursor=1.0");
+                assert_eq!(req.into_body().collect().await.unwrap().to_bytes(), "{}");
+                Ok::<_, Infallible>(response(StatusCode::OK, "application/json",
+                    r#"{"read":2,"clear":2}"#))
+            });
+            hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(conn), bound).await.unwrap();
+        };
+        let browser = async {
+            for (method, query, trusted, site, status, expected) in [
+                (Method::GET, "", false, "", 401, None),
+                (Method::POST, "?field=clear&cursor=2", true, "cross-site", 403, None),
+                (Method::GET, "", true, "", 200, Some(r#"{"read":0,"clear":0}"#)),
+                (Method::POST, "?field=clear&cursor=2", true, "", 200, Some(r#"{"read":2,"clear":2}"#)),
+                (Method::POST, "?field=read&cursor=99", true, "", 422, Some(r#"{"detail":"通知位置已变化，请刷新"}"#)),
+                (Method::POST, "?field=read&cursor=1.0", true, "", 200, Some(r#"{"read":2,"clear":2}"#)),
+                (Method::POST, "?field=clear&cursor=3", true, "", 500, None),
+            ] {
+                let mut req = Request::builder().method(method).uri(format!("/api/scanner/inbox{query}"));
+                if trusted { req = req.header("x-user", "fixture"); }
+                if !site.is_empty() { req = req.header("sec-fetch-site", site); }
+                let res = client.send_request(req.body(Full::new(Bytes::from_static(b"{}"))).unwrap()).await.unwrap();
+                assert_eq!(res.status(), status);
+                let data = res.collect().await.unwrap().to_bytes();
+                if let Some(expected) = expected { assert_eq!(&data[..], expected.as_bytes()); }
+            }
+        };
+        // Retain the compatibility listener during all requests; a replay after
+        // lost worker reply would hang the browser (or return the wrong status).
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(calls, compatibility, browser);
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn proxy_preserves_payload_query_and_headers_and_replaces_peer() {
         let root = tempfile::tempdir().unwrap();
         let worker = UnixListener::bind(root.path().join("chart.sock")).unwrap();

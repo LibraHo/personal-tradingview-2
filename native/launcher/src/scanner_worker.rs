@@ -390,6 +390,35 @@ impl Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn browser_inbox_worker_frame_and_scope_without_sockets() {
+        use nas_market_trading::market_gateway::{authorize, Access};
+        for (method, query, expected) in [
+            (Method::GET, "", json!(["inbox", [0, 0]])),
+            (Method::POST, "field=read&cursor=8", json!(["inbox", [8, 0]])),
+            (Method::POST, "field=clear&cursor=8", json!(["inbox", [8, 8]])),
+        ] {
+            let route = Route::parse(&method, "/api/scanner/inbox", query).unwrap();
+            assert!(route.scope.is_none());
+            // Browser requests use the existing outer HTTP access policy; the
+            // inner route must not create a new bearer scope or open a DB.
+            assert!(matches!(route.check(Path::new("/no-db"), &Default::default()).await, Some(Ok(()))));
+            let bytes = route.command(Bytes::new(), None).unwrap().ok().unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(), expected);
+            let payload = r#"{"detail":"通知位置已变化，请刷新"}"#;
+            let reply = route.reply(422, payload.as_bytes().to_vec()).unwrap();
+            assert_eq!(reply.status(), 422);
+            assert_eq!(&reply.collect().await.unwrap().to_bytes()[..], payload.as_bytes());
+            assert!(Route::parse(&method, "/api/v1/inbox", query).is_none());
+        }
+        assert!(matches!(authorize("GET", "/api/scanner/inbox", "", "", "", false), Access::Denied(401, _)));
+        assert!(matches!(authorize("POST", "/api/scanner/inbox", "", "", "cross-site", true), Access::Denied(403, _)));
+        assert!(matches!(authorize("POST", "/api/scanner/inbox", "", "", "same-origin", true), Access::Allow));
+        for query in ["field=read&cursor=1.0", "field=clear&cursor=0", "field=clear&cursor=x"] {
+            assert!(Route::parse(&Method::POST, "/api/scanner/inbox", query).is_none());
+        }
+    }
+
     #[test]
     fn scanner_run_and_retry_have_distinct_pause_contracts() {
         let paused = br#"{"complete":false,"status":"paused"}"#;
