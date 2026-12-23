@@ -1,4 +1,4 @@
-import {chanMode,chanRequest,modeLabels,type ChanMode,type ChanOptions} from './chanView';
+import {chanMode,sensitivity,modeLabels,type ChanMode,type ChanOptions} from './chanView';
 
 // Keep these controls on the same JSON persistence path as other chart indicators.
 export default function ChanParameters({params,onChange}:{params:ChanOptions;onChange:(raw:string)=>void}){
@@ -15,17 +15,18 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
    <label>结构模式<select value={mode} onChange={e=>patch('structureMode',e.target.value)}>
     {(Object.keys(modeLabels) as ChanMode[]).map(m=><option key={m} value={m}>{modeLabels[m]}</option>)}
    </select></label>
-   {reference&&<label>信号口径<select value={chanRequest(params).policy} onChange={e=>patch('chanPolicy',e.target.value)}>
-    <option value="strict">严格</option><option value="balanced">均衡</option><option value="early">提前</option>
-   </select></label>}
+   <label>信号灵敏度<select value={sensitivity(params)} onChange={e=>patch('chanPolicy',e.target.value)}>
+    <option value="strict">严格</option><option value="balanced">均衡</option><option value="early">灵敏</option>
+   </select></label>
    {mode==='recursive'&&<label>中枢层级<select value={Number(params.centerLevel)||0} onChange={e=>patch('centerLevel',Number(e.target.value))}>
     <option value={0}>全部 · 笔 + 递归层</option><option value={-1}>仅递归层</option><option value={1}>L1 · 线段中枢</option>
     <option value={2}>L2</option><option value={3}>L3</option>
    </select></label>}
   </div>
-  <small>{reference?'参考笔随行情重选。口径仅影响主图参考信号，不改变监控条件。':
-   '采用锁定新笔，仅显示已确认结构。六根合并 K 线和信号口径仅用于参考模式。'}
+  <small>{reference?'参考笔会随行情变化。':
+   '结构采用锁定新笔。'}
    {mode==='recursive'&&' 紫色为笔中枢，L1 由确认线段构成，L2 及以上逐层递归。层级与 K 线周期独立。'}</small>
+  <small>{sensitivity(params)==='strict'?'仅保留原模式信号。':sensitivity(params)==='balanced'?'分型成立后提示，背驰需至少两项动能减弱。':'未成笔时也可提示，背驰只需一项动能减弱。'} 预警基于新笔，可能撤销，不触发监控。</small>
   <strong>结构图层</strong>
   <div style={grid}>
    {option('pens','笔',true)}
@@ -40,13 +41,13 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
   {reference&&<small>合并方向未定时为灰色。空心圆表示分型待确认，虚线表示未完成走势。</small>}
   <strong>买卖点与背驰</strong>
   <div style={grid}>
-   {option('signals',reference?'参考候选':'锁笔信号')}
+   {option('signals',reference?'参考候选':'锁笔信号',true)}
    {option('invalidSignals','已失效信号')}
    {reference?<>{option('trendDiv','趋势背驰',true)}{option('rangeDiv','盘整背驰',true)}
     {option('pendingDiv','等待反向笔 · 待确认')}</>:option('lockedDiv','锁笔背驰',true)}
   </div>
   <small>{reference?'主图按历史拐点标注。MACD 对照使用固定参数 12、26、9。':'箭头指向笔端极值，标注的确认 K 线收盘后才可知。递归模式也只显示笔级信号。'}</small>
-  <small>问号表示候选或待确认，× 表示失效。悬停箭头或文字查看详情。</small>
+  <small>问号表示候选或待确认，× 表示失效。点击笔端点、箭头或背驰查看时间和依据。</small>
   <small>笔级三买看向上离开后首次回试的低点，三卖看向下离开后首次反抽的高点。还需复核次级别走势。</small>
   <button type="button" onClick={()=>onChange('{}')}>恢复缠论默认参数</button>
  </div>;

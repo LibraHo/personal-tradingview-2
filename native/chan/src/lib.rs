@@ -7,6 +7,7 @@ mod centers;
 mod pens;
 mod segments;
 mod signals;
+mod previews;
 
 pub const ENGINE_VERSION: &str = "nas-chan-2.0.0";
 pub const PROFILE: &str = "locked-new-pen-v2";
@@ -102,6 +103,7 @@ impl Session {
         let zones = centers::find(pens);
         let (signals, divs) = self.momentum.signals(rows, pens, &zones);
         out["centers"] = Value::Array(centers::describe(rows, pens, &zones));
+        out["previews"] = Value::Array(self.previews(&zones, &signals));
         out["signals"] = Value::Array(signals);
         out["divergences"] = Value::Array(divs);
         let mut levels = vec![];

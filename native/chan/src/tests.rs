@@ -280,6 +280,35 @@ fn mirrored_trend_and_pullback_signals_require_a_witness() {
             .find(|x| x["trend"] == true)
             .unwrap();
         assert_eq!(trend["time"], signals[1]["time"]);
+        for point in &signals[1..=2] {
+            let pivot = point["time"].as_u64().unwrap() as usize;
+            let lock = point["known_bar"].as_u64().unwrap() as usize;
+            let before = analyze(&rows[..lock]);
+            let previews = before["previews"].as_array().unwrap();
+            assert!(
+                previews
+                    .iter()
+                    .any(|p| p["kind"] == point["kind"] && p["time"] == pivot),
+                "missing {:?} before lock in {previews:?}",
+                point["kind"]
+            );
+            if point["time"] == trend["time"] {
+                let div = previews
+                    .iter()
+                    .find(|p| p["kind"] == if sign > 0. { "底背" } else { "顶背" })
+                    .unwrap();
+                let metrics = &div["metrics"];
+                assert!(metrics["area_ratio"].as_f64().unwrap() < 1.);
+                assert_eq!(
+                    div["sensitivity"],
+                    if metrics["votes"].as_u64().unwrap() >= 2 {
+                        "balanced"
+                    } else {
+                        "early"
+                    }
+                );
+            }
+        }
         let aux = &trend["auxiliary"];
         assert!(aux["sma5_10_area"].as_f64().unwrap() > 0.);
         assert!(aux["base_sma5_10_area"].as_f64().unwrap() > 0.);
@@ -425,5 +454,50 @@ fn reconsiders_only_the_unlocked_initial_pair() {
         assert_eq!(locked["pens"][0]["to"], 11);
         assert_eq!(locked["pens"][0]["known_bar"], 16);
         assert_eq!(session.update(&b)["pens"][0], locked["pens"][0]);
+    }
+}
+
+#[test]
+fn provisional_retests_use_separate_clocks_and_never_reach_monitoring() {
+    for sign in [1., -1.] {
+        let rows = wave(&[12., 6., 11., 7., 10., 8., 14., 12., 16., 11.].map(|p| 20. + sign * p));
+        let kind = if sign > 0. { "三买" } else { "三卖" };
+        let mut session = Session::default();
+        for i in 1..=rows.len() {
+            let batch = analyze(&rows[..i]);
+            assert_eq!(session.update(&rows[..i]), batch);
+            assert_eq!(
+                session.signals(&rows[..i]),
+                batch["signals"].as_array().unwrap().clone()
+            );
+            let point = batch["previews"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["kind"] == kind);
+            if i == 30 || i == 31 {
+                let p = point.expect("retest before lock");
+                assert_eq!(p["time"], 29);
+                assert_eq!(p["as_of"], i - 1);
+                assert_eq!(p["state"], "pending");
+                assert_eq!(p["sensitivity"], if i == 30 { "early" } else { "balanced" });
+                assert_eq!(
+                    p["fractal_at"],
+                    if i == 30 { Value::Null } else { json!(30) }
+                );
+                assert_eq!(batch["signals"], json!([]));
+            }
+            if i == 35 {
+                assert!(point.is_none());
+                assert_eq!(batch["signals"][0]["known_bar"], 34);
+            }
+        }
+        let mut broken = rows[..31].to_vec();
+        broken.push(bar(31, 20. + 9. * sign));
+        assert!(!analyze(&broken)["previews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["kind"] == kind));
     }
 }

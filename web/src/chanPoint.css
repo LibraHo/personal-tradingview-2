@@ -1,0 +1,11 @@
+dialog.chan-point{width:min(355px,94vw);max-height:85dvh;border:1px solid var(--control-border);border-radius:12px;padding:0;color:var(--control-foreground);background:var(--control-background);font-size:13px;font-variant-numeric:tabular-nums;box-shadow:0 15px 55px #0005}
+dialog.chan-point::backdrop{background:#06101c55}
+.chan-point article{padding:16px 18px}
+.chan-point header,.chan-point dl{display:grid;align-items:center;grid-template-columns:1fr auto;gap:8px}
+.chan-point header button{padding:0;width:30px;font-size:19px}
+.chan-point h3{font-size:21px;margin:12px 0}
+.chan-point section,.chan-point footer{border-top:1px solid var(--control-border);padding-top:12px}
+.chan-point small{float:right}
+.chan-point footer,.chan-point dt,.chan-point small{opacity:.78}
+.chan-point dd{margin:0;text-align:right}
+.chan-point footer,.chan-point p{font-size:12px;line-height:1.65}

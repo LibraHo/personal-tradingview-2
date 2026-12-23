@@ -73,7 +73,8 @@ fn main() -> Result<(), &'static str> {
         return Err("empty or unordered sample");
     }
     let (mut count, mut events, mut nseg) = (0, 0, 0);
-    for sample in r.chunks(319) {
+    let mut leads = std::collections::BTreeMap::new();
+    for (chunk, sample) in r.chunks(319).enumerate() {
         let mut s = Session::default();
         let mut scanner = Session::default();
         let full = analyze(sample);
@@ -86,6 +87,37 @@ fn main() -> Result<(), &'static str> {
             let t = sample[i - 1].0;
             let prefix = &sample[..i];
             let value = s.update(prefix);
+            for p in value["previews"].as_array().unwrap() {
+                let pivot = p["time"].as_i64().unwrap();
+                assert!(pivot <= t && p["as_of"] == t && p["state"] == "pending");
+                let kind = p["kind"].as_str().unwrap();
+                if p["sensitivity"] == "balanced" {
+                    assert!(p["fractal_at"].as_i64().is_some_and(|f| f <= t));
+                }
+                for level in ["balanced", "early"] {
+                    if level == "balanced" && p["sensitivity"] != level {
+                        continue;
+                    }
+                    leads
+                        .entry((chunk, level, kind.to_owned(), pivot))
+                        .or_insert_with(|| {
+                            let lock = full["signals"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .find(|x| x["kind"] == kind && x["time"] == pivot)
+                                .or_else(|| {
+                                    full["divergences"].as_array().unwrap().iter().find(|x| {
+                                        x["time"] == pivot
+                                            && ((kind == "顶背" && x["side"] == "top")
+                                                || (kind == "底背" && x["side"] == "bottom"))
+                                    })
+                                });
+                            lock.and_then(|x| sample.iter().position(|r| x["known_bar"] == r.0))
+                                .and_then(|j| (j + 1).checked_sub(i))
+                        });
+                }
+            }
             assert!(value["profile"] == PROFILE, "unexpected profile");
             assert!(value == analyze(prefix), "batch mismatch");
             assert!(
@@ -142,6 +174,20 @@ fn main() -> Result<(), &'static str> {
             );
             count += 1;
         }
+    }
+    for mode in ["balanced", "early"] {
+        let seen = leads.iter().filter(|(k, _)| k.1 == mode).count();
+        let mut lag: Vec<_> = leads
+            .iter()
+            .filter(|(k, _)| k.1 == mode)
+            .filter_map(|(_, v)| *v)
+            .collect();
+        lag.sort_unstable();
+        eprintln!(
+            "{mode} observations={seen} locked={} median_lead={:?}",
+            lag.len(),
+            lag.get(lag.len() / 2)
+        );
     }
     println!(
         "{}",

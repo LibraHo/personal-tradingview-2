@@ -8,7 +8,7 @@ pub(super) struct Momentum {
     fast: f64,
     slow: f64,
     signal: f64,
-    values: Vec<(f64, f64)>,
+    pub(super) values: Vec<(f64, f64)>,
 }
 
 impl Momentum {
@@ -24,7 +24,7 @@ impl Momentum {
         self.values.push((dif, dif - self.signal));
     }
 
-    fn strength(&self, p: Leg) -> Option<(f64, f64)> {
+    pub(super) fn strength(&self, p: Leg) -> Option<(f64, f64)> {
         if p.a.bar < 34 {
             return None;
         }

@@ -12,7 +12,7 @@ struct Block {
 #[derive(Default)]
 pub(super) struct Pens {
     blocks: Vec<Block>,
-    pivots: Vec<Pivot>,
+    pub(super) pivots: Vec<Pivot>,
     fractals: Vec<(Pivot, usize, &'static str)>,
     pub legs: Vec<Leg>,
 }

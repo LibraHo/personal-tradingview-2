@@ -34,7 +34,7 @@ assert.deepEqual(chanRequest(JSON.parse(raw)),{six:true,policy:'early'});
 assert.equal(JSON.parse(raw).pens,false);
 controls().find(n=>n.type==='button').props.onClick();
 assert.equal(raw,'{}');
-assert.deepEqual(chanRequest({}),{six:false,policy:'strict'});
+assert.deepEqual(chanRequest({}),{six:false,policy:'balanced'});
 const leg={from:2,to:5,p0:10,p1:7,known_bar:9};
 const center={origin_time:2,last_bar:8,low:7,high:10};
 const signal={kind:'三买',invalidation:6.5,time:5,price:7,known_bar:9,state:'confirmed'};
@@ -45,7 +45,7 @@ const data={strokes:[[1,1],[2,2]],platforms:[],candidates:[{index:0,kind:'一卖
   signals:[signal,{...signal,kind:'二买',state:'invalid'},{...signal,kind:'一买',state:'unverified'}],divergences:[],multi_timeframe:[frame]}};
 const locked={structureMode:'confirmed',signals:true,chanContext:true};
 const primitive=chanOverlay(data,false,locked);
-function paint(p,point){
+function paint(p,point,inspect){
  let cross;
  const lines=[],boxes=[],words=[];
  const coord=t=>t*10;
@@ -55,6 +55,7 @@ function paint(p,point){
  const drawFrame=()=>p.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{width:500,height:240}})});
  drawFrame();
  if(point){cross({point,paneIndex:0});lines.length=boxes.length=words.length=0;drawFrame()}
+ inspect?.(p);
  p.detached();
  return {lines,boxes,words};
 }
@@ -70,7 +71,7 @@ assert.match(detail.words[3][0],/^确认 /);
 const both=paint(chanOverlay({...data,analysis:{...data.analysis,signals:[
  {...signal,kind:'二买',invalidation:5},signal]}},false,locked));
 assert.deepEqual(both.words.slice(0,2).map(w=>w[0]),['二买/三买']);
-primitive.update({structureMode:'recursive'});
+primitive.update({structureMode:'recursive',signals:false});
 assert.deepEqual(paint(primitive).boxes.map(b=>b[0]),[20,30,40]);
 assert.deepEqual(paint(primitive).words.map(w=>w[0]),['笔','L1','L2']);
 primitive.update({structureMode:'recursive',centerLevel:-1});
@@ -80,7 +81,7 @@ assert.match(chanCaption({structureMode:'recursive'},noHigher),/笔中枢 1.*高
 assert.match(chanCaption({structureMode:'recursive',centerLevel:2},noHigher),/L2 暂无确认中枢/);
 assert.equal(paint(chanOverlay(noHigher,false,{structureMode:'recursive',centerLevel:2})).boxes.length,0);
 assert.match(chanCaption(locked,data),/30m 1 笔 ↓/);
-primitive.update({structureMode:'recursive',centerLevel:2,invalidSignals:true});
+primitive.update({structureMode:'recursive',centerLevel:2,signals:false,invalidSignals:true});
 assert.deepEqual(paint(primitive).boxes[0],[40,90,40,3]);
 assert.deepEqual(paint(primitive).words.slice(0,2).map(w=>w[0]),['L2','二买×']);
 primitive.update({signals:true});
@@ -100,6 +101,29 @@ data.stale=false;
 data.divergence={history:[{state:'candidate',from:1,to:2,start:4,pivot:7,ratio:.3}]};
 assert.equal(paint(chanComparison(()=>data,locked)).boxes.length,0);
 assert.equal(paint(chanComparison(()=>data,{})).boxes.length,2);
+const preview={time:13,price:12,kind:'三卖',boundary:13,as_of:15,sensitivity:'balanced'};
+const sample={...data,analysis:{...data.analysis,fractals:[{time:5,price:7,top:false,known_bar:6,first_seen_at:6}],
+ previews:[preview,{...preview,kind:'底背',time:18,sensitivity:'early'}]}};
+for(const structureMode of ['confirmed','recursive','reference']){
+ for(const chanPolicy of ['strict','balanced','early']){
+  const layer=chanOverlay(sample,true,{structureMode,chanPolicy,signals:true});
+  const drawn=paint(layer,null,p=>{
+   if(structureMode!=='reference'){
+    const [info]=p.inspect({x:50,y:93});
+    assert.deepEqual([info.time,info.fractal,info.known],[5,6,9]);
+   }
+   if(chanPolicy!=='strict'){
+    const [pending]=p.inspect({x:130,y:88});
+    assert.equal(pending.preview.as_of,15);
+    assert.equal(pending.known,undefined);
+   }
+  });
+  assert.equal(drawn.words.some(w=>w[0]==='三卖?'),chanPolicy!=='strict');
+  assert.equal(drawn.words.some(w=>w[0]==='底背?'),chanPolicy==='early');
+ }
+}
+assert.equal(paint(chanOverlay({...sample,stale:true},true,{...locked,chanPolicy:'early'})).words.length,0);
+assert.equal(paint(chanOverlay(sample,true,{...locked,signals:false,lockedDiv:false,chanPolicy:'early'})).words.length,0);
 delete data.analysis;
 assert.equal(paint(primitive).lines.length,0);
 assert.match(chanCaption(locked,data),/未返回/);

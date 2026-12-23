@@ -1,8 +1,13 @@
 import type {MouseEventParams,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
-import {chanMode,selectedLevels} from './chanView';
+import {chanMode,selectedLevels,sensitivity,type ChanPreview} from './chanView';
 import type {Evidence} from './StructurePanel';
 
+export type ChanPoint={
+ name:string;time:number;price:number;top:boolean;status:string;known?:number;boundary?:number;
+ invalidAt?:number|null;opposite?:number|null;ratio?:number;trend?:boolean;preview?:ChanPreview;
+ endpoint?:boolean;penKnown?:number;fractal?:number;firstSeen?:number;source?:string;
+};
 type Settings=Record<string,unknown>;
 function comparisons(data:Evidence,opts:Settings){
  if(chanMode(opts)!=='reference'){
@@ -40,13 +45,24 @@ export function chanComparison(get:()=>Evidence|undefined,opts:Settings):ISeries
  return {attached(p){host=p},detached(){host=undefined},paneViews:()=>[view]};
 }
 
-export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false):ISeriesPrimitive<Time>&{update:(settings:Settings)=>void}{
+export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false):ISeriesPrimitive<Time>&{update:(settings:Settings)=>void;inspect:(point:{x:number;y:number})=>ChanPoint[]}{
  const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
  let host:SeriesAttachedParameter<Time>|undefined;
- type Hit={left:number;right:number;top:number;bottom:number;id:string};
+ type Hit={left:number;right:number;top:number;bottom:number;id:string;info:ChanPoint};
  let hits:Hit[]=[],hover='';
+ function inspect({x,y}:{x:number;y:number}){
+  const hit=hits.find(h=>x>=h.left&&x<=h.right&&y>=h.top&&y<=h.bottom);
+  if(!hit)return [];
+  const same=hits.filter(h=>h.info.time===hit.info.time&&h.info.price===hit.info.price);
+  const signals=same.filter(h=>!h.info.endpoint);
+  return (signals.length?signals:same).map(({info})=>{
+   const f=data.analysis?.fractals.find(v=>v.time===info.time&&v.top===info.top&&v.price===info.price);
+   const pen=data.analysis?.pens.find(v=>v.to===info.time&&v.p1===info.price&&(v.p1>v.p0)===info.top);
+   return {...info,fractal:f?.known_bar??info.preview?.fractal_at??undefined,firstSeen:f?.first_seen_at,penKnown:pen?.known_bar};
+  });
+ }
  function cross({point,paneIndex}:MouseEventParams<Time>){
-  const next=point&&!paneIndex?hits.find(b=>point.x>=b.left&&point.x<=b.right&&point.y>=b.top&&point.y<=b.bottom)?.id??'':'';
+  const next=point&&!paneIndex?hits.find(b=>!b.info.endpoint&&point.x>=b.left&&point.x<=b.right&&point.y>=b.top&&point.y<=b.bottom)?.id??'':'';
   if(next!==hover){hover=next;host?.requestUpdate()}
  }
  const view={zOrder:()=>'normal' as const,renderer:()=>({draw(target:CanvasRenderingTarget2D){
@@ -61,12 +77,14 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
    hits=[];
    let detail:(()=>void)|undefined;
    // Keep the hit area fixed while the readout is open.
+   const showSignals=opts.signals!==false;
    const occupied:{x:number;y:number;w:number;h:number}[]=[];
-   function signal(t:number,p:number,name:string,invalid:boolean,tag:string,boundary?:number,known?:number){
+   function signal(t:number,p:number,name:string,invalid:boolean,tag:string,boundary?:number,known?:number,extra:Partial<ChanPoint>={}){
     const l=x(t),u=y(p);
     if(l===null||u===null||l<0||l>mediaSize.width||u<0||u>mediaSize.height)return;
-    const buy=name.endsWith('买'),dir=buy?1:-1;
-    const color=invalid?'#8793a8':buy?'#ef5366':'#10ab92';
+    const div=name.endsWith('背'),buy=name.endsWith('买')||name==='底背',dir=buy?1:-1;
+    if(extra.preview&&hits.some(h=>h.info.time===t&&h.info.price===p&&h.info.name.includes(name)))return;
+    const color=invalid?'#8793a8':div?'#ae5189':buy?'#ef5366':'#10ab92';
     const label=name+(invalid?'×':tag==='锁笔'?'':'?');
     const w=c.measureText(label).width+4,h=14;
     const cx=Math.max(w/2,Math.min(mediaSize.width-w/2,l));
@@ -83,7 +101,8 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     c.beginPath();c.moveTo(l,u+side*6);c.lineTo(l,u+side*11);c.lineTo(cx,mid-side*h/2);c.stroke();
     c.textBaseline='middle';c.fillText(label,cx,mid);
     const id=[t,p,name,tag,invalid].join('/');
-    hits.push({left:cx-w/2-3,right:cx+w/2+3,top:Math.min(u-3,mid-h/2-3),bottom:Math.max(u+3,mid+h/2+3),id});
+    hits.push({left:cx-w/2-3,right:cx+w/2+3,top:Math.min(u-3,mid-h/2-3),bottom:Math.max(u+3,mid+h/2+3),id,
+     info:{time:t,price:p,top:!buy,name,status:invalid?'失效':tag,known,boundary,source:mode==='reference'?'参考笔':'锁定笔',...extra}});
     if(hover===id)detail=()=>{
      const rows=[name+'·'+(invalid?'失效':tag)+' '+p.toFixed(2)];
      if((name.includes('三买')||name.includes('三卖'))&&boundary!=null)
@@ -96,6 +115,33 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      c.fillStyle='#fff';c.textAlign='left';
      rows.forEach((row,i)=>c.fillText(row,left+7,top+12+i*16));
     };
+   }
+   function endpoint(time:number,price:number,top:boolean,px:number,py:number){
+    hits.push({left:px-5,right:px+5,top:py-5,bottom:py+5,id:'pivot'+time,
+     info:{time,price,top,endpoint:true,name:top?'顶分型':'底分型',source:mode==='reference'?'参考笔':'锁定笔',status:'笔端点'}});
+   }
+   function divergence(d:ReturnType<typeof comparisons>[number]){
+    const px=x(d.pivot),py=y(d.price);
+    if(px===null||py===null)return;
+    const top=d.side==='top',mid=py+(top?-8:17);
+    c.fillStyle=d.state==='pending'?'#8793a8':'#ae5189';
+    c.fillText(d.state==='pending'?'背驰?':'背驰',px,mid);
+    occupied.push({x:px,y:mid,w:30,h:15});
+    hits.push({left:px-16,right:px+16,top:mid-12,bottom:mid+5,id:'div'+d.pivot,
+     info:{time:d.pivot,price:d.price,name:top?'顶背驰':'底背驰',top,ratio:d.ratio,trend:d.trend,
+      status:d.state==='confirmed'?'锁笔':d.state==='pending'?'待确认':'参考候选',
+      known:'known_bar' in d?d.known_bar:undefined,opposite:'opposite' in d?d.opposite:undefined,
+      source:mode==='reference'?'参考笔':'锁定笔'}});
+   }
+   function previews(){
+    const a=data.analysis,level=sensitivity(opts);
+    if(!a||level==='strict'||data.stale||a.data_quality?.stale||a.data_quality?.issues?.length)return;
+    for(const p of a.previews??[]){
+     if(level==='balanced'&&p.sensitivity==='early')continue;
+     const div=p.kind.endsWith('背');
+     if(div?(mode==='reference'?(p.metrics?.trend?opts.trendDiv:opts.rangeDiv)===false:opts.lockedDiv===false):!showSignals)continue;
+     signal(p.time,p.price,p.kind,false,'预警',p.boundary,undefined,{preview:p,source:'新笔预警'});
+    }
    }
    if(mode!=='reference'){
     // Locked edges have their own raw anchors. Never index a reference path here.
@@ -129,19 +175,15 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      const px=x(f.time),py=y(f.price);
      if(px===null||py===null)continue;
      c.fillStyle=f.top?'#d34b61':'#13967c';
-     if(dots.get(f.time)===f.price){c.beginPath();c.arc(px,py,2.5,0,2*Math.PI);c.fill()}
+     if(dots.get(f.time)===f.price){c.beginPath();c.arc(px,py,2.5,0,2*Math.PI);c.fill();endpoint(f.time,f.price,f.top,px,py)}
      if((f.top?opts.topFx:opts.bottomFx)&&!marked.has(f.time))c.fillText(f.top?'顶':'底',px,py+(f.top?-7:15));
     }
-    for(const d of labels){
-     const px=x(d.pivot),py=y(d.price);
-     if(px===null||py===null)continue;
-     c.fillStyle='#ae5189';c.fillText('背驰',px,py+(d.side==='top'?-8:17));
-    }
+    for(const d of labels)divergence(d);
     if(!data.stale&&!a.data_quality?.stale){
      // A single retest can simultaneously qualify as a second and third point.
      const groups=new Map<string,typeof a.signals>();
      for(const p of a.signals){
-      if(!(p.state==='confirmed'?opts.signals:p.state==='invalid'&&opts.invalidSignals))continue;
+      if(!(p.state==='confirmed'?showSignals:p.state==='invalid'&&opts.invalidSignals))continue;
       const key=[p.time,p.price,p.known_bar,p.state,p.kind.slice(-1)].join('/');
       const group=groups.get(key)??[];
       group.push(p);groups.set(key,group);
@@ -149,10 +191,10 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      for(const group of groups.values()){
       const p=group.find(s=>s.kind==='三买'||s.kind==='三卖')??group[0];
       const name=[...new Set(group.map(s=>s.kind))].join('/');
-      signal(p.time,p.price,name,p.state==='invalid','锁笔',p.invalidation,p.known_bar);
+      signal(p.time,p.price,name,p.state==='invalid','锁笔',p.invalidation,p.known_bar,{invalidAt:p.invalidated_at});
      }
     }
-    detail?.();c.restore();return;
+    previews();detail?.();c.restore();return;
    }
    c.strokeStyle='#9270cf';c.lineWidth=1;
    if(opts.centers!==false)for(const zone of data.platforms){
@@ -207,7 +249,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      if(!adjacent||px===null||py===null)continue;
      const peak=price>adjacent[1];
      c.fillStyle=peak?'#d34b61':'#13967c';
-     c.beginPath();c.arc(px,py,2.5,0,2*Math.PI);c.fill();
+     c.beginPath();c.arc(px,py,2.5,0,2*Math.PI);c.fill();endpoint(time,price,peak,px,py);
     }
    }
    c.font='11px system-ui';c.textAlign='center';
@@ -220,24 +262,19 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     c.fillStyle=peak?'#d34b61':'#13967c';
     c.fillText(pending?'○':peak?'顶':'底',px,py+(peak?-7:15));
    }
-   for(const d of labels){
-    const px=x(d.pivot),py=y(d.price);
-    if(px===null||py===null)continue;
-    c.fillStyle=d.state==='pending'?'#8793a8':'#ae5189';
-    c.fillText('背驰',px,py+(d.side==='top'?-8:17));
-   }
-   if(!data.stale&&(opts.signals||opts.invalidSignals)){
-    for(const p of [...data.candidates,...(data.observations??[])]){
+   for(const d of labels)divergence(d);
+   if(!data.stale&&(showSignals||opts.invalidSignals)){
+    for(const p of [...(data.candidates??[]),...(data.observations??[])]){
      const point=data.strokes[p.index];
      if(!point)continue;
-     if(p.state==='invalid'?opts.invalidSignals:opts.signals&&(p.state==='candidate'||p.state==='pending'||p.state==null))
-      signal(point[0],point[1],p.kind,p.state==='invalid',p.state==='pending'?'待':'候选',p.boundary);
+     if(p.state==='invalid'?opts.invalidSignals:showSignals&&(p.state==='candidate'||p.state==='pending'||p.state==null))
+      signal(point[0],point[1],p.kind,p.state==='invalid',p.state==='pending'?'待':'候选',p.boundary??p.invalidation,undefined,{opposite:p.opposite_time,invalidAt:p.invalid_at});
     }
    }
-   detail?.();c.restore();
+   previews();detail?.();c.restore();
   });
  }})};
- return {update(settings){opts=settings;showFractals=opts.fractals!==false;hover='';host?.requestUpdate()},
+ return {inspect,update(settings){hits=[];opts=settings;showFractals=opts.fractals!==false;hover='';host?.requestUpdate()},
   attached(p){host=p;p.chart.subscribeCrosshairMove?.(cross)},
   detached(){host?.chart.unsubscribeCrosshairMove?.(cross);host=undefined;hits=[];hover=''},paneViews:()=>[view]};
 }

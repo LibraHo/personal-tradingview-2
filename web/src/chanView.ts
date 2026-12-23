@@ -8,8 +8,7 @@ export function chanMode(options:ChanOptions):ChanMode {
 }
 export function chanRequest(options:ChanOptions){
  const reference=chanMode(options)==='reference';
- const p=options.chanPolicy;
- return {six:reference&&options.six===true,policy:reference&&(p==='balanced'||p==='early')?p:'strict'};
+ return {six:reference&&options.six===true,policy:reference?sensitivity(options):'strict'};
 }
 export type LockedLeg={from:number;to:number;p0:number;p1:number;known_bar:number;outside_bar?:number|null;first_seen_at?:number};
 export type LockedCenter={
@@ -17,7 +16,16 @@ export type LockedCenter={
  relation:"first"|"higher"|"lower"|"expansion"|"overlapping";dd:number;gg:number;nine_leg_watch:boolean;
  last_leg:number;last_bar:number;exit?:{side:string;known_bar:number;retest_bar:number}|null;
 };
+export type ChanPreview={
+ kind:string;time:number;price:number;as_of:number;fractal_at:number|null;
+ sensitivity:'balanced'|'early';boundary:number;reason:string;
+ metrics:null|{area_ratio:number;peak_ratio:number;dif:number;base_dif:number;votes:number;from:number;to:number;start:number;trend:boolean};
+};
+export function sensitivity(opts:ChanOptions){
+ return opts.chanPolicy==='early'||opts.chanPolicy==='strict'?opts.chanPolicy:'balanced';
+}
 export type ChanAnalysis={
+ previews?:ChanPreview[];
  engine_version:string;multi_timeframe?:ComparisonFrame[];
  data_quality:{stale:boolean;count:number;issues:string[]};
  capabilities:Record<string,boolean>;
