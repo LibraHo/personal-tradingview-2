@@ -7,7 +7,7 @@ export type LineFrame={
  items:{x:number;y:number;color:string}[];
  range:{from:number;to:number};
  spacing:number;
- style:LineSeriesOptions;
+ style:LineSeriesOptions & {lineOutline?:string};
 };
 export function addIndicatorLine(chart:IChartApi,module:WebAssembly.Module,options:LineSeriesPartialOptions,pane:number){
  return chart.addSeries({type:'Line',isBuiltIn:true,defaultOptions:seriesPreset(module,'line')},options,pane);
@@ -42,7 +42,15 @@ export function linePainter(module:WebAssembly.Module){
    switch(op){
     case 0:ctx.beginPath();ctx.moveTo(a,b);break;
     case 1:ctx.lineTo(a,b);break;
-    case 2:ctx.strokeStyle=colors[a];ctx.lineDashOffset=b;ctx.stroke();break;
+    case 2:
+     ctx.lineDashOffset=b;
+     // Stroke the very same path and dash phase. A missing volume segment
+     // must stay transparent even when the line has a contrasting outline.
+     if(style.lineOutline&&colors[a]!=='transparent'){
+      ctx.lineWidth=w+1.6*ry;ctx.strokeStyle=style.lineOutline;ctx.stroke();
+      ctx.lineWidth=w;
+     }
+     ctx.strokeStyle=colors[a];ctx.stroke();break;
     case 3:ctx.bezierCurveTo(a,b,commands[i+4],commands[i+5],commands[i+7],commands[i+8]);i+=6;break;
     case 6:ctx.beginPath();ctx.fillStyle=colors[a];dotRadius=b;break;
     case 7:ctx.moveTo(a,b);ctx.arc(a,b,dotRadius,0,Math.PI*2);break;

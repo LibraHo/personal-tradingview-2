@@ -146,7 +146,7 @@ def main():
         additions={'PRICE_GAP','YAOQI_CHANNEL','YAOQI_SIGNAL','YAOQI_VOLUME','FS_AMOUNT','FS_BURST','FS_ENERGY','FS_EYE','FS_MACD','FS_STRENGTH','SUPER_CHIEF'}
         assert additions <= new['answers'].keys()
         macd=' '.join(row[1] for row in new['answers']['MACD'])
-        for term in ['点图例看标记','2 × (DIF − DEA)','OBV','0.001','低位金叉','二次金叉','动能转折','斐波那契','底背离','底钝化','死叉不死','金叉不金','下行时变浅']:
+        for term in ['点图例看标记','2 × (DIF − DEA)','OBV','量能线怎么看','钱袋、笑脸和黄灯怎么配合看','量能先于 DIF 拐头','0.001','低位金叉','二次金叉','动能转折','斐波那契','底背离','底钝化','死叉不死','金叉不金','下行时变浅']:
             assert term in macd,term
         # Freeze the other guides as shipped in v2.17.5, including DER and CHANLUN.
         others={k:v for k,v in new['answers'].items() if k!='MACD'}

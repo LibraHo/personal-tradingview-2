@@ -20,8 +20,8 @@ export function fengyun(bars:Bar[],values:Values,p:Options,light:boolean,saved?:
  const result=wasm.fengyun_calculate();
  // Other indicators reuse the WASM scratch space, including on another tile.
  const rows=new Float64Array(wasm.memory.buffer,result,n*7).slice();
- const colors=light?{energy:'#596e83',lamp:'#c28100',turn:'#0063ad',cross:'#b15c00'}
-  :{energy:'#a1b3c7',lamp:'#ffd14e',turn:'#74a9ff',cross:'#ffc86d'};
+ const colors=light?{energy:'#33465d',lamp:'#c28100',turn:'#0063ad',cross:'#b15c00'}
+  :{energy:'#e2eaf5',lamp:'#ffd14e',turn:'#74a9ff',cross:'#ffc86d'};
  const dif=selectedColor(saved,'macd',indicatorDefaultColor('MACD','macd'));
  const dea=selectedColor(saved,'signal',indicatorDefaultColor('MACD','signal'));
  const fade=p.fadeFallingLines===true;

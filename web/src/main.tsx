@@ -860,7 +860,7 @@ function LoadedChartPane({replay,simulation,chartEngine,snapshot,cachedQuote,onW
     const addPlot=extra?.independent?addPackedPlot:addIndicatorPlot;
     const s:ISeriesApi<any>=addPlot(chart,chartEngine,plot.histogram,{
      ...plot.options,
-     ...(fy?{lastValueVisible:false,...(label==='量能'?{color:fy.colors.energy,lineStyle:2,lineWidth:2}:{} )}:{}),
+     ...(fy?{lastValueVisible:false,...(label==='量能'?{color:fy.colors.energy,lineStyle:2,lineWidth:3,lineOutline:"#000000"}:{} )}:{}),
      ...(overlay&&lines.length>1?{lastValueVisible:false}:{}),
      ...(extra&&!plot.histogram?secondLineStyle(extra.params):{}),
      ...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),

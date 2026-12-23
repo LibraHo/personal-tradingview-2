@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {loadTS} from './test-load-ts.mjs';
 const {fengyun}=await loadTS('fengyun');
 const {macd,macdDisplay}=await loadTS('indicatorMath');
@@ -11,6 +12,11 @@ const series=rows=>{
 };
 const values=series(bars),f=fengyun(bars,values,{},false);
 const {macdHistogramColor,indicatorDefaultColor}=await loadTS('histogramColors');
+assert.equal(f.colors.energy,'#e2eaf5');
+const light=fengyun(bars,values,{},true);
+assert.equal(light.colors.energy,'#33465d');
+assert.deepEqual(light.energy,f.energy);
+assert.equal(light.data('量能')[1].color,light.colors.energy);
 const tinted=fengyun(bars,values,{fadeFallingLines:true},false);
 const saved={macd:'#286cb3',signal:'#dd9624',positiveWeak:'#accabc',negativeStrong:'#ce5a62'};
 const custom=fengyun(bars,values,{},false,saved);
@@ -104,4 +110,23 @@ assert.deepEqual(series(bars),values);
 assert.equal(fengyun([],series([]),{},false).energy.length,0);
 assert.equal(test([-.1,.1],undefined,{fyLow:false}).signal(1),0);
 assert.equal(test([-.1,.1,-.1,.1],[0,1,1,1],{fySecond:false}).signal(3),0);
-console.log('Fengyun WASM: volume, resets, signals, Fibonacci, all 260 prefixes and MACD isolation passed');
+const {linePainter}=await loadTS('indicatorLine');
+const painter=linePainter(new WebAssembly.Module(readFileSync(new URL('./src/wasm/candles.wasm',import.meta.url))));
+function strokes(color,outline){
+ const result=[];
+ const context={beginPath(){},moveTo(){},lineTo(){},setLineDash(d){this.dashes=d},
+  stroke(){result.push([this.strokeStyle,this.lineWidth,this.lineDashOffset,...this.dashes])}};
+ painter.paint({context,horizontalPixelRatio:2,verticalPixelRatio:2},{
+  items:[{x:1,y:2,color},{x:11,y:4,color}],range:{from:0,to:2},spacing:10,
+  style:{lineWidth:3,lineVisible:true,lineType:0,lineStyle:2,lineOutline:outline},
+ });
+ return result;
+}
+const plain=strokes(f.colors.energy),outlined=strokes(f.colors.energy,'#000000');
+assert.equal(plain.length,1);
+assert.deepEqual(outlined[1],plain[0]);
+assert.equal(outlined[0][0],'#000000');
+assert.ok(outlined[0][1]>outlined[1][1]);
+assert.deepEqual(outlined[0].slice(2),outlined[1].slice(2));
+assert.deepEqual(strokes('transparent','#000000'),strokes('transparent'));
+console.log('MACD volume, outline, gaps, signals, Fibonacci, all 260 prefixes and isolation passed');
