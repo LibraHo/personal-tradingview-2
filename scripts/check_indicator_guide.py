@@ -42,6 +42,21 @@ REPLAY = """(async()=>{
    if(images.size!==2||notes.size!==15)throw Error('Missing MACD examples');
    const zoom=figure.querySelector('figcaption button');
    zoom.click();await checkTarget();zoom.click();await checkTarget();
+   const observation=article().querySelector('#MACD-observations');
+   const horizons=observation.querySelectorAll('.macd-horizon button'),more=observation.querySelector('.macd-more');
+   const periods=observation.querySelectorAll('.macd-period button');
+   const rows=()=>observation.querySelectorAll('tbody tr');
+   if(horizons.length!==5||rows().length!==10||!rows()[7].textContent.includes('19 / 25')||
+      !rows()[7].textContent.includes('76.0%'))throw Error('MACD observation default');
+   horizons[0].click();more.click();await frame();
+   if(rows().length!==19||!rows()[7].textContent.includes('15 / 27')||
+      !rows()[12].textContent.includes('无样本')||article().scrollWidth>article().clientWidth)
+     throw Error('MACD observation details');
+   horizons[2].click();periods[1].click();await frame();
+   if(!rows()[7].textContent.includes('157 / 296')||!rows()[7].textContent.includes('53.0%')||
+      !rows()[12].textContent.includes('0 / 1')||horizons[2].textContent!=='第 5 根')
+     throw Error('MACD 30 minute results');
+   more.click();periods[0].click();await frame();
  }
  const names=initial.options.map(pair=>pair[0]);
  for(const name of names){

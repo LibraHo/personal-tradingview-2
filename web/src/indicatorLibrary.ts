@@ -3,6 +3,7 @@ import {indicatorLabels} from './indicatorLabels';
 import {tdxAvailable} from './tdxIndicators';
 import {guideBlocks} from './guideContent';
 import {macdFigure} from './macdGuide';
+import {macdObservations} from './macdObservations';
 import {macdSearchTerms} from './macdVisibility';
 import {templateGuides} from './templateGuides';
 import {guideIndex} from './indicatorSearch';
@@ -20,7 +21,8 @@ export function mountGuide(root:HTMLElement){
  const labels={...indicatorLabels};
  const searchLabels={...indicatorLabels};
  labels.MACD='MACD';
- searchLabels.MACD+=' '+macdSearchTerms;
+ const observationHash='#MACD-observations';
+ searchLabels.MACD+=' '+macdSearchTerms+' 指标观察 组合回测 上涨比例';
  for(const [id,entry] of Object.entries(templateGuides)){
   names.push(id);
   labels[id]=entry.title;
@@ -68,7 +70,12 @@ export function mountGuide(root:HTMLElement){
   const title=document.createElement('h2');
   title.textContent=current>=0?labels[names[current]]:'没有找到匹配的指标';
   article.replaceChildren(title);
-  if(names[current]==='MACD')article.append(macdFigure());
+  if(names[current]==='MACD'){
+   const link=document.createElement('a');
+   link.href=observationHash;link.className='macd-jump';link.textContent='指标观察 ↓';
+   article.prepend(link);
+   article.append(macdFigure());
+  }
   if(current>=0){
    for(const block of templateGuides[names[current]]?.blocks??guideBlocks(names[current])){
     const node=document.createElement(block.tag);
@@ -78,6 +85,7 @@ export function mountGuide(root:HTMLElement){
     }
     article.append(node);
    }
+   if(names[current]==='MACD')article.append(macdObservations());
   }else{
    const clear=document.createElement('button');
    clear.type='button';clear.textContent='清除搜索';
@@ -93,7 +101,14 @@ export function mountGuide(root:HTMLElement){
   render();
   article.scrollTo(0,0);
  }
- function sync(){input.value='';index.hash(location.hash);render()}
+ function sync(){
+  input.value='';
+  const observation=location.hash===observationHash;
+  index.hash(observation?'#MACD':location.hash);
+  render();
+  if(observation)article.querySelector('.macd-observations')?.scrollIntoView({block:'start'});
+  else article.scrollTo(0,0);
+ }
  input.oninput=render;
  mobile.onchange=()=>choose(names.indexOf(mobile.value));
  window.addEventListener('hashchange',sync);

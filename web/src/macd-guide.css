@@ -22,3 +22,23 @@
  .macd-keys span{font-size:14px;min-width:15px}
  .guide-reading .macd-figure p{font-size:15px}
 }
+.macd-jump{float:right;font-size:14px;line-height:2.2;text-underline-offset:3px}
+.macd-observations{margin-top:2em;border-top:1px solid var(--theme-border);padding-top:16px;scroll-margin-top:8px}
+.macd-observations h3{font-size:20px;margin:0}
+.macd-observations small,.macd-observations thead{color:var(--theme-muted)}
+.macd-observations [role=group]{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-bottom:14px}
+.macd-observations .macd-period{grid-template-columns:1fr 1fr;margin-bottom:6px}
+.macd-observations button{border-radius:5px;background:transparent;color:inherit;border:1px solid var(--theme-border);font:inherit;font-size:14px;min-height:38px;padding:0 2px;cursor:pointer}
+.macd-observations button:hover,.macd-observations button[aria-pressed=true]{background:var(--theme-accent-wash);color:var(--theme-link);border-color:var(--theme-border-active)}
+.macd-observations table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;line-height:1.5}
+.macd-observations th,.macd-observations td{border-bottom:1px solid var(--theme-border);padding:8px 5px;text-align:right;white-space:nowrap}
+.macd-observations th:first-child{text-align:left;white-space:normal;padding-left:0}
+.macd-observations tbody th{font-weight:400}
+.macd-observations td:last-child,.macd-observations th:last-child{padding-right:0}
+.macd-observations .macd-more{width:100%;margin:10px 0 18px;color:var(--theme-link)}
+.macd-observations summary{cursor:pointer;color:var(--theme-link);margin-bottom:10px}
+@media(max-width:850px){
+ .macd-observations{font-size:15px}
+ .macd-observations table,.macd-observations button{font-size:12px}
+ .macd-observations th,.macd-observations td{padding:7px 3px}
+}
