@@ -48,6 +48,7 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
   </div>
   <small>{reference?'主图按历史拐点标注。MACD 对照使用固定参数 12、26、9。':'箭头指向笔端极值，标注的确认 K 线收盘后才可知。递归模式也只显示笔级信号。'}</small>
   <small>问号表示候选或待确认，× 表示失效。点击笔端点、箭头或背驰查看时间和依据。</small>
+  <small>均衡和灵敏补充一、二类候选。二、三类重合时共用箭头，问号只标记未确认的那一项。</small>
   <small>笔级三买看向上离开后首次回试的低点，三卖看向下离开后首次反抽的高点。还需复核次级别走势。</small>
   <button type="button" onClick={()=>onChange('{}')}>恢复缠论默认参数</button>
  </div>;

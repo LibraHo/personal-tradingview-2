@@ -103,6 +103,7 @@ impl Session {
         let zones = centers::find(pens);
         let (signals, divs) = self.momentum.signals(rows, pens, &zones);
         out["centers"] = Value::Array(centers::describe(rows, pens, &zones));
+        out["swing_candidates"] = Value::Array(self.swing_candidates(&zones, &signals));
         out["previews"] = Value::Array(self.previews(&zones, &signals));
         out["signals"] = Value::Array(signals);
         out["divergences"] = Value::Array(divs);

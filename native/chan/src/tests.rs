@@ -501,3 +501,51 @@ fn provisional_retests_use_separate_clocks_and_never_reach_monitoring() {
             .any(|p| p["kind"] == kind));
     }
 }
+
+#[test]
+fn overlapping_envelopes_allow_observation_but_not_a_locked_second() {
+    for sign in [1., -1.] {
+        let prices = [
+            10.5, 16., 14., 17., 8., 11., 9., 10., 7., 13., 12., 16., 10., 15.,
+        ]
+        .map(|x| 30. + x * sign);
+        let mut rows: Vec<_> = (0..41).map(|i| bar(i, 30. + 17. * sign)).collect();
+        for mut r in wave(&prices) {
+            r.0 += 41;
+            rows.push(r)
+        }
+        let [first, second, third] = if sign > 0. {
+            ["一买", "二买", "三买"]
+        } else {
+            ["一卖", "二卖", "三卖"]
+        };
+        let full = analyze(&rows);
+        let cand = full["swing_candidates"].as_array().unwrap();
+        assert_eq!(cand.len(), 2);
+        assert_eq!(cand[0]["kind"], first);
+        assert_eq!(cand[1]["kind"], second);
+        assert_eq!(cand[1]["parent_time"], cand[0]["time"]);
+        let signals = Session::default().signals(&rows);
+        assert!(!signals
+            .iter()
+            .any(|p| p["kind"] == second || p["kind"] == first));
+        let locked = signals.iter().find(|p| p["kind"] == third).unwrap();
+        assert_eq!(cand[1]["time"], locked["time"]);
+        assert_eq!(cand[1]["price"], locked["price"]);
+        assert_ne!(cand[1]["boundary"], locked["invalidation"]);
+        let at = cand[1]["observed_at"].as_u64().unwrap() as usize;
+        assert_eq!(
+            analyze(&rows[..at])["swing_candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        rows.push(bar(rows.len(), 30. + 6. * sign));
+        assert!(analyze(&rows)["swing_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["invalid_at"] == rows.last().unwrap().0));
+    }
+}

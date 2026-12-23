@@ -1,12 +1,12 @@
 import type {MouseEventParams,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
-import {chanMode,selectedLevels,sensitivity,type ChanPreview} from './chanView';
+import {chanMode,selectedLevels,sensitivity,type ChanPreview,type SwingCandidate} from './chanView';
 import type {Evidence} from './StructurePanel';
 
 export type ChanPoint={
  name:string;time:number;price:number;top:boolean;status:string;known?:number;boundary?:number;
  invalidAt?:number|null;opposite?:number|null;ratio?:number;trend?:boolean;preview?:ChanPreview;
- endpoint?:boolean;penKnown?:number;fractal?:number;firstSeen?:number;source?:string;
+ swing?:SwingCandidate;parentTime?:number;endpoint?:boolean;penKnown?:number;fractal?:number;firstSeen?:number;source?:string;
 };
 type Settings=Record<string,unknown>;
 function comparisons(data:Evidence,opts:Settings){
@@ -79,13 +79,30 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
    // Keep the hit area fixed while the readout is open.
    const showSignals=opts.signals!==false;
    const occupied:{x:number;y:number;w:number;h:number}[]=[];
+   const grouped=new Map<string,ChanPoint[]>();
    function signal(t:number,p:number,name:string,invalid:boolean,tag:string,boundary?:number,known?:number,extra:Partial<ChanPoint>={}){
+    const top=name.endsWith('卖')||name==='顶背';
+    const key=[t,p,top,name.endsWith('背')].join('/');
+    const group=grouped.get(key)??[];
+    if(extra.preview&&(group.some(v=>v.name===name)||hits.some(h=>h.info.time===t&&h.info.price===p&&h.info.name.startsWith(name))))return;
+    const info={time:t,price:p,top,name,status:invalid?'失效':tag,known,boundary,source:mode==='reference'?'参考笔':'锁定笔',...extra};
+    if(group.some(v=>v.name===name&&v.source===info.source&&v.status===info.status&&v.boundary===boundary))return;
+    group.push(info);grouped.set(key,group);
+   }
+   function drawGroup(group:ChanPoint[]){
+    const order=['一','二','类','三'];
+    group.sort((a,b)=>order.indexOf(a.name[0])-order.indexOf(b.name[0]));
+    const {time:t,price:p,top}=group[0];
     const l=x(t),u=y(p);
     if(l===null||u===null||l<0||l>mediaSize.width||u<0||u>mediaSize.height)return;
-    const div=name.endsWith('背'),buy=name.endsWith('买')||name==='底背',dir=buy?1:-1;
-    if(extra.preview&&hits.some(h=>h.info.time===t&&h.info.price===p&&h.info.name.includes(name)))return;
+    const div=group[0].name.endsWith('背'),buy=!top,dir=buy?1:-1;
+    const invalid=group.every(v=>v.status==='失效');
     const color=invalid?'#8793a8':div?'#ae5189':buy?'#ef5366':'#10ab92';
-    const label=name+(invalid?'×':tag==='锁笔'?'':'?');
+    const names=[...new Set(group.map(v=>v.name))];
+    const label=names.map(name=>{
+     const states=group.filter(v=>v.name===name).map(v=>v.status);
+     return name+(states.includes('锁笔')?'':states.every(s=>s==='失效')?'×':'?');
+    }).join('/');
     const w=c.measureText(label).width+4,h=14;
     const cx=Math.max(w/2,Math.min(mediaSize.width-w/2,l));
     const cy=(offset:number)=>Math.max(h/2,Math.min(mediaSize.height-h/2,u+offset*(12+h/2)));
@@ -100,14 +117,14 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     c.beginPath();c.moveTo(l,u);c.lineTo(l-4,u+side*7);c.lineTo(l+4,u+side*7);c.fill();
     c.beginPath();c.moveTo(l,u+side*6);c.lineTo(l,u+side*11);c.lineTo(cx,mid-side*h/2);c.stroke();
     c.textBaseline='middle';c.fillText(label,cx,mid);
-    const id=[t,p,name,tag,invalid].join('/');
-    hits.push({left:cx-w/2-3,right:cx+w/2+3,top:Math.min(u-3,mid-h/2-3),bottom:Math.max(u+3,mid+h/2+3),id,
-     info:{time:t,price:p,top:!buy,name,status:invalid?'失效':tag,known,boundary,source:mode==='reference'?'参考笔':'锁定笔',...extra}});
+    const id=[t,p,label].join('/');
+    for(const info of group)hits.push({left:cx-w/2-3,right:cx+w/2+3,top:Math.min(u-3,mid-h/2-3),bottom:Math.max(u+3,mid+h/2+3),id,info});
     if(hover===id)detail=()=>{
-     const rows=[name+'·'+(invalid?'失效':tag)+' '+p.toFixed(2)];
-     if((name.includes('三买')||name.includes('三卖'))&&boundary!=null)
+     const rows=group.length>1?[label+' '+p.toFixed(2),'点击查看各点依据']:[group[0].name+'·'+group[0].status+' '+p.toFixed(2)];
+     const {name,boundary,known}=group[0];
+     if(group.length===1&&(name==='三买'||name==='三卖')&&boundary!=null)
       rows.push((buy?'上沿 ':'下沿 ')+boundary.toFixed(2));
-     if(known!=null)rows.push('确认 '+clock.format(known*1000));
+     if(group.length===1&&known!=null)rows.push('确认 '+clock.format(known*1000));
      const width=Math.max(...rows.map(r=>c.measureText(r).width))+14,height=rows.length*16+8;
      const left=cx+w/2+8+width<mediaSize.width?cx+w/2+8:Math.max(0,cx-w/2-8-width);
      const top=Math.max(0,Math.min(mediaSize.height-height,mid-height/2));
@@ -133,15 +150,42 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
       known:'known_bar' in d?d.known_bar:undefined,opposite:'opposite' in d?d.opposite:undefined,
       source:mode==='reference'?'参考笔':'锁定笔'}});
    }
-   function previews(){
+   function finish(){
     const a=data.analysis,level=sensitivity(opts);
-    if(!a||level==='strict'||data.stale||a.data_quality?.stale||a.data_quality?.issues?.length)return;
-    for(const p of a.previews??[]){
-     if(level==='balanced'&&p.sensitivity==='early')continue;
-     const div=p.kind.endsWith('背');
-     if(div?(mode==='reference'?(p.metrics?.trend?opts.trendDiv:opts.rangeDiv)===false:opts.lockedDiv===false):!showSignals)continue;
-     signal(p.time,p.price,p.kind,false,'预警',p.boundary,undefined,{preview:p,source:'新笔预警'});
+    if(a&&!data.stale&&!a.data_quality?.stale){
+     const supplement=level!=='strict'&&!a.data_quality?.issues?.length;
+     for(const p of a.signals){
+      if(p.state==='confirmed'?!showSignals:p.state!=='invalid'||!opts.invalidSignals)continue;
+      if(mode==='reference'&&(!supplement||!['一买','一卖','二买','二卖'].includes(p.kind)))continue;
+      signal(p.time,p.price,p.kind,p.state==='invalid','锁笔',p.invalidation,p.known_bar,
+       {invalidAt:p.invalidated_at,source:'锁定笔',parentTime:p.parent_time??undefined});
+     }
+     if(supplement){
+      for(const p of a.swing_candidates??[]){
+       if(level==='balanced'&&p.sensitivity==='early')continue;
+       const invalid=p.invalid_at!=null;
+       if(invalid?!opts.invalidSignals:!showSignals)continue;
+       signal(p.time,p.price,p.kind,invalid,'候选',p.boundary,undefined,
+        {swing:p,source:'中枢核心迁移',parentTime:p.parent_time,invalidAt:p.invalid_at});
+      }
+      for(const p of a.previews??[]){
+       if(level==='balanced'&&p.sensitivity==='early')continue;
+       const div=p.kind.endsWith('背');
+       if(div?(mode==='reference'?(p.metrics?.trend?opts.trendDiv:opts.rangeDiv)===false:opts.lockedDiv===false):!showSignals)continue;
+       signal(p.time,p.price,p.kind,false,'预警',p.boundary,undefined,{preview:p,source:'新笔预警'});
+      }
+      // A reference chart may use different pens. Add the matching locked
+      // third point only when the same side, time and price have a second.
+      if(mode==='reference')for(const p of a.signals){
+       if(!p.kind.startsWith('三')||p.state!=='confirmed'||!showSignals)continue;
+       const group=grouped.get([p.time,p.price,p.kind.endsWith('卖'),false].join('/'));
+       if(group?.some(v=>v.name==='二'+p.kind.slice(-1)&&v.status!=='失效'))
+        signal(p.time,p.price,p.kind,false,'锁笔',p.invalidation,p.known_bar,{source:'锁定笔'});
+      }
+     }
     }
+    for(const group of grouped.values())drawGroup(group);
+    detail?.();c.restore();
    }
    if(mode!=='reference'){
     // Locked edges have their own raw anchors. Never index a reference path here.
@@ -179,22 +223,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      if((f.top?opts.topFx:opts.bottomFx)&&!marked.has(f.time))c.fillText(f.top?'顶':'底',px,py+(f.top?-7:15));
     }
     for(const d of labels)divergence(d);
-    if(!data.stale&&!a.data_quality?.stale){
-     // A single retest can simultaneously qualify as a second and third point.
-     const groups=new Map<string,typeof a.signals>();
-     for(const p of a.signals){
-      if(!(p.state==='confirmed'?showSignals:p.state==='invalid'&&opts.invalidSignals))continue;
-      const key=[p.time,p.price,p.known_bar,p.state,p.kind.slice(-1)].join('/');
-      const group=groups.get(key)??[];
-      group.push(p);groups.set(key,group);
-     }
-     for(const group of groups.values()){
-      const p=group.find(s=>s.kind==='三买'||s.kind==='三卖')??group[0];
-      const name=[...new Set(group.map(s=>s.kind))].join('/');
-      signal(p.time,p.price,name,p.state==='invalid','锁笔',p.invalidation,p.known_bar,{invalidAt:p.invalidated_at});
-     }
-    }
-    previews();detail?.();c.restore();return;
+    finish();return;
    }
    c.strokeStyle='#9270cf';c.lineWidth=1;
    if(opts.centers!==false)for(const zone of data.platforms){
@@ -268,10 +297,10 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      const point=data.strokes[p.index];
      if(!point)continue;
      if(p.state==='invalid'?opts.invalidSignals:showSignals&&(p.state==='candidate'||p.state==='pending'||p.state==null))
-      signal(point[0],point[1],p.kind,p.state==='invalid',p.state==='pending'?'待':'候选',p.boundary??p.invalidation,undefined,{opposite:p.opposite_time,invalidAt:p.invalid_at});
+      signal(point[0],point[1],p.kind,p.state==='invalid',p.state==='pending'?'待':'候选',p.boundary??p.invalidation,undefined,{opposite:p.opposite_time,invalidAt:p.invalid_at,parentTime:p.first_time});
     }
    }
-   previews();detail?.();c.restore();
+   finish();
   });
  }})};
  return {inspect,update(settings){hits=[];opts=settings;showFractals=opts.fractals!==false;hover='';host?.requestUpdate()},

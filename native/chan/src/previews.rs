@@ -2,6 +2,109 @@
 use super::{centers::Center, json, Leg, Pivot, Session, Value};
 
 impl Session {
+    fn weakening(&self, leg: Leg, base: Leg, trend: bool) -> Option<(usize, Value)> {
+        let rows = &self.rows;
+        let ((area, dif), (old, old_dif)) =
+            (self.momentum.strength(leg)?, self.momentum.strength(base)?);
+
+        let dir = if leg.b.top { 1. } else { -1. };
+        let peak = |p: Leg| {
+            self.momentum.values[p.a.bar + 1..=p.b.bar]
+                .iter()
+                .map(|v| v.1 * dir)
+                .fold(0., f64::max)
+        };
+        let (h, h0) = (peak(leg), peak(base));
+        let votes =
+            usize::from(area < old) + usize::from(h < h0) + usize::from(dif * dir < old_dif * dir);
+        if votes == 0 {
+            return None;
+        }
+        let metrics = json!({"area_ratio":area/old,"peak_ratio":h/h0,"dif":dif,"base_dif":old_dif,"votes":votes,
+                "from":rows[base.a.bar].0,"to":rows[base.b.bar].0,"start":rows[leg.a.bar].0,"trend":trend});
+        Some((votes, metrics))
+    }
+
+    // Chart-only alternative when consecutive cores migrate but their outer
+    // ranges overlap. The prior same-direction push is already locked.
+    pub(super) fn swing_candidates(&self, zones: &[Center], confirmed: &[Value]) -> Vec<Value> {
+        let rows = &self.rows;
+        let legs = &self.pens.legs;
+        let mut out = Vec::new();
+        for pair in zones.windows(2) {
+            let (old, c) = (&pair[0], &pair[1]);
+            let up = c.lo > old.hi;
+            if !up && c.hi >= old.lo {
+                continue;
+            }
+            let origin = legs[c.first].a.price;
+            let mut limit = if up {
+                c.hi.max(origin)
+            } else {
+                c.lo.min(origin)
+            };
+            for k in c.first..=c.last {
+                let leg = legs[k];
+                if leg.b.top != up {
+                    continue;
+                }
+                let new_extreme = if up {
+                    leg.b.price > limit
+                } else {
+                    leg.b.price < limit
+                };
+                if !new_extreme {
+                    continue;
+                }
+                limit = leg.b.price;
+                if k < c.first + 2
+                    || (if up {
+                        leg.a.price > c.hi
+                    } else {
+                        leg.a.price < c.lo
+                    })
+                {
+                    continue;
+                }
+                let first = if up { "一卖" } else { "一买" };
+                if confirmed
+                    .iter()
+                    .any(|e| e["kind"] == first && e["time"] == rows[leg.b.bar].0)
+                {
+                    continue;
+                }
+                let Some((votes, metrics)) = self.weakening(leg, legs[k - 2], false) else {
+                    continue;
+                };
+                let breach = rows[leg.b.bar + 1..]
+                    .iter()
+                    .find(|r| if up { r.2 >= limit } else { r.3 <= limit })
+                    .map(|r| r.0);
+                for offset in [0, 2] {
+                    let Some(p) = legs.get(k + offset) else {
+                        continue;
+                    };
+                    if breach.is_some_and(|t| t <= rows[p.known].0) {
+                        continue;
+                    }
+                    let kind = if offset == 0 {
+                        first
+                    } else if up {
+                        "二卖"
+                    } else {
+                        "二买"
+                    };
+                    out.push(json!({"time":rows[p.b.bar].0,"price":p.b.price,"kind":kind,
+                      "observed_at":rows[p.known].0,"parent_time":rows[leg.b.bar].0,
+                      "invalid_at":breach,"boundary":limit,"metrics":metrics,
+                      "sensitivity":if votes>=2 {"balanced"}else{"early"}}));
+                }
+            }
+        }
+        out.sort_by_key(|p| p["observed_at"].as_i64());
+        out
+    }
+
     pub(super) fn previews(&self, zones: &[Center], confirmed: &[Value]) -> Vec<Value> {
         let mut out = Vec::new();
         let rows = &self.rows;
@@ -147,27 +250,9 @@ impl Session {
                 continue;
             }
             let leg = Leg { a, b, known: end };
-            let (Some((area, dif)), Some((old, old_dif))) =
-                (self.momentum.strength(leg), self.momentum.strength(base))
-            else {
+            let Some((votes, metrics)) = self.weakening(leg, base, trend) else {
                 continue;
             };
-            let dir = if up { 1. } else { -1. };
-            let peak = |p: Leg| {
-                self.momentum.values[p.a.bar + 1..=p.b.bar]
-                    .iter()
-                    .map(|v| v.1 * dir)
-                    .fold(0., f64::max)
-            };
-            let (h, h0) = (peak(leg), peak(base));
-            let votes = usize::from(area < old)
-                + usize::from(h < h0)
-                + usize::from(dif * dir < old_dif * dir);
-            if votes == 0 {
-                continue;
-            }
-            let metrics = json!({"area_ratio":area/old,"peak_ratio":h/h0,"dif":dif,"base_dif":old_dif,"votes":votes,
-                "from":rows[base.a.bar].0,"to":rows[base.b.bar].0,"start":rows[a.bar].0,"trend":trend});
             let reason = if trend {
                 "趋势背驰观察"
             } else {

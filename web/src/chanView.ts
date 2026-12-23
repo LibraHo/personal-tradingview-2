@@ -24,7 +24,11 @@ export type ChanPreview={
 export function sensitivity(opts:ChanOptions){
  return opts.chanPolicy==='early'||opts.chanPolicy==='strict'?opts.chanPolicy:'balanced';
 }
+export type SwingCandidate=Pick<ChanPreview,'time'|'price'|'kind'|'boundary'|'sensitivity'|'metrics'>&{
+ observed_at:number;parent_time:number;invalid_at:number|null;
+};
 export type ChanAnalysis={
+ swing_candidates?:SwingCandidate[];
  previews?:ChanPreview[];
  engine_version:string;multi_timeframe?:ComparisonFrame[];
  data_quality:{stale:boolean;count:number;issues:string[]};
@@ -33,7 +37,7 @@ export type ChanAnalysis={
  levels:{level:number;centers:LockedCenter[]}[];
  fractals:{time:number;price:number;top:boolean;first_seen_at:number;known_bar:number}[];
  divergences:{auxiliary?:{sma5_10_area:number;base_sma5_10_area:number;dif_zero_bar:number|null;hist_zero_bar:number|null;dea_zero_bar:number|null};dif:number;base_dif:number;time:number;price:number;known_bar:number;trend:boolean;side:'top'|'bottom';area:number;base:number;ratio:number;from:number;to:number;start:number}[];
- signals:{fractal_first_seen_at?:number;first_seen_at:number;center:number;invalidation:number;time:number;price:number;kind:string;state:'confirmed'|'invalid'|'stale'|'unverified';known_bar:number;invalidated_at:number|null}[];
+ signals:{parent_time?:number|null;fractal_first_seen_at?:number;first_seen_at:number;center:number;invalidation:number;time:number;price:number;kind:string;state:'confirmed'|'invalid'|'stale'|'unverified';known_bar:number;invalidated_at:number|null}[];
 };
 export function selectedLevels(analysis:ChanAnalysis,level:unknown){
  const higher=analysis.levels.filter(l=>l.level>=1);

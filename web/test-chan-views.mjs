@@ -71,6 +71,27 @@ assert.match(detail.words[3][0],/^确认 /);
 const both=paint(chanOverlay({...data,analysis:{...data.analysis,signals:[
  {...signal,kind:'二买',invalidation:5},signal]}},false,locked));
 assert.deepEqual(both.words.slice(0,2).map(w=>w[0]),['二买/三买']);
+for(const [side,edge] of [['买',6.5],['卖',7.5]]){
+ const third={...signal,kind:'三'+side,invalidation:edge};
+ const second={...signal,kind:'二'+side,known_bar:10,invalidation:side==='买'?5:9};
+ const swing={kind:second.kind,price:7,time:5,observed_at:10,invalid_at:null,boundary:second.invalidation,sensitivity:'balanced'};
+ const overlap={...data,candidates:[],analysis:{...data.analysis,signals:[third],swing_candidates:[swing]}};
+ for(const structureMode of ['reference','confirmed','recursive']){
+  const render=paint(chanOverlay(overlap,false,{structureMode}),null,p=>{
+   const details=p.inspect({x:50,y:93});
+   assert.deepEqual(details.map(v=>v.name),[second.kind,third.kind]);
+   assert.deepEqual(details.map(v=>v.boundary),[second.invalidation,edge]);
+   assert.deepEqual(details.map(v=>v.known),[undefined,9]);
+  });
+  assert.ok(render.words.some(w=>w[0]===second.kind+'?/'+third.kind));
+  assert.ok(!paint(chanOverlay(overlap,false,{structureMode,chanPolicy:'strict'})).words.some(w=>w[0].includes(second.kind)));
+ }
+ const twoLocked={...overlap,analysis:{...data.analysis,signals:[third,second]}};
+ const pair=paint(chanOverlay(twoLocked,false,locked),null,p=>assert.deepEqual(p.inspect({x:50,y:93}).map(v=>v.known),[10,9]));
+ assert.deepEqual(pair.words.map(w=>w[0]),[second.kind+'/'+third.kind]);
+ const ref={...data,strokes:[[5,7]],candidates:[{index:0,kind:third.kind},{index:0,kind:second.kind}]};
+ assert.deepEqual(paint(chanOverlay(ref,false,{chanPolicy:'strict'})).words.map(w=>w[0]),[second.kind+'?/'+third.kind+'?']);
+}
 primitive.update({structureMode:'recursive',signals:false});
 assert.deepEqual(paint(primitive).boxes.map(b=>b[0]),[20,30,40]);
 assert.deepEqual(paint(primitive).words.map(w=>w[0]),['笔','L1','L2']);

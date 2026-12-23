@@ -28,24 +28,28 @@ export default function ChanPointDialog({points,symbol,period,close}:Props){
     {head.penKnown!=null&&head.penKnown!==head.known&&<><dt>新笔锁定</dt><dd>{stamp(head.penKnown)}</dd></>}
    </dl>
    {points.map((p,i)=>{
-    const m=p.preview?.metrics;
+    const m=p.preview?.metrics??p.swing?.metrics;
+    const second=p.name.startsWith('二');
     return <section key={i}>
-     <strong>{p.name}</strong><small>{p.status==='锁笔'?'已确认':p.status==='预警'?'预警 · 未确认':p.status}</small>
+     <strong>{p.name}</strong><small>{p.source} · {p.status==='锁笔'?'已确认':p.status==='预警'?'预警 · 未确认':p.status}</small>
      <dl>
+      {second&&p.parentTime!=null&&<><dt>对应一类点</dt><dd>{stamp(p.parentTime)}</dd></>}
+      {p.swing&&<><dt>候选可见</dt><dd>{stamp(p.swing.observed_at)}</dd></>}
       {p.opposite!=null&&<><dt>反向笔端点</dt><dd>{stamp(p.opposite)}</dd></>}
-      {!shared&&!p.endpoint&&<><dt>信号确认</dt><dd>{p.known!=null?stamp(p.known):p.preview?'尚未确认':'参考信号无锁笔确认时间'}</dd></>}
+      {!shared&&!p.endpoint&&<><dt>信号确认</dt><dd>{p.known!=null?stamp(p.known):p.swing||p.preview?'未确认':'参考信号无锁笔确认时间'}</dd></>}
       {p.invalidAt!=null&&<><dt>失效时间</dt><dd>{stamp(p.invalidAt)}</dd></>}
       {p.preview&&<><dt>观察截至</dt><dd>{stamp(p.preview.as_of)}</dd></>}
-      {p.boundary!=null&&p.boundary!==p.price&&<><dt>{p.name.includes('三买')?'中枢上沿':p.name.includes('三卖')?'中枢下沿':'参考边界'}</dt><dd>{price(p.boundary)}</dd></>}
+      {p.boundary!=null&&p.boundary!==p.price&&<><dt>{p.name.includes('三买')?'中枢上沿':p.name.includes('三卖')?'中枢下沿':second?'前极值':'参考边界'}</dt><dd>{price(p.boundary)}</dd></>}
       {p.ratio!=null&&<><dt>{p.trend?'趋势':'盘整'} · 柱面积比</dt><dd>{ratio(p.ratio)}</dd></>}
-      {m&&<><dt>动能减弱</dt><dd>{m.votes} / 3 项</dd>
+      {m&&<><dt>{p.swing&&second?'一类点动能减弱':'动能减弱'}</dt><dd>{m.votes} / 3 项</dd>
        <dt>柱面积比</dt><dd>{ratio(m.area_ratio)}</dd><dt>柱峰值比</dt><dd>{ratio(m.peak_ratio)}</dd>
        <dt>DIF 前段 → 本段</dt><dd>{price(m.base_dif)} → {price(m.dif)}</dd></>}
      </dl>
+     {p.swing&&<p>{second?'一类候选后的首次回试没有突破前极值。':'相邻中枢核心同向移动，价格创新极值，同向笔动能减弱。'}仅作观察，不触发监控。</p>}
      {p.preview&&<p>{p.preview.reason}，预警可能撤销。</p>}
     </section>
    })}
-   <footer>{head.source} · {us?'纽约':'上海'}时间 · 按 K 线标签显示，须等对应 K 线收盘后才可知。分型采用新笔口径。</footer>
+   <footer>{us?'纽约':'上海'}时间 · 按 K 线标签显示，须等对应 K 线收盘后才可知。分型采用新笔口径。</footer>
   </article>
  </dialog>
 }

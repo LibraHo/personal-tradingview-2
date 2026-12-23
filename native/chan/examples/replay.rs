@@ -87,6 +87,30 @@ fn main() -> Result<(), &'static str> {
             let t = sample[i - 1].0;
             let prefix = &sample[..i];
             let value = s.update(prefix);
+            let candidates = value["swing_candidates"].as_array().unwrap();
+            assert_eq!(
+                candidates.len(),
+                full["swing_candidates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|p| p["observed_at"].as_i64().unwrap() <= t)
+                    .count()
+            );
+            for candidate in candidates {
+                assert!(candidate["observed_at"].as_i64().unwrap() <= t);
+                let mut expected = full["swing_candidates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["kind"] == candidate["kind"] && p["time"] == candidate["time"])
+                    .unwrap()
+                    .clone();
+                if expected["invalid_at"].as_i64().is_some_and(|v| v > t) {
+                    expected["invalid_at"] = Value::Null;
+                }
+                assert_eq!(expected, *candidate);
+            }
             for p in value["previews"].as_array().unwrap() {
                 let pivot = p["time"].as_i64().unwrap();
                 assert!(pivot <= t && p["as_of"] == t && p["state"] == "pending");
