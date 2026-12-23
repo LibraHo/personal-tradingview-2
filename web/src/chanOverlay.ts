@@ -150,19 +150,39 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
       known:'known_bar' in d?d.known_bar:undefined,opposite:'opposite' in d?d.opposite:undefined,
       source:mode==='reference'?'参考笔':'锁定笔'}});
    }
+   // A finer locked path can contain an entire reversal inside one reference pen.
+   // Only overlay points whose supporting turn exists on the displayed path.
+   function matchesPath(p:{kind:string;time:number;price:number;parent_time?:number|null},live=false){
+    if(mode!=='reference')return true;
+    const path=data.strokes;
+    let i=path.findIndex(([t,price])=>t===p.time&&price===p.price);
+    if(i<0&&live&&path.length&&p.time>path[path.length-1][0])i=path.length;
+    if(i<0)return false;
+    const buy=p.kind.endsWith('买');
+    const prior=path[i-1];
+    if(!prior)return !p.kind.startsWith('二')&&!!path[1]&&(buy?p.price<path[1][1]:p.price>path[1][1]);
+    if(buy?p.price>=prior[1]:p.price<=prior[1])return false;
+    if(!p.kind.startsWith('二'))return true;
+    const origin=path[i-2];
+    if(!origin||origin[0]!==p.parent_time||(buy?p.price<=origin[1]:p.price>=origin[1]))return false;
+    if(live)return true;
+    const leg=data.analysis?.pens.find(v=>v.to===p.time&&v.p1===p.price);
+    return leg?.from===prior[0]&&leg.p0===prior[1];
+   }
    function finish(){
     const a=data.analysis,level=sensitivity(opts);
     if(a&&!data.stale&&!a.data_quality?.stale){
      const supplement=level!=='strict'&&!a.data_quality?.issues?.length;
      for(const p of a.signals){
       if(p.state==='confirmed'?!showSignals:p.state!=='invalid'||!opts.invalidSignals)continue;
-      if(mode==='reference'&&(!supplement||!['一买','一卖','二买','二卖'].includes(p.kind)))continue;
+      if(mode==='reference'&&(!supplement||!['一买','一卖','二买','二卖'].includes(p.kind)||!matchesPath(p)))continue;
       signal(p.time,p.price,p.kind,p.state==='invalid','锁笔',p.invalidation,p.known_bar,
        {invalidAt:p.invalidated_at,source:'锁定笔',parentTime:p.parent_time??undefined});
      }
      if(supplement){
       for(const p of a.swing_candidates??[]){
        if(level==='balanced'&&p.sensitivity==='early')continue;
+       if(!matchesPath(p))continue;
        const invalid=p.invalid_at!=null;
        if(invalid?!opts.invalidSignals:!showSignals)continue;
        signal(p.time,p.price,p.kind,invalid,'候选',p.boundary,undefined,
@@ -171,6 +191,10 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
       for(const p of a.previews??[]){
        if(level==='balanced'&&p.sensitivity==='early')continue;
        const div=p.kind.endsWith('背');
+       if(p.kind.startsWith('二')){
+        const parent=a.signals.find(v=>v.kind==='一'+p.kind.slice(-1)&&v.price===p.boundary&&v.time<p.time&&v.state==='confirmed');
+        if(!matchesPath({...p,parent_time:parent?.time},true))continue;
+       }else if(p.kind.startsWith('一')&&!matchesPath(p,true))continue;
        if(div?(mode==='reference'?(p.metrics?.trend?opts.trendDiv:opts.rangeDiv)===false:opts.lockedDiv===false):!showSignals)continue;
        signal(p.time,p.price,p.kind,false,'预警',p.boundary,undefined,{preview:p,source:'新笔预警'});
       }

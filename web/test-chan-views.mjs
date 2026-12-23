@@ -74,8 +74,9 @@ assert.deepEqual(both.words.slice(0,2).map(w=>w[0]),['二买/三买']);
 for(const [side,edge] of [['买',6.5],['卖',7.5]]){
  const third={...signal,kind:'三'+side,invalidation:edge};
  const second={...signal,kind:'二'+side,known_bar:10,invalidation:side==='买'?5:9};
- const swing={kind:second.kind,price:7,time:5,observed_at:10,invalid_at:null,boundary:second.invalidation,sensitivity:'balanced'};
- const overlap={...data,candidates:[],analysis:{...data.analysis,signals:[third],swing_candidates:[swing]}};
+ const swing={kind:second.kind,parent_time:1,price:7,time:5,observed_at:10,invalid_at:null,boundary:second.invalidation,sensitivity:'balanced'};
+ const turn=side==='买'?10:4;
+ const overlap={...data,strokes:[[1,second.invalidation],[2,turn],[5,7]],candidates:[],analysis:{...data.analysis,pens:[{...leg,p0:turn}],signals:[third],swing_candidates:[swing]}};
  for(const structureMode of ['reference','confirmed','recursive']){
   const render=paint(chanOverlay(overlap,false,{structureMode}),null,p=>{
    const details=p.inspect({x:50,y:93});
@@ -91,6 +92,26 @@ for(const [side,edge] of [['买',6.5],['卖',7.5]]){
  assert.deepEqual(pair.words.map(w=>w[0]),[second.kind+'/'+third.kind]);
  const ref={...data,strokes:[[5,7]],candidates:[{index:0,kind:third.kind},{index:0,kind:second.kind}]};
  assert.deepEqual(paint(chanOverlay(ref,false,{chanPolicy:'strict'})).words.map(w=>w[0]),[second.kind+'?/'+third.kind+'?']);
+}
+// Shanghai 30m: the six-block reference path skips the locked high and pullback.
+for(const sign of [1,-1]){
+ const side=sign===1?'买':'卖';
+ const price=v=>50+sign*(v-3500)/10;
+ const origin=[1,price(3455.036)],peak=[2,price(3674.4922)],dip=[5,price(3642.829)],end=[8,price(3682.5842)];
+ const point={...signal,kind:'二'+side,parent_time:1,price:dip[1],invalidation:origin[1]};
+ const evidence={...data,candidates:[],strokes:[origin,end],analysis:{...data.analysis,
+  pens:[{...leg,p0:peak[1],p1:dip[1]}],signals:[point]}};
+ const draw=(strokes,structureMode='reference')=>paint(chanOverlay({...evidence,strokes},false,{structureMode,signals:true})).words;
+ const [a,b,c,d]=[origin,peak,dip,end];
+ assert.equal(draw([a,d]).length,0);
+ assert.equal(draw([a,[3,b[1]],c,d]).length,0);
+ assert.equal(draw([[0,a[1]],b,c,d]).length,0);
+ assert.equal(draw([a,b,c,d])[0][0],point.kind);
+ assert.equal(draw([a,d],'confirmed')[0][0],point.kind);
+ evidence.analysis.signals=[];
+ evidence.analysis.swing_candidates=[{...point,boundary:a[1],sensitivity:'balanced'}];
+ assert.equal(draw([a,d]).length,0);
+ assert.equal(draw([a,b,c,d])[0][0],point.kind+'?');
 }
 primitive.update({structureMode:'recursive',signals:false});
 assert.deepEqual(paint(primitive).boxes.map(b=>b[0]),[20,30,40]);
