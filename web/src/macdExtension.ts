@@ -69,12 +69,12 @@ export function secondLineStyle(p:Settings){
 }
 export const stripRatio=1;
 type Pane={getStretchFactor:()=>number;setStretchFactor:(factor:number)=>void};
-type Position={id:string;target:number;strip:boolean;compact?:boolean;credited?:number};
+type Position={id:string;target:number;strip:boolean;compact?:boolean;macd?:boolean;credited?:number};
 
 // Move sizes with the indicators when a strip is inserted or removed.
 // A normal data refresh must not undo a user's resize.
 export function sizeStrips(panes:Pane[],previous:Position[],current:Position[],available=0){
-  if(!previous.length&&!current.some(item=>item.strip||item.compact))return;
+  if(!previous.length&&!current.some(item=>item.strip||item.compact||item.macd))return;
   for(const p of current)if(p.compact)p.credited=previous.find(old=>old.id===p.id&&old.compact)?.credited;
   if(previous.length===current.length&&previous.every((p,i)=>p.id===current[i].id&&p.target===current[i].target&&p.compact===current[i].compact))return;
   const saved=new Map(previous.map(p=>[p.id,panes[p.target]?.getStretchFactor()]));
@@ -90,7 +90,7 @@ export function sizeStrips(panes:Pane[],previous:Position[],current:Position[],a
     if(weight!==pane.getStretchFactor())pane.setStretchFactor(weight);
   }
   // Only size newly mounted six-pulse panes. Leave manual resizing intact on refresh.
-  if(!fresh.length||available<=0)return;
+  if(available<=0||!fresh.length&&previous.length)return;
   const total=base+current.reduce((sum,p)=>sum+(panes[p.target]?.getStretchFactor()??0),0);
   let returned=0;
   for(const p of fresh){
@@ -100,7 +100,16 @@ export function sizeStrips(panes:Pane[],previous:Position[],current:Position[],a
     returned+=p.credited;
     if(next!==old)pane.setStretchFactor(next);
   }
-  if(returned>0)panes[0].setStretchFactor(base+returned);
+  // Only on the first layout. Subsequent ticks, mode changes and drag resizes keep the user's pane sizes.
+  if(!previous.length){
+    for(const p of current){
+      const pane=panes[p.target];if(!p.macd||!pane)continue;
+      const old=pane.getStretchFactor();
+      const add=Math.max(0,Math.min(192*total/available-old,base+returned-total*.39));
+      if(add>0){pane.setStretchFactor(old+add);returned-=add}
+    }
+  }
+  if(returned!==0)panes[0].setStretchFactor(base+returned);
 }
 
 // Measure actual displayed samples, never repeated cursor values between closes.

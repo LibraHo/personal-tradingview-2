@@ -1,3 +1,4 @@
+import {drawLanes,macdBands,type Caption,type SignalPoint} from './macdLanes';
 import type {Bar} from './indicators';
 import type {ISeriesPrimitive,MouseEventParams,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
 import {indicatorEngine} from './indicatorMath';
@@ -60,7 +61,7 @@ export function fengyun(bars:Bar[],values:Values,p:Options,light:boolean,saved?:
   if(showFib&&count(i))text.push((values.hist[i]!>0?'正':'负')+'柱 '+count(i)+' 根');
   return text;
  }
- return {colors,fade,data,color,notes,lamp,signal,count,fib,energy:showEnergy?energy:null};
+ return {colors,fade,data,color,notes,lamp,signal,count,fib,showFib,hasIcons:!!mask,energy:showEnergy?energy:null};
 }
 
 type Layer=ReturnType<typeof fengyun>;
@@ -90,10 +91,15 @@ const panePointers=new WeakMap<HTMLElement,{clientX:number;clientY:number;pointe
 
 // All marks on the current MACD share one layout. Leave the original text
 // in the crosshair readout even when a dense view only has room for its dot.
-export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pane:number):ISeriesPrimitive<Time>{
+export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pane:number,layered=false):ISeriesPrimitive<Time>{
  let host:SeriesAttachedParameter<Time>|null=null;
+ const lanes={upper:signals.some(s=>s.marker.position==='aboveBar'),lower:signals.some(s=>s.marker.position!=='aboveBar'),numbers:f.showFib,icons:f.hasIcons};
+ function bands(height:number){
+  const margins=host!.series.priceScale().options().scaleMargins;
+  return macdBands(height,margins.top,margins.bottom,lanes,host!.chart.timeScale().options().barSpacing<5);
+ }
  const labelled=new Set(signals.filter(s=>s.marker.text).map(s=>bars[s.index].time));
- type Dot={x:number;y:number;text:string;color:string};
+ type Dot=SignalPoint;
  let dots:Dot[]=[],tip:HTMLDivElement|undefined,timer=0,restore=true;
  function hide(){
   window.clearTimeout(timer);
@@ -123,7 +129,8 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
   const x=e.clientX-left,y=e.clientY-rect.top;
   let nearest:Dot|undefined,distance=e.pointerType==='touch'?18:10;
   for(const d of dots){
-   const r=Math.hypot(d.x-x,d.y-y);
+   const onLabel=d.left!==undefined&&d.right!==undefined&&d.labelY!==undefined&&x>=d.left&&x<=d.right&&Math.abs(d.labelY-y)<=6;
+   const r=onLabel?0:Math.hypot(d.x-x,d.y-y);
    if(r<=distance){distance=r;nearest=d}
   }
   if(!nearest){hide();return}
@@ -131,7 +138,8 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
    tip=document.createElement('div');tip.className='macd-signal-tip';
    tip.setAttribute('role','tooltip');document.body.append(tip);
   }
-  tip.textContent=nearest.text;tip.style.borderLeftColor=nearest.color;
+  tip.textContent=Array.from(new Set(dots.filter(d=>d.x===nearest.x&&d.y===nearest.y).map(d=>d.text))).join(' · ');
+  tip.style.borderLeftColor=nearest.color;
   const w=tip.offsetWidth,h=tip.offsetHeight;
   tip.style.left=Math.max(4,Math.min(innerWidth-w-4,left+nearest.x-w/2))+'px';
   tip.style.top=Math.max(4,Math.min(innerHeight-h-4,rect.top+nearest.y-(nearest.y>h+10?h+10:-10)))+'px';
@@ -188,68 +196,93 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
     ctx.fillStyle=color;ctx.fillText(label,x,y);
    }
    ctx.save();ctx.lineJoin='round';ctx.textAlign='center';ctx.textBaseline='middle';
-   for(let i=end;i>=start;i--){
-    const flags=f.signal(i);
-    if(!flags&&!f.lamp(i))continue;
-    const x=xAt(i);
-    if(x===null)continue;
-    if(f.lamp(i))dot(x,zero,Math.max(1,Math.min(2.6,spacing*.33)),f.colors.lamp);
-    for(const bit of [1,2,4]){
-     if(!(flags&bit))continue;
-     const dir=bit===2?-1:1,y=edge(i,dir);
-     if(y===null)continue;
-     const cy=place(x,y+dir*12,8,dir,3);
-     if(cy!==null)symbol(ctx,bit,x,cy,bit===4?f.colors.turn:f.colors.cross,bg);
+   if(layered){
+    const labels:[Caption[],Caption[]]=[[],[]],icons=[],counts=[];
+    for(const {index:i,marker,text:hint} of signals){
+     if(i<start||i>end)continue;
+     const x=xAt(i);if(x===null||x<0||x>width)continue;
+     labels[marker.position==='aboveBar'?0:1].push({x,color:marker.color,label:marker.text??'',hint:hint||marker.text||'MACD'});
     }
-   }
-   const labels:{x:number;y:number;dir:number;label:string;color:string;priority:number}[]=[];
-   for(const {index:i,marker,text:description} of signals){
-    if(i<start||i>end)continue;
-    const dir=marker.position==='aboveBar'?-1:1,x=xAt(i),y=edge(i,dir);
-    if(x===null||x<0||x>width||y===null)continue;
-    const cy=place(x,y+dir*7,4,dir,3);
-    if(cy===null)continue;
-    dot(x,cy,3,marker.color);
-    dots.push({x,y:cy,text:description||marker.text||'MACD',color:marker.color});
-    if(marker.text){
-     const priority=bars[i].time===hover?2:marker.text.includes('钝化')?0:1;
-     labels.push({x,y:cy,dir,label:marker.text,color:marker.color,priority});
-    }
-   }
-   labels.sort((a,b)=>b.priority-a.priority);
-   ctx.font='500 11px system-ui';
-   for(const {x,y,dir,label,color} of labels){
-    const half=ctx.measureText(label).width/2+3;
-    const cx=Math.max(half,Math.min(width-half,x));
-    let tx=cx;
-    let cy=place(tx,y+dir*15,half,dir,3);
-    // At the pane edge use the nearest free side, then the other vertical direction.
-    if(cy===null){
-     for(const side of (x<width/2?[1,-1]:[-1,1])){
-      const shifted=x+side*(half+8);
-      if(shifted-half<0||shifted+half>width)continue;
-      cy=place(shifted,y,half,dir,1);
-      if(cy!==null){tx=shifted;break}
+    for(let i=start;i<=end;i++){
+     const flags=f.signal(i),lamp=f.lamp(i),fib=f.fib(i);
+     if(!flags&&!lamp&&!fib)continue;
+     const x=xAt(i);if(x===null||x<0||x>width)continue;
+     if(lamp){
+      ctx.beginPath();ctx.arc(x,zero,Math.max(.8,Math.min(1.75,spacing*.24)),0,Math.PI*2);
+      ctx.fillStyle=f.colors.lamp;ctx.fill();dots.push({x,y:zero,text:'量能上升',color:f.colors.lamp});
+     }
+     for(const bit of [1,2,4]){
+      if(flags&bit)icons.push({x,flag:bit,color:bit===4?f.colors.turn:f.colors.cross,hint:bit===1?'低位金叉 · 钱袋':bit===2?'二次金叉':'动能转折'});
+     }
+     if(fib&&(spacing>=10||f.count(i)>=(spacing<5?5:3))){
+      counts.push({x,label:String(f.count(i)),hint:(v.hist[i]!>0?'正':'负')+'柱 '+f.count(i)+' 根'});
      }
     }
-    if(cy===null)cy=place(tx,y-dir*15,half,-dir,3);
-    if(cy!==null){
-     if(tx!==cx){
-      const side=Math.sign(tx-x);
-      ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+4*side,y);
-      ctx.lineTo(tx-half*side,cy);ctx.stroke();
+    drawLanes({ctx,width,bands:bands(height),muted:textColor,labels,icons,counts,dots,symbol:(bit,color)=>symbol(ctx,bit,0,0,color,bg)});
+   }else{
+    for(let i=end;i>=start;i--){
+     const flags=f.signal(i);
+     if(!flags&&!f.lamp(i))continue;
+     const x=xAt(i);
+     if(x===null)continue;
+     if(f.lamp(i))dot(x,zero,Math.max(1,Math.min(2.6,spacing*.33)),f.colors.lamp);
+     for(const bit of [1,2,4]){
+      if(!(flags&bit))continue;
+      const dir=bit===2?-1:1,y=edge(i,dir);
+      if(y===null)continue;
+      const cy=place(x,y+dir*12,8,dir,3);
+      if(cy!==null)symbol(ctx,bit,x,cy,bit===4?f.colors.turn:f.colors.cross,bg);
      }
-     text(tx,cy,label,color);
     }
-   }
-   ctx.font='600 10px system-ui';
-   for(let i=end;i>=start;i--){
-    if(!f.fib(i)||(spacing<10&&f.count(i)<(spacing<5?5:3)))continue;
-    const x=xAt(i),hist=v.hist[i]!,y=series.priceToCoordinate(hist);
-    if(x===null||y===null)continue;
-    const dir=hist>0?-1:1;
-    const cy=place(x,y+dir*9,f.count(i)<10?5:8,dir,1);
-    if(cy!==null)text(x,cy,String(f.count(i)),textColor);
+    const labels:{x:number;y:number;dir:number;label:string;color:string;priority:number}[]=[];
+    for(const {index:i,marker,text:description} of signals){
+     if(i<start||i>end)continue;
+     const dir=marker.position==='aboveBar'?-1:1,x=xAt(i),y=edge(i,dir);
+     if(x===null||x<0||x>width||y===null)continue;
+     const cy=place(x,y+dir*7,4,dir,3);
+     if(cy===null)continue;
+     dot(x,cy,3,marker.color);
+     dots.push({x,y:cy,text:description||marker.text||'MACD',color:marker.color});
+     if(marker.text){
+      const priority=bars[i].time===hover?2:marker.text.includes('钝化')?0:1;
+      labels.push({x,y:cy,dir,label:marker.text,color:marker.color,priority});
+     }
+    }
+    labels.sort((a,b)=>b.priority-a.priority);
+    ctx.font='500 11px system-ui';
+    for(const {x,y,dir,label,color} of labels){
+     const half=ctx.measureText(label).width/2+3;
+     const cx=Math.max(half,Math.min(width-half,x));
+     let tx=cx;
+     let cy=place(tx,y+dir*15,half,dir,3);
+     // At the pane edge use the nearest free side, then the other vertical direction.
+     if(cy===null){
+      for(const side of (x<width/2?[1,-1]:[-1,1])){
+       const shifted=x+side*(half+8);
+       if(shifted-half<0||shifted+half>width)continue;
+       cy=place(shifted,y,half,dir,1);
+       if(cy!==null){tx=shifted;break}
+      }
+     }
+     if(cy===null)cy=place(tx,y-dir*15,half,-dir,3);
+     if(cy!==null){
+      if(tx!==cx){
+       const side=Math.sign(tx-x);
+       ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+4*side,y);
+       ctx.lineTo(tx-half*side,cy);ctx.stroke();
+      }
+      text(tx,cy,label,color);
+     }
+    }
+    ctx.font='600 10px system-ui';
+    for(let i=end;i>=start;i--){
+     if(!f.fib(i)||(spacing<10&&f.count(i)<(spacing<5?5:3)))continue;
+     const x=xAt(i),hist=v.hist[i]!,y=series.priceToCoordinate(hist);
+     if(x===null||y===null)continue;
+     const dir=hist>0?-1:1;
+     const cy=place(x,y+dir*9,f.count(i)<10?5:8,dir,1);
+     if(cy!==null)text(x,cy,String(f.count(i)),textColor);
+    }
    }
    ctx.restore();
    if(restore&&dots.length){
@@ -261,14 +294,14 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
  }})};
  return {
   attached:p=>{
-   host=p;if(labelled.size)p.chart.subscribeCrosshairMove(cross);
+   host=p;if(!layered&&labelled.size)p.chart.subscribeCrosshairMove(cross);
    const el=p.chart.chartElement();
    el.addEventListener('pointermove',point,true);el.addEventListener('pointerdown',point,true);
    el.addEventListener('pointerleave',leave);el.addEventListener('pointercancel',leave);
    el.addEventListener('wheel',leave);
   },
   detached:()=>{
-   if(labelled.size)host?.chart.unsubscribeCrosshairMove(cross);
+   if(!layered&&labelled.size)host?.chart.unsubscribeCrosshairMove(cross);
    const el=host?.chart.chartElement();
    el?.removeEventListener('pointermove',point,true);el?.removeEventListener('pointerdown',point,true);
    el?.removeEventListener('pointerleave',leave);el?.removeEventListener('pointercancel',leave);
@@ -276,6 +309,10 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
    hide();dots=[];host=null;
   },
   paneViews:()=>[view],
-  autoscaleInfo:()=>({priceRange:null,margins:labelled.size?{above:30,below:32}:{above:14,below:14}}),
+  autoscaleInfo:()=>{
+   if(!host||!layered)return {priceRange:null,margins:labelled.size?{above:30,below:32}:{above:14,below:14}};
+   const {above,below}=bands(host.chart.panes()[pane]?.getHeight()||0);
+   return {priceRange:null,margins:{above,below}};
+  },
  };
 }
