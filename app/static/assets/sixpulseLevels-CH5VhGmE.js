@@ -1,0 +1,1 @@
+import{a as t}from"./indicators-BnhYHrpv.js";import{D as u}from"./advancedCatalog-BVqitnkK.js";function l(e,r){return e.length<2?null:u(e,r,t)}function p(e,r,s,n=[[!0,6,"六红"],[!1,3,"三绿"]]){const i=l(e,r);return!i||!Number.isFinite(s)||s<=0?[]:i.levels(s,n)}export{l as p,p as s};

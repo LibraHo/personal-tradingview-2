@@ -90,7 +90,20 @@ pub(super) fn series_from<'py>(
             }
         }
     }
-    let result = if name.eq("CHANLUN")? {
+    let result = if name.eq("TREND")? {
+        let mut times=Vec::with_capacity(bars.len()?);
+        for row in bars.try_iter()? {times.push(row?.get_item("time")?.extract::<f64>()?);}
+        let arg=|k:&str| params.as_any().get_item(k)?.extract::<f64>();
+        let points = [arg("time1")?,arg("price1")?,arg("time2")?,arg("price2")?];
+        // The second anchor may be on an unfinished bar excluded from a close-only scan.
+        if times.last().is_some_and(|&last| last < points[2]) {
+            PyList::new(py, (0..times.len()).map(|_| py.None()))?.into_any()
+        } else {
+            let line = nas_market_indicators::trend::Trend::project(&times,points)
+                .ok_or_else(||pyo3::exceptions::PyValueError::new_err("趋势线锚点超出行情范围，请补齐历史或调整锚点"))?;
+            PyList::new(py,(0..times.len()).map(|i|line.at(i)))?.into_any()
+        }
+    } else if name.eq("CHANLUN")? {
         PyList::new(py, crate::chan_report::scan_series(bars, &line.extract::<String>()?,start,period,us)?)?.into_any()
     } else if price {
         let values = PyList::empty(py);

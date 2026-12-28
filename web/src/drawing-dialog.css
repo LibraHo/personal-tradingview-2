@@ -1,0 +1,16 @@
+.drawing-dialog{width:min(390px,94vw);box-sizing:border-box;max-height:90dvh;overflow:auto;background:var(--theme-surface,#152030);color:var(--theme-text,#e7efff);border:1px solid var(--theme-border,#435266);border-radius:14px;padding:18px;font-size:14px}
+.drawing-dialog::backdrop{background:rgba(5,13,26,.55)}
+.drawing-dialog header,.drawing-dialog footer,.drawing-dialog label{display:flex;align-items:center;gap:9px}
+.drawing-dialog header strong{flex:1;font-size:16px}
+.drawing-dialog fieldset{border:none;padding:0;margin:16px 0;display:grid;gap:14px;min-width:0}
+.drawing-dialog small,.drawing-dialog p{color:var(--theme-muted,#a8b7cb);line-height:1.6}
+.drawing-dialog [role=alert]{color:#e68168}
+.drawing-dialog select,.drawing-dialog input[type=number]{flex:1;min-width:0;height:34px}
+.drawing-dialog input[type=checkbox]{width:18px;height:18px;accent-color:#3587ed}
+.drawing-dialog footer{justify-content:flex-end;margin-top:18px}
+.drawing-dialog button{min-height:34px;padding:6px 12px}
+.drawing-dialog .primary{background:#1763bc;color:white}
+.chart-command-list .drawing-section{grid-column:1/-1;color:var(--theme-muted);font-size:11px;padding:5px 8px 2px;border-top:1px solid var(--theme-border)}
+.risk-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.risk-grid label{display:grid;gap:4px;font-size:12px;min-width:0}
+.risk-grid input{width:100%;box-sizing:border-box}

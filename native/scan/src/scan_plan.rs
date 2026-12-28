@@ -95,6 +95,26 @@ fn operand(
     let py = plan.py();
     integer_field(value, "offset", 0, 0, 250, "指标历史偏移无效")?;
     let name = get(value, "name")?;
+    if name.eq("TREND")? {
+        let params = get(value, "params")?;
+        if !get(value, "line")?.eq("main")?
+            || !params.is_instance_of::<PyDict>()
+            || params.len()? != 4
+            || !value.call_method1("get", ("scale", 1))?.eq(1)?
+        {
+            return invalid("趋势线参数无效");
+        }
+        for k in ["time1", "price1", "time2", "price2"] {
+            let x = get(&params, k)?;
+            if x.is_instance_of::<PyBool>() || !finite(&x)? || !x.gt(0)? {
+                return invalid("趋势线锚点无效");
+            }
+        }
+        if !get(&params, "time1")?.lt(get(&params, "time2")?)? {
+            return invalid("趋势线时间必须递增");
+        }
+        return Ok(());
+    }
     if !lines.contains(&name)? {
         return invalid("指标无效");
     }

@@ -130,6 +130,11 @@ pub fn scan_monitor_create<'py>(
     let b = body.as_any();
     let get = |key: &str| b.call_method1("get", (key,));
     let ids = get("push_channel_ids")?;
+    let drawing = if stock {
+        get("drawing_id")?.extract::<Option<String>>()?
+    } else {
+        None
+    };
     let mut plan = None;
     let mut symbol = String::new();
     let receipt = if stock {
@@ -160,6 +165,9 @@ pub fn scan_monitor_create<'py>(
                 b.get_item("interval_seconds")?,
             ],
         )?;
+        if let Some(key) = &drawing {
+            fingerprint.append(key)?;
+        }
         if !ids.is_none() {
             fingerprint.append(sorted_ids(&ids)?)?;
         }
@@ -221,6 +229,9 @@ pub fn scan_monitor_create<'py>(
             return Ok(found);
         }
     }
+    if let (Some(key), Some(p)) = (&drawing, &plan) {
+        verify_line(db, p, &symbol, key)?;
+    }
     let (monitor, now) = if let Some(plan) = &plan {
         let now = clock.call0()?;
         plan.set_item("id", uid.call0()?)?;
@@ -254,6 +265,9 @@ pub fn scan_monitor_create<'py>(
         monitor.set_item("id", id)?;
         monitor.set_item("request_digest", digest)?;
     }
+    if let Some(key) = drawing {
+        monitor.set_item("drawing_id", key)?;
+    }
     monitor.set_item("updated", &now)?;
     let id = monitor.as_any().get_item("id")?;
     if !ids.is_none() {
@@ -281,4 +295,76 @@ pub fn scan_monitor_create<'py>(
         ),
     )?;
     Ok(monitor)
+}
+
+fn verify_line(
+    db: &Bound<'_, PyAny>,
+    plan: &Bound<'_, PyAny>,
+    symbol: &str,
+    key: &str,
+) -> PyResult<()> {
+    let invalid = || PyValueError::new_err("画线已变化或尚未同步到 NAS，请稍后重新打开提醒");
+    let rules = plan.get_item("rules")?;
+    let periods = plan.get_item("periods")?;
+    if rules.len()? != 1 || periods.len()? != 1 {
+        return Err(invalid());
+    }
+    let period = periods.get_item(0)?.extract::<String>()?;
+    let rule = rules.get_item(0)?;
+    let left = rule.get_item("left")?;
+    let right = rule.get_item("right")?;
+    let frame = rule.call_method1("get", ("period",))?;
+    if !left.get_item("name")?.eq("PRICE")?
+        || !left.call_method1("get", ("line",))?.eq("close")?
+        || !matches!(
+            rule.get_item("op")?.extract::<String>()?.as_str(),
+            "cross_above" | "cross_below"
+        )
+        || (frame.is_truthy()? && !frame.eq(&period)?)
+        || !rule
+            .call_method1("get", ("temporal", "current"))?
+            .eq("current")?
+        || !rule.call_method1("get", ("offset", 0))?.eq(0)?
+        || !plan.call_method1("get", ("lookback", 1))?.eq(1)?
+    {
+        return Err(invalid());
+    }
+    for operand in [&left, &right] {
+        if !operand.call_method1("get", ("offset", 0))?.eq(0)?
+            || !operand.call_method1("get", ("scale", 1))?.eq(1)?
+        {
+            return Err(invalid());
+        }
+    }
+    let trend = right.get_item("name")?.eq("TREND")?;
+    if !trend && !right.get_item("name")?.eq("NUMBER")? {
+        return Err(invalid());
+    }
+    let raw = db
+        .call_method1(
+            "execute",
+            ("SELECT value FROM settings WHERE key='workspace'",),
+        )?
+        .call_method0("fetchone")?;
+    if raw.is_none() {
+        return Err(invalid());
+    }
+    let workspace =
+        serde_json::from_str(&raw.get_item(0)?.extract::<String>()?).map_err(|_| invalid())?;
+    let operand = nas_market_settings::line_watch::operand(&workspace, symbol, &period, key, trend)
+        .ok_or_else(invalid)?;
+    let field = if trend { "params" } else { "value" };
+    if !db
+        .py()
+        .import("json")?
+        .call_method1("loads", (operand[field].to_string(),))?
+        .eq(right.get_item(field)?)?
+    {
+        return Err(invalid());
+    }
+    let duplicate=db.call_method1("execute",("SELECT 1 FROM scan_monitors WHERE json_extract(payload,'$.drawing_id')=? AND json_extract(payload,'$.plan.scope.symbols[0]')=? AND json_extract(payload,'$.plan.periods[0]')=? AND json_extract(payload,'$.plan.rules[0].right.name')=?", (key,symbol,period,right.get_item("name")?)))?.call_method0("fetchone")?;
+    if !duplicate.is_none() {
+        return Err(PyValueError::new_err("此画线已设置提醒，请重新打开后管理"));
+    }
+    Ok(())
 }

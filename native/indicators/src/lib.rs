@@ -25,6 +25,7 @@ mod msigm8_overlay;
 pub mod parameters;
 #[cfg(target_arch = "wasm32")]
 mod plan_analysis;
+pub mod trend;
 pub mod sixpulse;
 #[cfg(target_arch = "wasm32")]
 mod sixpulse_overlay;

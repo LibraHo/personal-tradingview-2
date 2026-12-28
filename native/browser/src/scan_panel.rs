@@ -63,12 +63,14 @@ fn trade_watch(d: &Value) -> Value {
                 return json!({"error":"同一提醒请统一使用收盘确认或盘中预览"});
             }
             let signal = string(&row["signal"]);
-            let op = if matches!(signal,"below"|"bearish") {"lte"} else {"gte"};
+            if row["source"]=="TREND" && (!matches!(signal,"above"|"below") || crate::plan_controls::trend(&row["params"]).is_none()) { return json!({"error":"请选择有效的趋势线和穿越方向"}); }
+            let op = if row["source"]=="TREND" {if signal=="above" {"cross_above"} else {"cross_below"}} else if matches!(signal,"below"|"bearish") {"lte"} else {"gte"};
             let source = string(&row["source"]);
             let indicator = |line:&str| json!({"name":source,"line":line,"params":row["params"]});
             let value = number(&row["threshold"]);
             let (left,right) = match source {
                 "PRICE" => (price.clone(),value),
+                "TREND" => (price.clone(),indicator("main")),
                 "CHANLUN" => {
                     if signal.ends_with("_LOCKED") { live = false; }
                     (indicator(signal),number(&json!(1)))

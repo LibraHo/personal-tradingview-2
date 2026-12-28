@@ -18,6 +18,11 @@ assert.equal(entry.rules[1].period,'30m');
 assert.equal(entry.live,false);
 assert.ok(group([row,{...row,confirmation:'live'}]).error);
 assert.ok(group([{...row,source:'TREND'}]).error);
+for (const [signal,op] of [["above","cross_above"],["below","cross_below"]]) {
+ const params={time1:100,price1:99,time2:400,price2:100};
+ const rule=group([{...row,source:"TREND",params,signal}]).rules[0];
+ assert.equal(rule.op,op);assert.deepEqual(rule.right,{name:"TREND",line:"main",params});
+}
 }
 assert.ok(p.begin());
 assert.ok(!p.begin());

@@ -98,6 +98,7 @@ MonitorValidity = Annotated[IndefiniteValidity | UntilValidity, Field(discrimina
 
 
 class StockWatch(BaseModel):
+    drawing_id: str | None = Field(default=None, min_length=1, max_length=512)
     validity: MonitorValidity = Field(default_factory=lambda: IndefiniteValidity(mode='always'),description='默认一直有效。once 在首次命中时失效，until 在截止时刻失效。')
     session_windows: dict | None = None
     schedule: dict | None = None

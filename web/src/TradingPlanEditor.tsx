@@ -1,3 +1,4 @@
+import {rewardRisk,type RiskDraft} from './tradePlanAnalysis';
 import {candidateGroups,planAvailability,planFields} from './planCandidates';
 import {sessionBars} from './chartFeed';
 import { createPlanOperations, planDraftModel } from './planDraftModel';
@@ -62,6 +63,7 @@ type Props = {
   mode?: PlanDetails['mode'];
   indicators?: Indicator[];
   initialBars?: Bar[];
+  measured?: RiskDraft;
   limitUp?: boolean;
   plan?: Plan;
   onSaved: (target: RecordTarget) => void;
@@ -95,7 +97,7 @@ function PlanEditor({
   period = '1d',
   mode = 'regular',
   indicators = noIndicators,
-  initialBars = noBars,
+  measured, initialBars = noBars,
   limitUp = false,
   plan: loadedPlan,
   onSaved,
@@ -293,6 +295,8 @@ function PlanEditor({
     return followedDefense(data.bars[following.period] || [], following, details.risk.entry_price);
   }, [data.bars, available.follow, following, details.risk.entry_price]);
   const stop = following ? followedPrice : draft.stop == null ? null : planPrice(draft.stop);
+  const rr = draft.side==='BUY'?rewardRisk({entry:details.risk.entry_price??0,stop:stop??0,target:levels.take_profit??0,qty:details.risk.qty,budget:details.risk.budget}):null;
+  const [offer,showOffer]=useState(measured);
   const risk = planRiskValues(details.risk.entry_price, stop, details.risk.qty, details.risk.budget);
   function changeDefense(kind:'manual'|'fixed'|'reference',price:number|null,label?:string,track?:PlanRisk['defense_reference']){
     const edit=planDraftModel<{risk:PlanRisk;stop:number|null}>('defense',{
@@ -443,6 +447,14 @@ function PlanEditor({
     {watch&&<StockWatchDialog symbol={canonical} initialPeriod={draft.period} preset={watch} onClose={()=>setWatch(undefined)}/>}
     <form className="trade-plan-editor" onSubmit={save}>
       <fieldset disabled={busy || filling} className="plan-editor-fields">
+        {offer&&draft.symbol===symbol&&draft.period===period&&<div className="plan-actions">
+          <span>入场 {offer.entry} · 固定防守 {offer.stop} · 目标 {offer.target}。应用后将替换草稿中的对应价位及跟随防守。</span>
+          <button type="button" onClick={()=>{
+            patch({side:'BUY',stop:offer.stop,details:{...details,levels:{...emptyPlanLevels,...details.levels,take_profit:offer.target},
+              risk:{...details.risk,entry_price:offer.entry,qty:offer.qty??details.risk.qty,budget:offer.budget??details.risk.budget,defense_source:'风险收益测量',defense_reference:null}}});
+            showOffer(undefined);
+          }}>应用测量值</button><button type="button" onClick={()=>showOffer(undefined)}>保留原值</button>
+        </div>}
         <div className="plan-basics">
           <label className="plan-title-field">
             计划名称
@@ -707,6 +719,7 @@ function PlanEditor({
                 <span>
                   按计划股数估算亏损 <b>{amount(risk.loss)}</b>
                 </span>
+                {rr&&<span>收益风险比 <b>{rr.ratio.toFixed(2)} : 1</b>{Number.isFinite(rr.gain)&&<> · 潜在收益 {amount(rr.gain)}</>}</span>}
                 {risk.overBudget && <strong>超过风险预算</strong>}
               </div>
               {stop !== null &&

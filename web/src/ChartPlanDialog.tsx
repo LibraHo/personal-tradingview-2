@@ -15,6 +15,7 @@ type Props = {
   indicators: Indicator[];
   bars: Bar[];
   stockName?: string;
+  measured?: import('./tradePlanAnalysis').RiskDraft;
   limitUp?: boolean;
   onClose: () => void;
 };
@@ -26,7 +27,7 @@ export default function ChartPlanDialog({
   indicators,
   bars,
   stockName,
-  limitUp=false,
+  measured,limitUp=false,
   onClose,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -86,7 +87,7 @@ export default function ChartPlanDialog({
           period={context.period}
           mode={context.mode}
           indicators={context.indicators}
-          initialBars={context.bars}
+          initialBars={context.bars} measured={measured}
           limitUp={limitUp}
           onSaved={(target) => {
             setBusy(false);

@@ -319,25 +319,13 @@ pub extern "C" fn plan_trend(t1: f64, p1: f64, t2: f64, p2: f64, above: bool) ->
         if n < 2 || t1 < bars[0].time || t2 > bars[n - 2].time {
             return output(&[0., 0., 0.]);
         }
-        let position = |time| {
-            let i = bars.iter().position(|b| b.time >= time)?;
-            if bars[i].time == time {
-                Some(i as f64)
-            } else {
-                let prev = bars.get(i.checked_sub(1)?)?.time;
-                Some((i - 1) as f64 + (time - prev) / (bars[i].time - prev))
-            }
-        };
-        let (Some(start), Some(end)) = (position(t1), position(t2)) else {
+        let times = bars.iter().map(|b| b.time).collect::<Vec<_>>();
+        let Some(line) = crate::trend::Trend::project(&times, [t1, p1, t2, p2]) else {
             return output(&[0., 0., 0.]);
         };
-        let slope = (p2 - p1) / (end - start);
-        let line_at = |i| p2 + (i as f64 - end) * slope;
-        let prev = line_at(n - 2);
-        let price = line_at(n - 1);
-        if !(prev > 0. && price > 0. && price.is_finite()) {
+        let (Some(prev), Some(price)) = (line.at(n - 2), line.at(n - 1)) else {
             return output(&[1., 0., 0.]);
-        }
+        };
         let met = if above {
             bars[n - 2].close <= prev && bars[n - 1].close > price
         } else {
@@ -419,5 +407,50 @@ pub extern "C" fn plan_risk(
         loss,
         100. * share / entry,
         f64::from(valid && present & 12 == 12 && loss > budget),
+    ])
+}
+
+// Values for the chart tool and the plan summary. Round each price once,
+// keep six decimal places and use wide integer products for amounts.
+#[no_mangle]
+pub extern "C" fn reward_risk(
+    entry: f64,
+    stop: f64,
+    target: f64,
+    qty: f64,
+    budget: f64,
+    short: bool,
+) -> *const f64 {
+    const SCALE: f64 = 1_000_000.;
+    let fixed = |v: f64| (v * SCALE).round() as i128;
+    if ![entry, stop, target]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0. && *v <= 1e10)
+    {
+        return std::ptr::null();
+    }
+    let direction = if short { -1 } else { 1 };
+    let risk = (fixed(entry) - fixed(stop)) * direction;
+    let gain = (fixed(target) - fixed(entry)) * direction;
+    if risk <= 0 || gain <= 0 || fixed(stop) == 0 || fixed(target) == 0 {
+        return std::ptr::null();
+    }
+    let amount = |delta: i128| {
+        if qty > 0. && qty <= 1e10 {
+            (delta * fixed(qty)) as f64 / (SCALE * SCALE)
+        } else {
+            f64::NAN
+        }
+    };
+    let shares = if budget > 0. && budget <= 1e12 {
+        (fixed(budget) / risk) as f64
+    } else {
+        f64::NAN
+    };
+    output(&[
+        gain as f64 / risk as f64,
+        amount(risk),
+        amount(gain),
+        shares,
     ])
 }

@@ -449,6 +449,7 @@ name = "nas-market-settings"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "serde_json",
 ]
 
 [[package]]
