@@ -299,7 +299,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
  const bars=replay??feedBars;
  const measureAxis:MeasureAxis|null=draw==='measureTime'?'horizontal':draw==='measurePrice'?'vertical':null;
  const measurePreview=useRef<ReturnType<typeof measureLine>|null>(null);
- const volumeSeries=useRef<{series:ISeriesApi<any>;colors?:Record<string,string>}[]>([]);
+ const volumeSeries=useRef<{series:ISeriesApi<any>;colors?:Record<string,string>;showForecast:boolean}[]>([]);
  const [historyCursor,setHistoryCursor]=useState<number|null>(null),[hasMore,setHasMore]=useState(true),[loadingOlder,setLoadingOlder]=useState(false),[historyError,setHistoryError]=useState('');
  const historyInteraction=useRef(false),pendingHistoryJump=useRef<{from:number;to:number}|null>(null);
  const fillHistory=fillHistoryFor(tile);
@@ -530,8 +530,10 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
  },[key,historyCursor,hasMore,loadingOlder,loadedKey,historyError]);
  const filtered=useMemo(()=>sessionBars(bars,mode),[bars,mode]);
  const latestBar=filtered.at(-1);
+ const forecastIndicators=useMemo(()=>new Set(panePlan.filter(({ind})=>
+  ind.name==='VOLUME'&&editableParameters(ind.params).showVolumeForecast!==false).map(({ind})=>ind.id)),[panePlan]);
  const volumeTotal=useVolumeForecast(chartEngine,tile.symbol,tile.period,plan.mode,filtered,
-  loadedKey===key&&!history&&!simulation&&panePlan.some(({ind})=>ind.name==='VOLUME'),version);
+  loadedKey===key&&!history&&!simulation&&forecastIndicators.size>0,version);
  const independentUrl=(period:number)=>'/api/bars?symbol='+encodeURIComponent(tile.symbol)+'&period='+period+'m&mode='+mode+'&limit=5000'+basisQuery;
  const periodUrls=JSON.stringify(replay?[]:[...new Set(panePlan.flatMap(({extra})=>extra?.independent?[independentUrl(extra.options.large)]:[]))]);
  const [independentData,setIndependentData]=useState<Record<string,{bars:Bar[];failed:boolean}>>({});
@@ -731,11 +733,11 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
   candle.applyOptions({...options,priceFormat:{type:'price',precision:digits,minMove:digits===3?.001:.01}});
   if(loadedKey!==key)return;
   candle.setData(candleRows(filtered,forecast.times,fill));
-  for(const item of volumeSeries.current)item.series.setData(volumeRows(filtered,appearance,item.colors,volumeTotal));
+  for(const item of volumeSeries.current)item.series.setData(volumeRows(filtered,appearance,item.colors,item.showForecast?volumeTotal:undefined));
  },[appearance,filtered,key,loadedKey,forecast.times]);
  useEffect(()=>{
   if(!latestBar||loadedKey!==key)return;
-  for(const item of volumeSeries.current)
+  for(const item of volumeSeries.current)if(item.showForecast)
    item.series.update(volumeRows([latestBar],appearance,item.colors,volumeTotal)[0]);
  },[volumeTotal]);
  useEffect(()=>{const chart=chartRef.current,candle=candleRef.current;if(!chart||!candle||loadedKey!==key)return;const data=filtered;const series:ISeriesApi<any>[]=[];const lines:any[]=[];const primitives:ReturnType<typeof trendExtension>[]=[];const signalMarkers:SeriesMarker<Time>[]=[];const macdMarkers:ReturnType<typeof chartSignalMarkers>[]=[];const tdxCleanup:(()=>void)[]=[];const msigPrimitives:ReturnType<typeof msigm8Overlay>[]=[];const sixPrimitives:{series:ISeriesApi<any>;primitive:ReturnType<typeof sixPulsePanel>}[]=[];const sessionPrimitives:{series:ISeriesApi<any>;primitive:ReturnType<typeof sessionBackground>}[]=[];
@@ -888,14 +890,15 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
       s.attachPrimitive(primitive);sessionPrimitives.push({series:s,primitive});
      }
     }
-    if(plot.volume)volumeSeries.current.push({series:s,colors:ind.colors});
+    const showForecast=plot.volume&&forecastIndicators.has(ind.id);
+    if(plot.volume)volumeSeries.current.push({series:s,colors:ind.colors,showForecast});
     if(target>0&&idx===order.find(j=>!hidden.has(keys[j]))&&(plan.sessions||dividers)){
      const primitive=dividers&&marks?dayDividers(filtered,marks.separators,theme==='light'):sessionBackground(filtered);
      s.attachPrimitive(primitive);
      sessionPrimitives.push({series:s,primitive});
     }
     const customLine=fy&&!plot.histogram&&(fy.fade||label==='量能');
-    s.setData(plot.volume?volumeRows(filtered,appearance,ind.colors,volumeTotal):
+    s.setData(plot.volume?volumeRows(filtered,appearance,ind.colors,showForecast?volumeTotal:undefined):
      second?second.data(plot,arr):customLine?fy.data(label):plotRows(plot,filtered,arr,values.direction));
     if(fy&&label==='macd'){
      const primitive=fengyunMarks(filtered,plotted,fy,original?.signals??[]);
