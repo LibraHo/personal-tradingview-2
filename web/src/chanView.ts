@@ -18,7 +18,7 @@ export type LockedLeg={force?:{area:number;peak:number;dif:number;warm:boolean;v
  prior?:{from:number;to:number;price:number;area:number;peak:number;dif:number};
  zone?:{known:number;low:number;high:number;gap:number;held_at_lock?:boolean;reclaim?:number|null}};from:number;to:number;p0:number;p1:number;known_bar:number;outside_bar?:number|null;first_seen_at?:number};
 export type LockedCenter={
- low:number;high:number;origin_time:number;formed_bar:number;known_bar:number;
+ low:number;high:number;entry_start?:number|null;origin_time:number;formed_bar:number;known_bar:number;
  relation:"first"|"higher"|"lower"|"expansion"|"overlapping";dd:number;gg:number;nine_leg_watch:boolean;
  last_leg:number;last_bar:number;exit?:{side:string;known_bar:number;retest_bar:number}|null;
 };

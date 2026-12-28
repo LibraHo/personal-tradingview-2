@@ -80,6 +80,8 @@ function Preview({trace,candles,proposals,data,us,previous,segments=false,histog
         const start=tx(z.band_start??z.origin_time??data.strokes[z.start][0]),end=tx(data.strokes[z.end][0]);
         return end>start?<rect key={start} x={start} width={end-start} y={y(z.high)} height={y(z.low)-y(z.high)} fill="#479deb" fillOpacity=".1" stroke="#479deb" strokeDasharray="4 3"><title>前中枢 {z.low} – {z.high}</title></rect>:null;
       })}
+      {zone?.entry_start!=null&&bandLeft!=null&&tx(zone.entry_start)<bandLeft&&proposals.some(p=>p.id==='chan-center')&&
+       <rect x={tx(zone.entry_start)} width={bandLeft-tx(zone.entry_start)} y={y(zone.high)} height={y(zone.low)-y(zone.high)} fill="none" stroke={colors['chan-center']} strokeDasharray="4 3"><title>进入笔触及区间</title></rect>}
       {zone&&bound&&bandLeft!=null&&proposals.some(p=>p.id==='chan-center')&&<rect x={bandLeft} width={bound[1]-bandLeft} y={y(zone.high)} height={y(zone.low)-y(zone.high)} fill={colors['chan-center']} opacity=".2"/>}
     </>}
     {candles ? candles.map(([t,open,high,low,close],i)=>{

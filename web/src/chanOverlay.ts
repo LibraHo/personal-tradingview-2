@@ -220,6 +220,15 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     for(const group of grouped.values())drawGroup(group);
     detail?.();c.restore();
    }
+   // The incoming stroke is historical context, never a fourth seed leg.
+   function drawEntry(time:number|null|undefined,left:number,top:number,bottom:number,color:string){
+    if(time==null)return;
+    const at=x(time);
+    if(at===null||at>=left)return;
+    c.save();c.setLineDash([4,3]);c.strokeStyle=color+'aa';c.fillStyle=color+'12';
+    c.fillRect(at,top,left-at,bottom-top);
+    c.strokeRect(at,top,left-at,bottom-top);c.restore();
+   }
    if(mode!=='reference'){
     // Locked edges have their own raw anchors. Never index a reference path here.
     const a=data.analysis;
@@ -231,6 +240,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      for(const z of centers){
       const l=x(z.origin_time),r=x(z.last_bar),t=y(z.high),b=y(z.low);
       if(l===null||r===null||t===null||b===null||r<=l)continue;
+      drawEntry(z.entry_start,l,t,b,color);
       c.fillStyle=color+'28';c.fillRect(l,t,r-l,b-t);c.strokeRect(l,t,r-l,b-t);
       if(mode==='recursive'&&r-l>24){c.fillStyle=color;c.fillText(level?'L'+level:'笔',Math.max(l,0)+11,t-3)}
      }
@@ -272,6 +282,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     const left=x(zone.band_start??zone.origin_time??start[0])??x(start[0]);
     const right=x(end[0]),top=y(zone.high),bottom=y(zone.low);
     if(left===null||right===null||top===null||bottom===null||right<=left)continue;
+    drawEntry(zone.entry_start,left,top,bottom,'#9270cf');
     c.fillStyle='rgba(140,100,218,.18)';
     c.fillRect(left,top,right-left,bottom-top);
     c.strokeRect(left,top,right-left,bottom-top);

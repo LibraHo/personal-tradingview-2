@@ -21,8 +21,8 @@ if zipfile.is_zipfile(Path(__file__).parent):
         VERSION = package.read('version').decode('ascii')
 else:
     VERSION = json.loads((ROOT/'web/package.json').read_text(encoding='utf-8'))['version']
-if not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', VERSION):
-    raise ValueError('Expected major.minor.patch')
+if not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+(?:-recovery[.][0-9]+)?', VERSION):
+    raise ValueError('Expected major.minor.patch or major.minor.patch-recovery.N')
 IMAGE = 'nas-market:v'+VERSION
 CHECKS = ['check_feature_review.py','check_trial_analysis.py','check_trial_restore.py','check_trial_tls.py']
 

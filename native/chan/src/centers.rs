@@ -2,6 +2,15 @@
 //! Departure is not an exit until a separate locked retracement stays outside.
 use super::{json, Leg, Row, Value};
 
+/// Historical context only. The incoming move must span the whole core.
+/// Never extrapolate across a price gap or borrow a second incoming leg.
+pub fn entry_touch(rows: &[Row], from: (usize, f64), to: (usize, f64), lo: f64, hi: f64) -> Option<i64> {
+    if !(lo < hi && ((from.1 < lo && to.1 >= hi) || (from.1 > hi && to.1 <= lo))) {
+        return None;
+    }
+    rows.get(from.0..to.0)?.iter().find(|r| r.2 >= lo && r.3 <= hi).map(|r| r.0)
+}
+
 pub(super) fn overlap(seed: &[Leg]) -> Option<(f64, f64)> {
     let low = seed
         .iter()
@@ -113,7 +122,12 @@ pub(super) fn describe(r: &[Row], legs: &[Leg], centers: &[Center]) -> Vec<Value
                     "expansion"
                 }
             };
-            json!({"low":c.lo,"high":c.hi,"first_leg":c.first,"last_leg":c.last,
+            let entry = c.first.checked_sub(1).and_then(|i| {
+                let p = legs[i];
+                if p.b.bar != legs[c.first].a.bar { return None; }
+                entry_touch(r, (p.a.bar, p.a.price), (p.b.bar, p.b.price), c.lo, c.hi)
+            });
+            json!({"entry_start":entry,"low":c.lo,"high":c.hi,"first_leg":c.first,"last_leg":c.last,
             "origin_time":r[legs[c.first].a.bar].0,"formed_bar":r[legs[c.first+2].b.bar].0,
             "known_bar":r[legs[c.first+2].known].0,"exit":exit,
             "last_bar":r[legs[c.last].b.bar].0,"dd":c.dd,"gg":c.gg,

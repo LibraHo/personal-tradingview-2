@@ -91,6 +91,30 @@ class ChanGeometry(unittest.TestCase):
         self.assertLess(len(anchors([3,1,2,3,5,4],False)),2)
         self.assertLess(len(anchors([3,1,2,2,5,4],True)),2)
 
+    def test_new_pen_counts_raw_wicks_and_disjoint_merged_fractals(self):
+        def chain(values):
+            return native.history_anchors([[i+1,v,v,v,v,1] for i,v in enumerate(values)])
+        self.assertEqual(chain([3,1,2,2,3,5,4]), [(1,3),(5,2)])
+        self.assertLess(len(chain([3,1,2,2,2,5,4])),2)
+        self.assertLess(len(chain([3,1,2,3,5,4])),2)
+
+    def test_entry_touch_is_not_an_earlier_structural_seed(self):
+        for sign in (1,-1):
+            for touch in (True,False):
+                values=[1,4,0,10,3,7 if touch else 4,11,5,9,6]
+                rows=[[1700000000+i*1800,v,v,v,v,1] for i,x in enumerate(values)
+                      for v in [20+sign*x]]
+                anchors=[(i,2 if (i in (1,3,6,8))==(sign==1) else 3)
+                         for i in (0,1,2,3,4,6,7,8,9)]
+                def report(n):
+                    return json.loads(native.chan_report(rows,anchors,'30m',False,False,n))['platforms'][-1]
+                z=report(len(anchors))
+                self.assertEqual(z['entry_start'],rows[5][0] if touch else None)
+                self.assertEqual(z['origin_time'],rows[6][0])
+                self.assertEqual(z['formed_bar'],rows[9][0])
+                self.assertEqual([z['low'],z['high']],sorted([20+6*sign,20+9*sign]))
+                self.assertIsNone(report(4)['entry_start'])
+
     def test_feature_gap_waits_for_reverse_fractal(self):
         for sign in (1,-1):
             def segments(prices):

@@ -35,6 +35,7 @@ fn check_centers(full: &Value, now: &Value, t: i64) {
         let x = &current[n];
         for field in [
             "origin_time",
+            "entry_start",
             "known_bar",
             "formed_bar",
             "low",

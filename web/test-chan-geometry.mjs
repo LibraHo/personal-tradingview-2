@@ -81,7 +81,7 @@ const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,
 // Use the same timestamps and price coordinates as the chart. An index is not a timestamp.
 for(const show of [true,false]){
  const rectangles=[],dots=[];
- const overlay=chanOverlay({strokes,platforms:[{...zone,origin_time:undefined,band_start:show?strokes[2][0]:undefined}]},show);
+ const overlay=chanOverlay({strokes,platforms:[{...zone,origin_time:undefined,entry_start:show?strokes[0][0]:null,band_start:show?strokes[2][0]:undefined}]},show);
  overlay.attached({chart:{timeScale:()=>({timeToCoordinate:t=>{
   const index=strokes.findIndex(([time])=>time===t);
   return index<0?null:index*10;
@@ -89,7 +89,7 @@ for(const show of [true,false]){
  const context={save(){},restore(){},beginPath(){},moveTo(){},lineTo(){},setLineDash(){},stroke(){},fill(){},
   fillRect(...args){rectangles.push(args)},strokeRect(){},arc(x,y){dots.push([x,y])}};
  overlay.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context})});
- assert.deepEqual(rectangles,show?[[20,87,70,4]]:[[10,87,80,4]]);
+ assert.deepEqual(rectangles,show?[[0,87,20,4],[20,87,70,4]]:[[10,87,80,4]]);
  assert.equal(dots.length,show?strokes.length:0);
 }
 // Switching fractal labels must keep the very same layer, pen and center.

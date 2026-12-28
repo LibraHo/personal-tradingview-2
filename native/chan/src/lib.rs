@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 
 mod centers;
+pub use centers::entry_touch;
 mod pens;
 mod segments;
 mod signals;

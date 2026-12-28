@@ -42,6 +42,7 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
   <strong>分型</strong>
   <div style={grid}>{option('fractals','成笔端点 · 顶红底绿',true)}{option('topFx','顶分型 · 顶')}{option('bottomFx','底分型 · 底')}</div>
   {reference&&<small>合并方向未定时为灰色。空心圆表示分型待确认，虚线表示未完成走势。</small>}
+  <small>中枢左侧虚框表示进入笔首次触及该区间，实框表示三笔重叠区。虚框不提前确认中枢或买卖点。</small>
   <strong>买卖点与背驰</strong>
   <div style={grid}>
    {option('signals',reference?'参考候选':'锁笔信号',true)}

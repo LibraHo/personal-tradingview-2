@@ -482,8 +482,13 @@ fn report(
             .iter()
             .find(|bar| bar.2 >= lo && bar.3 <= hi)
             .map_or(time(a + 1), |bar| bar.0);
+        // The preceding stroke can also be a departure from the prior
+        // center. Keep its historical touch separate from the three-leg seed.
+        let entry = if a > offset {
+            nas_market_chan::entry_touch(rows, (ix[a-1], prices[a-1]), (ix[a], prices[a]), lo, hi)
+        } else { None };
         platforms.push(
-            json!({"relation":relation,"extensions":b-a-3,"start":a.saturating_sub(offset),"end":b-offset,"low":lo,"high":hi,
+            json!({"entry_start":entry,"formed_bar":time(a+3),"relation":relation,"extensions":b-a-3,"start":a.saturating_sub(offset),"end":b-offset,"low":lo,"high":hi,
      "range_low":low,"range_high":high,"band_start":band_start,"origin_time":time(a),"clipped":a<offset}),
         );
         if !stale {

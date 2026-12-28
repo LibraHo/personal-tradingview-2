@@ -67,6 +67,10 @@ def check_geometry(sample, chain, result):
         a, b = z['start'], z['end']
         if z['clipped'] or not (0 <= a and a+3 <= b < len(expected)) or z['origin_time'] != expected[a][0]:
             raise AssertionError(f'invalid platform origin or extent: {z}')
+        assert z['formed_bar']==expected[a+3][0]
+        if z.get('entry_start') is not None:
+            assert a>0 and expected[a-1][0]<=z['entry_start']<expected[a][0]
+            assert z['entry_start']==next(r[0] for r in sample if r[0]>=expected[a-1][0] and r[2]>=z['low'] and r[3]<=z['high'])
         prices = [p for _, p in expected[a:b+1]]
         if (z['range_low'], z['range_high']) != (min(prices), max(prices)):
             raise AssertionError(f'outer bounds not supported by platform endpoints: {z}')

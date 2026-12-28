@@ -192,11 +192,17 @@ fn anchors<N: Price>(rows: &[(N, N)], zero: N, six: bool) -> PyResult<(usize, Ve
             parent: None,
         };
         for (k, previous) in paths.iter().enumerate() {
-            if top == previous.top || index - previous.index < (if six {3} else {4}) {
+            // Disjoint three-block fractals. For a new pen the three
+            // intervening raw bars are counted BEFORE inclusion, between
+            // the actual wick indices, not between merged block starts.
+            if top == previous.top || index - previous.index < 3 {
                 continue;
             }
             let other = &candles[previous.index];
             let (peak, trough) = if top { (b, other) } else { (other, b) };
+            if !six && peak.high.abs_diff(trough.low) < 4 {
+                continue;
+            }
             let (max, min) = extremes[index - previous.index];
             if low(peak).le(low(trough))?
                 || high(peak).le(high(trough))?
