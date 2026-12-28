@@ -1,0 +1,165 @@
+/* Workspace surfaces. Chart series, buy/sell and market colours stay independent. */
+:root[data-theme="dark"] {
+  --theme-page:#0c0f14;
+  --theme-surface:#13171e;
+  --theme-surface-raised:#1b2029;
+  --theme-surface-floating:#1a202a;
+  --theme-surface-active:#242d3a;
+  --theme-text:#eef1f6;
+  --theme-text-secondary:#c2cbd8;
+  --theme-muted:#9ca9bc;
+  --theme-border:#282f3a;
+  --theme-border-strong:#363f4d;
+  --theme-border-active:#5089dc;
+  --theme-accent-wash:#1d3555;
+  --theme-link:#9ec6ff;
+  --theme-focus:#82b5ff;
+}
+.chart-workspace {
+  font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+.shell.chart-workspace>header .market-navigation button {
+  background:none;
+  border-color:transparent;
+  font-weight:500;
+  color:var(--theme-text-secondary);
+  font-size:13px;
+  padding-inline:10px;
+}
+.shell.chart-workspace>header .market-navigation button:hover {
+  background:var(--control-hover-background);
+  border-color:transparent;
+}
+.shell.chart-workspace>header .market-navigation button[aria-pressed=true] {
+  background:var(--theme-accent-wash);
+  color:var(--theme-link);
+  border-color:transparent;
+  font-weight:650;
+}
+.shell.chart-workspace>header :is(.header-right,.workspace-actions)>button:not([aria-expanded=true]):not(:hover){
+  border-color:transparent;
+  background:transparent;
+}
+@media(max-width:1100px){
+  .shell.chart-workspace>header .market-navigation button{padding-inline:5px;font-size:12px}
+}
+.chart-workspace .app-body aside {background:var(--theme-surface);padding-top:8px}
+.chart-workspace .app-body aside .side-title {align-items:center;padding:0 6px 6px}
+.side-title .density {padding:3px 7px;min-height:24px;color:var(--theme-muted);font-weight:500;border-color:transparent;background:none}
+.side-title .density[aria-pressed=true]{color:var(--theme-link);background:var(--theme-accent-wash)}
+.chart-workspace .app-body aside .market-tabs{margin-bottom:6px;padding:2px}
+.chart-workspace .app-body aside .market-tabs button{padding-block:4px;min-height:26px}
+.chart-workspace .app-body aside .add-symbol{margin:0 4px 6px;background:var(--theme-page)}
+.chart-workspace .app-body aside .add-symbol input{font-size:12px;padding:6px}
+.chart-workspace .app-body aside .add-symbol:focus-within{border-color:var(--theme-focus)}
+.chart-workspace .stock-search-results{bottom:auto;top:calc(100% - 4px);background:var(--theme-surface-floating)}
+.chart-workspace .app-body aside .side-group{overflow-y:auto}
+.chart-workspace .app-body aside .quote-list{min-height:80px}
+.chart-workspace aside .group-manager{flex:none}
+.watch-rail{display:flex;align-items:center;flex:none;gap:2px;justify-content:space-between}
+.chart-workspace .app-body aside .watch-groups{flex:1;min-width:0;min-height:30px;margin:0 3px;padding:0}
+.chart-workspace .watch-rail .group-heading{padding:0}
+.chart-workspace .watch-rail .group-heading button{padding:4px 6px;min-height:28px}
+.chart-workspace .watch-rail .group-chip{padding:4px 8px;min-height:28px}
+.quote-columns{display:flex;gap:17px;color:var(--theme-muted);font-size:11px;border-bottom:1px solid var(--theme-border);padding:6px 12px}
+.quote-columns span:first-child{margin-right:auto}
+.quote-columns span:last-child{width:53px;text-align:right}
+.chart-workspace .watch-quote{font-variant-numeric:tabular-nums;padding-block:7px}
+.chart-workspace .watch-change{min-width:60px;text-align:right}
+.chart-workspace .watch-price{min-width:7ch}
+.chart-workspace .watch-quote[data-active=true]{border-radius:6px}
+.chart-workspace .chart-card{background:var(--theme-surface)}
+.chart-workspace .charts-grid.cols-1:not(.paper-chart) .chart-card.selected{box-shadow:none;border-color:var(--theme-border)}
+.dense-watch .watch-quote{padding-block:3px;row-gap:0}
+.dense-watch .watch-name strong{font-size:13px}
+.dense-watch .watch-details:not(:has(.watch-hours,.watch-remove)){display:none}
+.chart-workspace .chart-command-bar {min-height:38px;padding-block:4px;gap:4px 10px}
+.chart-workspace .compact-chart-tools>button:not(:hover,:disabled),
+.chart-workspace .compact-chart-tools>details:not([open],.engaged)>summary:not(:hover){
+  background:transparent;border-color:transparent;color:var(--theme-text-secondary)
+}
+.chart-workspace .compact-chart-tools>button:hover,
+.chart-workspace .compact-chart-tools>details>summary:hover{background:var(--control-hover-background)}
+.chart-workspace .quote .quote-freshness{font:500 11px/1.3 system-ui;color:var(--theme-muted);white-space:nowrap}
+.link-options{position:relative}
+.link-options summary,.pane-zoom{display:flex;align-items:center;gap:5px;min-height:28px;padding:4px 7px;list-style:none;cursor:pointer;font-size:12px}
+.link-options summary{color:var(--theme-link)}
+.link-options>div{position:absolute;top:100%;right:0;z-index:10;background:var(--theme-surface-floating);border:1px solid var(--theme-border-strong);border-radius:8px;padding:6px;width:178px;box-shadow:0 8px 24px #0003}
+.link-options label{display:flex;align-items:center;gap:6px;padding:7px;font-size:13px}
+.shared-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;flex:none;padding:3px 10px;background:var(--theme-surface);border-bottom:1px solid var(--theme-border)}
+.shared-actions>strong{color:var(--theme-link);font-size:12px}
+.shared-tools{min-width:0;max-width:100%}
+.shared-tools .compact-chart-tools{display:flex;flex-wrap:wrap}
+.shared-tools .compact-chart-tools>details{position:relative}
+.chart-workspace .charts-grid.zoomed{grid-template-columns:1fr;grid-template-rows:1fr}
+.chart-workspace .charts-grid.zoomed>.chart-card:not(.selected){display:none}
+.chart-workspace .charts-grid:is(.cols-2,.cols-4) .chart-head{cursor:zoom-in}
+.chart-workspace .charts-grid.zoomed .chart-head{cursor:zoom-out}
+/* Keep diagnostics and the existing retry actions in the same row. */
+:is(.chart-error,.drawing-sync-notice,.review-error):has(>.issue-info){
+  display:flex;align-items:center;gap:8px;min-width:0;
+}
+.issue-info{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.issue-text{
+  white-space:nowrap;overflow-x:auto;scrollbar-width:thin;
+  line-height:20px;min-width:0;overscroll-behavior-x:contain;
+}
+.issue-text:focus-visible{outline:1px solid currentColor;outline-offset:1px}
+:is(.chart-error,.drawing-sync-notice,.review-error):has(>.issue-info) button{
+  margin:0;flex:none;white-space:nowrap;
+}
+.chart-workspace .issue-info button{
+  color:inherit;background:transparent;border:0;padding:0;min-height:24px;
+  font:inherit;text-decoration:underline;text-underline-offset:3px;
+}
+.chart-workspace .daily-review{padding:18px 22px}
+.chart-workspace .review-page-header{margin-bottom:12px;align-items:center}
+.chart-workspace .review-page-title h1{font-size:22px;line-height:1.3;margin:0}
+.chart-workspace .review-page-title .review-eyebrow,
+.chart-workspace .review-page-title .review-eyebrow~p,.chart-workspace .review-title-icon{display:none}
+.chart-workspace .review-controls{margin:0 0 8px;gap:10px}
+.chart-workspace .review-tabs{margin:0 0 14px;gap:12px}
+.chart-workspace .review-tabs button{padding:9px 8px}
+.chart-workspace .monitor-task-list .mt-filters button{display:flex;align-items:center;gap:7px}
+.chart-workspace .mt-filters button span{font-weight:650;font-size:14px}
+.schedule-summary{font-size:13px;color:var(--theme-link);padding:9px 12px;background:var(--theme-accent-wash);border-radius:6px;line-height:1.6}
+@media(min-width:1000px){
+  .journal-top{display:flex;gap:20px;align-items:center;margin-bottom:10px}
+  .journal-top .review-page-header{display:contents}
+  .journal-top .review-page-header>button{order:2;margin-left:auto;white-space:nowrap}
+  .journal-top .review-controls{flex:1;margin:0}
+}
+.chart-workspace .chart-date-host[hidden]{display:none}
+.date-toggle{min-height:28px;padding:4px 8px}
+.chart-workspace .chart-card .chart-head .quote:has(.quote-freshness){
+  display:grid;grid-template-columns:auto auto;align-items:baseline;gap:2px 8px;
+}
+.chart-workspace .chart-card .chart-head .quote .quote-freshness{grid-column:1/-1;justify-self:start}
+@media(min-width:901px) and (max-width:1270px){
+  .shared-tools .compact-chart-tools>.chart-command-menu:first-child .chart-command-list{left:0;right:auto}
+}
+@media(max-width:700px){
+  .chart-workspace .daily-review{padding:12px}
+  .chart-workspace .review-tabs{gap:4px;overflow-x:auto;flex-wrap:nowrap}
+  .chart-workspace .review-tabs button{white-space:nowrap;flex:none;min-height:38px}
+  .chart-workspace .chart-command-bar {gap:4px;padding:4px}
+  .shared-actions{padding:3px 6px}
+  .shared-tools{width:100%}
+  .shared-tools .compact-chart-tools{justify-content:space-between;gap:2px}
+  .shared-tools .compact-chart-tools>button,.shared-tools .compact-chart-tools>details>summary{padding:4px;min-width:34px;min-height:36px;justify-content:center}
+  .chart-workspace .link-options{position:static}
+  .chart-workspace .link-options>div{left:8px;right:auto;top:100%}
+  .chart-workspace .chart-command-bar .chart-date-host{order:5}
+  .chart-workspace .chart-command-bar .market-session{padding-left:0;border:0}
+  .chart-workspace .chart-command-bar .period-switch{gap:0}
+  .chart-workspace .chart-command-bar .period-switch button{padding-inline:6px}
+  .chart-workspace .shared-actions>strong{display:none}
+  .chart-workspace .shared-tools .compact-chart-tools>details>summary{width:100%}
+  .chart-workspace .chart-command-menu:has(summary[aria-label="视图"]) .chart-command-list{left:auto;right:-45px}
+  .chart-workspace .chart-card .chart-head .quote:has(.quote-freshness){gap:2px 5px}
+  .chart-workspace .chart-card .chart-head .quote .quote-freshness{justify-self:end}
+  .chart-workspace .app-body aside .watch-icon{min-height:24px;min-width:24px}
+  .chart-workspace .app-body aside .add-symbol input{font-size:16px}
+  .chart-workspace aside :is(.density,.watch-rail button,.add-symbol button){min-height:36px}
+}

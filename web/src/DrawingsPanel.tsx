@@ -36,6 +36,25 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
   ...measures.flatMap((v,i)=>row('measure',v.id,i,v,measureLabel(v,barTimes,formatTime),measureNames[v.axis])),
   ...fibos.flatMap((v,i)=>row('fib',v.id||'fib-'+i,i,v,v.points.map(p=>p.price.toFixed(2)).join(' → ')))
  ]:[];
+ const manager=useRef<HTMLDetailsElement>(null);
+ useEffect(()=>{
+  if(!open)return;
+  function outside(e:PointerEvent){
+   if(manager.current&&!manager.current.contains(e.target as Node))setOpen(false);
+  }
+  function escape(e:KeyboardEvent){
+   if(e.key==='Escape'&&!e.defaultPrevented){
+    setOpen(false);
+    manager.current?.querySelector('summary')?.focus();
+   }
+  }
+  document.addEventListener('pointerdown',outside);
+  document.addEventListener('keydown',escape);
+  return ()=>{
+   document.removeEventListener('pointerdown',outside);
+   document.removeEventListener('keydown',escape);
+  };
+ },[open]);
  const lastEditorRequest=useRef(editorRequest);
  useEffect(()=>{const requested=editorRequest!==lastEditorRequest.current;lastEditorRequest.current=editorRequest;if(requested&&selected){setExpanded(selected.id);setOpen(true)}},[selected?.id,editorRequest]);
  const positive=(v:string)=>Number.isFinite(Number(v))&&Number(v)>0;
@@ -82,7 +101,7 @@ export default function DrawingsPanel({groupView:view,onGroup,onClear,period,hor
    {expanded===id&&<div className="drawing-object-editor"><StyleControls value={fib} kind="fib" index={i} onChange={patch}/>{fib.points.map((p,k)=><label key={k}>{k?'终点价':'起点价'}<input aria-label={`斐波那契 ${i+1} ${k?'终点价':'起点价'}`} type="number" step="0.01" value={p.price} onChange={e=>positive(e.target.value)&&patch({points:fib.points.map((q,n)=>n===k?{...q,price:Number(e.target.value)}:q)})}/></label>)}<button onClick={()=>patch({points:[...fib.points].reverse()})}>反转锚点</button><FibLevelColors fib={fib} index={i} onChange={patch}/></div>}
   </section>})}
  </>:null;
- return <details className="drawing-manager" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary title="画线管理" aria-label="画线管理"><Layers/><span>画线管理</span> <small>{horizontal.length+trends.length+fibos.length+measures.length}</small></summary><div className="drawing-list" role="region" aria-label="画线对象列表">
+ return <details ref={manager} className="drawing-manager" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary title="画线管理" aria-label="画线管理"><Layers/><span>画线管理</span> <small>{horizontal.length+trends.length+fibos.length+measures.length}</small></summary><div className="drawing-list" role="region" aria-label="画线对象列表">
   {open&&<DrawingGroupBar key={view.symbol+':'+period} groupView={view} onGroup={onGroup}
     rows={rows} remove={remove} active={active?.key??null} editor={editor} hidden={hidden}
     onHidden={onHidden} onClear={()=>{setExpanded(null);onClear()}} close={()=>setOpen(false)}

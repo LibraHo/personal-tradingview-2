@@ -18,6 +18,7 @@ function handlers(path,model={}){
   const {watchlistAction,watchSymbol,watchGroupName,symbolMarket,transition}=model;
   const {activeMarket:market}=current, ws=current.markets[market];
   const {active=0,name='',target='',confirm=true}=action;
+  const links={symbol:!!action.linkSymbol},patchChart=model.patchChart;
   const newSymbol='',newGroupName=name,editingGroup=target,groupDraft=name,workspaceView='flow';
   const effects=[];
   const setter=key=>value=>effects.push([key,typeof value==='function'?value({}):value]);
@@ -144,3 +145,12 @@ for(const market of ['US','CN']){
 const restoreDigest=restoredHash.digest('hex');
 console.log(restoredCount+' saved workspaces '+restoreDigest);
 assert.equal(restoreDigest,"79cfaa1301328bd0c5bd995511e16792c8b28571f059b2a65bcf66996529c487");
+
+// Symbol linking is opt-in. Reuse the chart patch policy without replacing periods.
+for(const kind of ['addSymbol','viewSymbol']){
+ const us=initial('US',4,1);
+ const state={activeMarket:'US',markets:{US:us,CN:initial('CN',1,1)}};
+ const linked=native(state,{kind,target:'US.MSFT',active:2,linkSymbol:true}).state.markets.US;
+ assert.deepEqual(linked.tiles.map(t=>t.symbol),Array(4).fill('US.MSFT'));
+ assert.deepEqual(linked.tiles.map(t=>t.period),us.tiles.map(t=>t.period));
+}

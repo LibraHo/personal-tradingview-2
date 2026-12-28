@@ -247,8 +247,9 @@ def stroke_analysis(chart, frame=None, *, visual=False, audit=False, context=Fal
         fields = ('retests', 'strokes', 'observations', 'candidates', 'stale')
         merged = json.loads(chan_policy(json.dumps({k: evidence[k] for k in fields}), checks, policy))
         evidence.update(merged)
-    # View-only inclusion and optional subperiods do not change the primary review key.
-    snapshot = [chart.symbol, chart.mode, chart.adjustment, {k:v for k,v in evidence.items() if k != 'inclusion'}, bars]
+    # Only the chart adds these overlays. Keep locked pen evidence in analysis.
+    primary = {k: v for k, v in evidence.items() if k not in ('inclusion', 'pen_divergences')}
+    snapshot = [chart.symbol, chart.mode, chart.adjustment, primary, bars]
     evidence['key'] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     if getattr(chart, 'structure_key', None) and chart.structure_key != evidence['key']:
         raise HTTPException(409, '行情已变化，请重新计算参考笔后再解读。')

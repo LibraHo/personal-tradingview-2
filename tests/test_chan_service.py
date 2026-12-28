@@ -64,6 +64,21 @@ class ChanServiceTests(TestCase):
             self.assertEqual(c['analysis']['signals'][-1]['known_bar'],data[-1][0])
             self.assertEqual(c['analysis']['period'],period)
 
+    def test_chart_key_accepts_same_review_and_rejects_revised_volume(self):
+        chart = market.AnalysisRequest(symbol='US.SPY', period='1m')
+        data = rows()
+        sample = dict(frame('1m', data), tail_confirmed=True)
+        with patch.object(market, 'sample', return_value=frame('1m', [])):
+            view = market.stroke_analysis(chart, sample, visual=True)['structure']
+            self.assertIn('pen_divergences', view)
+            chart.structure_key = view['key']
+            review = market.stroke_analysis(chart, sample)['structure']
+            self.assertEqual(review['key'], chart.structure_key)
+            data[-1][-1] += 1
+            with self.assertRaises(market.HTTPException) as error:
+                market.stroke_analysis(chart, sample)
+            self.assertEqual(error.exception.status_code, 409)
+
     def test_indicator_snapshot_uses_the_same_explicit_close(self):
         chart = market.AnalysisRequest(symbol='US.SPY', period='1m', methods=['strokes'], indicators=['MACD'])
         data = [dict(bar, session='regular') for bar in fixture()[:100]]

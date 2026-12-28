@@ -30,6 +30,7 @@ export function mountSecuritySearch(root:HTMLDivElement,id:string,initial:Search
  const view=document.createElement('button'),join=document.createElement('button');
  add.className='add-symbol';
  input.setAttribute('role','combobox');input.setAttribute('aria-label','证券名称或代码');
+ input.setAttribute('aria-keyshortcuts','/');input.title='按 / 搜索证券';
  input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls',id);input.maxLength=32;
  view.title='只查看行情，不加入自选';view.textContent='查看';
  join.title='加入当前分组';join.setAttribute('aria-label',join.title);join.textContent='＋';
