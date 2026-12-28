@@ -1,3 +1,4 @@
+import {Issue} from "./WorkspaceControls";
 import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {ArrowDown,ArrowUp,ChevronLeft,ChevronRight,ClipboardList,Pause,Play,Plus,Search,Trash2,X} from 'lucide-react';
 import {EditMonitorTiming,timingText,useMarketClocks,type Timing} from './MonitorTiming';
@@ -62,7 +63,7 @@ export default function MonitorTaskList({tasks,newestId,loaded,loadError,onRetry
  }
  return <section className="review-history monitor-task-list" aria-label="后台监控面板">
   <div className="mt-heading"><div><h2>监控任务</h2>{loaded&&<span>{tasks.length} 个</span>}</div><button className="mt-add" onClick={onAdd}><Plus size={16}/>新增监控</button></div>
-  {loadError&&<div className="review-error" role="alert">任务列表读取失败 · {loadError}<button onClick={onRetry}>重试</button></div>}
+  {loadError&&<div className="review-error" role="alert"><Issue message={loadError} hint="监控任务读取失败，请检查服务连接。"/><button onClick={onRetry}>重试</button></div>}
   {error&&!panel&&<p className="review-error" role="alert">{error}</p>}
   {!loaded?(loadError?null:<p className="review-loading" role="status">正在读取监控任务…</p>):tasks.length===0?<div className="mt-empty"><ClipboardList aria-hidden="true"/><h3>当前市场暂无监控任务</h3><p>点击「新增监控」选择条件和执行时间。</p></div>:<>
    <div className="mt-toolbar"><div className="mt-filters" role="group" aria-label="筛选监控任务">{filters.map(f=><button key={f.key} aria-pressed={f.key===filter} onClick={()=>{setFilter(f.key);setPage(0)}}>{f.label}<span>{f.count}</span></button>)}</div>

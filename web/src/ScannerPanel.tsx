@@ -6,7 +6,7 @@ import {createScanner} from './scanPanelModel';
 import {catalog,operators,operand,defaultRule,type Operand,type Rule} from './scanner';
 import {editor,presetInput} from './scannerEditor';
 import {Activity, Bell} from 'lucide-react';
-import {TimingFields,timingForEditor,timingIssue,type Timing} from './MonitorTiming';
+import {TimingFields,timingText,timingForEditor,timingIssue,type Timing} from './MonitorTiming';
 import './daily-review.css';
 import './scanner.css';
 import {scannerApi} from './scannerClient';
@@ -339,6 +339,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
     </div>
     <h3>检查时间</h3>
     <TimingFields value={timing} onChange={setTiming} market={market}/>
+    <p className="schedule-summary" role="status">{timingText(timing,market)} · {eventMode==="on_enter"?"进入条件时提醒一次":"每根命中 K 线提醒"}</p>
     <PushProfilePicker profiles={profiles} ids={pushIds} onChange={setPushIds}/>
     {pushIds.length>0&&<small>启用时会发送一条开始通知，之后按监控条件推送。</small>}
     <details><summary>触发与检查范围</summary><label>重复提醒<select value={eventMode} onChange={e=>setEventMode(e.target.value)}><option value="on_enter">进入条件时一次</option><option value="each_bar">每根命中 K 线一次</option></select></label>

@@ -41,6 +41,7 @@ export default function IndustryLiquidity({market,refresh,flow}:Props){
        const data:Report=await read(flow?(start?'flows':'flows-status'):daily?'bars':'');
        start=false;
        if(signal.aborted)return;
+       if(!Array.isArray(data?.days))throw Error('行业历史格式有误');
        setReport(data);
        setDate(d=>data.days.some(row=>row.day===d)?d:'');
        if(data.busy)timer=window.setTimeout(load,3500);
