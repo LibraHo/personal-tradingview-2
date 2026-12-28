@@ -1,4 +1,4 @@
-import {useEffect,useRef} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Link2} from 'lucide-react';
 
 export type ChartLinks={symbol:boolean;time:boolean;cross:boolean};
@@ -26,5 +26,18 @@ export function LinkOptions({links,change}:{links:ChartLinks;change:(next:ChartL
 
 export function Issue({message,hint}:{message:string;hint:string}){
  if(!/SyntaxError|unexpected token|invalid json|not valid JSON|failed to fetch|NetworkError|<!doctype|JSON\.parse/i.test(message))return <>{message}</>;
- return <div role="alert">{hint}<details className="issue-info"><summary>技术详情</summary>{message}</details></div>;
+ return <InlineIssue key={message} message={message} hint={hint}/>;
+}
+
+// Swap the message in place so the chart and its retry controls stay still.
+function InlineIssue({message,hint}:{message:string;hint:string}){
+ const [expanded,setExpanded]=useState(false);
+ return <span className="issue-info">
+  <span key={String(expanded)} className="issue-text" role="alert" tabIndex={0}>
+   {expanded?message:hint}
+  </span>
+  <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>
+   {expanded?'收起详情':'技术详情'}
+  </button>
+ </span>;
 }
