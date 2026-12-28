@@ -549,3 +549,22 @@ fn overlapping_envelopes_allow_observation_but_not_a_locked_second() {
             .all(|p| p["invalid_at"] == rows.last().unwrap().0));
     }
 }
+
+#[test]
+fn force_uses_only_locked_core_and_previous_same_direction() {
+    let rows = wave(&[12.,6.,11.,7.,10.,8.,14.,12.,16.,11.,15.,13.,14.,9.,13.,7.,12.,10.,13.,9.,15.]);
+    let out = analyze(&rows);
+    let legs = out["pens"].as_array().unwrap();
+    assert!(legs.len()>14);
+    assert!(legs[1]["force"]["zone"].is_null());
+    assert_eq!(legs[2]["force"]["zone"]["known"],18);
+    assert!(legs[2]["force"]["votes"].is_null());
+    assert!(legs.iter().any(|p|p["force"]["votes"].is_number()));
+    for (i,p) in legs.iter().enumerate() {
+        let at=p["known_bar"].as_u64().unwrap() as usize;
+        assert_eq!(analyze(&rows[..=at])["pens"][i]["force"],p["force"]);
+        if let Some(prior)=p["force"]["prior"].as_object() {
+            assert_eq!(prior["to"],legs[i-2]["to"]);
+        }
+    }
+}

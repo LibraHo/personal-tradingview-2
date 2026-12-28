@@ -1,3 +1,4 @@
+import PenForce from './PenForce';
 import {useEffect,useRef} from 'react';
 import type {ChanPoint} from './chanOverlay';
 import './chanPoint.css';
@@ -27,19 +28,21 @@ export default function ChanPointDialog({points,symbol,period,close}:Props){
     {shared&&<><dt>信号确认</dt><dd>{stamp(head.known!)}</dd></>}
     {head.penKnown!=null&&head.penKnown!==head.known&&<><dt>新笔锁定</dt><dd>{stamp(head.penKnown)}</dd></>}
    </dl>
+   {head.leg?.force&&<section><strong>已锁定笔 · 同向比较</strong><PenForce pen={head.leg} date={stamp}/>
+    <p>力度减弱不能单独确认结构背驰或大级别反转。</p></section>}
    {points.map((p,i)=>{
     const m=p.penDiv??p.preview?.metrics??p.swing?.metrics;
-    const second=p.name.startsWith('二');
+    const second=p.name.startsWith('二'),similar=p.name.startsWith('类二');
     return <section key={i}>
      <strong>{p.name.startsWith('趋')?'趋势'+p.name.slice(1)+'驰':p.name.startsWith('盘')?'盘整'+p.name.slice(1)+'驰':p.name}</strong><small>{p.source} · {p.status==='锁笔'?'已确认':p.status==='预警'?'预警 · 未确认':p.status}</small>
      <dl>
-      {second&&p.parentTime!=null&&<><dt>对应一类点</dt><dd>{stamp(p.parentTime)}</dd></>}
+      {(second||similar)&&p.parentTime!=null&&<><dt>对应{similar?'二':'一'}类点</dt><dd>{stamp(p.parentTime)}</dd></>}
       {p.swing&&<><dt>候选可见</dt><dd>{stamp(p.swing.observed_at)}</dd></>}
       {p.opposite!=null&&<><dt>反向笔端点</dt><dd>{stamp(p.opposite)}</dd></>}
       {!shared&&!p.endpoint&&<><dt>信号确认</dt><dd>{p.known!=null?stamp(p.known):p.swing||p.preview?'未确认':'参考信号无锁笔确认时间'}</dd></>}
       {p.invalidAt!=null&&<><dt>失效时间</dt><dd>{stamp(p.invalidAt)}</dd></>}
       {p.preview&&<><dt>观察截至</dt><dd>{stamp(p.preview.as_of)}</dd></>}
-      {p.boundary!=null&&p.boundary!==p.price&&<><dt>{p.name.includes('三买')?'中枢上沿':p.name.includes('三卖')?'中枢下沿':second?'前极值':'参考边界'}</dt><dd>{price(p.boundary)}</dd></>}
+      {p.boundary!=null&&(p.boundary!==p.price||p.source==='锁定笔')&&<><dt>{p.name.includes('三买')?'中枢上沿':p.name.includes('三卖')?'中枢下沿':similar?'二类点极值':second?'前极值':p.source==='锁定笔'?'失效边界':'参考边界'}</dt><dd>{price(p.boundary)}</dd></>}
       {p.ratio!=null&&<><dt>{p.trend?'趋势':'盘整'} · 柱面积比</dt><dd>{ratio(p.ratio)}</dd></>}
       {p.penDiv&&<>
        <dt>前笔{p.top?'高':'低'}点</dt><dd>{price(p.penDiv.prior_price)} · {stamp(p.penDiv.to)}</dd>

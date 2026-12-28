@@ -9,6 +9,7 @@ mod segments;
 mod signals;
 mod previews;
 mod pen_div;
+mod force;
 pub use pen_div::reference_pen_divergences;
 
 pub const ENGINE_VERSION: &str = "nas-chan-2.0.0";
@@ -103,6 +104,7 @@ impl Session {
         }
         let pens = &self.pens.legs;
         let zones = centers::find(pens);
+        self.annotate(&mut out, &zones);
         let (signals, divs) = self.momentum.signals(rows, pens, &zones);
         out["centers"] = Value::Array(centers::describe(rows, pens, &zones));
         out["swing_candidates"] = Value::Array(self.swing_candidates(&zones, &signals));

@@ -13,7 +13,7 @@ function component(name){
   compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React,module:ts.ModuleKind.CommonJS}
  }).outputText;
  const exports={};
- new Function('React','exports','require',code)(React,exports,key=>key==='react'?React:view);
+ new Function('React','exports','require',code)(React,exports,key=>key==='react'?React:key==='./PenForce'?{default:component('PenForce')}:view);
  return exports.default;
 }
 const ChanParameters=component('ChanParameters');
@@ -25,6 +25,8 @@ let raw='{"six":true,"chanPolicy":"early","pens":false}';
 const controls=()=>[...elements(ChanParameters({params:JSON.parse(raw),onChange:v=>{raw=v}}))];
 const select=(label,value)=>controls().find(n=>n.type==='label'&&n.props.children[0]===label).props.children[1].props.onChange({target:{value}});
 assert.deepEqual(chanRequest(JSON.parse(raw)),{six:true,policy:'early'});
+select('买卖点方向','sell');
+assert.equal(JSON.parse(raw).pointSide,'sell');
 select('结构模式','recursive');
 select('中枢层级','2');
 assert.equal(JSON.parse(raw).centerLevel,2);
@@ -76,15 +78,26 @@ const merged=paint(chanOverlay(overlap,false,locked),null,p=>{
  assert.deepEqual(details.map(d=>d.name),['盘底背','笔底背']);
  assert.equal(details[0].known,9);
 });
-assert.deepEqual(merged.words.map(w=>w[0]),['盘底背']);
+assert.deepEqual(merged.words.map(w=>w[0]),['盘底背/笔底背']);
 const triple={...overlap,analysis:{...overlap.analysis,divergences:[...overlap.analysis.divergences,{...pen,trend:true,ratio:.4}]}};
 for(const structureMode of ['confirmed','recursive']){
  const cfg={structureMode,centers:false};
- assert.deepEqual(penWords(cfg,triple),['趋底背']);
- assert.deepEqual(penWords({...cfg,trendDiv:false},triple),['盘底背']);
+ assert.deepEqual(penWords(cfg,triple),['趋底背/盘底背/笔底背']);
+ assert.deepEqual(penWords({...cfg,trendDiv:false},triple),['盘底背/笔底背']);
  assert.deepEqual(penWords({...cfg,lockedDiv:false},triple),['笔底背']);
  assert.deepEqual(penWords({...cfg,trendDiv:false,rangeDiv:false,penDiv:false},triple),[]);
- assert.deepEqual(penWords({...cfg,lockedDiv:false,rangeDiv:true},triple),['盘底背']);
+ assert.deepEqual(penWords({...cfg,lockedDiv:false,rangeDiv:true},triple),['盘底背/笔底背']);
+}
+for(const kind of ['一卖','二卖','类二卖','三卖']){
+ const sell={...signal,kind,parent_time:2};
+ const sample={...data,analysis:{...data.analysis,signals:[signal,sell]}};
+ const show=side=>paint(chanOverlay(sample,false,{...locked,pointSide:side})).words.map(w=>w[0]);
+ assert.deepEqual(show('sell'),[kind]);
+ assert.deepEqual(show('buy'),['三买']);
+ sell.state='invalid';
+ assert.deepEqual(show('sell'),[]);
+ const invalid=paint(chanOverlay(sample,false,{...locked,pointSide:'sell',invalidSignals:true}));
+ assert.deepEqual(invalid.words.map(w=>w[0]),[kind+'×']);
 }
 const marked=paint(primitive);
 assert.deepEqual(marked.lines.slice(0,3),[[20,90],[50,93],[50,93]]);

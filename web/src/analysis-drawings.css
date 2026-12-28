@@ -102,3 +102,8 @@
 .chan-levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .chan-levels button{display:grid;gap:3px;height:auto;min-width:0;padding:6px 2px;font-size:12px}
 .chan-levels small{color:inherit}
+.chan-signals{border:1px solid var(--theme-border,#58677d);border-radius:8px;padding:10px 12px;margin-block:10px;font-variant-numeric:tabular-nums}
+.chan-signals summary{cursor:pointer;line-height:1.7}
+.chan-signals>details{padding-block:6px;border-top:1px solid var(--theme-border,#58677d)}
+.chan-signals>details p{line-height:1.8;margin:6px 0 6px 14px}
+.chan-signals .chan-controls button{padding:5px 9px;font-size:13px}

@@ -74,7 +74,8 @@ fn main() -> Result<(), &'static str> {
     }
     let (mut count, mut events, mut nseg) = (0, 0, 0);
     let mut leads = std::collections::BTreeMap::new();
-    for (chunk, sample) in r.chunks(319).enumerate() {
+    let window = if std::env::args().any(|s| s == "--full") { r.len() } else { 319 };
+    for (chunk, sample) in r.chunks(window).enumerate() {
         let mut s = Session::default();
         let mut scanner = Session::default();
         let full = analyze(sample);
@@ -215,7 +216,7 @@ fn main() -> Result<(), &'static str> {
     }
     println!(
         "{}",
-        json!({"prefixes":count,"signals":events,"segments":nseg,"window":319,"profile":PROFILE})
+        json!({"prefixes":count,"signals":events,"segments":nseg,"window":window,"profile":PROFILE})
     );
     Ok(())
 }
