@@ -375,3 +375,11 @@ python -m unittest discover -s tests -v
 NAS 发布前，在源码目录运行 `node web/test-chan-geometry.mjs` 和 `python scripts/review_features.py --check-chan-image`。后者通过 SSH 按当前版本解析 NAS 候选镜像，在隔离容器中回放模拟行情。两项通过后核对输出的镜像 ID 与准备切换的镜像 ID 一致。测试失败或镜像发生变化时先保留原服务。回放核对几何关系，不评估交易收益。
 
 CI 另行编译 Rust 扩展、运行前端测试和构建通用 Docker 镜像。随仓库发布的 NAS 镜像配方依赖 NAS 上的本地 OpenD 基础镜像。行情权限、交易账户和真实成交以 NAS 单独验收为准。
+
+## A 股重要事件和计划快讯
+
+- 从 Market 顶栏的「新闻中心」进入，也可以打开 `/news`。按自选分组、个股、公告、财报和风险筛选，选择报道后可查看来源和 AI 解读。图表工具栏可开关「重要事件」。点击标记可查看关联报道，再进入事件日线图，比较 1、3、5 个交易日的个股与指数表现。日期精度有限，涨跌不代表因果关系。
+- 在 A 股交易台点击「计划快讯」或打开 `/news/desk`。计划更新日之后的重要消息和未来三天内已收录的财报进入待复核。同日无精确时间的消息另作提示。「标记已复核」仅保存在当前浏览器。
+- 「采集监控」和「AI 复核」独立启停，每次服务启动默认关闭。关闭浏览器不会停止已开启的任务。首次安装没有历史记录时，先启动采集。行情页和列表读取数据卷中的快照，刷新新闻页面不会直查 OpenD。自动采集使用每 30 秒最多 7 次的本服务预算，先处理执行中计划，行情快照按批次更新，日线从 Market 现有缓存读取。
+- 单条解读使用原始标题或财报指标。计划复核还会把触发说明、条件和更新时间送至已配置的 OpenClaw invest 通道，最多每 10 分钟 8 次。结果不验证技术条件、不修改计划、不触发交易。自动复核只检查已同步的近期重要事件。
+- 程序读取使用原有 Bearer 令牌。以 `/api/v1/news` 为根，支持根路径检索和 `/groups`、`/watchlist`、`/events?symbol=SZ.300750`、`/calendar`、`/interpretations`、`/quotes?symbols=SZ.300750`、`/bars?symbol=SZ.300750&period=1d` 等 GET 请求。新闻和行情需要 read，计划相关的 `/plans`、`/checks`、`/analysis`、`/analysis/status` 和 `/snapshot` 需要 review:read。只有 `/live?symbol=SZ.300750` 和 `/quotes/live?symbol=SZ.300750` 触发单次 OpenD 直查。不要向外部分享令牌、含计划信息的快照或缓存。

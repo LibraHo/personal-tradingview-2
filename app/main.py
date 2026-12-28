@@ -543,6 +543,9 @@ from .scan_api import install as install_scan
 scan_service = ScanService(sys.modules[__name__], radar_service, database_path=lambda: DB)
 install_scan(app, scan_service)
 
+from .news_api import install as install_news
+install_news(app, scan_service.db)
+
 STATIC = Path(__file__).parent / 'static'
 if STATIC.exists():
     app.mount('/assets', StaticFiles(directory=STATIC / 'assets'), name='assets')

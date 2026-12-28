@@ -32,6 +32,9 @@ RUN --mount=type=bind,source=native/history,target=/src/native/history \
     --mount=type=bind,source=native/trading,target=/src/native/trading \
     CARGO_TARGET_DIR=/tmp/launcher-target cargo build --manifest-path /src/native/launcher/Cargo.toml --release --locked
 
+RUN --mount=type=bind,source=native/news,target=/src/native/news \
+    PYO3_NO_PYTHON=1 CARGO_TARGET_DIR=/tmp/news-target cargo build --manifest-path /src/native/news/Cargo.toml --release --locked
+
 FROM moomoo-opend:local
 WORKDIR /srv/market
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
@@ -42,6 +45,7 @@ COPY --from=scan-native /wheels/ /tmp/nasmarket-wheels/
 RUN python3 -m pip install --no-cache-dir --no-index /tmp/nasmarket-wheels/*.whl \
     && python3 -c "from nasmarket_scan_native import trade_preview, trade_capacity, trading_owner, OperatorCredentials, notification_collect, notification_deliver, notification_recover, opend_snapshot_request, opend_quote_frame, opend_snapshot_page, opend_snapshot_cache, ScanBatch, monitor_windows, monitor_slot, monitor_fixed, stock_screen_request, stock_screen_page, StockScreenCache, opend_kline, opend_subscribe, opend_release, price_patterns, depth_levels, depth_subscribe, depth_idle, depth_ticks, depth_snapshot, drawing_workspace, TradingSessions, rsi, directional, bollinger, ledger_book, ledger_detail, review_save_entry, review_save_rule, review_days, review_rules, review_dashboard, review_mentions, opening_times, opening_bar, TradeLog, range_tests, level_tests, wick_pivots, swing_chain, stroke_anchors, ReportArchive, AnalysisRegistry, SymbolDirectory, read_history, write_history, annotate_bars, session_fields, sma, smooth, aggregate_hours, hour_bucket, chart_grid, nine_turn, aroon, setting, RuleTimeline, ScanRules, compare_series, normalize_bar, normalize_snapshots, chip_levels, ticker_rows, option_volumes, extra_indicator, macd, job_checkpoint, save_job_progress, save_job_checkpoint, job_control_state, job_command, job_queue_rows, ScanJobSession, strategy_closed, strategy_signal, StrategyDatabase, plan_slots, plan_reference, plan_series, plan_session, plan_outcome, plan_summary, VwapBatch, vwap_minutes, vwap_daily, capital_flow_points"
 ENV NAS_MARKET_RUST_SMA=1 NAS_MARKET_RUST_COMPARE=1
+COPY --from=scan-native /tmp/news-target/release/libnasmarket_news.so ./nasmarket_news.abi3.so
 COPY app/ ./app/
 COPY --from=web /web/dist ./app/static/
 RUN --mount=type=bind,source=scripts/precompress_assets.py,target=/tmp/precompress_assets.py python3 /tmp/precompress_assets.py

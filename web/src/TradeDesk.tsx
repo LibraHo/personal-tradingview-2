@@ -66,7 +66,7 @@ export default function TradeDesk({market,symbol,monitors,chart,ledger}:{market:
  },[market,refresh]);
  return <section className="trade-desk" aria-label="交易台">
   <div className="desk-title desk-top"><h2>交易台 <small>{market==='US'?'美股':'A 股'}</small></h2>
-   <button onClick={()=>reload(n=>n+1)}>刷新动态</button>
+   <div>{market==='CN'&&<button onClick={()=>location.assign('/news/desk')}>计划快讯 ↗</button>} <button onClick={()=>reload(n=>n+1)}>刷新动态</button></div>
   </div>
   <div className="desk-tabs">{['最近触发','策略','计划跟踪'].map((t,i)=><button key={t} aria-pressed={tab===i} onClick={()=>select(i)}>{t}</button>)}</div>
   <div className="desk-grid" data-tab={tab}>

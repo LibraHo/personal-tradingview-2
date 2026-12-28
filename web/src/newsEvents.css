@@ -1,0 +1,13 @@
+.market-event-layer {position:absolute;inset:0 0 auto;z-index:5;pointer-events:none;overflow:hidden;}
+.market-event-layer a,.market-event-layer button,.market-event-card {pointer-events:auto;}
+.market-event-layer .market-event-pin {position:absolute;bottom:9px;transform:translateX(-50%);padding:0 4px;min-width:23px;height:23px;line-height:21px;border:1px solid #588ff3;background:#172e54;color:#c2dcff;font-size:12px;border-radius:6px;cursor:pointer}
+.market-event-pin.risk {color:#ffe4ab;border-color:#d49e44;background:#47341b}
+.market-event-pin.earnings {color:#e2d5ff;border-color:#9770e5;background:#332055}
+.market-event-layer .market-event-pin:hover,.market-event-layer .market-event-pin[aria-expanded=true]{background:#316dd0;color:white}
+.market-event-layer .market-event-more {position:absolute;right:76px;top:38px;background:#1a304eef;color:#c6dcff;border-radius:5px;font-size:12px;padding:4px 8px;text-decoration:none}
+.market-event-card {position:absolute;bottom:39px;right:12%;background:#151f30;color:#eff4ff;border:1px solid #435879;box-shadow:0 8px 24px #0004;width:min(330px,85%);max-height:calc(100% - 44px);overflow:auto;border-radius:8px;padding:8px 14px;}
+.market-event-card header {display:flex;align-items:center;justify-content:space-between;background:transparent;color:inherit;font-weight:600;font-size:14px}
+.market-event-card button {background:none;color:inherit;border:none;font-size:18px;cursor:pointer}
+.market-event-card a {display:block;border-top:1px solid #35435d;color:#e4eeff;padding:8px 0;text-decoration:none;font-size:13px;line-height:1.55;white-space:normal}
+.market-event-card small {display:block;font-size:12px;color:#a5b5cd;}
+.market-event-card a:hover,.market-event-card a:last-child {color:#89bbff}
