@@ -32,6 +32,7 @@ interface Engine {
   plan_estimate(kind: number, scale: number, tick: number, threshold: number, above: boolean): number;
   plan_trend(time1: number, price1: number, time2: number, price2: number, above: boolean): number;
   plan_structure(): number;
+  reward_risk(entry:number,stop:number,target:number,qty:number,budget:number,short:boolean):number;
   plan_risk(entry: number, defense: number, qty: number, budget: number, present: number): number;
   reserve_points(count: number): number;
   calculate_bollinger(period: number, multiplier: number): number;

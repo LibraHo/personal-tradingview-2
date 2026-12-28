@@ -95,7 +95,7 @@ fn change(d: &Value) -> Value {
     group
 }
 
-fn trend(p: &Value) -> Option<(String, Value)> {
+pub(crate) fn trend(p: &Value) -> Option<(String, Value)> {
     let keys = ["time1", "price1", "time2", "price2"];
     let [t1, p1, t2, p2] = keys.map(|k| p[k].as_f64().unwrap_or(f64::NAN));
     if !plan_anchors(p.as_object()?.len(), t1, p1, t2, p2) {

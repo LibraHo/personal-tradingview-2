@@ -22,6 +22,7 @@ pub struct ScanHistoryEvaluation {
     keys: Vec<Py<PyAny>>,
     revalidated: Py<PySet>,
     cursor: usize,
+    trend_starts: std::collections::BTreeMap<String,f64>,
     locked_pages: std::collections::BTreeMap<String, u8>,
 }
 
@@ -84,6 +85,7 @@ impl ScanHistoryEvaluation {
         requested.set_item("lookback", lookback)?;
         let periods = PySet::empty(py)?;
         periods.add(period)?;
+        let mut trend_starts=std::collections::BTreeMap::<String,f64>::new();
         let mut locked_pages = std::collections::BTreeMap::new();
         for rule in plan.get_item("rules")?.try_iter()? {
             let rule = rule?;
@@ -92,6 +94,12 @@ impl ScanHistoryEvaluation {
             for key in ["left", "right"] {
                 let side = rule.call_method1("get", (key,))?;
                 if let Ok(op) = side.downcast::<PyDict>() {
+                    if op.get_item("name")?.is_some_and(|v| v.eq("TREND").unwrap_or(false)) {
+                        let selected=rule.call_method1("get",("period",))?;
+                        let frame=if selected.is_truthy()? {&selected} else {period};
+                        let start=side.get_item("params")?.get_item("time1")?.extract::<f64>()?;
+                        trend_starts.entry(frame.extract()?).and_modify(|t| *t=t.min(start)).or_insert(start);
+                    }
                     if op.get_item("name")?.is_some_and(|v| v.eq("CHANLUN").unwrap_or(false)) {
                         requested.set_item("_chan_us", symbol.extract::<String>()?.starts_with("US."))?;
                         if op.get_item("line")?.and_then(|v| v.extract::<String>().ok())
@@ -121,6 +129,7 @@ impl ScanHistoryEvaluation {
             keys: periods.iter().map(Bound::unbind).collect(),
             revalidated: PySet::empty(py)?.unbind(),
             cursor: 0,
+            trend_starts,
             locked_pages,
         })
     }
@@ -188,6 +197,14 @@ impl ScanHistoryEvaluation {
     fn evaluate<'py>(&self, py: Python<'py>) -> PyResult<Obj<'py>> {
         let app = self.app.bind(py);
         let data = self.data.bind(py);
+        // Reuse history paging until both anchors are on the actual trading grid.
+        for (frame,start) in &self.trend_starts {
+            let rows=data.get_item(frame.as_str())?;
+            let n=rows.len()?;
+            if n>0 && rows.get_item(0)?.get_item("time")?.gt(*start)? {
+                return Err(PyErr::from_value(app.call_method1("HistoryShortage",(frame,n+1,n))?));
+            }
+        }
         let period = self.period.bind(py);
         let checkpoint = self.checkpoint.bind(py);
         if checkpoint.is_truthy()?

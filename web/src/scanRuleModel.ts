@@ -4,7 +4,7 @@ import {catalog,operators,type Operand,type Rule} from './scanner';
 type Row=Record<string,any>;
 const labelsFor=(rule?:Rule)=>rule?{
   [rule.left.name]:catalog[rule.left.name]?.label,
-  [rule.right.name]:catalog[rule.right.name]?.label,
+  [rule.right.name]:rule.right.name==='TREND'?'趋势线':catalog[rule.right.name]?.label,
 }:{};
 export const ruleText=(rule:Rule)=>project<string>(10,{rule,labels:labelsFor(rule),operator:operators[rule.op]});
 export const ruleHint=(rule:Rule)=>project<string>(11,rule);

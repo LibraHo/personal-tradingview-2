@@ -503,6 +503,17 @@ pub fn drawing_connection<'py>(
             .call1((read("workspace")?, read("drawing_revision")?))?
             .extract::<(Obj<'_>, Obj<'_>)>()?;
         if !update.is_none() {
+            use nas_market_settings::line_watch;
+            let exists=|name:&str|->PyResult<bool>{
+                Ok(db.call_method1("execute",("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)))?.call_method0("fetchone")?.is_truthy()?)
+            };
+            if exists("scan_monitors")? {
+                let watches=db.call_method1("execute",(line_watch::WATCHES,))?.call_method0("fetchall")?
+                    .try_iter()?.map(|row|{let r=row?;Ok((r.get_item(0)?.extract()?,r.get_item(1)?.extract()?))}).collect::<PyResult<Vec<(String,String)>>>()?;
+                let edits=line_watch::changes(&update.get_item(0)?.extract::<String>()?,watches,exists("notification_outbox")?)
+                    .map_err(|_|pyo3::exceptions::PyValueError::new_err("画线提醒同步失败"))?;
+                for (sql,args) in edits {db.call_method1("execute",(sql,args))?;}
+            }
             let params = py
                 .import("builtins")?
                 .getattr("zip")?

@@ -323,3 +323,12 @@ export function planRiskValues(
   const [valid, share, hasLoss, loss, percent, overBudget] = new Float64Array(engine.memory.buffer, ptr, 6);
   return {perShare: valid ? share : null, loss: hasLoss ? loss : null, percent: valid ? percent : null, overBudget: Boolean(overBudget)};
 }
+
+export type RiskDraft={entry:number;stop:number;target:number;qty:number|null;budget:number|null};
+export function rewardRisk(d:RiskDraft,short=false){
+ const engine=indicatorEngine();
+ const ptr=engine.reward_risk(d.entry,d.stop,d.target,d.qty??0,d.budget??0,short);
+ if(!ptr)return null;
+ const [ratio,loss,gain,shares]=new Float64Array(engine.memory.buffer,ptr,4);
+ return {ratio,loss,gain,shares};
+}

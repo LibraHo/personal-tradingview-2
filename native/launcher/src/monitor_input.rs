@@ -59,6 +59,8 @@ fn valid(key: &str, v: &Value) -> bool {
 
 pub fn create(body: &[u8], stock: bool) -> Option<Object> {
     let mut input: Object = serde_json::from_slice(body).ok()?;
+    // Linked watches must verify the saved line under the scanner transaction.
+    if stock && input.contains_key("drawing_id") { return None; }
     let mut fields: Object =
         serde_json::from_str(if stock { STOCK_DEFAULTS } else { DEFAULTS }).ok()?;
     if !stock {

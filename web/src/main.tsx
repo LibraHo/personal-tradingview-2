@@ -2,7 +2,7 @@ import {CalendarDays} from 'lucide-react';
 import NewsEvents from './NewsEvents';
 import MonitorInbox from './MonitorInbox';
 import {PaneGrip} from './PaneGrip';
-import {ArrowUp,ArrowDown,GripVertical,PenLine,PanelsTopLeft,ClipboardList,Radio} from 'lucide-react';
+import {ArrowUp,ArrowDown,GripVertical,PenLine,PanelsTopLeft,ClipboardList,Radio,Bell} from 'lucide-react';
 import {movePane} from './movePane';
 import {recoverWorkspace,mergeDrawingMarkets,mergeImportedGroups,transition,radarScope,panelView,type Page} from './workspaceNavigation';
 import {readTemplates,templateUpdate,putTemplates,type Templates} from './workspaceTemplates';
@@ -94,8 +94,9 @@ import {useVolumeForecast} from './volumeForecast';
 import {seriesPlan,plotSettings,plotRows,candleRows,volumeRows,selectedColor,indicatorDefaultColor} from './histogramColors';
 import IndicatorAppearance from './IndicatorAppearance';
 import DrawingsPanel from './DrawingsPanel';
-import {drawingName,zoneNames,noteId,textNote,zoneKind,type ZoneKind} from './drawingNames';
+import {channelOffset,drawingName,zoneNames,noteId,textNote,zoneKind,type ZoneKind} from './drawingNames';
 import ChartMenu from './ChartMenu';
+import './drawing-dialog.css';
 import './chart-toolbar.css';
 import {measureLine} from './MeasureLine';
 import {useChartTimeGrid} from './useChartTimeGrid';
@@ -119,6 +120,8 @@ const TradeDesk=lazy(()=>import('./TradeDesk'));
 const PaperDesk=lazy(()=>import('./PaperDesk'));
 const ignorePaperAction=()=>{};
 const DailyReview=lazy(()=>import('./DailyReview'));
+const LineWatchDialog=lazy(()=>import('./LineWatchDialog'));
+const RiskMeasure=lazy(()=>import('./RiskMeasure'));
 const StockWatchDialog=lazy(()=>import('./StockWatchDialog'));
 const ChartPlanDialog=lazy(()=>import('./ChartPlanDialog'));
 type Mode='all'|'extended'|'regular';
@@ -275,6 +278,10 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
  const [drawingIssue,setDrawingIssue]=useState('');
  const [showPlan,setShowPlan]=useState(false);
  const [newsOn,toggleNews]=useState(()=>{try{return localStorage.getItem('chart-news-events')==='on'}catch{return false}});
+ const [measurement,measure]=useState<import('./tradePlanAnalysis').RiskDraft>();
+ const [showRisk,riskOpen]=useState(false),[showWatch,watchOpen]=useState(false);
+ const [magnet,snap]=useState(()=>{try{return localStorage.getItem('drawing-magnet')==='on'}catch{return false}});
+ useEffect(()=>{watchOpen(false);riskOpen(false);measure(undefined)},[tile.symbol,tile.period]);
  const [dateTarget,setDateTarget]=useState(''),[historyNotice,setHistoryNotice]=useState('');
  const [showExtremes,setShowExtremes]=useState(()=>{try{return localStorage.getItem('chart-visible-extremes')!=='off'}catch{return true}});
 
@@ -1004,10 +1011,26 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
  useEffect(()=>{const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){cancelDrag.current();setDraw('off');setAnchors([]);setTrendStart(null);setSelectedDrawing(null);setHoveredDrawing(null)}};window.addEventListener('keydown',escape);return()=>window.removeEventListener('keydown',escape)},[]);
  const findDrawing=(p:any)=>{const candle=candleRef.current,chart=chartRef.current;return !candle||!chart||!p.point||drawingsHidden||(p.paneIndex!==undefined&&p.paneIndex!==0)?null:hitTestDrawing(geometry,p.point,drawings,trends,fibos,v=>candle.priceToCoordinate(v),timeToDrawingX,measures)};
  const zoneTool=draw in zoneNames?draw as ZoneKind:null;
+ const magnetBars=useMemo(()=>new Map((magnet?filtered:[]).map(b=>[b.time,b])),[magnet,filtered]);
+ const magnetPoint=(x:number,y:number)=>{
+  const candle=candleRef.current,chart=chartRef.current;
+  if(!magnet||!candle||!chart||loadedKey!==key)return null;
+  const time=timeAtX(geometry,chart.timeScale(),x);
+  const bar=typeof time==='number'?magnetBars.get(time):undefined;
+  if(!bar)return null;
+  const values=[bar.open,bar.high,bar.low,bar.close];
+  const pixels=values.map(v=>candle.priceToCoordinate(v)??Infinity);
+  const ptr=geometry.magnet_positions(4);
+  new Float64Array(geometry.memory.buffer,ptr,4).set(pixels);
+  const best=geometry.magnet_nearest(y);
+  return Math.abs(best-y)<=12?{time:bar.time,price:values[pixels.indexOf(best)]}:null;
+ };
  const actionAt=(point:{x:number;y:number},eventTime?:unknown,preview=false)=>{
   const chart=chartRef.current,candle=candleRef.current;
   if(!chart||!candle||draw==='off'||draw==='parallel')return null;
-  const scale=chart.timeScale(),price=candle.coordinateToPrice(point.y);
+  const snapped=draw==='text'?null:magnetPoint(point.x,point.y);
+  if(snapped)eventTime=snapped.time;
+  const scale=chart.timeScale(),price=snapped?.price??candle.coordinateToPrice(point.y);
   if(draw==='text'){
    const t=typeof eventTime==='number'?eventTime:timeAtX(geometry,scale,point.x);
    return typeof t==='number'?drawingAction('text',price,t,null):null;
@@ -1059,7 +1082,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
   if(!pointerKernel.inside_chart(p.point.x,p.point.y,chart.paneSize().width,chart.panes()[0].getHeight()))return;
   if(draw==='parallel'){
    const t=typeof p.time==='number'?p.time:timeAtX(geometry,chart.timeScale(),p.point.x);
-   const price=candle.coordinateToPrice(p.point.y);
+   const price=magnetPoint(p.point.x,p.point.y)?.price??candle.coordinateToPrice(p.point.y);
    if(!t||price===null||price<=0)return;
    if(anchors.length<2){
     if(anchors[0]?.time===t){setDrawingIssue('请在另一根 K 线上选择方向点');return}
@@ -1137,7 +1160,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
   event.preventDefault();event.stopPropagation();
   const x=pointerKernel.drag_coord(state.handle,false),y=pointerKernel.drag_coord(state.handle,true);
   const time=drawingTimeAtX(geometry,x,state.samples,state.step,state.spacing),raw=candle.coordinateToPrice(y);if(time===null||raw===null)return;
-  const price=Number(Number(raw).toFixed(Number(raw)>=1?2:4));state.draft=moveTrendEndpoint(geometry,state.original,state.index,{time,price});trendVisuals.current.get(state.id)?.updateDrawing(state.draft);
+  const price=Number(Number(raw).toFixed(Number(raw)>=1?2:4));state.draft=moveTrendEndpoint(geometry,state.original,state.index,magnetPoint(x,y)??{time,price});trendVisuals.current.get(state.id)?.updateDrawing(state.draft);
  };
  const endTrendDrag=(event:ReactPointerEvent<HTMLDivElement>,commit:boolean)=>{if(dragState.current?.pointerId!==event.pointerId)return;event.preventDefault();event.stopPropagation();stopTrendDrag(commit)};
  const createDrawingFromClick=(event:React.MouseEvent<HTMLDivElement>)=>{if(draw==='off'||(event.target as Element).closest('.execution-dot'))return;event.preventDefault();event.stopPropagation();const start=drawingPointerStart.current;if(start&&!pointerKernel.drawing_tap(event.clientX-start.x,event.clientY-start.y))return;const rect=event.currentTarget.getBoundingClientRect();drawingClick.current({point:{x:event.clientX-rect.left,y:event.clientY-rect.top},paneIndex:0})};
@@ -1181,6 +1204,9 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
   {resonanceBar?<button type="button" onClick={locateResonance}>定位最近买点 · {resonanceBar.trade_date}{!isLongPeriod(tile.period)&&` ${((isUS?etClock:cnClock).format(resonanceBar.time*1000))}`}</button>:<span>{resonanceValues?.['共振'].includes(0)?'已载入 K 线暂无共振':'等待有效量价数据'}</span>}
  </div>:null;
  const toolsList={off:'选择',horizontal:'水平线',trend:'趋势线',parallel:'平行通道',text:'文字标注',...zoneNames,fib:'斐波那契',measureTime:'水平测量',measurePrice:'垂直测量',...patternNames} as const;
+ const watchedLine=selectedDrawing?.kind==='horizontal'?drawings.find(l=>l.id===selectedDrawing.id):
+  selectedTrend&&!textNote(selectedTrend.id)&&!zoneKind(selectedTrend.id)&&!channelOffset(selectedTrend.id)?selectedTrend:undefined;
+ const toolButtons=(keys:(keyof typeof toolsList)[])=>keys.map(tool=><button key={tool} aria-pressed={draw===tool} onClick={()=>startTool(tool)}>{toolsList[tool]}</button>);
  const startTool=(tool:typeof draw)=>{
   setDraw(tool);setAnchors([]);setDrawingIssue('');setTrendStart(null);setSelectedDrawing(null);
   if(tool!=='off')onDrawingsHidden(false);
@@ -1217,15 +1243,26 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
  </form>;
  const tools=<div className="compact-chart-tools" role="toolbar" aria-label="图表工具">
   <ChartMenu icon={<PenLine/>} label={draw==='off'?'画线':toolsList[draw]} active={draw!=='off'}>
-   {(Object.keys(toolsList) as (keyof typeof toolsList)[]).map(tool=><button key={tool} aria-pressed={draw===tool} onClick={()=>startTool(tool)}>{toolsList[tool]}</button>)}
-   <hr/>
+   {toolButtons(['off'])}
+   <button aria-pressed={magnet} title="靠近 K 线时吸附开高低收" onClick={()=>{snap(!magnet);try{localStorage.setItem('drawing-magnet',magnet?'off':'on')}catch{}}}>磁吸 · {magnet?'开':'关'}</button>
+   {toolButtons(['horizontal','trend'])}
+   <button disabled={!watchedLine||!!fillHistory?.contract} title="选中一条水平线或趋势线后设置" onClick={()=>watchOpen(true)}>画线提醒</button>
+   {toolButtons(['text'])}
+   <strong className="drawing-section">测量与计划</strong>
+   {toolButtons(['measureTime','measurePrice'])}
+   <button disabled={!filtered.length||!!fillHistory?.contract} onClick={()=>riskOpen(true)}>风险收益</button>
+   {toolButtons(['fib'])}
+   <strong className="drawing-section">区间与形态</strong>
+   {toolButtons(['parallel','center','band','channel',...Object.keys(patternNames) as (keyof typeof patternNames)[]])}
+   <strong className="drawing-section">管理</strong>
    <button disabled={!selectedDrawing} onClick={()=>setEditorRequest(n=>n+1)}>编辑选中画线</button>
    <button disabled={!selectedDrawing} onClick={copyDrawing}>复制 <kbd>Ctrl+C</kbd></button>
    <button disabled={drawingClipboard?.symbol!==tile.symbol} onClick={pasteDrawing}>粘贴 <kbd>Ctrl+V</kbd></button>
    <button disabled={!selectedDrawing} onClick={deleteSelectedDrawing}>删除 <kbd>Del</kbd></button>
    <button disabled={!drawingUndo} onClick={undoDrawing}>撤销</button>
   </ChartMenu>
-  <DrawingsPanel groupView={folders} onGroup={action=>{onGroup(action);if(action.op==='delete'){setDrawingUndo(null);setSelectedDrawing(null)}}} onClear={()=>{onClearLines();setDrawingUndo(null);setSelectedDrawing(null);setHoveredDrawing(null)}} period={tile.period} hidden={drawingsHidden} onHidden={toggleAllDrawings} selected={selectedDrawing} onSelect={setSelectedDrawing} editorRequest={editorRequest} measures={measures} onMeasures={saveMeasures} barTimes={gridTimes} formatTime={formatGridTime} horizontal={drawings} trends={trends} fibos={fibos} onHorizontal={saveHorizontal} onTrends={saveTrends} onFibos={saveFibos}/>
+  {watchedLine&&!simulation&&<button disabled={!!fillHistory?.contract} onClick={()=>watchOpen(true)} title="设置选中画线的突破提醒" aria-label="选中画线提醒"><Bell/><span>画线提醒</span></button>}
+  <DrawingsPanel onWatch={watchedLine&&!simulation&&!fillHistory?.contract?()=>watchOpen(true):undefined} groupView={folders} onGroup={action=>{onGroup(action);if(action.op==='delete'){setDrawingUndo(null);setSelectedDrawing(null)}}} onClear={()=>{onClearLines();setDrawingUndo(null);setSelectedDrawing(null);setHoveredDrawing(null)}} period={tile.period} hidden={drawingsHidden} onHidden={toggleAllDrawings} selected={selectedDrawing} onSelect={setSelectedDrawing} editorRequest={editorRequest} measures={measures} onMeasures={saveMeasures} barTimes={gridTimes} formatTime={formatGridTime} horizontal={drawings} trends={trends} fibos={fibos} onHorizontal={saveHorizontal} onTrends={saveTrends} onFibos={saveFibos}/>
   <QuickIndicators onLines={onLines} lineSets={lineSets} move={onPaneMove} indicators={indicators} index={index} period={tile.period} symbol={tile.symbol} onToggle={onIndicatorToggle}/>
   <ChartMenu icon={<PanelsTopLeft/>} label="视图">
    <button disabled={!!fillHistory} aria-pressed={!fillHistory&&!tile.adjustment} onClick={()=>onBasis(undefined)}>价格口径 · 自动{needsRaw?'（主力共振使用不复权）':''}</button>
@@ -1250,7 +1287,9 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
    {stale&&<span className="warning">NAS 缓存 · 未同步最新行情{cacheSyncTime>0?' · 上次同步 '+new Date(cacheSyncTime*1000).toLocaleString('zh-CN'):''}</span>}
   </div><div className="quote" aria-label={simulation?'模拟报价':snapshot?.price==null?'暂无报价':cachedQuote?'缓存报价':'行情快照'} title={snapshot?.update_time}>{!simulation&&<small className="quote-freshness">{snapshot?.price==null?'暂无报价':cachedQuote?'缓存报价':'快照'}{snapshot?.update_time&&snapshot.price!=null&&' · '+snapshot.update_time.replace(/^\d{4}-/,'').replace('T',' ').slice(0,14)}</small>}<strong className={change===null?'':change>=0?'up':'down'}>{priceText(replay?.at(-1)?.close??snapshot?.price??null,isUS?'US':'CN',digits)}</strong><span className={change===null?'':change>=0?'up':'down'}>{percent(change)}</span></div></div>{active&&!simulation&&(toolsHost?createPortal(tools,toolsHost):tools)}</div>{active&&dateHost&&createPortal(dateControl,dateHost)}{active&&streamHost&&createPortal(<span id="active-chart-stream" className="stream-link" role="img" aria-label={live?'图表行情已连接':'图表行情未实时连接'} title={live?'实时订阅成功':'实时行情未连接；可能正在重试或等待权限'}>{live?<Wifi size={14} className="up"/>:<WifiOff size={14} className="down"/>}</span>,streamHost)}{isUS&&priceBasis==='hfq'&&depthLines.length>0&&<span className="warning">盘口使用实际报价，后复权图隐藏盘口价格线</span>}{!simulation&&isUS&&!fillHistory?.contract&&<DepthPanel symbol={tile.symbol} onLines={setDepthLines} settingsHost={depthHost}/>}
  {chanPoints.length>0&&<ChanPointDialog points={chanPoints} symbol={tile.symbol} period={tile.period} close={()=>setChanPoints([])}/>}
-{showPlan&&<Suspense fallback={<p role="status">正在打开交易计划…</p>}><ChartPlanDialog market={isUS?'US':'CN'} symbol={tile.symbol} period={tile.period} mode={mode} indicators={activeIndicators} bars={filtered} stockName={stockName} onClose={()=>setShowPlan(false)}/></Suspense>}{resonanceInfo}{paneReadouts.map(readout=>createPortal(<>{grip(readout.indicator.id)}<IndicatorReadout simulation={simulation} readout={readout} index={quoteIndex} title={readout.indicator.title||indicatorLabels[readout.indicator.name]||readout.indicator.name}/></>,readout.element,readout.indicator.id))}{capitalHosts.map(host=>{const ind=capitalIndicators.find(ind=>ind.id===host.id);return ind?createPortal(<>{grip(host.id)}<CapitalReadout indicator={ind} result={capitalResults[ind.id]} symbol={tile.symbol} bars={filtered} period={tile.period} hoverIndex={hoverTime===null?null:hoverIndex} issue={host.issue}/></>,host.element,host.id):null})}{(drawingIssue||error||formulaError||pythonError||(openingEnabled&&(openingStyleError||(opening.key===key&&opening.error))))&&<div className="chart-error"><Issue message={[drawingIssue,error,formulaError,pythonError,openingEnabled&&(openingStyleError||opening.error)].filter(Boolean).join('；')} hint="图表数据读取失败，请检查行情服务后重试。"/>{error&&retryBars.current&&<button type="button" onClick={()=>retryBars.current?.()}>重试行情</button>}</div>}{executionDetail&&(showFills||showOptions)&&<ExecutionDetails value={executionDetail} symbol={tile.symbol} onClose={()=>showExecution(null)}/>}<div className="chart-pane-scroll" tabIndex={separateCount?0:undefined} aria-label={separateCount?'行情图与指标副图，可上下滚动':undefined}>{candleReadout}{newsOn&&!isUS&&!replay&&<NewsEvents key={key} chart={chartRef} bars={filtered} symbol={tile.symbol}/>}<div title={hint?`${toolsList[draw]} · ${hint} · Esc 取消`:selectedDrawing?`已选 ${drawingLabel(selectedDrawing)}`:undefined} className={`chart-canvas ${draw!=='off'?'drawing-mode':hoveredDrawing?'drawing-hit':''} ${draggingTrend?'trend-dragging':hoveredHandle?'trend-handle-hover':''}`} ref={box} style={separateCount?{minHeight:minChartHeight}:undefined} onClickCapture={createDrawingFromClick} onPointerDownCapture={startTrendDrag} onPointerMoveCapture={moveTrendDrag} onPointerUpCapture={e=>endTrendDrag(e,true)} onPointerCancelCapture={e=>endTrendDrag(e,false)} onLostPointerCapture={()=>{if(dragState.current)cancelDrag.current()}} onPointerLeave={()=>{setHoverTime(null);setHoveredDrawing(null);setHoveredHandle(false)}} onPointerDown={()=>{historyInteraction.current=true}} onWheel={()=>{historyInteraction.current=true}}/></div><div className="chart-foot"><span>{replay?'模拟回放':'NAS 缓存'} · {filtered.length} 根 K 线{live?' · 实时更新中':''}</span><button className="older-button" disabled={!hasMore||loadingOlder||historyCursor===null} onClick={()=>void readHistory(true)}>{loadingOlder?'加载中…':hasMore?'← 更早 K 线':'已到历史保留范围'}</button><span>{historyError||historyNotice||(openingEnabled&&opening.key===key&&opening.data?.message)}</span></div></div>
+{showWatch&&watchedLine&&<Suspense fallback={null}><LineWatchDialog key={tile.symbol+tile.period+watchedLine.id} line={watchedLine} symbol={tile.symbol} period={tile.period} bars={filtered} restricted={!!raw||loadedKey!==key||('points' in watchedLine&&isUS&&plan.mode!=='regular')} close={()=>watchOpen(false)}/></Suspense>}
+{showRisk&&<Suspense fallback={null}><RiskMeasure symbol={tile.symbol} price={watchedLine&&'price' in watchedLine?watchedLine.price:filtered.at(-1)?.close??0} close={()=>riskOpen(false)} apply={d=>{measure(d);riskOpen(false);setShowPlan(true)}}/></Suspense>}
+{showPlan&&<Suspense fallback={<p role="status">正在打开交易计划…</p>}><ChartPlanDialog market={isUS?'US':'CN'} symbol={tile.symbol} period={tile.period} mode={mode} indicators={activeIndicators} bars={filtered} stockName={stockName} measured={measurement} onClose={()=>{setShowPlan(false);measure(undefined)}}/></Suspense>}{resonanceInfo}{paneReadouts.map(readout=>createPortal(<>{grip(readout.indicator.id)}<IndicatorReadout simulation={simulation} readout={readout} index={quoteIndex} title={readout.indicator.title||indicatorLabels[readout.indicator.name]||readout.indicator.name}/></>,readout.element,readout.indicator.id))}{capitalHosts.map(host=>{const ind=capitalIndicators.find(ind=>ind.id===host.id);return ind?createPortal(<>{grip(host.id)}<CapitalReadout indicator={ind} result={capitalResults[ind.id]} symbol={tile.symbol} bars={filtered} period={tile.period} hoverIndex={hoverTime===null?null:hoverIndex} issue={host.issue}/></>,host.element,host.id):null})}{(drawingIssue||error||formulaError||pythonError||(openingEnabled&&(openingStyleError||(opening.key===key&&opening.error))))&&<div className="chart-error"><Issue message={[drawingIssue,error,formulaError,pythonError,openingEnabled&&(openingStyleError||opening.error)].filter(Boolean).join('；')} hint="图表数据读取失败，请检查行情服务后重试。"/>{error&&retryBars.current&&<button type="button" onClick={()=>retryBars.current?.()}>重试行情</button>}</div>}{executionDetail&&(showFills||showOptions)&&<ExecutionDetails value={executionDetail} symbol={tile.symbol} onClose={()=>showExecution(null)}/>}<div className="chart-pane-scroll" tabIndex={separateCount?0:undefined} aria-label={separateCount?'行情图与指标副图，可上下滚动':undefined}>{candleReadout}{newsOn&&!isUS&&!replay&&<NewsEvents key={key} chart={chartRef} bars={filtered} symbol={tile.symbol}/>}<div title={hint?`${toolsList[draw]} · ${hint} · Esc 取消`:selectedDrawing?`已选 ${drawingLabel(selectedDrawing)}`:undefined} className={`chart-canvas ${draw!=='off'?'drawing-mode':hoveredDrawing?'drawing-hit':''} ${draggingTrend?'trend-dragging':hoveredHandle?'trend-handle-hover':''}`} ref={box} style={separateCount?{minHeight:minChartHeight}:undefined} onClickCapture={createDrawingFromClick} onPointerDownCapture={startTrendDrag} onPointerMoveCapture={moveTrendDrag} onPointerUpCapture={e=>endTrendDrag(e,true)} onPointerCancelCapture={e=>endTrendDrag(e,false)} onLostPointerCapture={()=>{if(dragState.current)cancelDrag.current()}} onPointerLeave={()=>{setHoverTime(null);setHoveredDrawing(null);setHoveredHandle(false)}} onPointerDown={()=>{historyInteraction.current=true}} onWheel={()=>{historyInteraction.current=true}}/></div><div className="chart-foot"><span>{replay?'模拟回放':'NAS 缓存'} · {filtered.length} 根 K 线{live?' · 实时更新中':''}</span><button className="older-button" disabled={!hasMore||loadingOlder||historyCursor===null} onClick={()=>void readHistory(true)}>{loadingOlder?'加载中…':hasMore?'← 更早 K 线':'已到历史保留范围'}</button><span>{historyError||historyNotice||(openingEnabled&&opening.key===key&&opening.data?.message)}</span></div></div>
 }
 type Market = 'US' | 'CN';
 type WatchGroup = {id:string; name:string; symbols:string[]};

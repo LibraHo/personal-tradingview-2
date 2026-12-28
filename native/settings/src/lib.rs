@@ -1,5 +1,6 @@
 //! Persistence for public browser settings and versioned drawing workspaces.
 pub mod analysis;
+pub mod line_watch;
 use rusqlite::{types::Value, Connection, Error, OptionalExtension};
 use std::{path::Path, time::Duration};
 
@@ -120,6 +121,7 @@ pub fn workspace<T, E>(
         )?;
         put.execute(["workspace", &payload])?;
         put.execute(["drawing_revision", &revision])?;
+        line_watch::sync(&tx, &payload)?;
     }
     tx.commit()?;
     Ok(Ok(response))

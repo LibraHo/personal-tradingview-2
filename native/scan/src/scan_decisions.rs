@@ -31,6 +31,7 @@ impl Operand {
 
 struct Rule {
     period: String,
+    trend_start: Option<f64>,
     locked_code: Option<String>,
     cross_period: bool,
     offset: usize,
@@ -123,6 +124,13 @@ impl ScanRules {
         };
         self.rules.push(Rule {
             period,
+            trend_start: if rhs.get_item("name")?.eq("TREND")?
+                && matches!(spec.get_item("op")?.extract::<String>()?.as_str(), "cross_above" | "cross_below")
+            {
+                Some(rhs.get_item("params")?.get_item("time2")?.extract()?)
+            } else {
+                None
+            },
             locked_code,
             cross_period,
             rows,
@@ -179,6 +187,13 @@ impl ScanRules {
             if required && j + 1 < r.needed {
                 return Err(r.shortage(py, self.shortage.bind(py), r.needed - j - 1)?);
             }
+            // Before two comparable bars exist, the line is pending, not a data error.
+            let pending = if let Some(t) = r.trend_start {
+                j < 1 || r.rows.bind(py).get_item(j - 1)?.get_item("time")?.lt(t)?
+            } else {
+                false
+            };
+            let (ok, valid) = if pending { (false, true) } else { (ok, valid) };
             if required && !valid {
                 if r.temporal == "streak"
                     && timeline.state(j) == Some(true)
@@ -194,6 +209,9 @@ impl ScanRules {
                 )));
             }
             let check = PyDict::new(py);
+            if pending {
+                check.set_item("waiting_for_anchor", true)?;
+            }
             check.set_item(pyo3::intern!(py, "ok"), ok)?;
             check.set_item(pyo3::intern!(py, "valid"), valid)?;
             check.set_item(pyo3::intern!(py, "left"), r.left.value(py, j)?)?;
