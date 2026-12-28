@@ -257,6 +257,7 @@ mod browser {
 }
 
 mod projected;
+mod volume_forecast;
 
 mod autoscale;
 mod time_merge;

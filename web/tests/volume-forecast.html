@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>未收盘成交量回归测试</title>
+<div id="plot"></div>
+<script type="module">
+import {forecastWindows,tradingProgress,volumeBaseline,useVolumeForecast} from '../src/volumeForecast';
+import {createElement} from 'react';
+import {createRoot} from 'react-dom/client';
+import {volumeRows} from '../src/histogramColors';
+import {addIndicatorPlot} from '../src/indicatorPlot';
+import {createMarketChart} from '../src/timeAxis';
+import {loadEngine} from '../src/rustCandleChart';
+import {plotGeometry} from '../src/plotGeometry';
+
+function check(condition,message){if(!condition)throw Error(message)}
+try{
+ const engine=await loadEngine();
+ const bars=[1000,10000,900,1000,5000].flatMap((v,i)=>{
+  const day='2026-12-'+(14+i),time=Date.parse(day+'T09:35:00+08:00')/1000;
+  const bar={time,open:10,close:11,volume:v,session:'regular',trade_date:day,bar_label:'end'};
+  return i===4?[bar]:[bar,{...bar,time:time+300,volume:30}];
+ });
+ const bar=bars.at(-1),end=bar.time,start=end-300;
+ const slots=forecastWindows([start],[end],bar,'5m',false,false);
+ check(volumeBaseline(bars,false,false)===1000,'same slot median excludes live and outlier');
+ check(tradingProgress(slots,start-1)===null&&tradingProgress(slots,end)===null,'closed and future bars');
+ const total=plotGeometry(engine).volume_total(bar.volume,1000,tradingProgress(slots,start+3));
+ check(total>bar.volume&&total<6000,'opening spike is bounded');
+ const open=start,dayWindows=forecastWindows([open,open+12600],[open+7200,open+19800],bar,'1d',true,false);
+ check(tradingProgress(dayWindows,open+9000)===0.5,'lunch break');
+ check(forecastWindows([start],[end],{...bar,time:start,bar_label:'start'},'5m',false,false).length===1,'start labels');
+ const chart=createMarketChart(document.querySelector('#plot'),engine,{width:760,height:420});
+ const series=addIndicatorPlot(chart,engine,true,{},0);
+ const rows=volumeRows(bars,{upColor:'#00cc99',downColor:'#ee5555'},undefined,Math.round(total));
+ check(rows.filter(r=>r.forecastTotal).length===1,'only latest row');
+ series.setData(rows);
+ chart.timeScale().fitContent();
+ const proto=CanvasRenderingContext2D.prototype,stroke=proto.strokeRect;
+ let outlines=0;
+ proto.strokeRect=function(...args){
+  if(this.getLineDash().length&&args[3]>0)outlines++;
+  return stroke.apply(this,args);
+ };
+ chart.takeScreenshot();
+ check(outlines>0,'dashed outline drawn');
+ check(series.lastValueData(true).price===bar.volume,'last value is actual');
+ check(series.priceToCoordinate(total)>0,'forecast fits scale');
+ outlines=0;
+ series.update(volumeRows([bar],{upColor:'#00cc99',downColor:'#ee5555'})[0]);
+ chart.takeScreenshot();
+ check(outlines===0,'closed column has no forecast');
+ proto.strokeRect=stroke;
+ chart.remove();
+ // Run the hook across the close with a stationary feed. Use a real timer
+ // and an exchange clock placed just before the end of the sample candle.
+ const read=window.fetch,clock=Date.now;
+ const nearClose=end*1000-500,started=performance.now();
+ Date.now=()=>nearClose+performance.now()-started;
+ window.fetch=async url=>Response.json({times:[String(url).endsWith('label=end')?end:start]});
+ const root=createRoot(document.createElement('div')),observed=[];
+ const large=bars.map(b=>({...b,volume:b.volume*100}));
+ function Probe(){
+  observed.push(useVolumeForecast(engine,'SH.600000','5m','regular',large,true,1));
+  return null;
+ }
+ root.render(createElement(Probe));
+ await new Promise(resolve=>setTimeout(resolve,800));
+ root.unmount();Date.now=clock;window.fetch=read;
+ check(observed.some(Number.isFinite)&&observed.at(-1)===undefined,'expires without a quote');
+ document.body.dataset.result='passed';
+}catch(error){document.body.dataset.error=String(error);console.error(error)}
+</script>

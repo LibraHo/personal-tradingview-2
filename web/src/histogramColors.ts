@@ -68,9 +68,10 @@ export function volumePalette(appearance?:CandleAppearance,colors?:Colors){
  return settings<Plot>({name:'VOLUME',label:'volume',appearance,colors}).palette;
 }
 
-export function volumeRows(bars:Bar[],appearance:CandleAppearance,colors?:Colors){
+export function volumeRows(bars:Bar[],appearance:CandleAppearance,colors?:Colors,forecastTotal?:number){
  const palette=volumePalette(appearance,colors);
- return bars.map(bar=>({time:bar.time as UTCTimestamp,value:bar.volume??undefined,color:candleColor(palette,bar)}));
+ return bars.map((bar,i)=>({time:bar.time as UTCTimestamp,value:bar.volume??undefined,color:candleColor(palette,bar),
+  ...(i===bars.length-1&&forecastTotal!==undefined?{forecastTotal}:{})}));
 }
 
 type Sample=number|null;

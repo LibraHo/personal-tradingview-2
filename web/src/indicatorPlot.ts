@@ -10,7 +10,7 @@ import {
 import {addIndicatorLine} from './indicatorLine';
 
 type Options=CustomSeriesOptions & HistogramStyleOptions;
-type Input=HistogramData<Time>&{span?:number};
+type Input=HistogramData<Time>&{span?:number;forecastTotal?:number};
 type Engine={
  bar_x(width:number,spacing:number,right:number,index:number):number;
  histogram_begin(spacing:number,ratioX:number,ratioY:number,base:number):void;
@@ -22,6 +22,7 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
  options:HistogramSeriesPartialOptions & LineSeriesPartialOptions,pane:number,opacity=1):ISeriesApi<any>{
  if(!histogram)return addIndicatorLine(chart,module,options,pane);
  let pixelSpacing=0;
+ let forecastEdge:{index:number;actual:number;total:number;stroke:number}|undefined;
  let data:PaneRendererCustomData<Time,Input>,style:Options,ctx:CanvasRenderingContext2D|undefined;
  const engine=new WebAssembly.Instance(module,{canvas:{
   label(){},
@@ -31,11 +32,21 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
    const extra=Math.round(((data.bars[index].originalData.span??1)-1)*pixelSpacing);
    ctx.fillStyle=data.bars[index].barColor||style.color;
    ctx.fillRect(x-extra,y,w+extra,h);
+   if(forecastEdge?.index===index){
+    const {actual,total,stroke}=forecastEdge;
+    if(Math.abs(actual-total)<stroke)return;
+    ctx.save();
+    ctx.strokeStyle=ctx.fillStyle;
+    ctx.lineWidth=stroke;
+    ctx.setLineDash([2*stroke,2*stroke]);
+    ctx.strokeRect(x+stroke/2,total,Math.max(0,w-stroke),actual-total);
+    ctx.restore();
+   }
   }
  }}).exports as unknown as Engine;
  const view:ICustomSeriesPaneView<Time,Input,Options>={
   defaultOptions:()=>seriesPreset(module,'histogram'),
-  priceValueBuilder:bar=>[options.base??0,bar.value],
+  priceValueBuilder:bar=>bar.forecastTotal===undefined?[options.base??0,bar.value]:[options.base??0,bar.forecastTotal,bar.value],
   isWhitespace:(bar):bar is WhitespaceData<Time>=>!('value' in bar)||bar.value===undefined,
   update(next,appearance){data=next;style=appearance},
   renderer:()=>({draw(target,priceToY){
@@ -50,12 +61,18 @@ export function addIndicatorPlot(chart:IChartApi,module:WebAssembly.Module,histo
    const width=chart.paneSize().width;
    target.useBitmapCoordinateSpace(({context,horizontalPixelRatio,verticalPixelRatio})=>{
     ctx=context;pixelSpacing=data.barSpacing*horizontalPixelRatio;
+    forecastEdge=undefined;
     const alpha=context.globalAlpha;
     try{
      if(opacity!==1)context.globalAlpha=alpha*opacity;
      engine.histogram_begin(data.barSpacing,horizontalPixelRatio,verticalPixelRatio,base);
      for(let i=from;i<to;i++){
       const bar=data.bars[i],y=priceToY(bar.originalData.value);
+      if(y!==null&&bar.originalData.forecastTotal!==undefined){
+       const top=priceToY(bar.originalData.forecastTotal);
+       if(top!==null)forecastEdge={index:i,actual:Math.round(y*verticalPixelRatio),
+        total:Math.round(top*verticalPixelRatio),stroke:Math.max(1,Math.round(horizontalPixelRatio))};
+      }
       if(y!==null)engine.histogram_bar(i,bar.time,engine.bar_x(width,data.barSpacing,logical.to,bar.time),y);
      }
      engine.histogram_draw();

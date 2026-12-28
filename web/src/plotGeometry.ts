@@ -1,5 +1,6 @@
 import type {FormatKernel} from './chartFormatters';
 type Engine=FormatKernel & {
+ volume_total(actual:number,baseline:number,progress:number):number;
  chart_defaults():number;
  chart_defaults_size():number;
  chart_resize(width:number,height:number,previousWidth:number,previousHeight:number,source:number,auto:boolean,force:boolean):number;
