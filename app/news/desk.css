@@ -215,4 +215,15 @@ main.deskOpen{display:block;overflow:hidden}
 }
 @media(max-width:760px){#chartAnalysis{display:none}}
 @media(prefers-reduced-motion:reduce){.highlightAI{animation:none}}
-
+@media(max-width:530px){
+  header nav>button:first-child{display:none}
+  header nav>button{padding-inline:5px}
+  header{gap:5px}
+  #api{font-size:0;gap:0;padding-inline:4px}
+  .head-end{gap:0}
+}
+@media(max-width:360px){
+  header nav>button{padding-inline:3px;font-size:12px}
+  header nav{gap:1px}
+  .head-end button{padding-inline:3px}
+}

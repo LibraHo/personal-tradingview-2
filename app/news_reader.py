@@ -197,4 +197,8 @@ def serve():
 
 if __name__=="__main__":
     with contextlib.redirect_stdout(sys.stderr):
+        rsa_file = os.environ.get("OPEND_RSA_FILE")
+        if rsa_file:
+            mm.SysConfig.enable_proto_encrypt(True)
+            mm.SysConfig.set_init_rsa_file(rsa_file)
         serve()
