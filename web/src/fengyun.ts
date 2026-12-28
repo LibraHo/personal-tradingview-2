@@ -1,4 +1,4 @@
-import {drawLanes,macdBands,type Caption,type SignalPoint} from './macdLanes';
+import {drawLanes,macdBands,type Caption,type ComparisonCaption,type SignalPoint} from './macdLanes';
 import type {Bar} from './indicators';
 import type {ISeriesPrimitive,MouseEventParams,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
 import {indicatorEngine} from './indicatorMath';
@@ -91,9 +91,9 @@ const panePointers=new WeakMap<HTMLElement,{clientX:number;clientY:number;pointe
 
 // All marks on the current MACD share one layout. Leave the original text
 // in the crosshair readout even when a dense view only has room for its dot.
-export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pane:number,layered=false):ISeriesPrimitive<Time>{
+export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pane:number,layered=false,comparison?:ComparisonCaption):ISeriesPrimitive<Time>{
  let host:SeriesAttachedParameter<Time>|null=null;
- const lanes={upper:signals.some(s=>s.marker.position==='aboveBar'),lower:signals.some(s=>s.marker.position!=='aboveBar'),numbers:f.showFib,icons:f.hasIcons};
+ const lanes={upper:signals.some(s=>s.marker.position==='aboveBar'),lower:!!comparison||signals.some(s=>s.marker.position!=='aboveBar'),numbers:f.showFib,icons:f.hasIcons};
  function bands(height:number){
   const margins=host!.series.priceScale().options().scaleMargins;
   return macdBands(height,margins.top,margins.bottom,lanes,host!.chart.timeScale().options().barSpacing<5);
@@ -198,6 +198,7 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
    ctx.save();ctx.lineJoin='round';ctx.textAlign='center';ctx.textBaseline='middle';
    if(layered){
     const labels:[Caption[],Caption[]]=[[],[]],icons=[],counts=[];
+    if(comparison?.current)labels[1].push(comparison.current);
     for(const {index:i,marker,text:hint} of signals){
      if(i<start||i>end)continue;
      const x=xAt(i);if(x===null||x<0||x>width)continue;

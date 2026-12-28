@@ -20,6 +20,7 @@ import {loadEngine} from './rustCandleChart';
 import MainMarkSettings from './MainMarkSettings';
 import {timing,DAILY} from './enhancedMacd';
 import {macdPanes,independentLayer,secondLayer,secondLineStyle,sizeStrips} from './macdExtension';
+import type {ComparisonCaption} from './macdLanes';
 import {fengyun,fengyunMarks} from './fengyun';
 import {macdDisplayOptions,macdSearchTerms} from './macdVisibility';
 import {macdLayers,adhesionSignals,mainMarks,markDefinitions} from './mainMarks';
@@ -895,10 +896,12 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
      ...(boundedRange?{autoscaleInfoProvider:()=>({priceRange:boundedRange})}:{}),
     },target,plot.histogram?second?.opacity:undefined);
     if(ind.name==='DER')s.priceScale().applyOptions({scaleMargins:{top:0,bottom:0}});
+    let comparison:ComparisonCaption|undefined;
     if(!extra&&ind.name==='MACD'&&label==='macd'&&target>0&&chanParams!==undefined){
      const settings=editableParameters(chanParams);
      if(editableParameters(ind.params).chanComparison===true){
-      const primitive=chanComparison(()=>chanData.current,settings);
+      if(fy&&layeredMacd)comparison={current:null};
+      const primitive=chanComparison(()=>chanData.current,settings,comparison);
       s.attachPrimitive(primitive);sessionPrimitives.push({series:s,primitive});
      }
     }
@@ -913,7 +916,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
     s.setData(plot.volume?volumeRows(filtered,appearance,ind.colors,showForecast?volumeTotal:undefined):
      second?second.data(plot,arr):customLine?fy.data(label):plotRows(plot,filtered,arr,values.direction));
     if(fy&&label==='macd'){
-     const primitive=fengyunMarks(filtered,plotted,fy,original?.signals??[],target,layeredMacd);
+     const primitive=fengyunMarks(filtered,plotted,fy,original?.signals??[],target,layeredMacd,comparison);
      s.attachPrimitive(primitive);sessionPrimitives.push({series:s,primitive});
     }
     if(ind.name==='KDJ'&&label==='k'&&target>0){

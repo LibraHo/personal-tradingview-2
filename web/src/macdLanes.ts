@@ -49,6 +49,8 @@ export function macdBands(height:number,top:number,bottom:number,flags:LaneOptio
 
 export type SignalPoint={x:number;y:number;text:string;color:string;left?:number;right?:number;labelY?:number};
 export type Caption={x:number;label:string;hint:string;color:string};
+// Filled by the comparison background pass and consumed by the foreground of the same pane.
+export type ComparisonCaption={current:Caption|null};
 type Glyph={x:number;flag:number;color:string;hint:string};
 type Count={x:number;label:string;hint:string};
 type Draw={
@@ -67,7 +69,7 @@ export function drawLanes({ctx,width,bands,muted,labels,icons,counts,dots,symbol
  };
  for(const [side,list] of labels.entries()){
   ctx.font='500 '+Math.max(8,11*scale)+'px'+font;
-  const entries=list.map(d=>({...d,width:d.label?ctx.measureText(d.label).width+9:9}));
+  const entries=list.slice().sort((a,b)=>a.x-b.x).map(d=>({...d,width:d.label?ctx.measureText(d.label).width+9:9}));
   // At a wide time range, alternate crowded runs between two separate baselines.
   // Keep every leader within its own row, including simultaneous signals.
   const rows=[[] as typeof entries,[] as typeof entries];

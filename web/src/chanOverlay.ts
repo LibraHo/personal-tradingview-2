@@ -1,4 +1,5 @@
 import type {MouseEventParams,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
+import type {ComparisonCaption} from './macdLanes';
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
 import {chanMode,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
 import type {Evidence} from './StructurePanel';
@@ -20,9 +21,10 @@ function comparisons(data:Evidence,opts:Settings){
   showDivergence(opts,d.trend));
 }
 
-export function chanComparison(get:()=>Evidence|undefined,opts:Settings):ISeriesPrimitive<Time>{
+export function chanComparison(get:()=>Evidence|undefined,opts:Settings,caption?:ComparisonCaption):ISeriesPrimitive<Time>{
  let host:SeriesAttachedParameter<Time>|undefined;
  const view={zOrder:()=>'bottom' as const,renderer:()=>({draw(target:CanvasRenderingTarget2D){
+  if(caption)caption.current=null;
   const data=get();
   if(!host||!data)return;
   const d=comparisons(data,opts).sort((a,b)=>a.pivot-b.pivot).at(-1);
@@ -35,8 +37,16 @@ export function chanComparison(get:()=>Evidence|undefined,opts:Settings):ISeries
     if(left===null||right===null||right<=left)continue;
     c.fillStyle=color;c.fillRect(left,0,right-left,mediaSize.height);
     if(b===d.pivot&&right-left>38){
-     c.fillStyle='#ce4980';c.font='11px system-ui';
-     c.fillText((d.state==='pending'?'待 ':'')+Math.round(d.ratio*100)+'%',left+3,mediaSize.height-6);
+     const label=(d.state==='pending'?'待 ':'')+Math.round(d.ratio*100)+'%';
+     if(caption){
+      if(right>0&&left<mediaSize.width){
+       const x=(Math.max(0,left)+Math.min(mediaSize.width,right))/2;
+       caption.current={x,label,hint:'缠论背驰对照 · 面积比 '+label,color:'#da538a'};
+      }
+     }else{
+      c.fillStyle='#ce4980';c.font='11px system-ui';
+      c.fillText(label,left+3,mediaSize.height-6);
+     }
     }
    }
    c.restore();
