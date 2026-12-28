@@ -252,6 +252,17 @@ def install(app, service):
     def push_profiles():
         return {'items':notification_service.profile_choices()}
 
+    @browser.post('/news-watch')
+    async def create_news_watch(request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site' or request.headers.get('origin') != str(request.base_url).rstrip('/'):
+            raise HTTPException(403, '请从行情监控页面操作')
+        from .scan_news import create
+        try:
+            key = await invoke(asyncio.to_thread, create, service)
+        except RuntimeError as exc:
+            raise HTTPException(503, '新闻缓存暂不可用，请稍后重试') from exc
+        return monitor_detail(monitor_rows(key))
+
     @both('/stock-watches',['POST'])
     async def create_stock_watch(body:StockWatch):
         return monitor_detail(await scanner_dispatch('stock', (body.model_dump(),)))

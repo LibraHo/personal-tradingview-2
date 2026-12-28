@@ -83,19 +83,65 @@ function symbol(ctx:CanvasRenderingContext2D,flag:number,x:number,y:number,ink:s
 }
 
 
-type PaneSignal={index:number;marker:{position:string;text?:string;color:string}};
+type PaneSignal={index:number;text:string;marker:{position:string;text?:string;color:string}};
+
+// A quote update may replace primitives while the mouse is stationary.
+const panePointers=new WeakMap<HTMLElement,{clientX:number;clientY:number;pointerType:string;buttons:number}>();
 
 // All marks on the current MACD share one layout. Leave the original text
 // in the crosshair readout even when a dense view only has room for its dot.
-export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[]):ISeriesPrimitive<Time>{
+export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pane:number):ISeriesPrimitive<Time>{
  let host:SeriesAttachedParameter<Time>|null=null;
  const labelled=new Set(signals.filter(s=>s.marker.text).map(s=>bars[s.index].time));
+ type Dot={x:number;y:number;text:string;color:string};
+ let dots:Dot[]=[],tip:HTMLDivElement|undefined,timer=0,restore=true;
+ function hide(){
+  window.clearTimeout(timer);
+  tip?.remove();tip=undefined;
+ }
+ function leave(){
+  if(host)panePointers.delete(host.chart.chartElement());
+  hide();
+ }
+ function point(e:PointerEvent){
+  if(!host)return;
+  if(e.pointerType!=='touch'&&!e.buttons){
+   panePointers.set(host.chart.chartElement(),{clientX:e.clientX,clientY:e.clientY,pointerType:e.pointerType,buttons:e.buttons});
+  }else panePointers.delete(host.chart.chartElement());
+  reveal(e);
+ }
+ function reveal(e:Pick<PointerEvent,'clientX'|'clientY'|'pointerType'|'buttons'|'target'>){
+  if(!host||!dots.length||e.buttons&&e.pointerType!=='touch'){hide();return}
+  const {chart}=host;
+  const root=chart.panes()[pane]?.getHTMLElement();
+  if(!root||!root.contains(e.target as Node)){hide();return}
+  const rect=root.getBoundingClientRect();
+  const left=rect.left+chart.priceScale('left').width();
+  const x=e.clientX-left,y=e.clientY-rect.top;
+  let nearest:Dot|undefined,distance=e.pointerType==='touch'?18:10;
+  for(const d of dots){
+   const r=Math.hypot(d.x-x,d.y-y);
+   if(r<=distance){distance=r;nearest=d}
+  }
+  if(!nearest){hide();return}
+  if(!tip){
+   tip=document.createElement('div');tip.className='macd-signal-tip';
+   tip.setAttribute('role','tooltip');document.body.append(tip);
+  }
+  tip.textContent=nearest.text;tip.style.borderLeftColor=nearest.color;
+  const w=tip.offsetWidth,h=tip.offsetHeight;
+  tip.style.left=Math.max(4,Math.min(innerWidth-w-4,left+nearest.x-w/2))+'px';
+  tip.style.top=Math.max(4,Math.min(innerHeight-h-4,rect.top+nearest.y-(nearest.y>h+10?h+10:-10)))+'px';
+  window.clearTimeout(timer);
+  if(e.pointerType==='touch')timer=window.setTimeout(hide,2100);
+ }
  let hover:number|undefined;
  function cross({time}:MouseEventParams<Time>){
   const next=typeof time==='number'&&labelled.has(time)?time:undefined;
   if(next!==hover){hover=next;host?.requestUpdate()}
  }
  const view={zOrder:()=>'top' as const,renderer:()=>({draw(target:import('fancy-canvas').CanvasRenderingTarget2D){
+  dots=[];
   if(!host)return;
   const {chart,series}=host,scale=chart.timeScale(),range=scale.getVisibleLogicalRange();
   const zero=series.priceToCoordinate(0);
@@ -154,13 +200,14 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[]):I
     }
    }
    const labels:{x:number;y:number;dir:number;label:string;color:string;priority:number}[]=[];
-   for(const {index:i,marker} of signals){
+   for(const {index:i,marker,text:description} of signals){
     if(i<start||i>end)continue;
     const dir=marker.position==='aboveBar'?-1:1,x=xAt(i),y=edge(i,dir);
     if(x===null||x<0||x>width||y===null)continue;
     const cy=place(x,y+dir*7,4,dir,3);
     if(cy===null)continue;
     dot(x,cy,3,marker.color);
+    dots.push({x,y:cy,text:description||marker.text||'MACD',color:marker.color});
     if(marker.text){
      const priority=bars[i].time===hover?2:marker.text.includes('钝化')?0:1;
      labels.push({x,y:cy,dir,label:marker.text,color:marker.color,priority});
@@ -171,8 +218,26 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[]):I
    for(const {x,y,dir,label,color} of labels){
     const half=ctx.measureText(label).width/2+3;
     const cx=Math.max(half,Math.min(width-half,x));
-    const cy=place(cx,y+dir*15,half,dir,3);
-    if(cy!==null)text(cx,cy,label,color);
+    let tx=cx;
+    let cy=place(tx,y+dir*15,half,dir,3);
+    // At the pane edge use the nearest free side, then the other vertical direction.
+    if(cy===null){
+     for(const side of (x<width/2?[1,-1]:[-1,1])){
+      const shifted=x+side*(half+8);
+      if(shifted-half<0||shifted+half>width)continue;
+      cy=place(shifted,y,half,dir,1);
+      if(cy!==null){tx=shifted;break}
+     }
+    }
+    if(cy===null)cy=place(tx,y-dir*15,half,-dir,3);
+    if(cy!==null){
+     if(tx!==cx){
+      const side=Math.sign(tx-x);
+      ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+4*side,y);
+      ctx.lineTo(tx-half*side,cy);ctx.stroke();
+     }
+     text(tx,cy,label,color);
+    }
    }
    ctx.font='600 10px system-ui';
    for(let i=end;i>=start;i--){
@@ -184,11 +249,29 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[]):I
     if(cy!==null)text(x,cy,String(f.count(i)),textColor);
    }
    ctx.restore();
+   if(restore&&dots.length){
+    restore=false;
+    const pos=panePointers.get(chart.chartElement());
+    if(pos)reveal({...pos,target:document.elementFromPoint(pos.clientX,pos.clientY)});
+   }
   });
  }})};
  return {
-  attached:p=>{host=p;if(labelled.size)p.chart.subscribeCrosshairMove(cross)},
-  detached:()=>{if(labelled.size)host?.chart.unsubscribeCrosshairMove(cross);host=null},
+  attached:p=>{
+   host=p;if(labelled.size)p.chart.subscribeCrosshairMove(cross);
+   const el=p.chart.chartElement();
+   el.addEventListener('pointermove',point,true);el.addEventListener('pointerdown',point,true);
+   el.addEventListener('pointerleave',leave);el.addEventListener('pointercancel',leave);
+   el.addEventListener('wheel',leave);
+  },
+  detached:()=>{
+   if(labelled.size)host?.chart.unsubscribeCrosshairMove(cross);
+   const el=host?.chart.chartElement();
+   el?.removeEventListener('pointermove',point,true);el?.removeEventListener('pointerdown',point,true);
+   el?.removeEventListener('pointerleave',leave);el?.removeEventListener('pointercancel',leave);
+   el?.removeEventListener('wheel',leave);
+   hide();dots=[];host=null;
+  },
   paneViews:()=>[view],
   autoscaleInfo:()=>({priceRange:null,margins:labelled.size?{above:30,below:32}:{above:14,below:14}}),
  };

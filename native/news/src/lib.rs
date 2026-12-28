@@ -12,6 +12,7 @@ mod bridge;
 mod feed;
 mod monitor;
 mod schedule;
+mod watch;
 #[cfg(test)]
 mod test_schedule;
 
@@ -49,16 +50,18 @@ fn live(app: &Arc<Monitor>, args: &Args, quote: bool) -> Reply {
         _ => failure(502, "OpenD 查询未完成，请检查连接或限频"),
     }
 }
-fn execute(route: &str, query: &str, command: &str, agent: bool) -> Reply {
+fn service() -> &'static Result<Arc<Monitor>, std::io::Error> {
     static SERVICE: OnceLock<Result<Arc<Monitor>, std::io::Error>> = OnceLock::new();
-    let service = SERVICE.get_or_init(|| {
+    SERVICE.get_or_init(|| {
         std::fs::create_dir_all(data_file(""))?;
         let app = Monitor::new("cache", None)?;
         app.start();
         analysis::Reviews::start(&app);
         Ok(app)
-    });
-    let Ok(app) = service else {
+    })
+}
+fn execute(route: &str, query: &str, command: &str, agent: bool) -> Reply {
+    let Ok(app) = service() else {
         return failure(503, "新闻缓存暂不可用");
     };
     let args: Args = form_urlencoded::parse(query.as_bytes())
@@ -150,5 +153,6 @@ fn news_request(
 }
 #[pymodule]
 fn nasmarket_news(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(watch::news_watch, m)?)?;
     m.add_function(wrap_pyfunction!(news_request, m)?)
 }

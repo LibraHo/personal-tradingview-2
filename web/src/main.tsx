@@ -911,7 +911,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
     s.setData(plot.volume?volumeRows(filtered,appearance,ind.colors,showForecast?volumeTotal:undefined):
      second?second.data(plot,arr):customLine?fy.data(label):plotRows(plot,filtered,arr,values.direction));
     if(fy&&label==='macd'){
-     const primitive=fengyunMarks(filtered,plotted,fy,original?.signals??[]);
+     const primitive=fengyunMarks(filtered,plotted,fy,original?.signals??[],target);
      s.attachPrimitive(primitive);sessionPrimitives.push({series:s,primitive});
     }
     if(ind.name==='KDJ'&&label==='k'&&target>0){

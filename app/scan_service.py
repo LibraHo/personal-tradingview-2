@@ -238,6 +238,10 @@ class ScanService:
         """A read-only projection: rendering a list must never subscribe to a feed."""
         return scan_schedule_state(self, monitor, now, workspace, active_session, fixed_now)
 
+    async def news_tick(self, monitor):
+        from .scan_news import tick
+        await asyncio.to_thread(tick, self, monitor)
+
     async def monitor_due(self, monitor, now):
         return await drive(scan_monitor_due(self, monitor, now))
 

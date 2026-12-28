@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
+import {storyHref} from './NewsWatch';
 import {createPortal} from 'react-dom';
 import {Bell,ArrowUpRight,X} from 'lucide-react';
 import './monitor-inbox.css';
 
-export type Hit={cursor:number;event_id:string;monitor_id:string;monitor_name?:string;symbol:string;name:string;market:string;period:string;detected_at:number;confirmed:boolean;delivery_kind:string};
+export type Hit={news_day?:string;news_title?:string;news_label?:string;cursor:number;event_id:string;monitor_id:string;monitor_name?:string;symbol:string;name:string;market:string;period:string;detected_at:number;confirmed:boolean;delivery_kind:string};
 type Page={items:Hit[];has_more:boolean;next_cursor:number};
 export async function events(before:number,after:number,market:string,signal:AbortSignal,limit=40){
  const q=new URLSearchParams({limit:String(limit),before:String(before),after:String(after)});
@@ -29,9 +30,15 @@ async function inbox(signal?:AbortSignal,field?:'clear'|'read',cursor?:number){
 }
 export function EventRow({hit:h,open,name}:{hit:Hit;open:()=>void;name?:string}){
  const time=new Date(h.detected_at*1000).toLocaleString('zh-CN',{timeZone:h.market==='US'?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
- return <button className="event-row" onClick={open}>
-  <strong>{h.name||h.symbol} · {h.period}</strong><small><time>{time} {h.market==='US'?'美东':'北京'}</time>{h.confirmed?'已确认':'预警'}{h.delivery_kind==='delayed'?' · 延迟':''}</small>
-  <span>{h.monitor_name||name||h.symbol}</span>
+ const label=h.name||h.symbol,period=h.news_title?'新闻':h.period;
+ const reason=h.news_title||h.monitor_name||name||h.symbol;
+ const zone=h.market==='US'?'美东':'北京';
+ const status=h.news_label||(h.confirmed?'已确认':'预警');
+ return <button className="event-row" onClick={()=>h.news_title?window.open(storyHref(h),'_blank','noopener,noreferrer'):open()}>
+  <span className="event-heading"><strong title={label+' · '+h.symbol}>{label}</strong><span className="event-period">{period}</span></span>
+  <time dateTime={new Date(h.detected_at*1000).toISOString()}>{time} {zone}</time>
+  <span className="event-reason">{reason}</span>
+  <span className="event-status"><span className={h.confirmed?'':'event-warning'}>{status}</span>{h.delivery_kind==='delayed'&&<span className="event-warning">延迟</span>}</span>
  </button>
 }
 export default function MonitorInbox({chart,monitors}:{chart:(h:Hit)=>void;monitors:()=>void}){
@@ -115,7 +122,7 @@ export default function MonitorInbox({chart,monitors}:{chart:(h:Hit)=>void;monit
  {!open&&notice&&createPortal(<button className="inbox-toast" role="status" onClick={()=>{announce('');toggle(true)}}>{notice} · 查看</button>,document.body)}
  {open&&createPortal(<div className="monitor-inbox" ref={menu} role="dialog" aria-label="监控通知">
   <div className="desk-title"><strong>监控通知</strong><button onClick={()=>{toggle(false);monitors()}}>行情监控 <ArrowUpRight size={14}/></button><button aria-label="关闭通知" onClick={()=>toggle(false)}><X size={16}/></button></div>
-  <div className="inbox-actions"><small>A 股与美股</small><button disabled={!unread||saving} onClick={()=>mark('read')}>全部已读</button><button disabled={!latest||saving} onClick={()=>{if(confirm('清除共享工作区截至当前的通知？局域网和外网将同步清除。监控历史和外部推送不受影响。'))mark('clear')}}>清除通知</button></div>
+  <div className="inbox-actions"><small>{unread?unread+(more&&unread===list.length?'+':'')+' 条未读':'A 股与美股'}</small><button disabled={!unread||saving} onClick={()=>mark('read')}>全部已读</button><button disabled={!latest||saving} onClick={()=>{if(confirm('清除共享工作区截至当前的通知？局域网和外网将同步清除。监控历史和外部推送不受影响。'))mark('clear')}}>清除通知</button></div>
   {remote!=null&&clear>remote&&<button disabled={saving} onClick={()=>{if(confirm('将此浏览器过去已清除的通知同步清除到整个工作区？'))void mark('clear',clear)}}>同步本机旧清除记录</button>}
   {warning&&<p role="alert">{warning}</p>}{error&&<p role="alert">{error}</p>}
   <div className="inbox-scroll">{list.map(h=><div className={h.cursor>read?'unread':''} key={h.cursor}><EventRow hit={h} open={()=>{toggle(false);chart(h)}}/></div>)}

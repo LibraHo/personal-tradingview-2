@@ -58,6 +58,15 @@ pub fn scan_monitor_flags(
         stop_monitor(changes)?;
     }
     let update = changes.copy()?;
+    if monitor.contains("news_trigger")?
+        && changes.contains("enabled")?
+        && monitor
+            .as_any()
+            .get_item("enabled")?
+            .ne(changes.as_any().get_item("enabled")?)?
+    {
+        update.set_item("news_revision", db.py().None())?;
+    }
     update.set_item("updated", &now)?;
     db.call_method1(
         "execute",
@@ -91,6 +100,21 @@ pub fn scan_monitor_edit<'py>(
     let get = |key: &str| m.call_method1("get", (key,));
     let incoming = |key: &str| body.call_method1("get", (key,));
     let pop = |key: &str| m.call_method1("pop", (key, py.None()));
+    if monitor.contains("news_trigger")? {
+        for k in changed.try_iter()? {
+            if !matches!(
+                k?.extract::<String>()?.as_str(),
+                "enabled" | "push_channel_ids"
+            ) {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "新闻监控跟随缓存更新，仅支持开关和推送渠道",
+                ));
+            }
+        }
+        if changed.contains("enabled")? && get("enabled")?.ne(incoming("enabled")?)? {
+            pop("news_revision")?;
+        }
+    }
     let now = clock.call0()?;
     let terminal = validity_status(m, &now)? != "active";
     if terminal {

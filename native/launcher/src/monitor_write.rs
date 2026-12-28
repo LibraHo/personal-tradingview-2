@@ -62,7 +62,10 @@ pub(super) fn toggle_locked(
         }
         _ => {}
     }
-    let changes = json!({"enabled":enabled,"next_run":0,"force_run":enabled,"updated":now});
+    let mut changes = json!({"enabled":enabled,"next_run":0,"force_run":enabled,"updated":now});
+    if row["news_trigger"] == true && row["enabled"] != enabled {
+        changes["news_revision"] = Value::Null;
+    }
     if tx.execute(
         "UPDATE scan_monitors SET payload=json_patch(payload,?),updated=? WHERE id=?",
         rusqlite::params![changes.to_string(), now, id],
@@ -175,6 +178,17 @@ fn edit_locked(db: &mut Connection, id: &str, body: &[u8]) -> Result<(), Outcome
     let mut patch = crate::monitor_input::edit(body, &before).ok_or(Outcome::Unsupported)?;
     let mut fields: Fields = serde_json::from_str(&saved).map_err(|_| Outcome::Unsupported)?;
     let mut values: Value = serde_json::from_slice(body).map_err(|_| Outcome::Unsupported)?;
+    if before["news_trigger"] == true {
+        if patch
+            .keys()
+            .any(|k| !matches!(k.as_str(), "enabled" | "push_channel_ids"))
+        {
+            return Err(reject(422, "新闻监控跟随缓存更新，仅支持开关和推送渠道"));
+        }
+        if patch.contains_key("enabled") && before["enabled"] != values["enabled"] {
+            fields.shift_remove("news_revision");
+        }
+    }
     let stamp = now();
     let terminal = validity(&mut before, stamp).ok_or(Outcome::Unsupported)? != "active";
     if terminal {

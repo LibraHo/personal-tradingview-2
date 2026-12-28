@@ -9,6 +9,7 @@ import {Activity, Bell} from 'lucide-react';
 import {TimingFields,timingText,timingForEditor,timingIssue,type Timing} from './MonitorTiming';
 import './daily-review.css';
 import './scanner.css';
+import {NewsConditions} from './NewsWatch';
 import {scannerApi} from './scannerClient';
 import MonitorTaskList,{TaskDialog} from './MonitorTaskList';
 import {monitorStartNotice} from './monitorTaskStatus';
@@ -63,6 +64,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
  const profiles=usePushProfiles();
  const [newestMonitor,setNewestMonitor]=useState(''),[monitorSuccess,setMonitorSuccess]=useState('');
  const [returnToCreate,setReturnToCreate]=useState(false),[monitorName,setMonitorName]=useState<string|null>(null);
+ const [newsWatch,chooseNews]=useState(false);
  const [creating,setCreating]=useState(false),[monitorPlanId,setMonitorPlanId]=useState('');
  // Capture each committed view separately. Returning to the same tab does
  // not revive callbacks from its previous visit.
@@ -210,6 +212,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   ()=>panel.library(plans,market,id,monitorPlanId,draft),[panel,plans,market,id,monitorPlanId,draft]);
  const monitorScope=monitorPlan?.scope;
  function openCreate(){
+  chooseNews(false);
   setMonitorSuccess('');setCreating(true);setReturnToCreate(false);setMonitorName(null);setMonitorPlanId(id);
   setPushIds([]);setTiming(timingForEditor({interval_seconds:120,schedule:null},market));setEventMode('on_enter');
   setFollow(true);setBackfill(false);setMessage('');
@@ -223,6 +226,14 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
   setMonitorPlanId(savedId);setMonitorName(null);setReturnToCreate(false);setTab('monitors');setCreating(true);setMessage('');
  }
  async function createMonitor(){
+  if(newsWatch&&market==='CN'){
+   const created=await scannerApi('news-watch','POST',{});
+   if(!here())return;
+   panel.next('monitors');
+   setMonitors(list=>[created,...list.filter(item=>item.id!==created.id)]);setNewestMonitor(created.id);
+   setCreating(false);setMessage('');setMonitorSuccess('已启用「重要新闻与计划风险」。仅站内通知，可在详情中设置推送。');
+   await refresh();return;
+  }
   const config=panel.monitor({id:monitorPlan?.id,name:monitorName??monitorPlan?.name,timing,
    issue:timingIssue(timing,market),follow,backfill,eventMode,pushIds});
   if(!config)return;
@@ -326,6 +337,17 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
    taskMarket={panel.market} formatRule={ruleText} periodName={periodName} profiles={profiles}/>
   {creating&&<TaskDialog title="新增监控" busy={busy} onClose={()=>{setCreating(false);setMessage('')}}><form className="monitor-create" onSubmit={e=>{e.preventDefault();void action(createMonitor)}}>
   <fieldset disabled={busy}><legend className="mt-sr-only">监控设置</legend>
+   {market==='CN'&&<div className="mt-source" role="group" aria-label="监控类型">
+    <button type="button" aria-pressed={!newsWatch} onClick={()=>{chooseNews(false);setMessage('')}}>行情条件</button>
+    <button type="button" aria-pressed={newsWatch} onClick={()=>{chooseNews(true);setMessage('')}}>重要新闻与计划风险</button>
+   </div>}
+   {newsWatch&&market==='CN'?<>
+    <NewsConditions/>
+    {currentMonitors.some((m:any)=>m.news_trigger)?<p role="status">已有此任务，请返回监控列表搜索「重要新闻」管理。</p>:<p>默认仅站内通知。不会开启自动采集、调用 AI 或执行交易。</p>}
+    {message&&<p role="alert" className="review-error">{message}</p>}
+    <div className="mt-dialog-actions"><button type="button" onClick={()=>{setCreating(false);setMessage('')}}>取消</button>
+     <button className="mt-add" type="submit" disabled={!loaded||currentMonitors.some((m:any)=>m.news_trigger)}>创建并启用</button></div>
+   </>:<>
    <div className="mt-create-section"><h3>监控条件</h3><button type="button" onClick={newMonitorPlan}>新建条件</button></div>
    {planListState==='loading'?<p role="status">正在读取条件方案…</p>:planListState==='error'?<p role="alert">读取条件方案失败 <button type="button" onClick={()=>reloadPlans(n=>n+1)}>重试</button></p>:
     !monitorPlans.length?<p>当前市场还没有已保存的条件。点击「新建条件」，保存后继续设置监控。</p>:
@@ -349,6 +371,7 @@ export default function ScannerPanel({market,groups:inputGroups,savedGroups,onOp
    </>}
    {message&&<p role="alert" className="review-error">{message}</p>}
    <div className="mt-dialog-actions"><button type="button" onClick={()=>{setCreating(false);setMessage('')}}>取消</button><button className="mt-add" type="submit" disabled={planListState!=='ready'||!monitorPlan||!(monitorName??monitorPlan.name).trim()||!!timingIssue(timing,market)}>创建并启用</button></div>
+   </>}
   </fieldset>
  </form></TaskDialog>}
  </>}

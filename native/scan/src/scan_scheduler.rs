@@ -80,7 +80,12 @@ impl ScanScheduleTick {
         monitor: &Obj<'py>,
         now: &Obj<'py>,
     ) -> PyResult<Option<(Obj<'py>, Option<i64>)>> {
-        if validity_status(monitor, now)? != "active" {
+        // News is handled inside the same tick, before market calendars or price subscriptions.
+        if monitor
+            .call_method1("get", ("news_trigger",))?
+            .is_truthy()?
+            || validity_status(monitor, now)? != "active"
+        {
             return Ok(None);
         }
         let slot = if monitor.call_method1("get", ("schedule",))?.is_truthy()? {
@@ -353,6 +358,22 @@ async fn schedule_one(
     monitor: &Py<PyAny>,
     now: &Py<PyAny>,
 ) -> PyResult<()> {
+    let news = Python::with_gil(|py| {
+        monitor
+            .bind(py)
+            .call_method1("get", ("news_trigger",))?
+            .is_truthy()
+    })?;
+    if news {
+        let check = Python::with_gil(|py| {
+            service
+                .bind(py)
+                .call_method1("news_tick", (monitor.bind(py),))
+                .map(Bound::unbind)
+        })?;
+        io.wait(check).await?;
+        return Ok(());
+    }
     let check = Python::with_gil(|py| {
         service
             .bind(py)
