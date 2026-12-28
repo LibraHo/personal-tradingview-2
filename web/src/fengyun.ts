@@ -86,7 +86,7 @@ function symbol(ctx:CanvasRenderingContext2D,flag:number,x:number,y:number,ink:s
 type PaneSignal={index:number;text:string;marker:{position:string;text?:string;color:string}};
 
 // A quote update may replace primitives while the mouse is stationary.
-const panePointers=new WeakMap<HTMLElement,{clientX:number;clientY:number;pointerType:string;buttons:number}>();
+const panePointers=new WeakMap<HTMLElement,{clientX:number;clientY:number;pointerType:string;buttons:number;expires:number}>();
 
 // All marks on the current MACD share one layout. Leave the original text
 // in the crosshair readout even when a dense view only has room for its dot.
@@ -99,18 +99,21 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
   window.clearTimeout(timer);
   tip?.remove();tip=undefined;
  }
- function leave(){
+ function leave(e:Event){
+  // Lifting a finger dispatches pointerleave immediately after pointerup.
+  if(e.type==='pointerleave'&&(e as PointerEvent).pointerType==='touch')return;
   if(host)panePointers.delete(host.chart.chartElement());
   hide();
  }
  function point(e:PointerEvent){
   if(!host)return;
-  if(e.pointerType!=='touch'&&!e.buttons){
-   panePointers.set(host.chart.chartElement(),{clientX:e.clientX,clientY:e.clientY,pointerType:e.pointerType,buttons:e.buttons});
+  const expires=e.pointerType==='touch'?performance.now()+2100:0;
+  if(expires||!e.buttons){
+   panePointers.set(host.chart.chartElement(),{clientX:e.clientX,clientY:e.clientY,pointerType:e.pointerType,buttons:e.buttons,expires});
   }else panePointers.delete(host.chart.chartElement());
-  reveal(e);
+  reveal(e,expires);
  }
- function reveal(e:Pick<PointerEvent,'clientX'|'clientY'|'pointerType'|'buttons'|'target'>){
+ function reveal(e:Pick<PointerEvent,'clientX'|'clientY'|'pointerType'|'buttons'|'target'>,expires:number){
   if(!host||!dots.length||e.buttons&&e.pointerType!=='touch'){hide();return}
   const {chart}=host;
   const root=chart.panes()[pane]?.getHTMLElement();
@@ -133,7 +136,7 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
   tip.style.left=Math.max(4,Math.min(innerWidth-w-4,left+nearest.x-w/2))+'px';
   tip.style.top=Math.max(4,Math.min(innerHeight-h-4,rect.top+nearest.y-(nearest.y>h+10?h+10:-10)))+'px';
   window.clearTimeout(timer);
-  if(e.pointerType==='touch')timer=window.setTimeout(hide,2100);
+  if(expires)timer=window.setTimeout(hide,Math.max(0,expires-performance.now()));
  }
  let hover:number|undefined;
  function cross({time}:MouseEventParams<Time>){
@@ -252,7 +255,7 @@ export function fengyunMarks(bars:Bar[],v:Values,f:Layer,signals:PaneSignal[],pa
    if(restore&&dots.length){
     restore=false;
     const pos=panePointers.get(chart.chartElement());
-    if(pos)reveal({...pos,target:document.elementFromPoint(pos.clientX,pos.clientY)});
+    if(pos&&(!pos.expires||pos.expires>performance.now()))reveal({...pos,target:document.elementFromPoint(pos.clientX,pos.clientY)},pos.expires);
    }
   });
  }})};
