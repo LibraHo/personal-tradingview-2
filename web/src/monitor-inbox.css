@@ -3,15 +3,15 @@
 .inbox-button b{position:absolute;right:-6px;top:-5px;background:#c63845;color:white;font:600 10px/15px "Microsoft YaHei",sans-serif;border-radius:10px;min-width:15px;padding:0 3px}
 .monitor-inbox{position:fixed;top:54px;right:12px;width:min(464px,calc(100vw - 24px));box-sizing:border-box;max-height:calc(100dvh - 74px);display:flex;flex-direction:column;z-index:10000;background:var(--theme-surface,#101927);border:1px solid var(--theme-border,#304157);box-shadow:0 12px 36px #0003;color:var(--theme-text,#e1eaf6);border-radius:12px;padding:14px;font-size:14px}
 .monitor-inbox .desk-title,.inbox-actions{display:flex;align-items:center;gap:6px}
-.monitor-inbox .desk-title strong,.inbox-actions small{margin-right:auto}
+.monitor-inbox .inbox-markets,.inbox-actions small{margin-right:auto}
 .monitor-inbox button,.trade-desk button{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:7px 9px;font:inherit;font-size:13px;border:1px solid var(--theme-border,#304157);border-radius:6px;color:inherit;background:var(--theme-surface-raised,#19283b);cursor:pointer}
-.inbox-actions{padding:9px 0}
+.inbox-actions{padding:4px 0}
 .monitor-inbox .inbox-actions button{background:none;border:0;padding-inline:5px}
 .inbox-scroll{overflow:auto;overscroll-behavior:contain}
 
 .monitor-inbox,.trade-desk .desk-scroll{font-family:"Microsoft YaHei","PingFang SC",sans-serif}
 .monitor-inbox .desk-title,.monitor-inbox .inbox-actions{flex-wrap:wrap;flex:none;line-height:1.5}
-.monitor-inbox .desk-title{padding-bottom:10px;border-bottom:1px solid var(--theme-border,#304157)}
+.monitor-inbox .desk-title{padding-bottom:6px;border-bottom:1px solid var(--theme-border,#304157)}
 .monitor-inbox .desk-title strong{font-size:16px}
 .monitor-inbox .inbox-actions small{color:var(--theme-muted,#a2b3c8)}
 .inbox-scroll,.trade-desk .desk-scroll{container-type:inline-size;scrollbar-width:thin}
@@ -48,12 +48,20 @@
 
 .inbox-toast{position:fixed;top:55px;right:12px;z-index:1200;padding:12px 16px;color:#fff;background:#215fae;border:0;border-radius:8px;cursor:pointer}
 
-.inbox-markets{display:flex;align-items:center;gap:8px;margin-top:12px}
-.monitor-inbox .inbox-markets button{background:transparent;border:0;padding:5px 4px;gap:8px}
-.inbox-markets small{margin-left:auto;color:var(--theme-muted)}
-.inbox-markets i{width:29px;height:16px;border-radius:10px;background:#627187;display:flex;align-items:center;padding:2px;box-sizing:border-box}
-.inbox-markets i:before{content:'';width:12px;height:12px;border-radius:50%;background:white}
-.inbox-markets [aria-checked=true] i{background:#2c79d4;justify-content:flex-end}
+.inbox-markets{display:flex;align-items:center;gap:12px;margin-left:8px}
+.inbox-markets label{display:flex;align-items:center;gap:5px;min-height:32px;font-size:13px;white-space:nowrap;cursor:pointer}
+.inbox-markets input[type=checkbox]{width:15px;height:15px;margin:0;cursor:inherit}
+.inbox-markets label:has(:disabled){opacity:.55;cursor:default}
+@media(max-width:415px){
+ .monitor-inbox .inbox-link span{display:none}
+ .monitor-inbox .desk-title button{width:30px;height:30px;padding:0}
+ .inbox-markets{margin-left:4px;gap:9px}
+}
+@media(max-width:340px){
+ .monitor-inbox{padding:10px}
+ .monitor-inbox .desk-title,.monitor-inbox .inbox-actions{gap:3px}
+ .monitor-inbox .desk-title strong{font-size:14px}
+}
 .market-appearance{margin:0 0 20px}
 .market-appearance h3{margin:14px 0 6px;font-size:15px}
 .market-appearance label{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--theme-border);border-radius:8px;font-size:14px}

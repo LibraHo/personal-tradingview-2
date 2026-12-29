@@ -142,16 +142,22 @@ export default function MonitorInbox({chart,monitors}:{chart:(h:Hit)=>void;monit
  </button>
  {!open&&notice&&createPortal(<button className="inbox-toast" role="status" onClick={()=>{announce('');toggle(true)}}>{notice} · 查看</button>,document.body)}
  {open&&createPortal(<div className="monitor-inbox" ref={menu} role="dialog" aria-label="监控通知">
-  <div className="desk-title"><strong>监控通知</strong><button onClick={()=>{toggle(false);monitors()}}>行情监控 <ArrowUpRight size={14}/></button><button aria-label="关闭通知" onClick={()=>toggle(false)}><X size={16}/></button></div>
-  <div className="inbox-markets" role="group" aria-label="接收站内通知的市场">
-    {['CN','US'].map(m=><button key={m} role="switch" aria-checked={markets.includes(m)} disabled={saving} onClick={()=>changeMarket(m)}>{m==='CN'?'A 股':'美股'}<i/></button>)}
-    <small>{!markets?'站内通知已关闭':single?'仅本机 · 单市场':'站内通知'}</small>
+  <div className="desk-title">
+   <strong>监控通知</strong>
+   <div className="inbox-markets" role="group" aria-label="接收站内通知的市场">
+    {['CN','US'].map(m=><label key={m}>
+     <input type="checkbox" checked={markets.includes(m)} disabled={saving} onChange={()=>changeMarket(m)}/>
+     {m==='CN'?'A 股':'美股'}
+    </label>)}
+   </div>
+   <button className="inbox-link" aria-label="行情监控" title="行情监控" onClick={()=>{toggle(false);monitors()}}><span>行情监控</span><ArrowUpRight size={14}/></button>
+   <button aria-label="关闭通知" onClick={()=>toggle(false)}><X size={16}/></button>
   </div>
-  <div className="inbox-actions"><small>{unread?unread+(more&&unread===visible.length?'+':'')+' 条未读':'无未读'}</small><button disabled={!unread||saving} onClick={()=>mark('read')}>全部已读</button><button disabled={!latest||saving} onClick={()=>{if(confirm(single?'只在本机清除当前市场的通知，其他市场不受影响。':'清除共享工作区截至当前的通知？局域网和外网将同步清除。监控历史和外部推送不受影响。'))mark('clear')}}>清除通知</button></div>
+  <div className="inbox-actions"><small>{!markets?'站内通知已关闭':<>{unread?unread+(more&&unread===visible.length?'+':'')+' 条未读':'无未读'}{single&&' · 仅本机'}</>}</small><button disabled={!unread||saving} onClick={()=>mark('read')}>全部已读</button><button disabled={!latest||saving} onClick={()=>{if(confirm(single?'只在本机清除当前市场的通知，其他市场不受影响。':'清除共享工作区截至当前的通知？局域网和外网将同步清除。监控历史和外部推送不受影响。'))mark('clear')}}>清除通知</button></div>
   {!single&&markets&&remote!=null&&clear>remote&&<button disabled={saving} onClick={()=>{if(confirm('将此浏览器过去已清除的通知同步清除到整个工作区？'))void mark('clear',clear)}}>同步本机旧清除记录</button>}
   {warning&&<p role="alert">{warning}</p>}{error&&<p role="alert">{error}</p>}
   <div className="inbox-scroll">{visible.map(h=><div className={isUnread(h)?'unread':''} key={h.cursor}><EventRow hit={h} open={()=>{toggle(false);chart(h)}}/></div>)}
-   {!visible.length&&!error&&<p>{!markets?'打开上方市场开关即可恢复显示。后台监控和外部推送将继续运行。':busy?'读取中…':'暂无新通知'}</p>}
+   {!visible.length&&!error&&<p>{!markets?'勾选上方市场即可恢复显示。后台监控和外部推送将继续运行。':busy?'读取中…':'暂无新通知'}</p>}
    {more&&<button disabled={busy} onClick={()=>count(n=>n+40)}>加载更早通知</button>}
   </div>
  </div>,document.body)}</>
