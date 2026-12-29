@@ -1,0 +1,47 @@
+.market-news{display:flex;flex-direction:column;min-width:0;gap:10px;color:var(--theme-text,#e3eaf5);font-size:13px;line-height:1.55;--news-line:var(--theme-border,#2b3542)}
+.news-drawer{position:fixed;inset:53px 10px 10px auto;width:min(433px,calc(100vw - 20px));box-sizing:border-box;padding:16px 17px 8px;border:1px solid var(--news-line);border-radius:10px;background:var(--theme-surface,#131a24);box-shadow:0 12px 34px #0004;z-index:1100;text-align:left}
+.plan-news{height:max(420px,calc(100dvh - 210px))}
+.news-title,.news-tools,.news-filters,.market-news .news-headline>span,.news-performance>div{display:flex;align-items:center;gap:8px;min-width:0}
+.news-title strong{font-size:16px}
+.news-title small{margin-right:auto}
+.market-news small,.market-news time,.market-news summary,.news-performance small{font-size:12px;color:var(--theme-muted,#99a8be)}
+.market-news button,.market-news input,.market-news select,.market-event-card .news-performance button,.market-event-card .news-title button{font:inherit;font-size:13px;min-height:28px;display:inline-flex;align-items:center;gap:5px;justify-content:center;background:transparent;border:1px solid var(--news-line);color:inherit;border-radius:6px;padding:4px 8px;cursor:pointer;white-space:normal}
+.market-news button:disabled{opacity:.55}
+.market-news :is(input,select){min-width:0;background:var(--theme-surface,#131a24);flex:1 1 45%;height:32px}
+.market-news input[type=checkbox]{width:15px;height:15px;vertical-align:middle}
+.market-news .news-tools,.news-filters{flex-wrap:wrap;gap:5px}
+.market-news .news-title button,.market-news .news-filters button{border-color:transparent}
+.market-news button:hover,.market-news summary:hover,.market-news button[aria-pressed=true],.market-event-card button[aria-pressed=true]{color:var(--theme-link,#91bcfa);background:#4187d52b}
+.market-news button[aria-pressed=true]{border-color:#428ee889}
+.news-options summary{cursor:pointer}
+.news-options button{margin:6px 4px}
+.news-options small{display:block}
+.market-news .news-rows{overflow-y:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:thin;border-top:1px solid var(--news-line);scrollbar-color:#64738866 transparent}
+.market-news .news-rows article{padding:0 0 8px;border:0;border-bottom:1px solid var(--news-line)}
+.market-news .news-headline{width:100%;display:block;border:0;border-radius:0;text-align:left;padding:12px 5px 5px;line-height:1.5;overflow-wrap:anywhere}
+.news-headline time,.news-headline svg{margin-left:auto;flex:none}
+.news-headline strong{display:block;font-size:14px;font-weight:500;line-height:1.55;margin:5px 0 8px}
+.news-headline em{font-style:normal;color:var(--theme-link,#8cb9f9);font-size:12px;border-radius:4px;background:#428ee81a;padding:1px 5px}
+.news-headline small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.news-detail{padding:6px 4px;font-size:13px;line-height:1.6;text-align:left}
+.news-detail p{font:inherit;margin:5px 0}
+.news-interpret{border-left:2px solid #597dcc;padding:3px 9px;margin:0 0 8px}
+.news-performance{padding:8px;background:#6b8db314;border-radius:6px}
+.news-performance>div{justify-content:space-between;flex-wrap:wrap;margin-bottom:6px;font-size:12px;gap:4px}
+.news-performance strong{margin-right:auto}
+.news-performance button,.market-event-card .news-performance button{padding:2px 5px;font-size:12px;min-height:22px;border:1px solid #6684ae45}
+.news-links{display:flex;gap:10px;flex-wrap:wrap}
+.news-links a,.market-event-card .news-links a{padding:4px 0 0;color:var(--theme-link,#8cb9f9);font-size:12px;text-decoration:none;border:0}
+.market-event-layer .market-event-more{border:1px solid #425d86;cursor:pointer}
+.market-event-layer .market-event-card{box-sizing:border-box;right:6%;width:min(366px,92%);background:var(--theme-surface,#151f30);color:var(--theme-text,#eff4ff);font-size:13px;line-height:1.6;text-align:left;overscroll-behavior:contain;scrollbar-width:thin}
+.market-event-card .event-link{display:block;width:100%;border-top:1px solid #667a953d;font-size:13px;text-align:left;padding:8px 0;white-space:normal;line-height:1.5}
+.market-event-card .event-link:hover{color:var(--theme-link,#8cb9f9)}
+.market-event-card .news-title{margin-bottom:8px}
+@media(max-width:690px){.news-drawer{inset:47px 4px 4px;width:auto;padding:12px}.plan-news{height:max(370px,calc(100dvh - 235px))}.market-event-layer .market-event-card{right:4%}}
+
+.market-event-layer .event-guide{position:absolute;inset:0 auto 28px;border-left:1px dashed #4089ef;box-shadow:0 0 0 3px #3982df22;pointer-events:none}
+.market-event-layer .market-event-pin[aria-expanded=true]{outline:2px solid #438de9;outline-offset:2px}
+.market-event-card .news-title{position:sticky;top:-8px;background:var(--theme-surface,#151f30);padding-block:5px}
+.market-news .news-title strong{white-space:nowrap}
+.market-news .news-title small{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.news-context small{display:block;margin:4px 4px 6px}

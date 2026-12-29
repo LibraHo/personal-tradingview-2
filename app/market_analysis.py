@@ -193,7 +193,7 @@ def lower_context(chart, source, structure):
     return result
 
 
-def stroke_analysis(chart, frame=None, *, visual=False, audit=False, context=False):
+def stroke_analysis(chart, frame=None, *, visual=False, audit=False, context=False, overlay_db=None):
     from nasmarket_scan_native import analysis_adaptive_strokes, stroke_candidates, analysis_geometry
     frame = dict(frame) if frame is not None else sample(chart, chart.period, 80)
     frame['chan_full'] = True
@@ -232,7 +232,13 @@ def stroke_analysis(chart, frame=None, *, visual=False, audit=False, context=Fal
             raise HTTPException(409, '完整历史与画线端点不一致，暂停标注，请刷新行情。')
     frame['stale'] = result['stale']
     zone = 'America/New_York' if chart.symbol.startswith('US.') else 'Asia/Shanghai'
-    evidence = structure_evidence(bars, anchors, frame, zone, len(ends), visual=visual, audit=audit)
+    def evidence_for_window():
+        return structure_evidence(bars, anchors, frame, zone, len(ends), visual=visual, audit=audit)
+    if overlay_db and visual and not audit:
+        from .chan_archive import window
+        evidence = window(overlay_db, chart, frame, bars, evidence_for_window)
+    else:
+        evidence = evidence_for_window()
     crosscheck = evidence.pop('audit', None)
     evidence.update(six=six, chan_policy=policy)
     checks = '[]'
@@ -302,15 +308,21 @@ def install(app, connect_db, path='/api/trade/market-analysis', synchronous=True
                   mode: Literal['regular', 'extended', 'all'] = 'regular',
                   adjustment: Literal['none'] | None = None, six: bool = False,
                   chan_policy: Literal['early', 'balanced', 'strict'] = 'balanced',
-                  overlay: bool = False, context: bool = False):
+                  overlay: bool = False, context: bool = False, archive_before: int | None = Query(None, gt=0, lt=10**11)):
         chart = Chart(symbol=symbol, period=period, mode=mode, adjustment=adjustment,
                       six=six, chan_policy=chan_policy)
+        if archive_before is not None and isinstance(archive_before, int):
+            if not market_db or not overlay:
+                raise HTTPException(404, '仅行情图支持历史结构')
+            from . import main as market, chan_archive
+            return JSONResponse(chan_archive.older(market, chart, archive_before), headers={'Cache-Control':'no-store'})
         if not overlay:
             return JSONResponse(stroke_analysis(chart, visual=True, context=context), headers={'Cache-Control':'no-store'})
         # Use the same frame and Rust analysis as the full report. The chart
         # already has the candles and does not consume AI drawing proposals.
         frame = sample(chart, period, 80)
-        data = stroke_analysis(chart, frame=frame, visual=True, context=context)['structure']
+        data = stroke_analysis(chart, frame=frame, visual=True, context=context,
+                               overlay_db=archive_path() if market_db and archive_path else None)['structure']
         return JSONResponse(dict(structure=data, source_bar=frame['bars'][-1][0],
                                  series_revision=frame.get('series_revision')),
                             headers={'Cache-Control':'no-store'})

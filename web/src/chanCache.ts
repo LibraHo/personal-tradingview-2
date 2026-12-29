@@ -73,3 +73,25 @@ export function readChan(url:string,bar:number,signal:AbortSignal,show:(data:Evi
  }
  return request.then(data=>{if(!signal.aborted)show({...data})});
 }
+
+type Page={first:number|null;series_revision:string;structure:Evidence|null};
+export async function earlierChan(url:string,revision:string,bars:{time:number}[],first:number,
+ signal:AbortSignal,add:(data:Evidence,until:number)=>void){
+ // Include newer candles to finish the last segment. The old layer stops at
+ // the newer layer's left edge, so this overlap is never painted twice.
+ let until=first;
+ while(!signal.aborted&&bars.length>1&&bars[0].time<until){
+  const i=bars.findIndex(b=>b.time>=until);
+  const before=bars[i<0?bars.length-1:Math.min(bars.length-1,i+144)].time;
+  const q=new URL(url,location.href).searchParams;
+  q.delete('context');q.set('archive_before',String(before));
+  const response=await fetch('/api/market-analysis/structure?'+q,{signal,cache:'no-store'});
+  if(!response.ok)throw Error('历史结构读取失败');
+  const page=await response.json() as Page;
+  if(signal.aborted)return;
+  if(revision&&page.series_revision!==revision)throw Error('复权版本变化');
+  if(!page.first||page.first>=until||!page.structure)break;
+  add(page.structure,until);
+  until=page.first;
+ }
+}

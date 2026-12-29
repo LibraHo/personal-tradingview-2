@@ -1,8 +1,7 @@
 """HTTP adapter to the in-process Rust news service and read-only agent API."""
-from pathlib import Path
-from functools import lru_cache
 from fastapi import Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import RedirectResponse, Response
+from urllib.parse import urlencode
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -14,25 +13,19 @@ ENDPOINTS = ('', 'groups', 'watchlist', 'events', 'calendar', 'plans', 'checks',
 bearer = HTTPBearer(auto_error=False)
 
 
-@lru_cache(maxsize=1)
-def page():
-    root = Path(__file__).with_name('news')
-    def load(filename):
-        return (root / filename).read_text(encoding='utf-8')
-    return (load('index.html').replace('/*STYLES*/', load('news.css') + '\n' + load('desk.css'))
-            .replace('/*APP*/', load('news.js')).replace('/*DESK*/', load('desk.js')))
-
-
 def install(app, db):
     from nasmarket_scan_native import scoped_token_read, scoped_require
 
     @app.get('/news', include_in_schema=False)
     @app.get('/news/chart', include_in_schema=False)
     @app.get('/news/desk', include_in_schema=False)
-    def news_workspace():
-        return HTMLResponse(page(), headers={**HEADERS, 'Content-Security-Policy':
-            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"})
+    def news_workspace(request: Request):
+        view = {'/news/desk': 'plans', '/news/chart': 'event'}.get(request.url.path, 'feed')
+        params = {'news': view}
+        if view == 'event':
+            params.update(period='1d', mode='regular')
+            params.update({k: request.query_params[k] for k in ('symbol', 'title', 'day') if k in request.query_params})
+        return RedirectResponse('/chart?' + urlencode(params), status_code=307, headers=HEADERS)
 
     def same_site(request: Request, write=False):
         origin = request.headers.get('origin')

@@ -47,3 +47,15 @@
 @media(max-width:700px){.monitor-inbox{top:46px}.shell.chart-workspace>header .header-right{gap:3px}.shell.chart-workspace>header .inbox-button{width:28px;padding:3px}}
 
 .inbox-toast{position:fixed;top:55px;right:12px;z-index:1200;padding:12px 16px;color:#fff;background:#215fae;border:0;border-radius:8px;cursor:pointer}
+
+.inbox-markets{display:flex;align-items:center;gap:8px;margin-top:12px}
+.monitor-inbox .inbox-markets button{background:transparent;border:0;padding:5px 4px;gap:8px}
+.inbox-markets small{margin-left:auto;color:var(--theme-muted)}
+.inbox-markets i{width:29px;height:16px;border-radius:10px;background:#627187;display:flex;align-items:center;padding:2px;box-sizing:border-box}
+.inbox-markets i:before{content:'';width:12px;height:12px;border-radius:50%;background:white}
+.inbox-markets [aria-checked=true] i{background:#2c79d4;justify-content:flex-end}
+.market-appearance{margin:0 0 20px}
+.market-appearance h3{margin:14px 0 6px;font-size:15px}
+.market-appearance label{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--theme-border);border-radius:8px;font-size:14px}
+.market-appearance small{display:block;margin-top:3px;color:var(--theme-muted)}
+.market-appearance input[type=checkbox]{width:17px;height:17px;accent-color:#3487eb}

@@ -41,7 +41,7 @@ export type ChanAnalysis={
  swing_candidates?:SwingCandidate[];
  previews?:ChanPreview[];
  engine_version:string;multi_timeframe?:ComparisonFrame[];
- data_quality:{stale:boolean;count:number;issues:string[]};
+ data_quality:{first_bar?:number;stale:boolean;count:number;issues:string[]};
  capabilities:Record<string,boolean>;
  pens:LockedLeg[];segments:LockedLeg[];centers:LockedCenter[];
  levels:{level:number;centers:LockedCenter[]}[];

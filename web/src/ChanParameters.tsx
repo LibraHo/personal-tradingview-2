@@ -34,11 +34,13 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
   <div style={grid}>
    {option('pens','笔',true)}
    {option('centers',mode==='recursive'?'所选层级中枢':'笔中枢',true)}
+   {mode!=='recursive'&&option('segmentCenters','线段中枢 · L1')}
    {option('segments','线段 · 橙色连线')}
    {reference&&option('merged','合并 K 线 · 随涨跌配色')}
    {reference&&option('six','六根合并 K 线成笔')}
    {!reference&&option('chanContext','区间套提示 · 另读次级别')}
   </div>
+  {mode!=='recursive'&&<small>笔中枢看笔的重叠，线段中枢看已确认线段的重叠，用青色框标出。可分别开启。更多层级请选「递归」。</small>}
   <strong>分型</strong>
   <div style={grid}>{option('fractals','成笔端点 · 顶红底绿',true)}{option('topFx','顶分型 · 顶')}{option('bottomFx','底分型 · 底')}</div>
   {reference&&<small>合并方向未定时为灰色。空心圆表示分型待确认，虚线表示未完成走势。</small>}

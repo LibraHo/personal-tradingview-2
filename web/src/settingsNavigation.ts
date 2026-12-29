@@ -1,5 +1,5 @@
 export const sections = [
-  {id:'appearance',label:'K 线与配色'},
+  {id:'appearance',label:'自选与图表显示'},
   {id:'indicators',label:'指标管理'},
   {id:'cache',label:'数据与缓存'},
   {id:'connection',label:'OpenD 连接'},

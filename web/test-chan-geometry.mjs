@@ -5,6 +5,32 @@ import React from 'react';
 import {loadTS} from './test-load-ts.mjs';
 const {noteId,textNote}=await loadTS('drawingNames');
 
+// Historical overlays continue from the live edge using the same session and price revision.
+{
+ const {earlierChan}=await loadTS('chanCache');
+ const fetch=globalThis.fetch, location=globalThis.location;
+ try{
+  globalThis.location=new URL('https://test.invalid/chart');
+  const bars=Array.from({length:1880},(_,i)=>({time:i+1}));
+  const ends=[],requests=[];
+  globalThis.fetch=async url=>{
+   const q=new URL(url,globalThis.location).searchParams;
+   assert.equal(q.get('mode'),'regular');
+   assert.equal(q.get('six'),'true');
+   assert.equal(q.get('context'),null);
+   const before=Number(q.get('archive_before'));requests.push(before);
+   return Response.json({first:Math.max(1,before-1024),structure:{strokes:[]},series_revision:'qfq/a'});
+  };
+  const url='/api/market-analysis/structure?overlay=true&symbol=SH.601211&mode=regular&six=true&context=true';
+  const ctl=new AbortController();
+  await earlierChan(url,'qfq/a',bars,1241,ctl.signal,(_,end)=>ends.push(end));
+  assert.deepEqual(ends,[1241,361]);assert.deepEqual(requests,[1385,505]);
+  await assert.rejects(earlierChan(url,'qfq/b',bars,1241,ctl.signal,()=>assert.fail('wrong series')),/复权/);
+  ctl.abort();
+  await earlierChan(url,'qfq/a',bars,1241,ctl.signal,()=>assert.fail('stale draw'));
+ }finally{globalThis.fetch=fetch;globalThis.location=location}
+}
+
 // Shared fetch survives one pane leaving, without late writes into that pane.
 {
  const {readChan}=await loadTS('chanCache');
@@ -140,6 +166,13 @@ for(const show of [true,false]){
  const main=paint(chanOverlay(data,false,{pens:false,merged:true,topFx:true}));
  assert.deepEqual(main.words,['顶','趋顶背']);
  assert.equal(main.outlines.length,1);
+ const l1={...data,analysis:{pens:[],signals:[],fractals:[],data_quality:{issues:[]},centers:[],levels:[
+  {level:1,centers:[{origin_time:1,last_bar:7,low:3,high:7}]},
+  {level:2,centers:[{origin_time:2,last_bar:8,low:4,high:5}]}]}};
+ assert.equal(paint(chanOverlay(l1,false,{centers:false})).boxes.length,0);
+ const isolated=paint(chanOverlay(l1,false,{centers:false,segmentCenters:true}));
+ assert.equal(isolated.boxes.length,1);
+ assert.ok(isolated.words.includes('线段中枢'));
  assert.equal(paint(chanComparison(()=>data,{trendDiv:false})).boxes.length,0);
  history[0].state='pending';
  paint(layered);

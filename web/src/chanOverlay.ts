@@ -55,7 +55,7 @@ export function chanComparison(get:()=>Evidence|undefined,opts:Settings,caption?
  return {attached(p){host=p},detached(){host=undefined},paneViews:()=>[view]};
 }
 
-export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false):ISeriesPrimitive<Time>&{update:(settings:Settings)=>void;inspect:(point:{x:number;y:number})=>ChanPoint[]}{
+export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false,until?:number,newer?:Evidence):ISeriesPrimitive<Time>&{update:(settings:Settings)=>void;inspect:(point:{x:number;y:number})=>ChanPoint[]}{
  const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
  let host:SeriesAttachedParameter<Time>|undefined;
  type Hit={left:number;right:number;top:number;bottom:number;id:string;info:ChanPoint};
@@ -83,6 +83,16 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
   target.useMediaCoordinateSpace(({context:c,mediaSize})=>{
    c.save();
    const mode=chanMode(opts);
+   // Extend to the next window's first endpoint only if the two paths agree.
+   const joint=mode==='reference'?newer?.strokes[0]:newer?.analysis?.pens[0];
+   const shared=joint&&(Array.isArray(joint)
+    ?data.strokes.some(([t,p])=>t===joint[0]&&p===joint[1])?joint[0]:null
+    :data.analysis?.pens.some(p=>p.to===joint.from&&p.p1===joint.p0)?joint.from:null);
+   const endTime=shared??until;
+   if(endTime!==undefined){
+    const edge=x(endTime);
+    if(edge!==null){c.beginPath();c.rect(0,0,Math.max(0,edge),mediaSize.height);c.clip()}
+   }
    c.font='11px system-ui';c.textAlign='center';
    hits=[];
    let detail:(()=>void)|undefined;
@@ -228,6 +238,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      }
     }
     for(const group of grouped.values())drawGroup(group);
+    if(endTime!==undefined)hits=hits.filter(h=>h.info.time<endTime);
     detail?.();c.restore();
    }
    // The incoming stroke is historical context, never a fourth seed leg.
@@ -239,12 +250,13 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     c.fillRect(at,top,left-at,bottom-top);
     c.strokeRect(at,top,left-at,bottom-top);c.restore();
    }
-   if(mode!=='reference'){
-    // Locked edges have their own raw anchors. Never index a reference path here.
-    const a=data.analysis;
-    if(!a){c.restore();return}
-    const levels=mode==='confirmed'?[{level:0,centers:a.centers}]:selectedLevels(a,opts.centerLevel);
-    if(opts.centers!==false)for(const {level,centers} of levels){
+   const a=data.analysis;
+   if(a){
+    const levels=mode==='recursive'
+     ?opts.centers===false?[]:selectedLevels(a,opts.centerLevel)
+     :[...(mode==='confirmed'&&opts.centers!==false?[{level:0,centers:a.centers}]:[]),
+       ...(opts.segmentCenters===true?selectedLevels(a,1):[])];
+    for(const {level,centers} of levels){
      const color=['#9270cf','#009790','#ca8026','#6974de'][level]??'#ae5189';
      c.strokeStyle=color;c.lineWidth=1;
      for(const z of centers){
@@ -252,9 +264,12 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
       if(l===null||r===null||t===null||b===null||r<=l)continue;
       drawEntry(z.entry_start,l,t,b,color);
       c.fillStyle=color+'28';c.fillRect(l,t,r-l,b-t);c.strokeRect(l,t,r-l,b-t);
-      if(mode==='recursive'&&r-l>24){c.fillStyle=color;c.fillText(level?'L'+level:'笔',Math.max(l,0)+11,t-3)}
+      if((mode==='recursive'||level===1)&&r-l>24){c.fillStyle=color;c.fillText(level===1&&r-l>66?'线段中枢':level?'L'+level:'笔',Math.max(l,0)+(level===1&&r-l>66?29:11),t-3)}
      }
     }
+   }
+   if(mode!=='reference'){
+    if(!a){c.restore();return}
     const dots=new Map<number,number>();
     for(const [legs,draw,color,width] of [[a.pens,opts.pens!==false,'#638ac3',1.25],[a.segments,opts.segments===true,'#d98a21',2]] as const){
      c.strokeStyle=color;c.lineWidth=width;

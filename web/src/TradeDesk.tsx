@@ -3,6 +3,7 @@ import {useDraft} from './DailyReview';
 import {marketToday,reviewModel,reviewRequest,journalRequest,type ReviewMarket,type ReviewDashboard,type DailyDraft,type DailyEntry} from './reviewClient';
 import type {RecordTarget} from './tradeBookClient';
 import {events,EventRow,type Hit} from './MonitorInbox';
+import MarketNews,{type FocusStory} from './MarketNews';
 import PlanTracking from './PlanTracking';
 import StrategyForm from './StrategyForm';
 import './trade-desk.css';
@@ -31,10 +32,11 @@ function Strategy({data,symbol,selectDay}:{data:ReviewDashboard;symbol:string;se
   </>}
  </section>
 }
-export default function TradeDesk({market,symbol,monitors,chart,ledger}:{market:ReviewMarket;symbol:string;monitors:()=>void;chart:(symbol:string,period:string)=>void;ledger:(target?:RecordTarget)=>void}){
+export default function TradeDesk({market,symbol,monitors,chart,ledger,onLocate,initialNews}:{onLocate:(item:FocusStory)=>void;initialNews:boolean;market:ReviewMarket;symbol:string;monitors:()=>void;chart:(symbol:string,period:string)=>void;ledger:(target?:RecordTarget)=>void}){
  const [day,date]=useState(()=>marketToday(market)),[data,review]=useState<ReviewDashboard>();
  const [names,setNames]=useState<Record<string,string>>({});
  const [rows,hits]=useState<Hit[]>(),[errors,issue]=useState<Record<string,string>>({});
+ const [planNews,openNews]=useState(initialNews);
  const [refresh,reload]=useState(0),[tab,select]=useState(0);
  useEffect(()=>{
   const controller=new AbortController(),signal=controller.signal;
@@ -66,13 +68,13 @@ export default function TradeDesk({market,symbol,monitors,chart,ledger}:{market:
  },[market,refresh]);
  return <section className="trade-desk" aria-label="交易台">
   <div className="desk-title desk-top"><h2>交易台 <small>{market==='US'?'美股':'A 股'}</small></h2>
-   <div>{market==='CN'&&<button onClick={()=>location.assign('/news/desk')}>计划快讯 ↗</button>} <button onClick={()=>reload(n=>n+1)}>刷新动态</button></div>
+   <div>{market==='CN'&&<button aria-pressed={planNews} onClick={()=>{openNews(v=>!v);select(0)}}>计划快讯</button>} <button onClick={()=>reload(n=>n+1)}>刷新动态</button></div>
   </div>
-  <div className="desk-tabs">{['最近触发','策略','计划跟踪'].map((t,i)=><button key={t} aria-pressed={tab===i} onClick={()=>select(i)}>{t}</button>)}</div>
+  <div className="desk-tabs">{[planNews?'计划快讯':'最近触发','策略','计划跟踪'].map((t,i)=><button key={t} aria-pressed={tab===i} onClick={()=>select(i)}>{t}</button>)}</div>
   <div className="desk-grid" data-tab={tab}>
-   <section className="desk-section"><div className="desk-title"><strong>最近触发</strong><button onClick={monitors}>行情监控 ↗</button></div>
+   {planNews&&market==='CN'?<section className="desk-section"><MarketNews plans symbol={symbol} refresh={refresh} onLocate={onLocate} close={()=>openNews(false)}/></section>:<section className="desk-section"><div className="desk-title"><strong>最近触发</strong><button onClick={monitors}>行情监控 ↗</button></div>
    {errors.events||(!rows?'读取中…':!rows.length?'暂无触发':'')}
-   <div className="desk-scroll">{rows?.map(h=><EventRow key={h.cursor} hit={h} name={names[h.monitor_id]} open={()=>chart(h.symbol,h.period)}/>)}</div></section>
+   <div className="desk-scroll">{rows?.map(h=><EventRow key={h.cursor} hit={h} name={names[h.monitor_id]} open={()=>h.news_title?onLocate({symbol:h.symbol,day:h.news_day||'',title:h.news_title}):chart(h.symbol,h.period)}/>)}</div></section>}
    {data&&data.day===day&&data.market===market?<Strategy key={market+day} data={data} symbol={symbol} selectDay={date}/>:<section className="desk-section"><div className="desk-title"><strong>策略</strong><input aria-label="策略日期" type="date" value={day} onChange={e=>{if(e.target.value)date(e.target.value)}}/></div>{errors.day||'读取中…'}</section>}
    <PlanTracking market={market} refresh={refresh} ledger={ledger} chart={chart}/>
   </div>
