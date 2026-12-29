@@ -124,6 +124,8 @@ for(const show of [true,false]){
    inclusion:{groups:[[1,2,9,5,1],[2,3,8,6,-1],[3,4,9,6,0]],turns:[[2,9,true,false],[3,6,false,false]]}});
  let updates=0,spacing=20;
  layer.attached({chart:{timeScale:()=>({options:()=>({barSpacing:spacing}),timeToCoordinate:t=>spacing*t})},series:{priceToCoordinate:p=>100-p},requestUpdate(){updates++}});
+ assert.equal(updates,1,'one initial refresh after asynchronous attachment');
+ updates=0;
  for(const [topFx,bottomFx] of [[true,false],[false,true],[true,true],[false,false]]){
   layer.update({merged:true,topFx,bottomFx,upColor:'#60a',downColor:'#dc0'});
   const colors=[],words=[],lines=[],frames=[];
@@ -170,7 +172,10 @@ for(const show of [true,false]){
   {level:1,centers:[{origin_time:1,last_bar:7,low:3,high:7}]},
   {level:2,centers:[{origin_time:2,last_bar:8,low:4,high:5}]}]}};
  assert.equal(paint(chanOverlay(l1,false,{centers:false})).boxes.length,0);
+ let redraws=0;
+ host.requestUpdate=()=>{redraws++};
  const isolated=paint(chanOverlay(l1,false,{centers:false,segmentCenters:true}));
+ assert.equal(redraws,1,'must render after async attach without another market tick or pointer move');
  assert.equal(isolated.boxes.length,1);
  assert.ok(isolated.words.includes('线段中枢'));
  assert.equal(paint(chanComparison(()=>data,{trendDiv:false})).boxes.length,0);

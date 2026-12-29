@@ -379,6 +379,10 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
   });
  }})};
  return {inspect,update(settings){hits=[];opts=settings;showFractals=opts.fractals!==false;hover='';host?.requestUpdate()},
-  attached(p){host=p;p.chart.subscribeCrosshairMove?.(cross)},
+  attached(p){
+   host=p;p.chart.subscribeCrosshairMove?.(cross);
+   // Async archive reads may finish after the last chart frame, including after hours.
+   p.requestUpdate?.();
+  },
   detached(){host?.chart.unsubscribeCrosshairMove?.(cross);host=undefined;hits=[];hover=''},paneViews:()=>[view]};
 }
