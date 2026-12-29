@@ -141,7 +141,7 @@ class ChanServiceTests(TestCase):
             self.assertEqual(result['audit']['centers'],d['centers'])
             self.assertEqual(d['profile'],'locked-new-pen-v2')
             self.assertEqual(result['audit']['profile'],d['profile'])
-            self.assertEqual(d['engine_version'],'nas-chan-2.0.0')
+            self.assertEqual(d['engine_version'],'nas-chan-2.0.1')
 
     def test_full_history_skips_unused_previews_but_preserves_partial_pages(self):
         # The last usable preview must survive an empty, failed or revised read.

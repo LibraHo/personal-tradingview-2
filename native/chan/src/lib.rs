@@ -13,7 +13,7 @@ mod pen_div;
 mod force;
 pub use pen_div::reference_pen_divergences;
 
-pub const ENGINE_VERSION: &str = "nas-chan-2.0.0";
+pub const ENGINE_VERSION: &str = "nas-chan-2.0.1";
 pub const PROFILE: &str = "locked-new-pen-v2";
 pub type Row = (i64, f64, f64, f64, f64, Option<f64>);
 

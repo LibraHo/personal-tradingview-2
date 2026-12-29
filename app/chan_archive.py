@@ -16,7 +16,8 @@ def window(db, chart, frame, rows, calculate, *, history=False):
     # The last, potentially open, bar has already been excluded by the caller.
     if not db or frame.get('stale') or not rows or str(db) == ':memory:':
         return calculate()
-    key = json.dumps([1, chart.symbol, chart.period, chart.mode, chart.six, chart.chan_policy,
+    # Cache v2 uses the confirmed origin across a delayed segment breakout.
+    key = json.dumps([2, chart.symbol, chart.period, chart.mode, chart.six, chart.chan_policy,
                       frame.get('provider'), frame.get('adjustment'), chart.adjustment,
                       'history' if history else 'live'], separators=(',', ':'))
     stamp = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).digest()

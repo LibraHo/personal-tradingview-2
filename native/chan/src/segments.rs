@@ -144,15 +144,38 @@ pub(super) fn build(rows: &[Row], legs: &[Leg]) -> (Vec<Leg>, Vec<Value>) {
         while end < legs.len() && legs[end - 1].b.bar == legs[end].a.bar {
             end += 1
         }
+        // Only the exact endpoint of a confirmed segment can wait through
+        // a consolidation. Never extend across a gap or a rejected seed.
+        let mut anchored = false;
         while start + 3 <= end {
             let seed = &legs[start..start + 3];
             let dir = if seed[0].b.top { 1.0 } else { -1.0 };
             if overlap(seed).is_none()
                 || dir * (seed[1].b.price - seed[0].a.price) < 0.
-                || dir * (seed[2].b.price - seed[0].b.price) < 0.
             {
+                anchored = false;
                 start += 1;
                 continue;
+            }
+            if dir * (seed[2].b.price - seed[0].b.price) < 0. {
+                if !anchored {
+                    start += 1;
+                    continue;
+                }
+                // The third leg stalled inside the first. Wait for a strict
+                // breakout in either direction before choosing a new seed.
+                let Some(exit) = legs[start + 3..end].iter().find(|leg| {
+                    dir * (leg.b.price - seed[0].a.price) < 0.
+                        || dir * (leg.b.price - seed[0].b.price) > 0.
+                }) else {
+                    break;
+                };
+                known = known.max(exit.known);
+                if dir * (exit.b.price - seed[0].a.price) < 0. {
+                    anchored = false;
+                    start += 1;
+                    continue;
+                }
             }
             let Some(proof) = turn(&legs[..end], start) else {
                 break;
@@ -172,6 +195,7 @@ pub(super) fn build(rows: &[Row], legs: &[Leg]) -> (Vec<Leg>, Vec<Value>) {
             output.push(segment);
             detail.push(item);
             start = proof.pivot;
+            anchored = true;
         }
         start = end;
     }

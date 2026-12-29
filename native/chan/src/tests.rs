@@ -199,6 +199,33 @@ fn first_break_waits_for_the_opposite_leg_to_clear_the_engulfing_end() {
 }
 
 #[test]
+fn confirmed_origin_survives_a_delayed_breakout() {
+    let rows: Vec<_> = (0..24).map(|i| bar(i, 1.)).collect();
+    for sign in [1., -1.] {
+        let path = |p: &[f64]| legs(&p.iter().map(|v| 30. + sign * v).collect::<Vec<_>>());
+        // Both inner rebounds stop short of 10. A later 14 clears it,
+        // then the opposite sequence needs its own confirmation.
+        let data = path(&[15., 5., 8., 0., 10., 6., 9., 7., 9.5, 6.5, 14., 5., 12., 4.]);
+        let full = segments::build(&rows, &data).1;
+        assert_eq!(full.len(), 2);
+        assert_eq!(full[0]["to"], 3);
+        assert_eq!(full[1]["from"], 3);
+        assert_eq!(full[1]["to"], 10);
+        assert_eq!(full[1]["known_bar"], 13);
+        for n in 0..=data.len() {
+            let expected: Vec<_> = full.iter().filter(|s| s["known_bar"].as_u64().unwrap() <= n as u64)
+                .cloned().collect();
+            assert_eq!(segments::build(&rows, &data[..n]).1, expected);
+        }
+        // No anchor at a window boundary or after a missing child leg.
+        assert_ne!(segments::build(&rows, &data[3..]).1[0]["from"], 3);
+        let mut split = data.clone();
+        split[5].a.bar = 20;
+        assert!(segments::build(&rows, &split).1.iter().all(|s| s["from"] != 3));
+    }
+}
+
+#[test]
 fn touch_is_neither_a_positive_seed_nor_a_valid_exit() {
     assert!(centers::find(&legs(&[0., 3., 2., 3.])).len() == 1);
     assert!(centers::find(&legs(&[0., 3., -2., 0.])).is_empty());
