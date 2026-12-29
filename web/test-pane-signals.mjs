@@ -8,7 +8,10 @@ const bars=[100,120,125,100,99,126,128,127].map(close=>({close:200+close,high:20
 const hist=[-1,3,1,-3,-2,1,2,1];
 const values={macd:[-1,15,18,-3,-4,9,14,13],signal:Array(8).fill(0),hist:[...hist]};
 const ind={name:'MACD',colors:{signal:'#ff9933'}};
-const structure=macdStructure(bars,values.macd,hist);
+const structure=macdStructure(bars,values.macd,hist,true);
+assert.deepEqual(structure.map(e=>e.state),['dull']);
+assert.deepEqual(macdLayers(ind,bars,values,{strictStructure:false,nearCross:false,divergences:false},false).signals,
+ macdPaneSignals(macdStructure(bars,values.macd,hist),false,true));
 assert.ok(structure.length);
 const divergence=macdDivergences(bars,values.macd);
 const near=macdNearCross(hist);
@@ -42,10 +45,10 @@ assert.deepEqual(macdLayers(ind,bars,values,{mainMarkModes,fengyun:true},false),
 const hidden=macdLayers(ind,bars,values,{mainMarkModes,showPaneSignals:false},false);
 assert.equal(hidden.signals,null);
 assert.deepEqual(hidden.marks,normal.marks);
-const selected=macdLayers(ind,bars,values,{mainMarkModes,structureHints:false,divergences:false,nearCross:false,
+const selected=macdLayers(ind,bars,values,{strictStructure:false,mainMarkModes,structureHints:false,divergences:false,nearCross:false,
  paneSignals:{'top.formed':true}},false);
-assert.deepEqual(selected.marks,normal.marks);
-assert.deepEqual(selected.signals,macdPaneSignals(structure.filter(e=>e.side==='top'&&e.state==='formed'),false,true));
+assert.deepEqual(selected.marks,macdLayers(ind,bars,values,{mainMarkModes,strictStructure:false},false).marks);
+assert.deepEqual(selected.signals,macdPaneSignals(macdStructure(bars,values.macd,hist).filter(e=>e.side==='top'&&e.state==='formed'),false,true));
 assert.ok(selected.signals.length);
 const turns=[1,.2,.6,.7,-1,-.2,-.7,-.8];
 const onlyBottom=macdLayers(ind,bars,{...values,hist:turns},{structureHints:false,divergences:false,

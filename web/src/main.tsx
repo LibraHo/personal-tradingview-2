@@ -596,7 +596,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
   if(!latestBar||loadedKey!==key)return;
   const closes=new Set<number>();
   if(second)closes.add(timing(latestBar,second.options,tile.symbol.startsWith('US.')).end);
-  if(panePlan.some(({ind})=>ind.name==='DER'))closes.add(barCloseTime(latestBar,parseInt(tile.period)));
+  if(tile.period.endsWith('m')&&panePlan.some(({ind})=>ind.name==='DER'||ind.name==='MACD'))closes.add(barCloseTime(latestBar,parseInt(tile.period)));
   const now=Date.now();
   const timers=[...closes].map(end=>end*1000-now).filter(wait=>wait>0&&wait<=86400000)
    .map(wait=>window.setTimeout(()=>setClosedTick(t=>t+1),wait+25));
@@ -853,7 +853,8 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
     values=alignFormula(filtered,result);
    }else values=ind.name===resonanceName&&resonanceValues?resonanceValues:compute(filtered,ind.name==='KDJ_CANDLE'?'KDJ':ind.name,ind.params);
   }catch(e){indicatorIssue+=[indicatorIssue?'；':'',ind.title||ind.name,'：',e instanceof Error?e.message:String(e)].join('');continue}const overlay=!extra&&indicatorPane(ind)==='main';const target=overlay?0:pane++;
-   const original=!extra&&ind.name==='MACD'?macdLayers(ind,filtered,values,JSON.parse(ind.params),theme==='light'):null;
+   const liveMinute=!replay&&ind.name==='MACD'&&tile.period.endsWith('m')&&latestBar&&barCloseTime(latestBar,parseInt(tile.period))>Date.now()/1000;
+   const original=!extra&&ind.name==='MACD'?macdLayers(ind,filtered,values,JSON.parse(ind.params),theme==='light',filtered.length-(liveMinute?1:0)):null;
    const macd=second??original;
    const plotted:typeof values=macd?.plotted??values;
    const options=original&&target>0?macdDisplayOptions(editableParameters(ind.params)):null;

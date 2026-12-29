@@ -51,7 +51,7 @@ export function mainMarks(ind:Indicator,bars:Bar[],values:Values,p:Params):Marks
  const plan=markPlan(ind,p);
  if(!plan.active)return {candles:new Map(),arrows:[]};
  const events:Event[]=[];
- if(plan.structure)events.push(...macdStructure(bars,values.macd,values.hist));
+ if(plan.structure)events.push(...macdStructure(bars,values.macd,values.hist,p.strictStructure!==false));
  if(plan.divergence)events.push(...macdDivergences(bars,ind.name==='MACD'?values.macd:values.k));
 
  return projectMarks(ind,bars,values,p,plan,events);
@@ -84,7 +84,7 @@ export function macdPaneSignals(events:Event[],light:boolean,labels:boolean){
 
 type Wave='structure'|'divergence'|'nearCross';
 type Layers={main:Wave[];pane:Wave[];labels:boolean;structure:boolean};
-export function macdLayers(ind:Indicator,bars:Bar[],values:Values,p:Params,light:boolean){
+export function macdLayers(ind:Indicator,bars:Bar[],values:Values,p:Params,light:boolean,closedCount=bars.length){
  const plan=markPlan(ind,p);
  const {families,shown}=macdVisibility(p);
  const layers=markEvent<Layers>({action:'macd_layers',structure:plan.structure,
@@ -94,7 +94,7 @@ export function macdLayers(ind:Indicator,bars:Bar[],values:Values,p:Params,light
  const cache:Partial<Record<Wave,Event[]>>={};
  const load:Record<Wave,()=>Event[]>={
   nearCross:()=>macdNearCross(values.hist),
-  structure:()=>macdStructure(bars,values.macd,values.hist),
+  structure:()=>macdStructure(bars,values.macd,values.hist,p.strictStructure!==false,closedCount),
   divergence:()=>macdDivergences(bars,values.macd),
  };
  const collect=(names:Wave[])=>names.flatMap(name=>cache[name]??=load[name]());

@@ -14,7 +14,7 @@ export function chanRequest(options:ChanOptions){
  const reference=chanMode(options)==='reference';
  return {six:reference&&options.six===true,policy:reference?sensitivity(options):'strict'};
 }
-export type LockedLeg={force?:{area:number;peak:number;dif:number;warm:boolean;votes?:number;
+export type LockedLeg={raw_gap?:number;force?:{area:number;peak:number;dif:number;warm:boolean;votes?:number;
  prior?:{from:number;to:number;price:number;area:number;peak:number;dif:number};
  zone?:{known:number;low:number;high:number;gap:number;held_at_lock?:boolean;reclaim?:number|null}};from:number;to:number;p0:number;p1:number;known_bar:number;outside_bar?:number|null;first_seen_at?:number};
 export type LockedCenter={

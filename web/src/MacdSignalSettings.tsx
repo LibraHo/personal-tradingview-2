@@ -17,6 +17,11 @@ export default function MacdSignalSettings({p,patch,separate,children}:Props){
     <label><input type="checkbox" aria-label="结构、背离与交叉标记" checked={enabled}
       onChange={e=>patch('showPaneSignals',e.target.checked)}/>结构、背离与交叉标记</label>
    </div>
+   <div className="macd-checks">
+    <label><input type="checkbox" checked={p.strictStructure!==false}
+     onChange={e=>patch('strictStructure',e.target.checked)}/>严格确认顶底结构</label>
+    <small>收盘创新高或新低，DIF 连续两根反向，每段同向柱最多确认一次。关闭恢复原规则。仅影响图表，监控和交易计划不变。</small>
+   </div>
    <div className="macd-checks macd-pairs">
     {macdSignalPairs.map(([state,,bottom,top])=><div key={state}>
      {macdSides.map(side=>{

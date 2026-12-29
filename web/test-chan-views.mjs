@@ -226,7 +226,7 @@ const sync=createWorkspaceSync();
 sync.loaded(JSON.stringify(state),3,true);
 select('结构模式','recursive');
 select('中枢层级','1');
-for(const title of ['区间套提示 · 另读次级别','锁笔信号','已失效信号','线段 · 橙色连线']){
+for(const title of ['区间套提示 · 另读次级别','锁笔信号','已失效信号','确认线段 · 橙色实线']){
  controls().find(n=>n.type==='label'&&n.props.children[1]===title).props.children[0].props.onChange({target:{checked:true}});
 }
 state.markets.US.indicators=[{...row,params:raw}];

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
 const {macdStructure,macdCross}=await loadTS('macdStructure');
 
-function check(prices,dif,hist,expected){
+function check(prices,dif,hist,expected,strict=false){
  for(const side of ['top','bottom']){
   const sign=side==='top'?1:-1;
   const bars=prices.map(close=>({close:200+sign*close}));
@@ -10,7 +10,7 @@ function check(prices,dif,hist,expected){
   const histogram=hist.map(value=>sign*value);
   const events=expected.map(([index,state])=>({index,side,state}));
   for(let count=1;count<=prices.length;count++){
-   assert.deepEqual(macdStructure(bars.slice(0,count),values.slice(0,count),histogram.slice(0,count)),events.filter(event=>event.index<count));
+   assert.deepEqual(macdStructure(bars.slice(0,count),values.slice(0,count),histogram.slice(0,count),strict),events.filter(event=>event.index<count));
   }
  }
 }
@@ -26,6 +26,18 @@ check(prices,[...dif.slice(0,4),null,...dif.slice(5)],hist,[]);
 // Two successive dips and recoveries within a single histogram wave.
 check([...prices,130,126,129,132],[...dif,15,14,16,19],[...hist,1,1,1,1],
  [[6,'dull'],[7,'formed'],[8,'dull'],[9,'formed'],[10,'dull'],[11,'cleared']]);
+// Strict chart mode needs a fresh price extreme and two consecutive turns.
+// Mirror each input and replay every prefix to catch premature confirmation.
+check([...prices,126,131,127,125],[...dif,12,15,14,13],[...hist,1,1,1,1],[[6,'dull'],[8,'formed']],true);
+check([...prices,127,126,125],[...dif,13,12,11],[...hist,1,1,1],[[6,'dull'],[10,'formed']],true);
+check([...prices,131,129,128],[...dif,12,11,10],[...hist,1,1,1],[[6,'dull'],[10,'formed']],true);
+check([...prices,126],[...dif,12],[...hist,-1],[[6,'dull'],[8,'formed']],true);
+check([...prices,126],[...dif,12],[...hist.slice(0,-1),-1,-2],[[6,'dull'],[7,'cleared']],true);
+check([...prices,126],[...dif,null],[...hist,1],[[6,'dull']],true);
+check([...prices.slice(0,5),131,128,129],dif,hist,[],true);
+check(prices,[...dif.slice(0,6),18,16],hist,[],true);
+assert.deepEqual(macdStructure([...prices,126].map(close=>({close})),[...dif,12],[...hist,1],true,8),
+ [{index:6,side:'top',state:'dull'}],'unfinished last candle cannot confirm');
 // The third wave clears the adjacent DIF peak, while the older peak still qualifies.
 check([90,125,128,100,95,112,118,97,100,129,130,133,134],
  [-1,25,30,-4,-3,15,18,-1,-1,15,16,19,17],

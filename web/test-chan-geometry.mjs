@@ -146,11 +146,11 @@ for(const show of [true,false]){
  const history=[{from:1,to:3,start:5,pivot:8,price:65,side:'top',ratio:.42,trend:true,state:'candidate'}];
  const host={chart:{timeScale:()=>({timeToCoordinate:t=>t*20})},series:{priceToCoordinate:p=>p}};
  const paint=layer=>{
-  const boxes=[],words=[],outlines=[];
-  const context={measureText:t=>({width:t.length*6}),beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},save(){},restore(){},setLineDash(){},fillRect(...r){boxes.push(r)},strokeRect(...r){outlines.push(r)},fillText(t){words.push(t)}};
+  const boxes=[],words=[],outlines=[],lines=[];
+  const context={measureText:t=>({width:t.length*6}),beginPath(){},moveTo(...p){this.from=p},lineTo(...p){if(this.strokeStyle==="#d98a21")lines.push([...this.from,...p])},stroke(){},fill(){},save(){},restore(){},setLineDash(){},fillRect(...r){boxes.push(r)},strokeRect(...r){outlines.push(r)},fillText(t){words.push(t)}};
   layer.attached(host);
   layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{width:320,height:90}})});
-  return {boxes,words,outlines};
+  return {boxes,words,outlines,lines};
  };
  const pane=chanComparison(()=>data,{});
  assert.equal(paint(pane).boxes.length,0);
@@ -178,6 +178,20 @@ for(const show of [true,false]){
  assert.equal(redraws,1,'must render after async attach without another market tick or pointer move');
  assert.equal(isolated.boxes.length,1);
  assert.ok(isolated.words.includes('线段中枢'));
+ // A confirmed L1 segment can span much older candles than the reference tail.
+ const segment={from:1,to:7,p0:42,p1:11,known_bar:9};
+ const legs={...l1,segments:[],analysis:{...l1.analysis,segments:[segment],
+  pens:[{from:1,to:3,raw_gap:2},{from:3,to:7,raw_gap:4}]}};
+ const draw=()=>paint(chanOverlay(legs,false,{pens:false,segments:true}));
+ assert.deepEqual(draw().lines,[[20,42,140,11]]);
+ assert.equal(draw().boxes.length,0);
+ assert.deepEqual(paint(chanOverlay(legs,false,{segmentCenters:true,segments:false})).lines,[]);
+ const scale=host.chart.timeScale;
+ host.chart.timeScale=()=>({timeToCoordinate:t=>t<3?null:(t-3)*20,options:()=>({barSpacing:20})});
+ assert.deepEqual(draw().lines,[[-40,42,80,11]]);
+ legs.analysis.pens[1].from=4;
+ assert.deepEqual(draw().lines,[],'never bridge missing evidence');
+ host.chart.timeScale=scale;
  assert.equal(paint(chanComparison(()=>data,{trendDiv:false})).boxes.length,0);
  history[0].state='pending';
  paint(layered);

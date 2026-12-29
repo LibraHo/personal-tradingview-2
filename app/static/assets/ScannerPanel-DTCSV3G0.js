@@ -1,4 +1,4 @@
-import{r as o,j as e}from"./index-oYWYfcD8.js";import{w as Gt}from"./workspaceModel-cKd1XpaN.js";import{W as Kt}from"./advancedCatalog-DLkbGzPs.js";import{b as fs}from"./browserModel-DDs89iL-.js";import"./extraIndicators-BRNbyWyo.js";import{s as X,M as Wt,p as Zt,u as Qt,B as Xt,P as Yt}from"./MonitorPushProfiles-Dz7Q5c0y.js";import{c as ae}from"./createLucideIcon-D9U7vNsw.js";import{P as en}from"./marketAnalysisClient-DqJZayD6.js";import{S as sn}from"./search-CE-YjHa9.js";import{X as tn}from"./tradeBookClient-DpdMo0mz.js";/**
+import{r as o,j as e}from"./index-oYWYfcD8.js";import{w as Gt}from"./workspaceModel-cKd1XpaN.js";import{W as Kt}from"./advancedCatalog-BElegHT9.js";import{b as fs}from"./browserModel-DDs89iL-.js";import"./extraIndicators-llvNgOjG.js";import{s as X,M as Wt,p as Zt,u as Qt,B as Xt,P as Yt}from"./MonitorPushProfiles-Dz7Q5c0y.js";import{c as ae}from"./createLucideIcon-D9U7vNsw.js";import{P as en}from"./marketAnalysisClient-DqJZayD6.js";import{S as sn}from"./search-CE-YjHa9.js";import{X as tn}from"./tradeBookClient-DpdMo0mz.js";/**
  * @license lucide-react v0.468.0 - ISC
  *
  * This source code is licensed under the ISC license.

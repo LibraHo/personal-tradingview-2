@@ -160,7 +160,7 @@ export function secondLayer(bars:Bar[],extra:Extra,us:boolean,light:boolean,now:
   }
   if(p.secondStructure||p.secondRegularDivergences||p.secondNearCross){
     const candles=confirmed.map(r=>r.bar),dif=confirmed.map(r=>r.p.dif),hist=confirmed.map(r=>r.p.h);
-    const structures=p.secondStructure?macdStructure(candles,dif,hist):[];
+    const structures=p.secondStructure?macdStructure(candles,dif,hist,p.strictStructure!==false):[];
     for(const [j,note] of dullEvidence(candles,dif,hist,structures)){
       if(confirmed[j].i>=0)evidence.set(confirmed[j].i,note);
     }

@@ -268,19 +268,45 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      }
     }
    }
+   function drawSegments(){
+    if(!opts.segments||!a?.segments?.length)return;
+    c.setLineDash([]);c.strokeStyle='#d98a21';c.lineWidth=2;
+    for(const leg of a.segments){
+     const r=x(leg.to),t=y(leg.p0),b=y(leg.p1);
+     if(r===null||t===null||b===null)continue;
+     let l:number|null=x(leg.from);
+     if(l===null){
+      // A long confirmed leg may start before the loaded candles. Convert
+      // the exact pen spans to chart pixels, never interpolate wall time
+      // across holidays or stitch together disconnected chains.
+      const step=chart.timeScale().options?.().barSpacing;
+      if(!step)continue;
+      let start=leg.from,span=0;
+      for(const pen of a.pens){
+       if(pen.from!==start)continue;
+       if(!pen.raw_gap||pen.to>leg.to)break;
+       span+=pen.raw_gap;start=pen.to;
+       if(start===leg.to)break;
+      }
+      if(start!==leg.to)continue;
+      l=r-span*step;
+     }
+     if(l>=r)continue;
+     c.beginPath();c.moveTo(l,t);c.lineTo(r,b);c.stroke();
+    }
+   }
    if(mode!=='reference'){
     if(!a){c.restore();return}
     const dots=new Map<number,number>();
-    for(const [legs,draw,color,width] of [[a.pens,opts.pens!==false,'#638ac3',1.25],[a.segments,opts.segments===true,'#d98a21',2]] as const){
-     c.strokeStyle=color;c.lineWidth=width;
-     for(const leg of legs){
-      if(legs===a.pens&&showFractals){dots.set(leg.from,leg.p0);dots.set(leg.to,leg.p1)}
-      if(!draw)continue;
-      const l=x(leg.from),r=x(leg.to),t=y(leg.p0),b=y(leg.p1);
-      if(l===null||r===null||t===null||b===null)continue;
-      c.beginPath();c.moveTo(l,t);c.lineTo(r,b);c.stroke();
-     }
+    c.strokeStyle='#638ac3';c.lineWidth=1.25;
+    for(const leg of a.pens){
+     if(showFractals){dots.set(leg.from,leg.p0);dots.set(leg.to,leg.p1)}
+     if(opts.pens===false)continue;
+     const l=x(leg.from),r=x(leg.to),t=y(leg.p0),b=y(leg.p1);
+     if(l===null||r===null||t===null||b===null)continue;
+     c.beginPath();c.moveTo(l,t);c.lineTo(r,b);c.stroke();
     }
+    drawSegments();
     const labels=comparisons(data,opts);
     const marked=new Set([...labels.map(d=>d.pivot),...localPens.map(d=>d.time)]);
     for(const f of a.fractals){
@@ -334,17 +360,18 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     }
     c.stroke();
    }
-   if(opts.segments){
-    c.strokeStyle='#d98a21';c.lineWidth=2;
+   if(opts.referenceSegments===true){
+    c.strokeStyle='#ad742e';c.lineWidth=1.5;
     for(const seg of data.segments??[]){
      const a=data.strokes[seg.start],b=data.strokes[seg.end];
      if(!a||!b)continue;
      const l=x(a[0]),r=x(b[0]),t=y(a[1]),u=y(b[1]);
      if(l===null||r===null||t===null||u===null)continue;
-     c.setLineDash(seg.confirmed==null?[5,4]:[]);
+     c.setLineDash(seg.confirmed==null?[3,5]:[9,4]);
      c.beginPath();c.moveTo(l,t);c.lineTo(r,u);c.stroke();
     }
    }
+   drawSegments();
    c.setLineDash([]);
    if(showFractals){
     for(const [i,[time,price]] of data.strokes.entries()){

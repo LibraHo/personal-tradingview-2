@@ -70,9 +70,11 @@ export function dullEvidence(bars:readonly {close:number}[],dif:number[],hist:nu
  return result;
 }
 
-export function macdStructure(bars:readonly {close:number}[],dif:readonly (number|null)[],hist:readonly (number|null)[]):MacdStructureEvent[]{
- return events(bars.length,0,['dull','formed','cleared'] as const,0,rows=>{
+export function macdStructure(bars:readonly {close:number}[],dif:readonly (number|null)[],hist:readonly (number|null)[],strict=false,closedCount=bars.length):MacdStructureEvent[]{
+ const count=strict?closedCount:bars.length;
+ return events(count,strict?3:0,['dull','formed','cleared'] as const,0,rows=>{
   bars.forEach((bar,i)=>{
+   if(i>=count)return;
    const d=dif[i],h=hist[i];
    if(!Number.isFinite(bar.close)||!Number.isFinite(d)||!Number.isFinite(h)){
     rows[3*i]=NaN;

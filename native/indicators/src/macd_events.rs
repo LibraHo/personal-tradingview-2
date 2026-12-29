@@ -106,6 +106,12 @@ struct Wave {
 /// Each row contains close, histogram, and its host-rounded (two significant
 /// digits) DIF. A non-finite close or histogram marks a gap in all wave state.
 pub fn structure(rows: &[[f64; 3]]) -> Vec<Event> {
+    detect(rows, false)
+}
+
+// The chart may opt into stricter confirmation without changing scanner events.
+fn detect(rows: &[[f64; 3]], strict: bool) -> Vec<Event> {
+    let mut turns = [0u8; 2];
     let mut events = Vec::new();
     let mut refs = [[None; 2]; 2];
     let mut pending: [Option<f64>; 2] = [None; 2];
@@ -116,6 +122,7 @@ pub fn structure(rows: &[[f64; 3]]) -> Vec<Event> {
         if !close.is_finite() || !h.is_finite() {
             refs = [[None; 2]; 2];
             pending = [None; 2];
+            turns = [0; 2];
             wave = None;
             previous = None;
             first = true;
@@ -150,21 +157,30 @@ pub fn structure(rows: &[[f64; 3]]) -> Vec<Event> {
             });
         }
         let w = wave.as_mut().unwrap();
+        let new_extreme = price > w.price;
         w.price = max(w.price, price);
         w.level = max(w.level, level);
         w.count += usize::from(h != 0.);
         let was_pending = pending[side].is_some();
-        if w.count >= 2 && (!w.formed || previous.is_some_and(|v| level > s * v)) {
+        // In strict mode a retest inside the current wave cannot start a
+        // candidate. A confirmed wave stays locked until histogram reversal.
+        let eligible = if strict {
+            !w.formed && new_extreme
+        } else {
+            !w.formed || previous.is_some_and(|v| level > s * v)
+        };
+        if w.count >= 2 && eligible {
             for &(ref_price, ref_dif) in refs[side].iter().flatten() {
                 if price <= ref_price {
                     break;
                 }
-                if w.level <= ref_dif {
+                if w.level <= ref_dif && (!strict || w.level < ref_dif) {
                     pending[side] = Some(max(pending[side].unwrap_or(f64::NEG_INFINITY), ref_dif));
                 }
             }
         }
         if !was_pending && pending[side].is_some() {
+            turns[side] = 0;
             events.push(Event::at(i, side, 0));
             w.formed = false;
         }
@@ -177,8 +193,17 @@ pub fn structure(rows: &[[f64; 3]]) -> Vec<Event> {
                     continue;
                 }
                 let polarity = sign(direction);
-                let cleared = polarity * value > reference;
-                if cleared || polarity * value < polarity * prev {
+                let cleared = polarity * value > reference
+                    || (strict && polarity * value == reference);
+                // Never backdate a confirmation. A flat DIF or a fresh
+                // price extreme interrupts the two-bar reversal.
+                let turned = polarity * value < polarity * prev;
+                turns[direction] = if turned && !(strict && direction == side && new_extreme) {
+                    turns[direction] + 1
+                } else {
+                    0
+                };
+                if cleared || turns[direction] >= if strict { 2 } else { 1 } {
                     events.push(Event::at(i, direction, if cleared { 2 } else { 1 }));
                     if direction == side {
                         w.formed = !cleared;
@@ -217,6 +242,7 @@ mod browser {
                 *events = match operation {
                     0 => structure(rows),
                     1 => divergences(rows),
+                    3 => detect(rows, true),
                     _ => near_cross(rows),
                 };
                 events.as_ptr().cast()

@@ -130,12 +130,14 @@ for(const k of ['macd','signal']){
  assert.equal(data.at(-1).time,bars.at(-1).time);
 }
 const samples=Array.from({length:1800},(_,i)=>{
- const j=Math.floor(i/6),close=100+Math.sin(j/3)*4+Math.cos(j/11)*3+j*.015;
+ const j=Math.floor(i/6),close=100+Math.sin(j/4)*4+Math.cos(j/11)*3+j*.015;
  return {...bars[i%78],time:bars[i%78].time+86400*Math.floor(i/78),close,high:close+1,low:close-1};
 });
 const compact=samples.filter((_,i)=>i%6===5);
 const ref=macd(compact.map(r=>r.close),12,26,9);
-const expected=macdStructure(compact,ref.macd,ref.hist);
+const expected=macdStructure(compact,ref.macd,ref.hist,true);
+assert.deepEqual(layer({secondStructure:true,strictStructure:false},samples).signals.map(s=>s.index),
+ macdStructure(compact,ref.macd,ref.hist).map(e=>6*e.index+5));
 const annotated=layer({secondStructure:true},samples);
 assert.deepEqual(annotated.signals.map(s=>s.index),expected.map(e=>6*e.index+5));
 assert.ok(annotated.signals.some(s=>s.text.includes('结构形成')));
