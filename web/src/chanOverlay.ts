@@ -2,7 +2,7 @@ import type {MouseEventParams,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCT
 import {distanceToPen,type Pen,type XY} from './penComparison';
 import type {ComparisonCaption} from './macdLanes';
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
-import {chanMode,pendingPath,pendingBand,skippedExtremes,spacingEvidence,type ChanCandle,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
+import {chanMode,pendingPath,pendingBand,penBandEnd,skippedExtremes,spacingEvidence,type ChanCandle,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
 import type {Evidence} from './StructurePanel';
 
 export type ChanPoint={
@@ -310,12 +310,13 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      const color=['#9270cf','#009790','#ca8026','#6974de'][level]??'#ae5189';
      c.strokeStyle=color;c.lineWidth=1;
      for(const z of centers){
-      const l=x(z.origin_time),r=x(z.last_bar),t=y(z.high),b=y(z.low);
+      const end=level===0?penBandEnd(z,a.pens):z.last_bar;
+      const l=x(z.origin_time),r=x(end),t=y(z.high),b=y(z.low);
       if(l===null||r===null||t===null||b===null||r<=l)continue;
       drawEntry(z.entry_start,l,t,b,color);
       // The original three legs fix the core. Additional legs extend its
       // duration, never its price range. Keep the outline continuous.
-      const seed=level===0&&z.formed_bar>z.origin_time&&z.formed_bar<z.last_bar?x(z.formed_bar):null;
+      const seed=level===0&&z.formed_bar>z.origin_time&&z.formed_bar<end?x(z.formed_bar):null;
       if(seed!==null&&seed>l&&seed<r){
        c.fillStyle=color+'38';c.fillRect(l,t,seed-l,b-t);
        c.fillStyle=color+'12';c.fillRect(seed,t,r-seed,b-t);

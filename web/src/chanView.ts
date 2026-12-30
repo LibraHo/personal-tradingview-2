@@ -80,6 +80,15 @@ export function pendingPath(a:ChanAnalysis,bars:readonly ChanCandle[]){
  return points;
 }
 
+// last_bar includes the departure endpoint for chaining the next formation.
+// Once a separate retest confirms exit, that departure is outside the core.
+// Only change the chart edge, never the server timestamps or the next seed.
+export function penBandEnd(z:LockedCenter,pens:readonly LockedLeg[]){
+ const departure=pens[z.last_leg];
+ if(!z.exit||!departure||departure.to!==z.last_bar||departure.from<z.formed_bar)return z.last_bar;
+ return departure.from;
+}
+
 // A visual intersection only. Require the server's actual pending endpoint,
 // never the opposite live wick or an extrapolated leg. Keep confirmed centers intact.
 export function pendingBand(a:ChanAnalysis,path:ReturnType<typeof pendingPath>){

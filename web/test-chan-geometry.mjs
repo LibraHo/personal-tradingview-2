@@ -143,6 +143,30 @@ const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,
  assert.equal(JSON.stringify(data),before);
 }
 
+// A return into the band extends it. Only a confirmed failed retest
+// removes the departure leg from its drawn duration, not from the evidence.
+{
+ const {penBandEnd}=await loadTS('chanView');
+ const pens=[{from:1,to:5,p0:4,p1:9},{from:5,to:9,p0:9,p1:6},{from:9,to:13,p0:6,p1:8},
+  {from:13,to:17,p0:8,p1:3},{from:17,to:21,p0:3,p1:6.1},{from:21,to:25,p0:6.1,p1:2},
+  {from:25,to:29,p0:2,p1:5}];
+ const z={origin_time:1,low:6,high:8,formed_bar:13,last_leg:5,last_bar:25,exit:null};
+ assert.equal(penBandEnd(z,pens),25);
+ const closed={...z,exit:{side:'below',known_bar:34,retest_bar:29}};
+ assert.equal(penBandEnd(closed,pens),21);
+ assert.equal(penBandEnd(closed,[]),25);
+ assert.equal(penBandEnd({...closed,last_leg:3},pens),25);
+ assert.equal(penBandEnd({...closed,last_leg:3,last_bar:17},pens),13);
+ assert.equal(closed.last_bar,25);
+ const analysis={pens,centers:[closed],levels:[],fractals:[],signals:[],divergences:[],segments:[]};
+ const layer=chanOverlay({analysis,strokes:[],platforms:[]},false,{structureMode:'confirmed'});
+ const frames=[];
+ layer.attached({chart:{timeScale:()=>({timeToCoordinate:t=>t*10})},series:{priceToCoordinate:p=>100-p}});
+ const context={save(){},restore(){},beginPath(){},stroke(){},lineTo(){},moveTo(){},fillRect(){},strokeRect(...args){frames.push(args)}};
+ layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{width:350,height:120}})});
+ assert.deepEqual(frames,[[10,92,200,2]]);
+}
+
 // A fast reversal can cross the end of a much longer locked pen. It
 // remains a fractal even when it is the most prominent wick on screen.
 {
