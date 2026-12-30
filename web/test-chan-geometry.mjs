@@ -104,6 +104,45 @@ const strokes = [10,16,8,13,9,12,8,13,9,12,9].map((p,i)=>[1700000000+i*1800,p]);
 const {chanOverlay,chanComparison}=await loadTS('chanOverlay');
 const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,range_high:16,clipped:false};
 
+// Only the current confirmed layer may bridge a pending extreme to live bars.
+// Replay prefixes without giving the renderer a future high or lock.
+{
+ const {pendingPath}=await loadTS('chanView');
+ const bars=[[2,11,10],[3,10,8],[4,9,8.5],[5,12,9],[6,11,9.5],[7,13,10]]
+  .map(([time,high,low])=>({time,high,low}));
+ const locked={from:1,to:2,p0:7,p1:11};
+ const tail={time:3,price:8,top:false,state:'pending'};
+ const a={pens:[locked],tail,divergences:[],fractals:[],signals:[],segments:[],centers:[],levels:[],data_quality:{stale:false}};
+ const data={strokes:[],platforms:[],analysis:a};
+ const prices=(n,analysis=a)=>pendingPath(analysis,bars.slice(0,n)).map(p=>p.price);
+ assert.deepEqual(prices(1),[]);
+ assert.deepEqual(prices(2),[11,8]);
+ assert.deepEqual(prices(3),[11,8,9]);
+ assert.deepEqual(prices(4),[11,8,12]);
+ assert.deepEqual(prices(5),[11,8,12]);
+ assert.deepEqual(prices(6),[11,8,13]);
+ assert.deepEqual(pendingPath(a,[...bars,{time:8,high:14,low:6}]).map(p=>p.price),[11,6]);
+ assert.deepEqual(prices(5,{...a,pens:[locked,{from:2,to:3,p0:11,p1:8}],tail:{...tail,time:5,price:12,top:true}}),[8,12,9.5]);
+ const before=JSON.stringify(data);
+ function render(options={},archive=false,stale=false){
+  const layer=chanOverlay({...data,stale},false,{structureMode:'confirmed',...options},false,archive?5:undefined);
+  const lines=[];
+  const context={save(){},restore(){},setLineDash(d){this.d=d},beginPath(){},rect(){},clip(){},arc(){},stroke(){},
+   moveTo(x,y){this.start=[x,y]},lineTo(x,y){lines.push([...this.start,x,y,this.d?.join(',')])}};
+  layer.attached({requestUpdate(){},chart:{timeScale:()=>({timeToCoordinate:t=>t*20})},series:{priceToCoordinate:p=>p}});
+  layer.setCandles(bars.slice(0,4));
+  layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{width:220,height:80}})});
+  if(lines.length===3)assert.equal(layer.inspect({x:60,y:8})[0].status,'尚未锁定');
+  return lines;
+ }
+ assert.deepEqual(render().slice(1),[[40,11,60,8,'6,4'],[60,8,100,12,'2,3']]);
+ assert.equal(render({pendingPath:false}).length,1);
+ assert.equal(render({pens:false}).length,0);
+ assert.equal(render({},true).length,1);
+ assert.equal(render({},false,true).length,1);
+ assert.equal(JSON.stringify(data),before);
+}
+
 // Use the same timestamps and price coordinates as the chart. An index is not a timestamp.
 for(const show of [true,false]){
  const rectangles=[],dots=[];

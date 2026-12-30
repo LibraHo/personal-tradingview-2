@@ -36,7 +36,9 @@ export type SwingCandidate=Pick<ChanPreview,'time'|'price'|'kind'|'boundary'|'se
 export type PenDivergence=Omit<NonNullable<ChanPreview['metrics']>,'trend'>&{
  side:'top'|'bottom';time:number;price:number;prior_price:number;known_bar:number|null;pending:boolean;
 };
+export type ChanCandle={time:number;high:number;low:number};
 export type ChanAnalysis={
+ tail?:{time:number;price:number;top:boolean;state:'pending'}|null;
  pen_divergences?:PenDivergence[];
  swing_candidates?:SwingCandidate[];
  previews?:ChanPreview[];
@@ -49,6 +51,35 @@ export type ChanAnalysis={
  divergences:{auxiliary?:{sma5_10_area:number;base_sma5_10_area:number;dif_zero_bar:number|null;hist_zero_bar:number|null;dea_zero_bar:number|null};dif:number;base_dif:number;time:number;price:number;known_bar:number;trend:boolean;side:'top'|'bottom';area:number;base:number;ratio:number;from:number;to:number;start:number}[];
  signals:{parent_time?:number|null;fractal_first_seen_at?:number;first_seen_at:number;center:number;invalidation:number;time:number;price:number;kind:string;state:'confirmed'|'invalid'|'stale'|'unverified';known_bar:number;invalidated_at:number|null}[];
 };
+// Display only. Follow the server pivot and the opposite live wick without
+// writing either point to the confirmed legs, centers or signal history.
+export function pendingPath(a:ChanAnalysis,bars:readonly ChanCandle[]){
+ const locked=a.pens.at(-1),pivot=a.tail;
+ if(!locked||!pivot||pivot.state!=='pending'||pivot.time<=locked.to||
+    pivot.top!==(locked.p1<locked.p0)||a.data_quality?.stale)return [];
+ const points=[{time:locked.to,price:locked.p1,top:!pivot.top},
+               {time:pivot.time,price:pivot.price,top:pivot.top}];
+ let i=bars.length-1;
+ while(i>=0&&bars[i].time>pivot.time)i--;
+ if(i<0||bars[i].time!==pivot.time)return [];
+ if((pivot.top?bars[i].high:bars[i].low)!==pivot.price)return [];
+ let turn=points[1],opposite:typeof turn|undefined;
+ for(i++;i<bars.length;i++){
+  const {time,high,low}=bars[i];
+  // A newer extreme supersedes the *preview* only. Never infer the order
+  // of two wicks in the same candle.
+  if(pivot.top?high>turn.price:low<turn.price){
+   turn={time,price:pivot.top?high:low,top:pivot.top};
+   opposite=undefined;
+  }else if(pivot.top?low<(opposite??turn).price:high>(opposite??turn).price){
+   opposite={time,price:pivot.top?low:high,top:!pivot.top};
+  }
+ }
+ points[1]=turn;
+ if(opposite)points.push(opposite);
+ return points;
+}
+
 export function selectedLevels(analysis:ChanAnalysis,level:unknown){
  const higher=analysis.levels.filter(l=>l.level>=1);
  if(!level)return [{level:0,centers:analysis.centers},...higher];

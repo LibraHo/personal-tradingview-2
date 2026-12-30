@@ -33,6 +33,7 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
   <strong>结构图层</strong>
   <div style={grid}>
    {option('pens','笔',true)}
+   {!reference&&option('pendingPath','未确认走势 · 虚线',true)}
    {option('centers',mode==='recursive'?'所选层级中枢':'笔中枢',true)}
    {mode!=='recursive'&&option('segmentCenters','线段中枢 · L1')}
    {option('segments','确认线段 · 橙色实线')}
@@ -42,6 +43,7 @@ export default function ChanParameters({params,onChange}:{params:ChanOptions;onC
    {!reference&&option('chanContext','区间套提示 · 另读次级别')}
   </div>
   {mode!=='recursive'&&<small>橙色实线与青色 L1 中枢使用同一组确认线段，可独立开关。紫色为笔中枢。{reference&&'参考线段取自参考笔，短虚线表示仍在形成。'}</small>}
+  {!reference&&<small>蓝色实线为已锁定笔。长虚线连接待确认端点，浅蓝短虚线跟随反向极值。虚线会变化，不参与中枢或监控。</small>}
   <strong>分型</strong>
   <div style={grid}>{option('fractals','成笔端点 · 顶红底绿',true)}{option('topFx','顶分型 · 顶')}{option('bottomFx','底分型 · 底')}</div>
   {reference&&<small>合并方向未定时为灰色。空心圆表示分型待确认，虚线表示未完成走势。</small>}

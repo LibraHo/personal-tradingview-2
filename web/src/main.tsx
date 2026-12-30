@@ -680,6 +680,8 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
   chart.subscribeCrosshairMove(cross);chart.timeScale().subscribeVisibleTimeRangeChange(range);
   return()=>{releaseReadout();unbindPinch();unbindDrag();unbindWheel();chart.unsubscribeCrosshairMove(cross);chart.timeScale().unsubscribeVisibleTimeRangeChange(range);if(chartGroup.get(index)?.chart===chart)chartGroup.delete(index);for(const host of paneHosts.current.values())host.release();paneHosts.current.clear();panePositions.current=[];for(const controller of capitalControllers.current.values())controller.destroy();capitalControllers.current.clear();chart.remove();chartRef.current=null;candleRef.current=null}},[index]);
  const lastChanBar=filtered.at(-1)?.time;
+ const chanCandles=useRef(filtered);
+ useEffect(()=>{chanCandles.current=stale?[]:filtered;chanPrimitive.current?.setCandles(chanCandles.current)},[filtered,stale]);
  useEffect(()=>{
   if(chanUrl&&loadedKey!==key)return prepareChan(chanUrl);
  },[chanUrl,key,loadedKey]);
@@ -710,6 +712,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
    }
    const options=chanSettings.current;
    const next=chanOverlay(structure,options.fractals!==false,options,tile.symbol.startsWith('US.'));
+   next.setCandles(chanCandles.current);
    candle.attachPrimitive(next);
    if(chanPrimitive.current)candle.detachPrimitive(chanPrimitive.current);
    chanData.current=structure;chanPrimitive.current=next;

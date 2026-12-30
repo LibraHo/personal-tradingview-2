@@ -2,7 +2,7 @@ import type {MouseEventParams,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCT
 import {distanceToPen,type Pen,type XY} from './penComparison';
 import type {ComparisonCaption} from './macdLanes';
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
-import {chanMode,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
+import {chanMode,pendingPath,type ChanCandle,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
 import type {Evidence} from './StructurePanel';
 
 export type ChanPoint={
@@ -56,12 +56,23 @@ export function chanComparison(get:()=>Evidence|undefined,opts:Settings,caption?
  return {attached(p){host=p},detached(){host=undefined},paneViews:()=>[view]};
 }
 
-export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false,until?:number,newer?:Evidence):ISeriesPrimitive<Time>&{pickPen:(point:XY)=>Pen|null;update:(settings:Settings)=>void;inspect:(point:{x:number;y:number})=>ChanPoint[]}{
+export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false,until?:number,newer?:Evidence):ISeriesPrimitive<Time>&{setCandles:(bars:readonly ChanCandle[])=>void;pickPen:(point:XY)=>Pen|null;update:(settings:Settings)=>void;inspect:(point:{x:number;y:number})=>ChanPoint[]}{
  const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
  let host:SeriesAttachedParameter<Time>|undefined;
  type Hit={left:number;right:number;top:number;bottom:number;id:string;info:ChanPoint};
  let hits:Hit[]=[],hover='';
  let rightEdge=Infinity;
+ let bars:readonly ChanCandle[]=[];
+ let pending:ReturnType<typeof pendingPath>=[];
+ function refreshPath(){
+  pending=until===undefined&&!newer&&!data.stale&&data.analysis&&chanMode(opts)!=='reference'&&
+   opts.pens!==false&&opts.pendingPath!==false?pendingPath(data.analysis,bars):[];
+ }
+ function setCandles(next:readonly ChanCandle[]){
+  const had=pending.length;
+  bars=next;refreshPath();
+  if(had||pending.length)host?.requestUpdate();
+ }
  function pickPen(point:XY){
   if(!host||opts.pens===false||point.x>rightEdge)return null;
   const {series,chart}=host;
@@ -332,6 +343,21 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      if(l===null||r===null||t===null||b===null)continue;
      c.beginPath();c.moveTo(l,t);c.lineTo(r,b);c.stroke();
     }
+    if(pending.length){
+     c.save();
+     for(let i=1;i<pending.length;i++){
+      const prev=pending[i-1],end=pending[i];
+      const l=x(prev.time),r=x(end.time),t=y(prev.price),b=y(end.price);
+      if(l===null||r===null||t===null||b===null||r<=l)continue;
+      const live=i===2||end.time!==a.tail?.time;
+      c.lineWidth=1.8;c.strokeStyle=live?'#399fce':'#547fd1';c.setLineDash(live?[2,3]:[6,4]);
+      c.beginPath();c.moveTo(l,t);c.lineTo(r,b);c.stroke();
+      c.setLineDash([]);c.beginPath();c.arc(r,b,3.5,0,Math.PI*2);c.stroke();
+      hits.push({left:r-6,right:r+6,top:b-6,bottom:b+6,id:'pending'+end.time,
+       info:{...end,endpoint:true,name:live?'发展中走势':'待确认笔',source:'虚线预览',status:live?'极值可能变化':'尚未锁定'}});
+     }
+     c.restore();
+    }
     drawSegments();
     const labels=comparisons(data,opts);
     const marked=new Set([...labels.map(d=>d.pivot),...localPens.map(d=>d.time)]);
@@ -431,7 +457,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
    finish();
   });
  }})};
- return {inspect,pickPen,update(settings){hits=[];opts=settings;showFractals=opts.fractals!==false;hover='';host?.requestUpdate()},
+ return {inspect,pickPen,setCandles,update(settings){hits=[];opts=settings;refreshPath();showFractals=opts.fractals!==false;hover='';host?.requestUpdate()},
   attached(p){
    host=p;p.chart.subscribeCrosshairMove?.(cross);
    // Async archive reads may finish after the last chart frame, including after hours.
