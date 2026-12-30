@@ -143,6 +143,63 @@ const zone = {start:1,end:9,origin_time:strokes[1][0],low:9,high:13,range_low:8,
  assert.equal(JSON.stringify(data),before);
 }
 
+// A fast reversal can cross the end of a much longer locked pen. It
+// remains a fractal even when it is the most prominent wick on screen.
+{
+ const {pendingPath,pendingBand,skippedExtremes,spacingEvidence}=await loadTS('chanView');
+ const pens=[{from:1,to:8,p0:10,p1:20,known_bar:14,outside_bar:3},
+             {from:8,to:13,p0:20,p1:14,known_bar:19,outside_bar:10}];
+ const fractals=[[1,25,true],[3,22,true],[5,21,true],[6,24,true,'unordered'],[7,26,true,'spacing',15],
+                 [8,25,true],[10,12,false],[13,11,false]]
+  .map(([time,price,top,role='spacing',known_bar=time+1])=>({time,price,top,role,known_bar}));
+ const tail={time:18,price:23,top:true,state:'pending'};
+ const bars=[{time:18,high:23,low:21},{time:19,high:22,low:8}];
+ const a={pens,tail,fractals,centers:[],levels:[],signals:[],segments:[],divergences:[],data_quality:{stale:false}};
+ const raw=Array.from({length:8},(_,i)=>({time:i+1}));
+ const example={pens:[{...pens[0],raw_gap:7}],fractals:[{time:1,price:10,block:4}]};
+ const peak={time:4,price:22,role:'spacing',block:6};
+ assert.deepEqual(spacingEvidence(example,raw,peak),{from:1,p0:10,p1:20,inside:2,shared:true});
+ assert.equal(spacingEvidence(example,raw.slice(1),peak).inside,undefined);
+ const before=JSON.stringify(a);
+ assert.deepEqual([...skippedExtremes(a)],[[3,22],[10,12]]);
+ assert.equal(skippedExtremes({...a,pens:[]}).size,0);
+ const band=(analysis,rows=bars)=>pendingBand(analysis,pendingPath(analysis,rows));
+ assert.deepEqual(band(a),{from:1,to:18,low:14,high:20});
+ assert.deepEqual(band({...a,pens:pens.map(p=>({...p,p0:-p.p0,p1:-p.p1})),tail:{...tail,price:-23,top:false}},
+   [{time:18,high:-21,low:-23}]),{from:1,to:18,low:-20,high:-14});
+ assert.equal(band({...a,centers:[{last_bar:1}]}),undefined);
+ assert.equal(band({...a,centers:[{last_bar:8,exit:{}}]}),undefined);
+ assert.deepEqual(band({...a,centers:[{last_bar:1,exit:{}}]}),band(a));
+ assert.equal(band({...a,pens:[{...pens[0],to:7},pens[1]]}),undefined);
+ assert.equal(band({...a,tail:null}),undefined);
+ assert.equal(band({...a,tail:{...tail,price:14}},[{time:18,high:14,low:8}]),undefined);
+ assert.equal(band(a,[...bars,{time:20,high:24,low:22}]),undefined);
+ function draw(opts={},stale=false,until){
+  const layer=chanOverlay({analysis:a,strokes:[],platforms:[],stale},false,{structureMode:'confirmed',...opts},false,until);
+  let cross;
+  const frames=[],labels=[];
+  const context={save(){},restore(){},setLineDash(){},beginPath(){},rect(){},clip(){},arc(){},stroke(){},fillRect(){},
+   moveTo(){},lineTo(){},strokeRect(...r){frames.push(r)},fillText(t){labels.push(t)},measureText:t=>({width:t.length*6})};
+  layer.attached({requestUpdate(){},chart:{timeScale:()=>({timeToCoordinate:t=>t*15}),subscribeCrosshairMove:f=>cross=f},
+   series:{priceToCoordinate:p=>100-p}});
+  layer.setCandles(bars);
+  const paint=()=>layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>draw({context,mediaSize:{width:400,height:160}})});
+  paint();
+  const point={x:45,y:71};
+  cross({point,paneIndex:0});frames.length=0;labels.length=0;paint();
+  return {frames,labels,hit:layer.inspect(point)[0]};
+ }
+ const shown=draw();
+ assert.deepEqual(shown.frames,[[15,80,255,6]]);
+ assert.equal(shown.hit.name,'笔内高点');
+ assert.ok(shown.labels.some(s=>s.includes('分型间距不足')));
+ assert.equal(draw({skippedExtremes:false}).hit,undefined);
+ for(const result of [draw({pendingPath:false}),draw({centers:false}),draw({pens:false}),
+    draw({structureMode:'recursive',centerLevel:1}),draw({},true),draw({},false,15)])
+  assert.deepEqual(result.frames,[]);
+ assert.equal(JSON.stringify(a),before);
+}
+
 // Use the same timestamps and price coordinates as the chart. An index is not a timestamp.
 for(const show of [true,false]){
  const rectangles=[],dots=[];

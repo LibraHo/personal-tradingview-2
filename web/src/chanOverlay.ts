@@ -2,10 +2,11 @@ import type {MouseEventParams,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCT
 import {distanceToPen,type Pen,type XY} from './penComparison';
 import type {ComparisonCaption} from './macdLanes';
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
-import {chanMode,pendingPath,type ChanCandle,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
+import {chanMode,pendingPath,pendingBand,skippedExtremes,spacingEvidence,type ChanCandle,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
 import type {Evidence} from './StructurePanel';
 
 export type ChanPoint={
+ spacing?:ReturnType<typeof spacingEvidence>;
  name:string;time:number;price:number;top:boolean;status:string;known?:number;boundary?:number;
  invalidAt?:number|null;opposite?:number|null;ratio?:number;trend?:boolean;preview?:ChanPreview;
  penDiv?:PenDivergence; swing?:SwingCandidate;parentTime?:number;endpoint?:boolean;leg?:import('./chanView').LockedLeg;penKnown?:number;fractal?:number;firstSeen?:number;source?:string;
@@ -59,8 +60,9 @@ export function chanComparison(get:()=>Evidence|undefined,opts:Settings,caption?
 export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false,until?:number,newer?:Evidence):ISeriesPrimitive<Time>&{setCandles:(bars:readonly ChanCandle[])=>void;pickPen:(point:XY)=>Pen|null;update:(settings:Settings)=>void;inspect:(point:{x:number;y:number})=>ChanPoint[]}{
  const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
  let host:SeriesAttachedParameter<Time>|undefined;
- type Hit={left:number;right:number;top:number;bottom:number;id:string;info:ChanPoint};
+ type Hit={hint?:string;left:number;right:number;top:number;bottom:number;id:string;info:ChanPoint};
  let hits:Hit[]=[],hover='';
+ const skipped=data.analysis?skippedExtremes(data.analysis):new Map<number,number>();
  let rightEdge=Infinity;
  let bars:readonly ChanCandle[]=[];
  let pending:ReturnType<typeof pendingPath>=[];
@@ -104,11 +106,13 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
   return (signals.length?signals:same).map(({info})=>{
    const f=data.analysis?.fractals.find(v=>v.time===info.time&&v.top===info.top&&v.price===info.price);
    const pen=data.analysis?.pens.find(v=>v.to===info.time&&v.p1===info.price&&(v.p1>v.p0)===info.top);
-   return {...info,leg:info.source==='锁定笔'?pen:undefined,fractal:f?.known_bar??info.preview?.fractal_at??undefined,firstSeen:f?.first_seen_at,penKnown:pen?.known_bar};
+   const spacing=info.endpoint&&f&&data.analysis&&skipped.get(f.time)===f.price
+    ?spacingEvidence(data.analysis,bars,f):undefined;
+   return {...info,spacing,leg:info.source==='锁定笔'?pen:undefined,fractal:f?.known_bar??info.preview?.fractal_at??undefined,firstSeen:f?.first_seen_at,penKnown:pen?.known_bar};
   });
  }
  function cross({point,paneIndex}:MouseEventParams<Time>){
-  const next=point&&!paneIndex?hits.find(b=>!b.info.endpoint&&point.x>=b.left&&point.x<=b.right&&point.y>=b.top&&point.y<=b.bottom)?.id??'':'';
+  const next=point&&!paneIndex?hits.find(b=>(b.hint||!b.info.endpoint)&&point.x>=b.left&&point.x<=b.right&&point.y>=b.top&&point.y<=b.bottom)?.id??'':'';
   if(next!==hover){hover=next;host?.requestUpdate()}
  }
  const view={zOrder:()=>'normal' as const,renderer:()=>({draw(target:CanvasRenderingTarget2D){
@@ -276,6 +280,15 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     }
     for(const group of grouped.values())drawGroup(group);
     if(endTime!==undefined)hits=hits.filter(h=>h.info.time<endTime);
+    const marker=!hover?undefined:hits.find(h=>h.id===hover&&h.hint);
+    if(marker?.hint){
+     const w=c.measureText(marker.hint).width+14;
+     const left=Math.max(0,Math.min(mediaSize.width-w,marker.left+7-w/2));
+     const top=marker.top>=26?marker.top-26:marker.bottom+4;
+     c.fillStyle='#192435ee';c.fillRect(left,top,w,22);
+     c.fillStyle='#fff';c.textAlign='left';c.textBaseline='middle';
+     c.fillText(marker.hint,left+7,top+11);
+    }
     detail?.();c.restore();
    }
    // The incoming stroke is historical context, never a fourth seed leg.
@@ -300,8 +313,30 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
       const l=x(z.origin_time),r=x(z.last_bar),t=y(z.high),b=y(z.low);
       if(l===null||r===null||t===null||b===null||r<=l)continue;
       drawEntry(z.entry_start,l,t,b,color);
-      c.fillStyle=color+'28';c.fillRect(l,t,r-l,b-t);c.strokeRect(l,t,r-l,b-t);
+      // The original three legs fix the core. Additional legs extend its
+      // duration, never its price range. Keep the outline continuous.
+      const seed=level===0&&z.formed_bar>z.origin_time&&z.formed_bar<z.last_bar?x(z.formed_bar):null;
+      if(seed!==null&&seed>l&&seed<r){
+       c.fillStyle=color+'38';c.fillRect(l,t,seed-l,b-t);
+       c.fillStyle=color+'12';c.fillRect(seed,t,r-seed,b-t);
+       c.fillStyle=color+'98';c.fillRect(seed,t,1,b-t);
+      }else{c.fillStyle=color+'28';c.fillRect(l,t,r-l,b-t)}
+      c.strokeRect(l,t,r-l,b-t);
       if((mode==='recursive'||level===1)&&r-l>24){c.fillStyle=color;c.fillText(level===1&&r-l>66?'线段中枢':level?'L'+level:'笔',Math.max(l,0)+(level===1&&r-l>66?29:11),t-3)}
+     }
+    }
+    if(pending.length&&levels.some(layer=>layer.level===0)){
+     const band=pendingBand(a,pending);
+     if(band){
+      const l=x(band.from),r=x(band.to),t=y(band.high),b=y(band.low);
+      if(l!==null&&r!==null&&t!==null&&b!==null&&r>l&&b>t){
+       c.save();c.setLineDash([5,4]);c.strokeStyle='#9670cd';c.lineWidth=1;
+       c.strokeRect(l,t,r-l,b-t);
+       if(r-Math.max(0,l)>56){
+        c.fillStyle='#9670cd';c.fillText('待确认',Math.max(0,l)+20,t-4);
+       }
+       c.restore();
+      }
      }
     }
    }
@@ -366,6 +401,16 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
      if(px===null||py===null)continue;
      c.fillStyle=f.top?'#d34b61':'#13967c';
      if(dots.get(f.time)===f.price){c.beginPath();c.arc(px,py,2.5,0,2*Math.PI);c.fill();endpoint(f.time,f.price,f.top,px,py)}
+     if(opts.pens!==false&&opts.skippedExtremes!==false&&skipped.get(f.time)===f.price){
+      const fxVisible=(f.top?opts.topFx:opts.bottomFx)&&!marked.has(f.time);
+      const cy=py+(f.top?-1:1)*(fxVisible?23:7);
+      c.save();c.strokeStyle='#ba8126';c.lineWidth=1.5;
+      c.beginPath();c.moveTo(px,cy-4);c.lineTo(px+4,cy);c.lineTo(px,cy+4);c.lineTo(px-4,cy);c.lineTo(px,cy-4);c.stroke();c.restore();
+      const name=f.top?'笔内高点':'笔内低点',status='分型间距不足，未成笔';
+      hits.push({left:px-7,right:px+7,top:cy-7,bottom:cy+7,id:'skip'+f.time,
+       hint:name+' '+f.price+' · '+status,info:{time:f.time,price:f.price,top:f.top,endpoint:true,
+        name,source:f.top?'顶分型':'底分型',status}});
+     }
      if((f.top?opts.topFx:opts.bottomFx)&&!marked.has(f.time)){
       const labelY=py+(f.top?-7:15);
       c.fillText(f.top?'顶':'底',px,labelY);

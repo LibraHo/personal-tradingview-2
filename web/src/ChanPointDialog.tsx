@@ -36,6 +36,12 @@ export default function ChanPointDialog({points,symbol,period,close}:Props){
     return <section key={i}>
      <strong>{p.name.startsWith('趋')?'趋势'+p.name.slice(1)+'驰':p.name.startsWith('盘')?'盘整'+p.name.slice(1)+'驰':p.name}</strong><small>{p.source} · {p.status==='锁笔'?'已确认':p.status==='预警'?'预警 · 未确认':p.status}</small>
      <dl>
+      {p.spacing&&<>
+       <dt>锁定笔</dt><dd>{price(p.spacing.p0)} → {price(p.spacing.p1)}</dd>
+       <dt>笔起点</dt><dd>{stamp(p.spacing.from)}</dd>
+       {p.spacing.inside!=null&&<><dt>两极值之间</dt><dd>{p.spacing.inside} 根原始 K 线，至少需 3 根</dd></>}
+       {p.spacing.shared!=null&&<><dt>包含处理后</dt><dd>{p.spacing.shared?'顶底分型共用 K 线':'顶底分型未共用 K 线'}</dd></>}
+      </>}
       {(second||similar)&&p.parentTime!=null&&<><dt>对应{similar?'二':'一'}类点</dt><dd>{stamp(p.parentTime)}</dd></>}
       {p.swing&&<><dt>候选可见</dt><dd>{stamp(p.swing.observed_at)}</dd></>}
       {p.opposite!=null&&<><dt>反向笔端点</dt><dd>{stamp(p.opposite)}</dd></>}
@@ -53,6 +59,7 @@ export default function ChanPointDialog({points,symbol,period,close}:Props){
        <dt>柱面积比</dt><dd>{ratio(m.area_ratio)}</dd><dt>柱峰值比</dt><dd>{ratio(m.peak_ratio)}</dd>
        <dt>DIF 前段 → 本段</dt><dd>{price(m.base_dif)} → {price(m.dif)}</dd></>}
      </dl>
+     {p.spacing&&<p>成笔要求两端分型不共用合并后的 K 线，且两极值之间至少有 3 根原始 K 线。这里保留分型，不另画一笔。</p>}
      {p.penDiv&&<p>相邻同向笔比较，价格创{p.top?'新高':'新低'}，MACD 动能减弱。{p.penDiv.pending?'末笔可能延伸，提示可撤销。':''}仅作观察，不触发监控。</p>}
      {p.swing&&<p>{second?'一类候选后的首次回试没有突破前极值。':'相邻中枢核心同向移动，价格创新极值，同向笔动能减弱。'}仅作观察，不触发监控。</p>}
      {p.preview&&<p>{p.preview.reason}，预警可能撤销。</p>}

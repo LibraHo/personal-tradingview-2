@@ -47,7 +47,7 @@ export type ChanAnalysis={
  capabilities:Record<string,boolean>;
  pens:LockedLeg[];segments:LockedLeg[];centers:LockedCenter[];
  levels:{level:number;centers:LockedCenter[]}[];
- fractals:{time:number;price:number;top:boolean;first_seen_at:number;known_bar:number}[];
+ fractals:{role?:string;block?:number;time:number;price:number;top:boolean;first_seen_at:number;known_bar:number}[];
  divergences:{auxiliary?:{sma5_10_area:number;base_sma5_10_area:number;dif_zero_bar:number|null;hist_zero_bar:number|null;dea_zero_bar:number|null};dif:number;base_dif:number;time:number;price:number;known_bar:number;trend:boolean;side:'top'|'bottom';area:number;base:number;ratio:number;from:number;to:number;start:number}[];
  signals:{parent_time?:number|null;fractal_first_seen_at?:number;first_seen_at:number;center:number;invalidation:number;time:number;price:number;kind:string;state:'confirmed'|'invalid'|'stale'|'unverified';known_bar:number;invalidated_at:number|null}[];
 };
@@ -78,6 +78,55 @@ export function pendingPath(a:ChanAnalysis,bars:readonly ChanCandle[]){
  points[1]=turn;
  if(opposite)points.push(opposite);
  return points;
+}
+
+// A visual intersection only. Require the server's actual pending endpoint,
+// never the opposite live wick or an extrapolated leg. Keep confirmed centers intact.
+export function pendingBand(a:ChanAnalysis,path:ReturnType<typeof pendingPath>){
+ const first=a.pens.at(-2),second=a.pens.at(-1),turn=path[1],prior=a.centers.at(-1);
+ if(!first||!second||!turn||!a.tail||turn.time!==a.tail.time||turn.price!==a.tail.price||
+    first.to!==second.from||first.p1!==second.p0||first.from>=first.to||second.from>=second.to||
+    (prior&&(!prior.exit||prior.last_bar>first.from)))return;
+ const values=[first.p0,first.p1,second.p1,turn.price];
+ if(!values.every(Number.isFinite))return;
+ const up=turn.top;
+ if((first.p1>first.p0)!==up||(second.p1<second.p0)!==up||(turn.price>second.p1)!==up)return;
+ const low=up?Math.max(first.p0,second.p1):Math.max(first.p1,turn.price);
+ const high=up?Math.min(first.p1,turn.price):Math.min(first.p0,second.p1);
+ if(low<high)return {from:first.from,to:turn.time,low,high};
+}
+
+// Only report a spacing rejection already recorded by the engine. Keep at
+// most one interior extreme per locked leg. Never count the endpoint wicks.
+export function skippedExtremes(a:ChanAnalysis){
+ const result=new Map<number,number>();
+ let index=0;
+ for(const leg of a.pens){
+  if(leg.outside_bar==null)continue;
+  const up=leg.p1>leg.p0;
+  let price=leg.p1,time:number|undefined;
+  while(index<a.fractals.length&&a.fractals[index].time<leg.to){
+   const f=a.fractals[index++];
+   if(f.time<=leg.from||f.known_bar>leg.known_bar||f.top!==up||f.role!=='spacing')continue;
+   if(up?f.price>price:f.price<price){time=f.time;price=f.price}
+  }
+  if(time!=null)result.set(time,price);
+ }
+ return result;
+}
+
+// Derive the explanation on click only. A partial history or a different
+// session filter must not be mistaken for a smaller raw candle gap.
+export function spacingEvidence(a:ChanAnalysis,bars:readonly ChanCandle[],f:ChanAnalysis['fractals'][number]){
+ const leg=a.pens.find(p=>p.from<f.time&&f.time<p.to);
+ if(!leg||f.role!=='spacing')return;
+ const start=a.fractals.find(p=>p.time===leg.from&&p.price===leg.p0);
+ const i=bars.findIndex(b=>b.time===leg.from);
+ const j=bars.findIndex(b=>b.time===f.time);
+ const k=bars.findIndex(b=>b.time===leg.to);
+ const inside=i>=0&&i<j&&j<k&&k-i===leg.raw_gap?j-i-1:undefined;
+ const shared=start?.block!=null&&f.block!=null?f.block-start.block<3:undefined;
+ return {from:leg.from,p0:leg.p0,p1:leg.p1,inside,shared};
 }
 
 export function selectedLevels(analysis:ChanAnalysis,level:unknown){
