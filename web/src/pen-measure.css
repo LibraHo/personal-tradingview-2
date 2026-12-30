@@ -23,3 +23,11 @@
  .pen-measure td,.pen-measure th{padding:1px 0}
  .pen-measure button{min-height:27px}
 }
+.range-brush{position:absolute;inset:0;z-index:4;touch-action:none;cursor:crosshair;user-select:none}
+.range-box{position:absolute;top:0;bottom:0;background:#3178da22;border:1px dashed #3178da;pointer-events:none}
+.range-box.second{background:#b36a1022;border-color:#b36a10}
+.area-direction{display:flex;align-items:center;gap:6px;margin:5px 0}
+.pen-measure .focus-area{background:#4585ed16;font-weight:600}
+.pen-measure-actions{gap:2px}
+.pen-measure-actions button{padding-inline:4px}
+@container (max-width:340px){.pen-measure-actions{flex-wrap:wrap}}

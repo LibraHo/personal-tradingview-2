@@ -1,5 +1,6 @@
 import {useEffect,useImperativeHandle,useMemo,useState,type Ref} from 'react';
-import type {ISeriesApi,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
+import RangeBrush from './RangeBrush';
+import type {IChartApi,ISeriesApi,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
 import {macd} from './indicatorMath';
 import {choosePen,compareStrength,manualPen,measurePen,type Anchor,type Candle,type Pen,type Strength} from './penComparison';
 import './pen-measure.css';
@@ -24,8 +25,9 @@ export function penBands(){
        const l=scale.timeToCoordinate(v.from as UTCTimestamp),r=scale.timeToCoordinate(v.to as UTCTimestamp);
        if(l===null||r===null)return;
        const half=scale.options().barSpacing/2;
-       c.fillStyle=colors[i]+'26';c.fillRect(l+half,0,r-l,size.height);
-       c.fillStyle=colors[i];c.fillRect(l+half,0,1,size.height);c.fillRect(r+half,0,1,size.height);
+       const left=v.source==='框选'?l-half:l+half;
+       c.fillStyle=colors[i]+'26';c.fillRect(left,0,r+half-left,size.height);
+       c.fillStyle=colors[i];c.fillRect(left,0,1,size.height);c.fillRect(r+half,0,1,size.height);
       });
       c.restore();
      });
@@ -49,6 +51,16 @@ function highlights(pens:Pen[],anchor:Anchor|null):ISeriesPrimitive<Time>{
     pens.forEach(({from,to,p0,p1},i)=>{
      const l=x(from),r=x(to),t=series.priceToCoordinate(p0),b=series.priceToCoordinate(p1);
      if(l===null||r===null||t===null||b===null)return;
+     if(pens[i].source==='框选'){
+      const half=chart.timeScale().options().barSpacing/2;
+      c.fillStyle=colors[i]+'20';c.fillRect(l-half,0,r-l+2*half,size.height);
+      c.strokeStyle=c.fillStyle=colors[i];c.lineWidth=1;
+      c.strokeRect(l-half,.5,r-l+2*half,size.height-1);
+      const cx=(l+r)/2;
+      c.beginPath();c.arc(cx,36,10,0,Math.PI*2);c.fill();
+      c.fillStyle='#fff';c.textAlign='center';c.font='bold 12px system-ui';c.fillText(i?'C':'A',cx,40);
+      return;
+     }
      c.fillStyle=colors[i]+'12';c.fillRect(l,0,r-l,size.height);
      c.strokeStyle=c.fillStyle=colors[i];c.lineWidth=3;
      c.beginPath();c.moveTo(l,t);c.lineTo(r,b);c.stroke();dot(l,t);dot(r,b);
@@ -70,14 +82,19 @@ const ratio=(a:number,c:number)=>a===0?'—':((c/a-1)*100>0?'+':'')+((c/a-1)*100
 const slope=(s:Strength)=>s.slope===null?'—':s.slope.toFixed(3)+'%';
 function Metrics({a,c}:{a:Strength;c?:Strength}){
  const compare=c&&compareStrength(a,c);
+ const range=a.source==='框选';
+ const price=(v:Strength)=>range?(a.sign>0?v.high:v.low):v.p1;
  const prompt=a.sign>0?'新高':'新低';
  const warm=a.warm&&(!c||c.warm);
  return <>
-  <table><thead><tr><th>{a.sign>0?'向上':'向下'}笔</th><th>A</th><th>C</th><th>变化</th></tr></thead>
+  <table><thead><tr><th>{range?'区间':a.sign>0?'向上笔':'向下笔'}</th><th>A</th><th>C</th><th>变化</th></tr></thead>
    <tbody>
-    <tr><th>终点价</th><td>{fmt(a.p1)}</td><td>{c?fmt(c.p1):'—'}</td><td>{compare?(compare.extreme?'创':'未创')+prompt:'—'}</td></tr>
+    <tr><th>{range?a.sign>0?'最高价':'最低价':'终点价'}</th><td>{fmt(price(a))}</td><td>{c?fmt(price(c)):'—'}</td><td>{compare?(compare.extreme?'创':'未创')+prompt:'—'}</td></tr>
     <tr><th>K 线数</th><td>{a.count}</td><td>{c?.count??'—'}</td><td>{c?c.count-a.count:'—'}</td></tr>
-    {(['area','peak','dif'] as const).map((field,i)=><tr key={field}>
+    {range&&(['positive','negative'] as const).map((field,i)=><tr key={field} className={(a.sign>0?0:1)===i?'focus-area':''}>
+     <th>{i?'负柱面积':'正柱面积'}</th><td>{fmt(a[field])}</td><td>{c?fmt(c[field]):'—'}</td><td>{c?ratio(a[field],c[field]):'—'}</td>
+    </tr>)}
+    {(['area','peak','dif'] as const).map((field,i)=>range&&field==='area'?null:<tr key={field}>
      <th>{['同向柱面积','柱峰值','DIF 极值'][i]}</th>
      <td>{a.warm?fmt(a[field]):'—'}</td><td>{c?.warm?fmt(c[field]):'—'}</td>
      <td>{!warm||!c?'—':field==='dif'?((c.dif-a.dif)*a.sign<0?'减弱':c.dif===a.dif?'持平':'增强'):ratio(a[field],c[field])}</td>
@@ -85,26 +102,34 @@ function Metrics({a,c}:{a:Strength;c?:Strength}){
     <tr><th>斜率 / 根</th><td>{slope(a)}</td><td>{c?slope(c):'—'}</td><td>{c&&a.slope!==null&&c.slope!==null?ratio(a.slope,c.slope):'—'}</td></tr>
    </tbody>
   </table>
-  {!warm?<p>起点前不足 34 根 K 线，请加载更早行情。</p>:!a.area?<p>A 段无同向柱，无法比较力度。</p>:compare&&
+  {!warm?<p>起点前不足 34 根，数据预热中，请加载更早行情。</p>:!a.area?<p>A 段无同向柱，无法比较力度。</p>:compare&&
    <p><b>{compare.votes} / 3 项减弱</b> · {compare.extreme?'已创':'未创'}{prompt}，需结合中枢判断背驰。</p>}
   <details><summary>计算口径 · MACD 12 / 26 / 9</summary>
-   按图中已加载的收盘价计算，不含起点，含终点。上行累加 DIF − DEA 的正值，下行累加负值的绝对值。DIF 上行取最高、下行取最低。斜率为区间涨跌幅除以 K 线数，不计入三项。暂定笔可能变化。</details>
+   按图中已加载的收盘价计算。{range?'框选包含首尾两根，按所选正负方向对比区间极值、柱面积、柱峰值和 DIF。斜率按首尾收盘涨跌幅除以间隔数。':'笔不含起点，含终点。斜率按端点涨跌幅除以间隔数。'}上行累加 DIF − DEA 的正值，下行累加负值的绝对值。DIF 上行取最高、下行取最低。斜率不计入三项。暂定笔可能变化。</details>
  </>;
 }
 
 export type PenPicker={pick:(pen:Pen|null,time:number|null,price:number|null)=>void};
-export default function PenMeasure({ref,bars,series,auto,us,close,bands}:{
- ref:Ref<PenPicker>; bands:ReturnType<typeof penBands>;bars:readonly Candle[];series:ISeriesApi<any>;auto:boolean;us:boolean;close:()=>void
+export default function PenMeasure({ref,bars,series,auto,us,close,bands,canvas,chart}:{
+ canvas:HTMLDivElement|null;chart:IChartApi|null;ref:Ref<PenPicker>; bands:ReturnType<typeof penBands>;bars:readonly Candle[];series:ISeriesApi<any>;auto:boolean;us:boolean;close:()=>void
 }){
+ const [brush,setBrush]=useState(true),[side,setSide]=useState<1|-1|undefined>();
  const [manual,setManual]=useState(!auto),[pens,setPens]=useState<Pen[]>([]),[anchor,setAnchor]=useState<Anchor|null>(null);
  const [issue,setIssue]=useState(''),[right,setRight]=useState(false),[collapsed,collapse]=useState(false);
  const stamp=useMemo(()=>new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),[us]);
- function reset(){setAnchor(null);setPens([]);setIssue('')}
+ function reset(){setAnchor(null);setPens([]);setSide(undefined);setIssue('')}
+ function selectRange(pen:Pen|null){
+  if(!pen){collapse(false);setIssue('请在有 K 线的范围内拖动');return}
+  const next=[...pens,pen].sort((a,b)=>a.from-b.from);
+  setIssue('');setPens(next);
+  if(next.length===2)collapse(false);
+ }
+ const direction=side??(pens.length&&pens[0].p1<pens[0].p0?-1:1);
  const metrics=useMemo(()=>{
   if(!pens.length||!bars.length)return [];
   const lines=macd(bars.map(b=>b.close),12,26,9);
-  return pens.map(p=>measurePen(bars,lines,p));
- },[pens,bars]);
+  return pens.map(p=>measurePen(bars,lines,p,direction));
+ },[pens,bars,direction]);
  useEffect(()=>{
   const layer=highlights(pens,anchor);
   series.attachPrimitive(layer);
@@ -112,6 +137,7 @@ export default function PenMeasure({ref,bars,series,auto,us,close,bands}:{
  },[series,pens,anchor]);
  useEffect(()=>{bands.update(pens);return ()=>bands.update([])},[pens,bands]);
  useImperativeHandle(ref,()=>({pick(pen,time,price){
+  if(brush)return;
   setIssue('');
   if(pens.length===2){setIssue('请先撤销 C 段或清空重选');return}
   if(manual||!auto){
@@ -127,23 +153,30 @@ export default function PenMeasure({ref,bars,series,auto,us,close,bands}:{
   setPens(next);setAnchor(null);if(next.length===2)collapse(false);
  }}));
  const byHand=manual||!auto;
- return <div role="region" className={'pen-measure'+(right?' dock-right':'')} aria-label="笔力度对比">
-  <div className="pen-measure-head"><strong>笔力度对比</strong>
+ return <>
+ {brush&&canvas&&chart&&pens.length<2&&<RangeBrush canvas={canvas} chart={chart} bars={bars} second={pens.length===1} finish={selectRange}/>}
+ <div role="region"  className={'pen-measure'+(right?' dock-right':'')} aria-label="区间力度对比">
+  <div className="pen-measure-head"><strong>区间力度对比</strong>
    <button onClick={()=>setRight(!right)}>{right?'移左':'移右'}</button>
    <button onClick={()=>collapse(!collapsed)}>{collapsed?'展开':'收起'}</button>
-   <button onClick={close} aria-label="关闭笔力度对比">×</button></div>
+   <button onClick={close} aria-label="关闭区间力度对比">×</button></div>
   {!collapsed&&<>
    <div className="pen-measure-actions">
-    {auto&&<button aria-pressed={!byHand} onClick={()=>setManual(false)} disabled={!!anchor}>点选笔</button>}
-    <button aria-pressed={byHand} onClick={()=>setManual(true)}>手选端点</button>
+    <button aria-pressed={brush} onClick={()=>{if(!brush)reset();setBrush(true)}}>框选</button>
+    {auto&&<button aria-pressed={!brush&&!byHand} onClick={()=>{if(brush)reset();setBrush(false);setManual(false)}} disabled={!!anchor}>点选笔</button>}
+    <button aria-pressed={!brush&&byHand} onClick={()=>{if(brush)reset();setBrush(false);setManual(true)}}>手选端点</button>
     <button disabled={!pens.length&&!anchor} onClick={()=>{if(anchor)setAnchor(null);else setPens(pens.slice(0,-1));setIssue('')}}>撤销</button>
     <button onClick={reset}>清空</button>
    </div>
-   <div role="status">{issue||(pens.length<2?(byHand?'点击 '+(pens.length?'C':'A')+' 段'+(anchor?'终点':'起点')+'，吸附最近的最高或最低价':pens.length?'再点一条同向笔，按时间自动排序':'点击图上第一条缠论笔'):'')}</div>
+   <div role="status">{issue||(pens.length<2?(brush?'在主图或副图拖动，框选 '+(pens.length?'C 段做对比':'A 段') :byHand?'点击 '+(pens.length?'C':'A')+' 段'+(anchor?'终点':'起点')+'，吸附最近的最高或最低价':pens.length?'再点一条同向笔，按时间自动排序':'点击图上第一条缠论笔'):'')}</div>
    {pens.map((v,i)=><div className="pen-measure-range" key={v.from} title={fmt(v.p0)+' → '+fmt(v.p1)}>
     <b>{i?'C':'A'} · {v.source}</b> {stamp.format(v.from*1000)} – {stamp.format(v.to*1000)}
    </div>)}
+   {brush&&pens.length>0&&<div className="area-direction">比较方向
+    <button aria-pressed={direction===1} onClick={()=>setSide(1)}>上涨 · 正柱</button>
+    <button aria-pressed={direction===-1} onClick={()=>setSide(-1)}>下跌 · 负柱</button>
+   </div>}
    {pens.length>0&&(metrics[0]&&(pens.length===1||metrics[1])?<Metrics a={metrics[0]} c={metrics[1]??undefined}/>:<p>区间不完整，请加载更早行情。</p>)}
   </>}
- </div>;
+ </div></>;
 }

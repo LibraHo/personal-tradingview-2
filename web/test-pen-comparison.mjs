@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {loadTS} from './test-load-ts.mjs';
-const {measurePen,manualPen,choosePen,compareStrength,distanceToPen}=await loadTS('penComparison');
+const {freeRange,measurePen,manualPen,choosePen,compareStrength,distanceToPen}=await loadTS('penComparison');
 const {macd}=await loadTS('indicatorMath');
 const {chanOverlay}=await loadTS('chanOverlay');
 const bars=Array.from({length:58},(_,i)=>({time:i,close:13+Math.sin(i/3)}));
@@ -15,6 +15,16 @@ hist.splice(35,6,-50,-1,2,-2,-1,-3);
 hist.splice(45,6,-70,-1,1,-1,-1,-1);
 dif[37]=-6;dif[49]=-5;
 const lines={hist,macd:dif};
+// A brush includes both edges, regardless of drag direction or Chan pivots.
+const raw=bars.map(b=>({...b,high:b.time===38?99:20,low:b.time===39?3:10}));
+const interval=freeRange(raw,40,35);
+assert.deepEqual(interval,freeRange(raw,35,40));
+assert.equal(freeRange(raw,200,280),null);
+const whole=measurePen(raw,lines,interval,-1);
+assert.deepEqual([whole.area,whole.positive,whole.negative,whole.count,whole.high,whole.low],[57,2,57,6,99,3]);
+assert.equal(measurePen(raw,lines,interval,1).area,2);
+assert.equal(measurePen(raw,lines,freeRange(raw,35,35),-1).slope,null);
+assert.equal(measurePen(raw,lines,freeRange(raw,35,35),-1).area,50);
 const measured=measurePen(bars,lines,a);
 assert.deepEqual([measured.area,measured.peak,measured.dif,measured.count,measured.slope],[7,3,-6,5,-4]);
 const second=measurePen(bars,lines,c);
