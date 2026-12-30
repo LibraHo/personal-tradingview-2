@@ -1,4 +1,5 @@
 import type {MouseEventParams,ISeriesPrimitive,SeriesAttachedParameter,Time,UTCTimestamp} from 'lightweight-charts';
+import {distanceToPen,type Pen,type XY} from './penComparison';
 import type {ComparisonCaption} from './macdLanes';
 import type {CanvasRenderingTarget2D} from 'fancy-canvas';
 import {chanMode,showDivergence,selectedLevels,sensitivity,type ChanPreview,type PenDivergence,type SwingCandidate} from './chanView';
@@ -55,11 +56,35 @@ export function chanComparison(get:()=>Evidence|undefined,opts:Settings,caption?
  return {attached(p){host=p},detached(){host=undefined},paneViews:()=>[view]};
 }
 
-export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false,until?:number,newer?:Evidence):ISeriesPrimitive<Time>&{update:(settings:Settings)=>void;inspect:(point:{x:number;y:number})=>ChanPoint[]}{
+export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=false,until?:number,newer?:Evidence):ISeriesPrimitive<Time>&{pickPen:(point:XY)=>Pen|null;update:(settings:Settings)=>void;inspect:(point:{x:number;y:number})=>ChanPoint[]}{
  const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:us?'America/New_York':'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
  let host:SeriesAttachedParameter<Time>|undefined;
  type Hit={left:number;right:number;top:number;bottom:number;id:string;info:ChanPoint};
  let hits:Hit[]=[],hover='';
+ let rightEdge=Infinity;
+ function pickPen(point:XY){
+  if(!host||opts.pens===false||point.x>rightEdge)return null;
+  const {series,chart}=host;
+  const x=(t:number)=>chart.timeScale().timeToCoordinate(t as UTCTimestamp);
+  let best:Pen|null=null,distance=10;
+  function check(pen:Pen){
+   const l=x(pen.from),r=x(pen.to);
+   if(l===null||r===null||point.x<l-10||point.x>r+10||r>rightEdge+0.5)return;
+   const t=series.priceToCoordinate(pen.p0),b=series.priceToCoordinate(pen.p1);
+   if(t===null||b===null)return;
+   const d=distanceToPen(point,l,t,r,b);
+   if(d<distance){distance=d;best=pen}
+  }
+  if(chanMode(opts)==='reference'){
+   for(const path of [data.strokes,data.tail??[]]){
+    for(let i=1;i<path.length;i++){
+     const [from,p0]=path[i-1],[to,p1]=path[i];
+     check({from,p0,to,p1,source:path===data.strokes?'参考':'暂定'});
+    }
+   }
+  }else for(const {from,to,p0,p1} of data.analysis?.pens??[])check({from,to,p0,p1,source:'锁定'});
+  return best as Pen|null;
+ }
  function inspect({x,y}:{x:number;y:number}){
   const hit=hits.find(h=>x>=h.left&&x<=h.right&&y>=h.top&&y<=h.bottom);
   if(!hit)return [];
@@ -89,9 +114,10 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
     ?data.strokes.some(([t,p])=>t===joint[0]&&p===joint[1])?joint[0]:null
     :data.analysis?.pens.some(p=>p.to===joint.from&&p.p1===joint.p0)?joint.from:null);
    const endTime=shared??until;
+   rightEdge=Infinity;
    if(endTime!==undefined){
     const edge=x(endTime);
-    if(edge!==null){c.beginPath();c.rect(0,0,Math.max(0,edge),mediaSize.height);c.clip()}
+    if(edge!==null){rightEdge=edge;c.beginPath();c.rect(0,0,Math.max(0,edge),mediaSize.height);c.clip()}
    }
    c.font='11px system-ui';c.textAlign='center';
    hits=[];
@@ -405,7 +431,7 @@ export function chanOverlay(data:Evidence,showFractals=true,opts:Settings={},us=
    finish();
   });
  }})};
- return {inspect,update(settings){hits=[];opts=settings;showFractals=opts.fractals!==false;hover='';host?.requestUpdate()},
+ return {inspect,pickPen,update(settings){hits=[];opts=settings;showFractals=opts.fractals!==false;hover='';host?.requestUpdate()},
   attached(p){
    host=p;p.chart.subscribeCrosshairMove?.(cross);
    // Async archive reads may finish after the last chart frame, including after hours.

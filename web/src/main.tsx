@@ -167,6 +167,7 @@ import {editableParameters} from './indicatorParameterModel';
 import {earlierChan,prepareChan,readChan} from './chanCache';
 import {chanCaption,chanRequest,chanMode} from './chanView';
 import ChanPointDialog from './ChanPointDialog';
+import PenMeasure,{penBands,type PenPicker} from './PenMeasure';
 import {chanOverlay,chanComparison,type ChanPoint} from './chanOverlay';
 import {analysisPath as chanPath} from './marketAnalysisClient';
 import {chartMarks,dayDividers,quoteDigits,useExecutions,useMark} from './ChartMarks';
@@ -312,9 +313,10 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
  const saveMeasures=(rows:MeasureDrawing[])=>edits.save('measure',rows);
  const toggleAllDrawings=edits.visibility;
  const deleteSelectedDrawing=()=>{if(selectedDrawing)edits.remove(selectedDrawing)};
- const [feedBars,setBars]=useState<Bar[]>([]),[loadedKey,setLoadedKey]=useState(''),[error,setError]=useState(''),[formulaError,setFormulaError]=useState(''),[stale,setStale]=useState(false),[live,setLive]=useState(false),[draw,setDraw]=useState<'off'|'horizontal'|'trend'|'fib'|'measureTime'|'measurePrice'|'text'|'parallel'|ZoneKind|Pattern>('off'),[trendStart,setTrendStart]=useState<TrendPoint|null>(null);
+ const [feedBars,setBars]=useState<Bar[]>([]),[loadedKey,setLoadedKey]=useState(''),[error,setError]=useState(''),[formulaError,setFormulaError]=useState(''),[stale,setStale]=useState(false),[live,setLive]=useState(false),[draw,setDraw]=useState<'off'|'horizontal'|'trend'|'fib'|'measureTime'|'measurePrice'|'penCompare'|'text'|'parallel'|ZoneKind|Pattern>('off'),[trendStart,setTrendStart]=useState<TrendPoint|null>(null);
  const bars=replay??feedBars;
  const measureAxis:MeasureAxis|null=draw==='measureTime'?'horizontal':draw==='measurePrice'?'vertical':null;
+ const penPicker=useRef<PenPicker>(null),measureBands=useMemo(penBands,[]);
  const measurePreview=useRef<ReturnType<typeof measureLine>|null>(null);
  const volumeSeries=useRef<{series:ISeriesApi<any>;colors?:Record<string,string>;showForecast:boolean}[]>([]);
  const [historyCursor,setHistoryCursor]=useState<number|null>(null),[hasMore,setHasMore]=useState(true),[loadingOlder,setLoadingOlder]=useState(false),[historyError,setHistoryError]=useState('');
@@ -930,6 +932,10 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
     },target,plot.histogram?second?.opacity:undefined);
     if(ind.name==='DER')s.priceScale().applyOptions({scaleMargins:{top:0,bottom:0}});
     let comparison:ComparisonCaption|undefined;
+    if(!extra&&ind.name==='MACD'&&label==='macd'&&target>0){
+     const bands=measureBands.layer();
+     s.attachPrimitive(bands);sessionPrimitives.push({series:s,primitive:bands});
+    }
     if(!extra&&ind.name==='MACD'&&label==='macd'&&target>0&&chanParams!==undefined){
      const settings=editableParameters(chanParams);
      if(editableParameters(ind.params).chanComparison===true){
@@ -1065,7 +1071,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
  };
  const actionAt=(point:{x:number;y:number},eventTime?:unknown,preview=false)=>{
   const chart=chartRef.current,candle=candleRef.current;
-  if(!chart||!candle||draw==='off'||draw==='parallel')return null;
+  if(!chart||!candle||draw==='off'||draw==='parallel'||draw==='penCompare')return null;
   const snapped=draw==='text'?null:magnetPoint(point.x,point.y);
   if(snapped)eventTime=snapped.time;
   const scale=chart.timeScale(),price=snapped?.price??candle.coordinateToPrice(point.y);
@@ -1118,6 +1124,15 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
    setSelectedDrawing(findDrawing(p));return
   }
   if(!pointerKernel.inside_chart(p.point.x,p.point.y,chart.paneSize().width,chart.panes()[0].getHeight()))return;
+  if(draw==='penCompare'){
+   // Chart subscriptions and the DOM both report a tap. Consume only the
+   // captured canvas click so a single endpoint cannot start the next pen.
+   if(!p.canvasTap)return;
+   const pen=[chanPrimitive.current,...archiveLayers.current].map(layer=>layer?.pickPen(p.point)).find(Boolean);
+   const time=timeAtX(geometry,chart.timeScale(),p.point.x);
+   penPicker.current?.pick(pen??null,typeof time==='number'?time:null,candle.coordinateToPrice(p.point.y));
+   return;
+  }
   if(draw==='parallel'){
    const t=typeof p.time==='number'?p.time:timeAtX(geometry,chart.timeScale(),p.point.x);
    const price=magnetPoint(p.point.x,p.point.y)?.price??candle.coordinateToPrice(p.point.y);
@@ -1201,12 +1216,12 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
   const price=Number(Number(raw).toFixed(Number(raw)>=1?2:4));state.draft=moveTrendEndpoint(geometry,state.original,state.index,magnetPoint(x,y)??{time,price});trendVisuals.current.get(state.id)?.updateDrawing(state.draft);
  };
  const endTrendDrag=(event:ReactPointerEvent<HTMLDivElement>,commit:boolean)=>{if(dragState.current?.pointerId!==event.pointerId)return;event.preventDefault();event.stopPropagation();stopTrendDrag(commit)};
- const createDrawingFromClick=(event:React.MouseEvent<HTMLDivElement>)=>{if(draw==='off'||(event.target as Element).closest('.execution-dot'))return;event.preventDefault();event.stopPropagation();const start=drawingPointerStart.current;if(start&&!pointerKernel.drawing_tap(event.clientX-start.x,event.clientY-start.y))return;const rect=event.currentTarget.getBoundingClientRect();drawingClick.current({point:{x:event.clientX-rect.left,y:event.clientY-rect.top},paneIndex:0})};
+ const createDrawingFromClick=(event:React.MouseEvent<HTMLDivElement>)=>{if(draw==='off'||(event.target as Element).closest('.execution-dot'))return;event.preventDefault();event.stopPropagation();const start=drawingPointerStart.current;if(start&&!pointerKernel.drawing_tap(event.clientX-start.x,event.clientY-start.y))return;const rect=event.currentTarget.getBoundingClientRect();drawingClick.current({canvasTap:true,point:{x:event.clientX-rect.left,y:event.clientY-rect.top},paneIndex:0})};
  const change=snapshot?.change_percent??null;
  const {hoverIndex,projected,quoteIndex,quoteChange}=feedModel.readout(filtered,hoverTime,loadedKey===key);
  const quoteBar=filtered[quoteIndex];
  const canFinish=useMemo(()=>isPattern(draw)&&canFinishPattern(draw,anchors.length),[draw,anchors.length]);
- const hint=draw==='parallel'?['点击通道起点','点击方向点','点击另一侧确定宽度'][anchors.length]:draw==='text'?'点击 K 线位置输入文字':zoneTool?(trendStart?'点击另一个对角点':'点击区间起点'):isPattern(draw)?'第 '+(anchors.length+1)+' 点 · '+anchorHint(draw,anchors.length):draw==='off'?'':draw==='horizontal'?'点击价格':!trendStart?'点击起点':'点击终点';
+ const hint=draw==='penCompare'?'':draw==='parallel'?['点击通道起点','点击方向点','点击另一侧确定宽度'][anchors.length]:draw==='text'?'点击 K 线位置输入文字':zoneTool?(trendStart?'点击另一个对角点':'点击区间起点'):isPattern(draw)?'第 '+(anchors.length+1)+' 点 · '+anchorHint(draw,anchors.length):draw==='off'?'':draw==='horizontal'?'点击价格':!trendStart?'点击起点':'点击终点';
  const candleReadout=<div className="candle-readout" role="group" aria-label={projected?'预测时间格':hoverIndex>=0?'所指 K 线行情':'最新 K 线行情'}>
 
   {projected&&<time>{typeof hoverTime==='number'?'预计 '+formatGridTime(hoverTime):forecast.issue}</time>}
@@ -1241,7 +1256,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
   <span><i style={{background:resonanceColors.buy}}/>共振买点</span>
   {resonanceBar?<button type="button" onClick={locateResonance}>定位最近买点 · {resonanceBar.trade_date}{!isLongPeriod(tile.period)&&` ${((isUS?etClock:cnClock).format(resonanceBar.time*1000))}`}</button>:<span>{resonanceValues?.['共振'].includes(0)?'已载入 K 线暂无共振':'等待有效量价数据'}</span>}
  </div>:null;
- const toolsList={off:'选择',horizontal:'水平线',trend:'趋势线',parallel:'平行通道',text:'文字标注',...zoneNames,fib:'斐波那契',measureTime:'水平测量',measurePrice:'垂直测量',...patternNames} as const;
+ const toolsList={off:'选择',horizontal:'水平线',trend:'趋势线',parallel:'平行通道',text:'文字标注',...zoneNames,fib:'斐波那契',measureTime:'水平测量',measurePrice:'垂直测量',penCompare:'笔力度对比',...patternNames} as const;
  const watchedLine=selectedDrawing?.kind==='horizontal'?drawings.find(l=>l.id===selectedDrawing.id):
   selectedTrend&&!textNote(selectedTrend.id)&&!zoneKind(selectedTrend.id)&&!channelOffset(selectedTrend.id)?selectedTrend:undefined;
  const toolButtons=(keys:(keyof typeof toolsList)[])=>keys.map(tool=><button key={tool} aria-pressed={draw===tool} onClick={()=>startTool(tool)}>{toolsList[tool]}</button>);
@@ -1287,7 +1302,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
    <button disabled={!watchedLine||!!fillHistory?.contract} title="选中一条水平线或趋势线后设置" onClick={()=>watchOpen(true)}>画线提醒</button>
    {toolButtons(['text'])}
    <strong className="drawing-section">测量与计划</strong>
-   {toolButtons(['measureTime','measurePrice'])}
+   {toolButtons(['measureTime','measurePrice','penCompare'])}
    <button disabled={!filtered.length||!!fillHistory?.contract} onClick={()=>riskOpen(true)}>风险收益</button>
    {toolButtons(['fib'])}
    <strong className="drawing-section">区间与形态</strong>
@@ -1324,6 +1339,7 @@ function LoadedChartPane({toolsHost,links=defaultLinks,zoom,replay,simulation,ch
    {feed.notice&&<small className="instrument-notice">{feed.notice}</small>}
    {stale&&<span className="warning">NAS 缓存 · 未同步最新行情{cacheSyncTime>0?' · 上次同步 '+new Date(cacheSyncTime*1000).toLocaleString('zh-CN'):''}</span>}
   </div><div className="quote" aria-label={simulation?'模拟报价':snapshot?.price==null?'暂无报价':cachedQuote?'缓存报价':'行情快照'} title={snapshot?.update_time}>{!simulation&&<small className="quote-freshness">{snapshot?.price==null?'暂无报价':cachedQuote?'缓存报价':'快照'}{snapshot?.update_time&&snapshot.price!=null&&' · '+snapshot.update_time.replace(/^\d{4}-/,'').replace('T',' ').slice(0,14)}</small>}<strong className={change===null?'':change>=0?'up':'down'}>{priceText(replay?.at(-1)?.close??snapshot?.price??null,isUS?'US':'CN',digits)}</strong><span className={change===null?'':change>=0?'up':'down'}>{percent(change)}</span></div></div>{active&&!simulation&&(toolsHost?createPortal(tools,toolsHost):tools)}</div>{active&&dateHost&&createPortal(dateControl,dateHost)}{active&&streamHost&&createPortal(<span id="active-chart-stream" className="stream-link" role="img" aria-label={live?'图表行情已连接':'图表行情未实时连接'} title={live?'实时订阅成功':'实时行情未连接；可能正在重试或等待权限'}>{live?<Wifi size={14} className="up"/>:<WifiOff size={14} className="down"/>}</span>,streamHost)}{isUS&&priceBasis==='hfq'&&depthLines.length>0&&<span className="warning">盘口使用实际报价，后复权图隐藏盘口价格线</span>}{!simulation&&isUS&&!fillHistory?.contract&&<DepthPanel symbol={tile.symbol} onLines={setDepthLines} settingsHost={depthHost}/>}
+ {draw==='penCompare'&&loadedKey===key&&candleRef.current&&<PenMeasure key={key} ref={penPicker} bands={measureBands} series={candleRef.current} bars={filtered} auto={chanEnabled&&chanOptions.pens!==false&&!history} us={isUS} close={()=>setDraw('off')}/>}
  {chanPoints.length>0&&<ChanPointDialog points={chanPoints} symbol={tile.symbol} period={tile.period} close={()=>setChanPoints([])}/>}
 {showWatch&&watchedLine&&<Suspense fallback={null}><LineWatchDialog key={tile.symbol+tile.period+watchedLine.id} line={watchedLine} symbol={tile.symbol} period={tile.period} bars={filtered} restricted={!!raw||loadedKey!==key||('points' in watchedLine&&isUS&&plan.mode!=='regular')} close={()=>watchOpen(false)}/></Suspense>}
 {showRisk&&<Suspense fallback={null}><RiskMeasure symbol={tile.symbol} price={watchedLine&&'price' in watchedLine?watchedLine.price:filtered.at(-1)?.close??0} close={()=>riskOpen(false)} apply={d=>{measure(d);riskOpen(false);setShowPlan(true)}}/></Suspense>}
