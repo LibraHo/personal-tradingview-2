@@ -1,1 +1,0 @@
-import{a as t}from"./indicators-CYURTmkj.js";import{D as u}from"./advancedCatalog-BElegHT9.js";function l(e,r){return e.length<2?null:u(e,r,t)}function p(e,r,s,n=[[!0,6,"六红"],[!1,3,"三绿"]]){const i=l(e,r);return!i||!Number.isFinite(s)||s<=0?[]:i.levels(s,n)}export{l as p,p as s};
