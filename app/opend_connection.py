@@ -1,5 +1,8 @@
 """Connect SDK context callbacks to the shared Rust OpenD socket reactor."""
 import atexit
+import asyncio
+import math
+from contextvars import ContextVar
 import sqlite3
 import tempfile
 from contextlib import closing
@@ -16,6 +19,9 @@ from nasmarket_scan_native import OpenDCallbacks, OpenDLifecycle, OpenDSockets, 
 _QUOTE_BUDGET = {3103: 54, 3203: 54, 3204: 9, 3205: 9, 3207: 9,
                  3209: 9, 3211: 27, 3212: 27, 3432: 54}
 _query_scope = threading.local()
+_SCAN_HISTORY = ContextVar("scan_history_request", default=False)
+_HISTORY_WINDOW = 31
+_SCAN_BUDGET = _QUOTE_BUDGET[3103] - 6
 _QUOTA_DIR = (Path('/dev/shm') if Path('/dev/shm').is_dir() else Path(tempfile.gettempdir())) / 'nas-market-quote-budget'
 
 
@@ -39,12 +45,44 @@ def _reserve_quote(proto_id, database=None):
         db.execute('BEGIN IMMEDIATE')
         now = time.monotonic()
         db.execute('CREATE TABLE IF NOT EXISTS sent (proto INTEGER, at REAL)')
-        db.execute('DELETE FROM sent WHERE at <= ? OR at > ?', (now - 31, now))
+        db.execute('DELETE FROM sent WHERE at <= ? OR at > ?', (now - _HISTORY_WINDOW, now))
         count, first = db.execute('SELECT count(*), min(at) FROM sent WHERE proto=?',
                                   (proto_id,)).fetchone()
-        if count >= budget:
-            raise QuoteBudgetFull(f'本地行情限频，请在 {max(1, int(first + 32 - now))} 秒后再试')
+        blocked = [first] if count >= budget else []
+        scan = proto_id == 3103 and _SCAN_HISTORY.get()
+        if scan:
+            # Account the same request in both windows under one SQLite lock.
+            # Foreground reads still see all 54 requests in the original table.
+            db.execute('CREATE TABLE IF NOT EXISTS scan_sent (at REAL)')
+            db.execute('DELETE FROM scan_sent WHERE at <= ? OR at > ?', (now - _HISTORY_WINDOW, now))
+            used, oldest = db.execute('SELECT count(*), min(at) FROM scan_sent').fetchone()
+            if used >= _SCAN_BUDGET:
+                blocked.append(oldest)
+        if blocked:
+            wait = max(1, math.ceil(max(blocked) + _HISTORY_WINDOW - now))
+            raise QuoteBudgetFull(f'本地行情限频，请在 {wait} 秒后再试')
+        if scan:
+            db.execute('INSERT INTO scan_sent VALUES (?)', (now,))
         db.execute('INSERT INTO sent VALUES (?, ?)', (proto_id, now))
+
+
+async def scan_history_call(fetch):
+    """asyncio.to_thread carries the scan flag to the SDK's final send gate."""
+    from nasmarket_scan_native import scan_throttle_delay
+    token = _SCAN_HISTORY.set(True)
+    try:
+        for attempt in range(3):
+            try:
+                return await fetch()
+            except Exception as exc:
+                delay = scan_throttle_delay(str(getattr(exc, 'detail', exc)))
+                if delay is None or attempt == 2:
+                    raise
+                # Let go of the symbol lock, SDK lock and SQLite transaction
+                # before waiting. Re-enter through coverage checks on wakeup.
+                await asyncio.sleep(delay + 0.05)
+    finally:
+        _SCAN_HISTORY.reset(token)
 
 
 _manager_lock = threading.Lock()

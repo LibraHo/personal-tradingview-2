@@ -6,6 +6,20 @@ use pyo3::{
 };
 use std::collections::{HashMap, HashSet};
 
+/// Only transient price-feed throttling is retryable. In particular a
+/// permission failure, short history or a broken quota directory is final.
+#[pyfunction]
+pub fn scan_throttle_delay(message: &str) -> Option<u32> {
+    if let Some((_, tail)) = message.split_once("本地行情限频，请在 ") {
+        let (seconds, _) = tail.split_once(" 秒后再试")?;
+        return Some(seconds.parse::<u32>().ok()?.clamp(1, 32));
+    }
+    let text = message.to_ascii_lowercase();
+    ["请求过于频繁", "请求太频繁", "请求频率过高", "请求频率超限", "請求過於頻繁",
+     "请求过快", "too many requests", "too frequent", "rate limit exceeded"]
+        .iter().any(|term| text.contains(term)).then_some(4)
+}
+
 #[pyclass(frozen)]
 pub struct ScanBatch {
     periods: Vec<String>,
@@ -79,6 +93,16 @@ impl ScanBatch {
             }
         }
         (remaining, needed)
+    }
+
+    fn retry_inputs(&self, period: String) -> Vec<String> {
+        let mut inputs = vec![period];
+        for name in &self.dependencies {
+            if !inputs.contains(name) {
+                inputs.push(name.clone());
+            }
+        }
+        inputs
     }
 
     fn check_inputs(&self, period: &str, errors: &Bound<'_, PyDict>) -> PyResult<()> {

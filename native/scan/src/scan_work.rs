@@ -28,6 +28,9 @@ pub struct ScanWork {
     batch: Py<PyAny>,
     targets: Py<PyList>,
     next: usize,
+    current: usize,
+    deferred: VecDeque<(usize, String)>,
+    retrying: bool,
     phase: Phase,
     symbol: String,
     period: String,
@@ -45,17 +48,24 @@ impl ScanWork {
     fn select(&mut self, py: Python<'_>) -> PyResult<bool> {
         while self.loads.is_empty() && self.evaluations.is_empty() {
             let targets = self.targets.bind(py);
-            if self.next >= targets.len() || self.triggered.bind(py).is_truthy()? {
+            if self.triggered.bind(py).is_truthy()? {
                 return Ok(false);
             }
-            let target = targets.get_item(self.next)?;
-            self.next += 1;
-            self.symbol = target.get_item("symbol")?.extract()?;
-            let (remaining, needed): (Vec<String>, Vec<String>) = self
-                .batch
-                .bind(py)
-                .call_method1("work", (&self.symbol,))?
-                .extract()?;
+            let batch = self.batch.bind(py);
+            let (remaining, needed): (Vec<String>, Vec<String>) = if self.next < targets.len() {
+                self.current = self.next;
+                self.next += 1;
+                self.symbol = targets.get_item(self.current)?.get_item("symbol")?.extract()?;
+                batch.call_method1("work", (&self.symbol,))?.extract()?
+            } else if let Some((index, period)) = self.deferred.pop_front() {
+                self.retrying = true;
+                self.current = index;
+                self.symbol = targets.get_item(index)?.get_item("symbol")?.extract()?;
+                let inputs = batch.call_method1("retry_inputs", (&period,))?.extract()?;
+                (vec![period], inputs)
+            } else {
+                return Ok(false);
+            };
             if remaining.is_empty() {
                 continue;
             }
@@ -81,7 +91,7 @@ impl ScanWork {
         if self.phase == Phase::BeforeLoad {
             self.phase = Phase::Load;
         } else {
-            let target = self.targets.bind(py).get_item(self.next - 1)?;
+            let target = self.targets.bind(py).get_item(self.current)?;
             self.row = ScanExecution::row(
                 target.downcast()?,
                 &target.get_item("symbol")?,
@@ -128,7 +138,13 @@ impl ScanWork {
     fn failed(&self, job: &Obj<'_>, error: &Obj<'_>, clock: &Obj<'_>) -> PyResult<()> {
         let row = self.row.bind(job.py());
         row.set_item("status", "failed")?;
-        row.set_item("error", error.str()?)?;
+        let detail = error.str()?.to_string();
+        if detail.contains("指标历史不足") && detail.contains("可用历史已到边界") {
+            row.set_item("failure_kind", "insufficient_history")?;
+        } else if crate::scan_batch::scan_throttle_delay(&detail).is_some() {
+            row.set_item("failure_kind", "rate_limit")?;
+        }
+        row.set_item("error", detail)?;
         row.set_item("detected_at", clock.call0()?)?;
         job.get_item("failures")?.call_method1("append", (row,))?;
         Ok(())
@@ -143,6 +159,9 @@ impl ScanWork {
             batch,
             targets,
             next: 0,
+            current: 0,
+            deferred: VecDeque::new(),
+            retrying: false,
             phase: Phase::Select,
             symbol: String::new(),
             period: String::new(),
@@ -307,6 +326,23 @@ impl ScanWork {
                         }
                         if halt()? {
                             return Ok(false);
+                        }
+                        // Defer only a failed read/evaluation, never replay a
+                        // receipt or a side effect. Save one final row per pair.
+                        if !self.retrying && self.phase == Phase::Evaluate && !error.is_none()
+                            && crate::scan_batch::scan_throttle_delay(
+                                &failure.value(py).str()?.to_string(),
+                            ).is_some()
+                        {
+                            self.deferred.push_back((self.current, self.period.clone()));
+                            self.evaluated = py.None();
+                            if !self.select(py)? {
+                                return Ok(false);
+                            }
+                            if !monitor.is_truthy()? {
+                                self.prepare(&py.None().into_bound(py))?;
+                            }
+                            return Ok(true);
                         }
                         self.failed(job, failure.value(py).as_any(), clock)?;
                         true

@@ -86,7 +86,11 @@ pub(crate) fn reset_on_failure<T>(
     let py = bridge.py();
     match operation() {
         Err(err) if err.is_instance_of::<PyException>(py) => {
-            if !err.is_instance(py, &market(py)?.getattr("QuotePermissionError")?) {
+            // A quota rejection says nothing about transport health. Closing
+            // this shared session would also drop unrelated live subscriptions.
+            if !err.is_instance(py, &market(py)?.getattr("QuotePermissionError")?)
+                && crate::scan_batch::scan_throttle_delay(&err.to_string()).is_none()
+            {
                 bridge.call_method1("reset", (err.value(py),))?;
             }
             Err(err)

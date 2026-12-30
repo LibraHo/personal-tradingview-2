@@ -84,6 +84,25 @@ class ScanJobTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.01)
         self.fail('Expected '+status+', got '+job['status']+' '+str(job.get('error')))
 
+    async def test_retry_only_throttled_period(self):
+        config = dict(plan(), periods=['1d', '1w'])
+        self.service.load.side_effect = [candles(), ValueError('本地行情限频，请在 3 秒后再试'), candles()]
+        first = await self.service.submit(config)
+        job = await self.state(first['id'], 'completed')
+        self.assertEqual([call.args[1] for call in self.service.load.await_args_list], ['1d', '1w', '1w'])
+        self.assertEqual((job['done'], job['total'], job['failures']), (2, 2, []))
+
+    async def test_throttle_retry_bounded_and_short_history_final(self):
+        throttle = ValueError('本地行情限频，请在 3 秒后再试')
+        short = ValueError('1d 指标历史不足：至少需要 25 根，当前可用 13 根；可用历史已到边界')
+        self.service.load.side_effect = [throttle, short, throttle]
+        first = await self.service.submit(plan(['US.AAPL', 'US.MSFT']))
+        job = await self.state(first['id'], 'partial')
+        self.assertEqual(self.service.load.await_count, 3)
+        self.assertEqual((job['done'], job['total']), (2, 2))
+        self.assertEqual({r['symbol']: r['failure_kind'] for r in job['failures']},
+                         {'US.MSFT': 'insufficient_history', 'US.AAPL': 'rate_limit'})
+
     async def test_structure_rule_upgrade_preserves_receipts_but_rechecks_new_scans(self):
         definition=plan()
         self.service.load.return_value=[{**candles()[0],'time':100+i,'close_time':101+i,'confirmed':True} for i in range(80)]

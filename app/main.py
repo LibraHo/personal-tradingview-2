@@ -29,6 +29,7 @@ from nasmarket_scan_native import indicator_worker, market_access, public_entry_
 from .python_indicator_worker import validate_code, validate_inputs
 from .opend_market import PERIODS, OpenDMarket, frame_to_bars, opend_kline, period_from_push, push_matches, subscription_key
 from . import drawing_api, native_cache, scan_calendar
+from .opend_connection import scan_history_call
 from .entry_urls import https_origin, trading_url
 from .stock_search import maintain_directory
 from .opening_range import range_times, select_opening_range
@@ -249,6 +250,8 @@ async def lifespan(app):
             if 'NAS_MARKET_SNAPSHOT_DATE' not in os.environ:
                 from .industry_liquidity import daily_collection
                 await cleanup.enter_async_context(daily_collection(scan_service))
+                from .scan_prewarm import scheduled_history
+                await cleanup.enter_async_context(scheduled_history(sys.modules[__name__]))
             yield
         finally:
             from . import market_analysis
@@ -368,8 +371,10 @@ async def scan_tail(symbol,period,mode,days):
     """Refresh only the scanner's missing tail and return the rows actually observed."""
     key = validate(symbol, period, mode)
     started = time.monotonic()
-    async with fetch_locks.setdefault(key, asyncio.Lock()):
-        return await drive(history_tail(sys.modules[__name__], key, days, started))
+    async def fetch():
+        async with fetch_locks.setdefault(key, asyncio.Lock()):
+            return await drive(history_tail(sys.modules[__name__], key, days, started))
+    return await scan_history_call(fetch)
 
 
 async def actual_price_bars(*args, **kwargs):
@@ -423,8 +428,10 @@ async def older_bars(symbol: str, period: str, mode: str, before: int, limit: in
 
 @scoped
 async def older_history_page(symbol,period,mode,before,limit, *, scan=False, expansion=1):
-    page = native_cache.HistoryPage.older(sys.modules[__name__], symbol, period, mode, before, limit, scan, expansion)
-    return await _history_page(page)
+    async def fetch():
+        page = native_cache.HistoryPage.older(sys.modules[__name__], symbol, period, mode, before, limit, scan, expansion)
+        return await _history_page(page)
+    return await scan_history_call(fetch) if scan else await fetch()
 
 
 @app.get('/api/indicators')
